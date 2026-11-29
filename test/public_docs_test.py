@@ -315,6 +315,23 @@ class PublicDocsTest(unittest.TestCase):
             errors = docs.inventory_errors(root, approved, docs.public_paths(root))
             self.assertTrue(any("symlink" in e for e in errors))
 
+    def test_separate_sdk_packages_stay_outside_the_elixir_document_gates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            processes.run(["git", "init", "--quiet", str(root)], check=True, capture_output=True)
+            (root / "README.md").write_text(self.source)
+            (root / "sdks/typescript/docs").mkdir(parents=True)
+            (root / "sdks/typescript/README.md").write_text(self.source)
+            (root / "sdks/typescript/docs/guide.md").write_text(self.source)
+            (root / "Notes.md").write_text(self.source)
+            paths = docs.public_paths(root)
+            self.assertIn("sdks/typescript/README.md", paths)
+            errors = docs.inventory_errors(root, {"README.md"}, paths)
+            self.assertEqual(["Notes.md: document is not approved for publication"], errors)
+            scanned = docs.link_scan_paths(paths, {"files": set(), "documents": {"README.md"}})
+            self.assertEqual({"README.md", "Notes.md"}, scanned)
+            self.assertFalse(docs.inventory_errors(root, {"README.md", "Notes.md"}, paths))
+
     def test_removed_unapproved_document_does_not_publish_but_required_one_fails(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

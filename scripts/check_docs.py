@@ -75,6 +75,9 @@ UNPUBLISHED = re.compile(
     r"\bgit\s+dependency\s+(?:requires?|needs?)\s+access\b",
     re.IGNORECASE,
 )
+# Other-language SDKs are separate packages with their own documents, checks and
+# registries; the Elixir package's publication gates do not cover them.
+SEPARATE_PACKAGE_PREFIXES = ("sdks/",)
 INSTALL = re.compile(r"\{\s*:request_seal\s*,\s*([^}]*)\}", re.DOTALL)
 DEPENDENCY_REQUIREMENT = re.compile(r'\{\s*:([a-z]\w*)\s*,\s*"([^"\n]*)"')
 
@@ -238,9 +241,10 @@ def inventory_errors(root, approved, paths):
         return ["public documentation inventory must include README.md"]
     candidates = {
         p for p in paths
-        if Path(p).suffix.lower() in (".md", ".livemd")
-        or p.startswith(("docs/", "livebooks/"))
-        or (p.startswith("lib/") and Path(p).suffix != ".ex")
+        if not p.startswith(SEPARATE_PACKAGE_PREFIXES)
+        and (Path(p).suffix.lower() in (".md", ".livemd")
+             or p.startswith(("docs/", "livebooks/"))
+             or (p.startswith("lib/") and Path(p).suffix != ".ex"))
     }
     for path in sorted(candidates - approved):
         # A removal can remain in Git's index before staging. It has no public
@@ -601,9 +605,10 @@ def link_scan_paths(paths, configuration):
     """The package/docs inventories plus repository publication sources."""
     return configuration["files"] | configuration["documents"] | {
         relative for relative in paths
-        if relative.startswith(("livebooks/", "corpus/", ".github/"))
-        or (Path(relative).suffix.lower() in MARKDOWN_SUFFIXES
-            and not relative.startswith(("test/", "scripts/")))
+        if not relative.startswith(SEPARATE_PACKAGE_PREFIXES)
+        and (relative.startswith(("livebooks/", "corpus/", ".github/"))
+             or (Path(relative).suffix.lower() in MARKDOWN_SUFFIXES
+                 and not relative.startswith(("test/", "scripts/"))))
     }
 
 
