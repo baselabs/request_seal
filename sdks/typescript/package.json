@@ -1,0 +1,106 @@
+{
+  "name": "@request-seal/core",
+  "version": "0.5.1",
+  "description": "Standards-based HTTP message signatures and JOSE for web-standard runtimes.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "keywords": [
+    "http-message-signatures",
+    "rfc9421",
+    "rfc9530",
+    "content-digest",
+    "web-bot-auth",
+    "jose",
+    "jws",
+    "jwe",
+    "webcrypto",
+    "replay-protection"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./node-hasher": {
+      "types": "./dist/node_hasher.d.ts",
+      "default": "./dist/node_hasher.js"
+    },
+    "./replay-postgres": {
+      "types": "./dist/replay/postgres.d.ts",
+      "default": "./dist/replay/postgres.js"
+    },
+    "./discovery-node": {
+      "types": "./dist/discovery/node.d.ts",
+      "node": "./dist/discovery/node.js",
+      "default": "./dist/discovery/node.js"
+    },
+    "./node-http": {
+      "types": "./dist/adapters/node-http/index.d.ts",
+      "default": "./dist/adapters/node-http/index.js"
+    },
+    "./fetch": {
+      "types": "./dist/adapters/fetch/index.d.ts",
+      "default": "./dist/adapters/fetch/index.js"
+    },
+    "./custody-ssh-agent": {
+      "types": "./dist/custody/ssh-agent/index.d.ts",
+      "default": "./dist/custody/ssh-agent/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "NOTICE",
+    "IPR.md",
+    "TRADEMARKS.md"
+  ],
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/baselabs/request-seal-typescript.git"
+  },
+  "homepage": "https://github.com/baselabs/request-seal-typescript#readme",
+  "bugs": {
+    "url": "https://github.com/baselabs/request-seal-typescript/issues"
+  },
+  "scripts": {
+    "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json",
+    "typecheck:web": "node node_modules/typescript/bin/tsc -p tsconfig.web.json",
+    "test": "node --unhandled-rejections=strict --experimental-strip-types --no-warnings --test-concurrency=4 --test test/*.test.ts",
+    "test:red": "node --unhandled-rejections=strict --experimental-strip-types --no-warnings --test test/red/planted.test.ts",
+    "self-checks": "node --experimental-strip-types --no-warnings self-checks.ts",
+    "build": "node --experimental-strip-types --no-warnings scripts/clean-dist.ts && node node_modules/typescript/bin/tsc -p tsconfig.build.json",
+    "conformance": "node --experimental-strip-types --no-warnings tools/conformance/cli.ts --corpus test/fixtures/corpus-smoke --smoke && node --experimental-strip-types --no-warnings tools/conformance/cli.ts --corpus conformance",
+    "pack:check": "node --experimental-strip-types --no-warnings scripts/pack-check.ts",
+    "dco:check": "python3 -I -B -m unittest discover -s test -p dco_test.py && python3 -I -B scripts/check-dco.py",
+    "check": "npm run dco:check && npm run typecheck && npm run typecheck:web && npm run build && npm test && npm run self-checks && npm run conformance && npm run pack:check",
+    "docs": "node --import ./scripts/typedoc-register.mjs node_modules/typedoc/bin/typedoc --options typedoc.json"
+  },
+  "devDependencies": {
+    "@types/markdown-it": "14.1.2",
+    "@types/node": "26.6.5",
+    "fast-check": "4.10.2",
+    "github-slugger": "2.0.0",
+    "markdown-it": "15.0.3",
+    "typedoc": "0.28.20",
+    "typescript": "7.0.2",
+    "typescript-docs": "npm:typescript@6.0.3"
+  },
+  "overrides": {
+    "typedoc": {
+      "typescript": "$typescript"
+    }
+  },
+  "packageManager": "npm@11.19.0"
+}

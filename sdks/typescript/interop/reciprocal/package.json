@@ -1,0 +1,13 @@
+{
+  "name": "request-seal-reciprocal",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "setup": "node --experimental-strip-types --no-warnings setup.ts",
+    "exchange": "node --experimental-strip-types --no-warnings --test exchange.test.ts",
+    "driver": "node --experimental-strip-types --no-warnings driver.ts"
+  },
+  "devDependencies": {"@types/node": "26.6.4", "typescript": "7.0.2"},
+  "packageManager": "npm@11.19.0"
+}

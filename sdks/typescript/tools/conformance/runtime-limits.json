@@ -1,0 +1,134 @@
+{
+  "bun": {
+    "1.3.14": [
+      {
+        "id": "crypto/ecdsa_secp256r1_sha256_p1363_test",
+        "items": [
+          261,
+          262
+        ],
+        "observed": "crypto/invalid_signature",
+        "platforms": [
+          "darwin-arm64"
+        ],
+        "reason": "Observed on darwin-arm64: Bun 1.3.14 WebCrypto rejects the published valid P-256 signatures with s = 2^128 and s = n - 2^128. The October 10, 2026 ubuntu-24.04 CI failure log reports actual=valid for both items on linux-x64; the limitation does not apply there."
+      },
+      {
+        "id": "test_file/discovery-node.test.ts",
+        "items": [
+          1
+        ],
+        "observed": "discovery/invalid_response",
+        "reason": "Bun 1.3.14 node:https ignores Agent.createConnection and opens a second TLS connection without the supplied CA; the real trusted local publisher returns UNABLE_TO_VERIFY_LEAF_SIGNATURE. Node discovery transport checks in this file require a vetted existing TLS socket."
+      },
+      {
+        "id": "test_file/discovery-fixes.test.ts",
+        "items": [
+          1
+        ],
+        "observed": "discovery/invalid_response",
+        "reason": "Bun 1.3.14 node:https ignores Agent.createConnection and opens a second TLS connection without the supplied CA; the real trusted local publisher returns UNABLE_TO_VERIFY_LEAF_SIGNATURE. Node discovery transport checks in this file require a vetted existing TLS socket."
+      }
+    ]
+  },
+  "deno": {
+    "2.5.6": [
+      {
+        "id": "test_file/discovery-node.test.ts",
+        "items": [
+          1
+        ],
+        "observed": "discovery/invalid_response",
+        "reason": "Deno 2.5.6 node:https returns invalid_response for a valid JWKS from the real trusted local publisher through the vetted TLS Agent. The same files pass on Node; pinned native transport conformance remains unavailable."
+      },
+      {
+        "id": "test_file/discovery-fixes.test.ts",
+        "items": [
+          1
+        ],
+        "observed": "discovery/invalid_response",
+        "reason": "Deno 2.5.6 node:https returns invalid_response for a valid JWKS from the real trusted local publisher through the vetted TLS Agent. The same files pass on Node; pinned native transport conformance remains unavailable."
+      }
+    ]
+  },
+  "firefox": {
+    "157.0": [
+      {
+        "id": "fetch/manual_redirect",
+        "items": [
+          1
+        ],
+        "observed": "fetch/opaqueredirect",
+        "reason": "Browser Fetch with redirect manual exposes an opaqueredirect response with status 0, empty headers and no body, even for a same-origin 303. signedFetch returns the response exchange and classify returns unknown; the hidden Location cannot be followed or checked against allowedOrigins. Fetch defines this filtering at https://fetch.spec.whatwg.org/#concept-filtered-response-opaque-redirect. Native lanes exercise visible redirects and later-attempt transport failures."
+      }
+    ]
+  },
+  "webkit": {
+    "27.2": [
+      {
+        "id": "custody/ed25519_empty_message",
+        "items": [
+          1
+        ],
+        "observed": "custody/invalid_key",
+        "platforms": [
+          "darwin-arm64"
+        ],
+        "reason": "Observed with Playwright 1.64.1 on darwin-arm64: WebKit 27.2 subtle.sign(\"Ed25519\", key, new Uint8Array()) produces a signature that subtle.verify returns false for. Generated keys and PKCS8/JWK imports have the same outcome; one-byte and 257-byte messages verify true. Local custody refuses its required empty-message key health check as invalid_key."
+      },
+      {
+        "id": "custody/ed25519_pkcs8_leading_zero_seed",
+        "items": [
+          1
+        ],
+        "observed": "custody/invalid_key",
+        "platforms": [
+          "linux-x64"
+        ],
+        "reason": "Observed with Playwright 1.64.1 on linux-x64: WebKit 27.2 importKey(\"pkcs8\") rejects every Ed25519 private key whose 32-byte seed begins with 0x00 (DataError; 100 of 100 controlled seeds, all 25 failures among 5,000 random keys). JWK import of the same keys succeeds. Local custody refuses the PKCS8 form as invalid_key."
+      },
+      {
+        "id": "custody/rsa_oaep_leading_zero_cek",
+        "items": [
+          1
+        ],
+        "observed": "jose/decryption_failed",
+        "platforms": [
+          "linux-x64"
+        ],
+        "reason": "Observed with Playwright 1.64.1 on linux-x64: WebKit 27.2's libgcrypt backend calls mpiData(valueSexp) in CryptoAlgorithmRSA_OAEPGCrypt.cpp gcryptDecrypt (line 109, revision aa697ddd0312b191de5fb13b580f19159d39c26f). GCryptUtilities.cpp mpiData (line 133) prints the recovered message as a minimal unsigned MPI, dropping every leading 0x00 octet. RSA-OAEP and RSA-OAEP-256 decrypt or unwrapKey therefore shorten leading-zero A128GCM/A256GCM CEKs, and JWE decryption returns decryption_failed. The encrypt side is unaffected: gcryptEncrypt uses mpiZeroPrefixedData(aSexp, keySizeInBytes) at line 72."
+      },
+      {
+        "id": "fetch/manual_redirect",
+        "items": [
+          1
+        ],
+        "observed": "fetch/opaqueredirect",
+        "reason": "Browser Fetch with redirect manual exposes an opaqueredirect response with status 0, empty headers and no body, even for a same-origin 303. signedFetch returns the response exchange and classify returns unknown; the hidden Location cannot be followed or checked against allowedOrigins. Fetch defines this filtering at https://fetch.spec.whatwg.org/#concept-filtered-response-opaque-redirect. Native lanes exercise visible redirects and later-attempt transport failures."
+      },
+      {
+        "id": "fetch/cors_diagnostics",
+        "items": [
+          1
+        ],
+        "observed": "browser/access_control_diagnostic",
+        "platforms": [
+          "linux-x64"
+        ],
+        "reason": "WebKit 27.2 through Playwright 1.64.1 reports Fetch access-control diagnostics as pageerror for the real closed-loopback-port and reserved .invalid probes, although their fetch failures are handled. The harness requires both exact probe diagnostics and corresponding requestfailed events, records this observation once, and treats every other page error as fatal. Library results remain bounded and classify as unknown."
+      }
+    ]
+  },
+  "chromium": {
+    "156.0.8078.80": [
+      {
+        "id": "fetch/manual_redirect",
+        "items": [
+          1
+        ],
+        "observed": "fetch/opaqueredirect",
+        "reason": "Browser Fetch with redirect manual exposes an opaqueredirect response with status 0, empty headers and no body, even for a same-origin 303. signedFetch returns the response exchange and classify returns unknown; the hidden Location cannot be followed or checked against allowedOrigins. Fetch defines this filtering at https://fetch.spec.whatwg.org/#concept-filtered-response-opaque-redirect. Native lanes exercise visible redirects and later-attempt transport failures."
+      }
+    ]
+  }
+}

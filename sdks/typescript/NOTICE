@@ -1,0 +1,9 @@
+RequestSeal (TypeScript)
+Copyright 2026 BaseLabs Holdings LLC
+
+This product includes software developed by BaseLabs Holdings LLC
+(https://github.com/baselabs).
+
+The error vocabulary corresponds to the Elixir RequestSeal reference
+(https://github.com/baselabs/request_seal) at v1.0.0 (commit 511fed142044ccea28bdcbb317c091cb2c8a515d).
+No Elixir runtime is included or required.

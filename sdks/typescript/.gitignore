@@ -1,0 +1,19 @@
+node_modules/
+dist/
+*.tgz
+site-dist/
+test/.tmp-*/
+interop/replay/_build/
+interop/replay/deps/
+interop/replay/.cache/
+interop/elixir/_build/
+interop/elixir/deps/
+interop/elixir/.cache/
+interop/reciprocal/.cache/
+
+# Local runtime cache.
+.tools/
+interop/browser/.generated/
+interop/browser/bundle/
+deno.lock
+
