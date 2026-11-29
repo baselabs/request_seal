@@ -560,7 +560,7 @@ A valid signature proves which key signed which covered bytes; a trusted associa
 
 ## Conformance corpus
 
-RequestSeal's tests run an independently sourced [conformance corpus](docs/reference/corpus-format.md) of published vectors and cases, kept in `corpus/`. Each Elixir GitHub release attaches it as `corpus.tar.gz` with `corpus.sha256`. The [verification guide](docs/guides/verifying-releases.md) describes download and attestation checks. The [TypeScript SDK](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/README.md) runs the same corpus.
+RequestSeal's tests run an independently sourced [conformance corpus](docs/reference/corpus-format.md) of published vectors and cases, kept in `corpus/`. Each Elixir GitHub release attaches it as `corpus.tar.gz` with `corpus.sha256`. The [verification guide](docs/guides/verifying-releases.md) describes download and attestation checks. The [TypeScript SDK](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/README.md) runs a pinned release of the corpus.
 
 Maintainers publish from the protected default branch through an approved dispatch.
 A repeated dispatch can finish an untagged release using the exact package and docs
