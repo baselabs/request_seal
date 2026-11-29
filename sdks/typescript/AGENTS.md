@@ -58,25 +58,25 @@ before landing. The default branch requires the exact `qualified` context, with
 no bypass and no classic branch protection.
 
 Every runtime lane comes only through the byte-identical, executable shared reader
-`scripts/toolchain.sh`, called by path. Never edit its copy or add another parser of
+`scripts/toolchain.sh` at the repository root, called by path. Never edit its copy or add another parser of
 `.tool-versions`, `version-file:` input, or workflow runtime pin. Setup actions use
 its outputs; `scripts/toolchain.sh --installed` refuses differing Node, Elixir, OTP,
 Python, Deno and Bun versions.
-npm comes only from the root `packageManager` through `scripts/package-manager.py`;
+npm comes only from the SDK `packageManager` through `scripts/package-manager.py`;
 every manifest declares the same npm. `.tool-versions` declares product runtimes
 (Node, Deno, Bun, Elixir and Erlang) and the exact Python used by CI tooling.
 Every job that invokes Python installs and checks that reader-selected version first,
 including calls inside composite actions and the final qualification verdict.
-Installs are frozen. Qualification uses no workflow
-cache and never installs this package from npm. Both Elixir peer projects retain
+Installs are frozen. Qualification restores npm downloads saved by the default-branch
+cache warmer and never installs this package from npm. Both Elixir peer projects retain
 locked fetching and both advisory feeds. Keep action SHAs and version comments exact.
 Measure timeouts on cold green jobs, use the five-minute floor and 90-minute cap,
 and replace `90 # no green run yet` after the first green run.
 
 Publication and Pages are default-branch dispatches only. Agents never dispatch,
 publish, deploy, tag, push mirrors, or handle registry keys. The release maintainers obtain owner
-approval, dispatches, performs read-back and tagging, then creates the GitHub release
-for `v<version>` from `release-assets`. The workflow stages only the inspected archive
+approval, dispatch the root workflow, perform read-back and tagging, then create
+the GitHub release for `baselabs_request_seal_core-v<version>` from `release-assets`. The workflow stages only the inspected archive
 with provenance; it reuses an identical public version, refuses different, deprecated,
 unpublished, or tagged versions, and never creates a package name. Pending-stage
 retries fail closed because npm OIDC tokens cannot inspect stages. The registry-install

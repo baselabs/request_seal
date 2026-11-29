@@ -380,7 +380,7 @@ For core `agent_unresolved`, `timeout` and `source_unavailable` map to 503; `unt
 
 RequestSeal reports the checks your policy required. Generic verification returns an unattributed principal; Web Bot Auth can attribute a configured agent or held key. A signed header does not authenticate a body unless your policy requires and checks its digest. Freshness alone does not prevent replay. No verification authorizes an application action.
 
-Private keys stay behind custody handles. Errors carry bounded reasons without raw inputs or callback diagnostics. Default result views redact key material and signature parameters; explicit payload, plaintext, and verification serializers expose their documented data. Inputs and asynchronous work have bounds, and discovery and replay run only where you configure them. Report vulnerabilities through [GitHub private vulnerability reporting](https://github.com/baselabs/request-seal-typescript/security/advisories/new); see [SECURITY.md](SECURITY.md) and the [threat model](docs/design/threat-model.md).
+Private keys stay behind custody handles. Errors carry bounded reasons without raw inputs or callback diagnostics. Default result views redact key material and signature parameters; explicit payload, plaintext, and verification serializers expose their documented data. Inputs and asynchronous work have bounds, and discovery and replay run only where you configure them. Report vulnerabilities through [GitHub private vulnerability reporting](https://github.com/baselabs/request_seal/security/advisories/new); see [SECURITY.md](SECURITY.md) and the [threat model](docs/design/threat-model.md).
 
 ## Guides
 
@@ -397,7 +397,7 @@ Private keys stay behind custody handles. Errors carry bounded reasons without r
 - [Testing](docs/guides/testing.md)
 - [Migrating from http-message-signatures](docs/guides/migrating-from-http-message-signatures.md)
 
-API: [generated reference](https://baselabs.github.io/request-seal-typescript/). Build it locally with `npm ci --ignore-scripts && npm run docs`, then open the generated `site-dist/index.html`.
+API: [generated reference](https://baselabs.github.io/request_seal/). Build it locally with `npm ci --ignore-scripts && npm run docs`, then open the generated `site-dist/index.html`.
 
 Reference: [glossary](docs/reference/glossary.md), [error reasons](docs/reference/errors.md), [signing and verification](docs/reference/sign-and-verify.md), [adapters](docs/reference/adapters.md), [Web Bot Auth](docs/reference/web-bot-auth.md), [replay](docs/reference/replay.md), [discovery](docs/reference/discovery.md), [JOSE](docs/reference/jose.md), [wire APIs](docs/reference/wire.md), [extension profiles](docs/reference/profiles.md), [error parity](docs/reference/error-parity.md), [telemetry](docs/reference/telemetry.md), and [corpus format](docs/reference/corpus-format.md). Design record: the [threat model](docs/design/threat-model.md). To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -420,7 +420,7 @@ The core runs on Node 22.12.0, 22.23.1, 24.21.0, and 26.11.1, Deno 2.5.6, and Bu
 The public error vocabulary, reciprocal peer, and released corpus are pinned to RequestSeal for Elixir 1.0.0. Every corpus surface and asserted item must execute under the same rules in development and release verification. See [the corpus pin](CONTRIBUTING.md) and [reciprocal interoperability](docs/reference/reciprocity.md).
 
 Release archives, checksums, metadata, changelog, and available npm provenance are on
-this repository's [GitHub release for `v<version>`](https://github.com/baselabs/request-seal-typescript/releases).
+this repository's [GitHub release for `baselabs_request_seal_core-v<version>`](https://github.com/baselabs/request_seal/releases).
 See [release verification](SECURITY.md#verifying-a-release) and the
 [release procedure](docs/releasing.md). Publication stages the inspected archive for
 owner approval on npmjs.com; an approved version is read back and verified before tagging.

@@ -3,6 +3,9 @@
 RequestSeal signs and verifies HTTP messages and JOSE envelopes. Its security contract,
 trust boundaries, and threat responses are in [the threat model](docs/design/threat-model.md).
 
+The same reporting channel covers [the TypeScript SDK](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/SECURITY.md).
+That policy lists supported npm releases, advisories, and archive verification.
+
 ## Reporting a vulnerability
 
 Never put private keys, tokens, customer payloads, credentials, or exploitable undisclosed
@@ -16,7 +19,7 @@ for a vulnerability.
 
 ## Supported releases
 
-Releases are published on [Hex](https://hex.pm/packages/request_seal); the
+Elixir releases are published on [Hex](https://hex.pm/packages/request_seal); the
 [changelog](CHANGELOG.md) records each release.
 
 | Version | Security fixes |

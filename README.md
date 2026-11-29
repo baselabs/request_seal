@@ -59,6 +59,12 @@ For both HTTP scripts below, paste this complete list into your `deps/0` functio
 ]
 ```
 
+For TypeScript, install the [RequestSeal SDK](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/README.md):
+
+```sh
+npm install @request-seal/core
+```
+
 ## Concepts in one minute
 
 - **Key handle:** an algorithm-bound capability held by a custodian, such as a local holder process or an SSH agent. Use `Local.generate/2` for fresh keys; private operations take handles, and resolvers return public keys or handles. A local holder lives until you call `RequestSeal.Custody.Local.release/1` or its creator exits; the examples below leave cleanup to process exit.
@@ -554,7 +560,7 @@ A valid signature proves which key signed which covered bytes; a trusted associa
 
 ## Conformance corpus
 
-RequestSeal's tests run an independently sourced [conformance corpus](docs/reference/corpus-format.md) of published vectors and cases, kept in `corpus/`. Each GitHub release attaches it as `corpus.tar.gz` with `corpus.sha256`; the [verification guide](docs/guides/verifying-releases.md) describes download and attestation checks. The TypeScript implementation, [`@request-seal/core`](https://www.npmjs.com/package/@request-seal/core) on npm ([baselabs/request-seal-typescript](https://github.com/baselabs/request-seal-typescript)), runs the same corpus.
+RequestSeal's tests run an independently sourced [conformance corpus](docs/reference/corpus-format.md) of published vectors and cases, kept in `corpus/`. Each Elixir GitHub release attaches it as `corpus.tar.gz` with `corpus.sha256`. The [verification guide](docs/guides/verifying-releases.md) describes download and attestation checks. The [TypeScript SDK](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/README.md) runs the same corpus.
 
 Maintainers publish from the protected default branch through an approved dispatch.
 A repeated dispatch can finish an untagged release using the exact package and docs
@@ -598,5 +604,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for contributor checks.
 
 ## License
 
-Apache-2.0, maintained by BaseLabs Holdings LLC. See LICENSE and NOTICE, and IPR.md
-for contributions and use of the name.
+Apache-2.0, maintained by BaseLabs Holdings LLC. The Elixir package uses the root
+LICENSE and NOTICE. The npm package uses its own [LICENSE](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/LICENSE)
+and [NOTICE](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/NOTICE).
+See IPR.md for contributions and use of the name.

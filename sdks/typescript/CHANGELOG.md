@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Qualify and release the SDK from baselabs/request_seal, with generated API
+  reference at https://baselabs.github.io/request_seal/ and package-specific Git tags.
+
 - Document BaseLabs Holdings LLC stewardship, contribution terms and the RequestSeal name policy, include the policies in the npm package, and require DCO sign-offs in qualification.
 - Pin CI Python in `.tool-versions`, install it from the shared reader's output, and refuse mismatches before every direct or composite-action Python call, including the final qualification verdict.
 - Read all workflow runtime versions only through the shared executable `scripts/toolchain.sh`, build matrices from its outputs, and use its installed-version refusals for Node, Elixir, OTP, Python, Deno and Bun. Keep npm selection in a manifest-only reader.

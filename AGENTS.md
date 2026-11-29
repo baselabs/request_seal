@@ -4,7 +4,7 @@ Proposed technical contracts do not establish implemented capability.
 
 ## Scope and ownership
 
-This is a public framework-independent Elixir library. Do not add an application server,
+This repository contains public framework-independent Elixir and TypeScript libraries. Do not add an application server,
 database, mandatory network fetch, global key store, or payment execution workflow.
 Preserve covered wire bytes, caller-owned custody, explicit profiles, and safe results.
 Unresolved counterpart encodings require definitive evidence before conformance claims.
@@ -62,7 +62,7 @@ Never use classic branch protection alongside that ruleset.
 Sessions never release, publish, tag, dispatch workflows or hold registry keys.
 After a qualified version commit lands, send release maintainers the repository, full commit,
 version, publication contents and green qualification run. They declare the `publish` environment,
-obtain owner approval and dispatch `publish.yml` with `release_commit`. The owner decides first
+obtain owner approval and dispatch `publish.yml` with `package` and `release_commit`. The owner decides first
 registry publication.
 
 CI produces the package and docs under the pinned shared Hex action, using the exact files and
@@ -77,4 +77,6 @@ Read-back uses the same qualification run and manifest digest, requires both ser
 match the qualified bytes and verifies the product evidence against the published commit.
 Release maintainers tag that commit as `baselabs_request_seal-v<version>` and create its GitHub
 release from `release-assets`. Existing `v<version>` tags stay valid. No tag starts a workflow.
-This library has no deployment workflow. Mirror pushes require owner approval.
+The [TypeScript release procedure](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/releasing.md) covers npm staging and
+read-back, package-prefixed tagging, and the separate owner-approved Pages dispatch for the
+API reference. Mirror pushes require owner approval.

@@ -15,7 +15,11 @@ IPR.md.
 Report vulnerabilities as [SECURITY.md](SECURITY.md) describes, never in a public issue.
 
 Setup commands are in [Develop RequestSeal](docs/guides/getting-started.md).
-Applications install from Hex with `{:request_seal, "~> 2.0"}` in their
+For the npm package, see the [TypeScript SDK contributor guide](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/CONTRIBUTING.md).
+Hosted qualification covers the SDK's Node, Deno, Bun, browser, and reciprocal
+interop lanes. Only the default-branch cache warmer saves SDK npm downloads.
+
+Elixir applications install from Hex with `{:request_seal, "~> 2.0"}` in their
 `mix.exs` dependency list.
 
 Public profiles, corpus cases, notebooks, and integration examples must derive from a
@@ -43,6 +47,9 @@ missing files. Read-back compares the served package and docs bytes and validate
 the commit in `release.json`. The GitHub release for `baselabs_request_seal-v<version>`
 carries the consumer assets covered by the
 [verification guide](docs/guides/verifying-releases.md).
+
+The same publication workflow selects @request-seal/core for a TypeScript release.
+See the [npm release procedure](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/releasing.md).
 
 The public document list in mix.exs is shared by ExDoc and the Hex package. New public
 guides and notebooks require deliberate inclusion. A notebook that needs credentials

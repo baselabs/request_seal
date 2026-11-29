@@ -310,7 +310,7 @@ export const Policy = Object.freeze({
    *
    * @returns `ok(policy)`, or `core` `input.invalid_policy` when any choice is missing,
    *   unknown, or malformed.
-   * @see [Signing and verifying guide](https://github.com/baselabs/request-seal-typescript/blob/main/docs/guides/signing-and-verifying.md#verify) and
-   *   [reference](https://github.com/baselabs/request-seal-typescript/blob/main/docs/reference/sign-and-verify.md).
+   * @see [Signing and verifying guide](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/guides/signing-and-verifying.md#verify) and
+   *   [reference](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/reference/sign-and-verify.md).
    */
   create: createPolicy });

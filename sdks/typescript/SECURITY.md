@@ -1,6 +1,6 @@
 # Security
 
-Report vulnerabilities privately with GitHub private vulnerability reporting: open the repository's **Security** tab and choose **Report a vulnerability**, or go straight to the [private report form](https://github.com/baselabs/request-seal-typescript/security/advisories/new). Only you and the repository maintainers can see the report. Do not open a public issue for a vulnerability.
+Report vulnerabilities privately with GitHub private vulnerability reporting: open the repository's **Security** tab and choose **Report a vulnerability**, or go straight to the [private report form](https://github.com/baselabs/request_seal/security/advisories/new). Only you and the repository maintainers can see the report. Do not open a public issue for a vulnerability.
 
 Include the affected versions and a reproduction. Avoid private keys or live credentials.
 
@@ -32,21 +32,24 @@ token, so a duplicate request fails closed until approval. See the [release
 procedure](docs/releasing.md).
 
 Get the verification files from the [GitHub release for
-`v<version>`](https://github.com/baselabs/request-seal-typescript/releases), choosing
+`baselabs_request_seal_core-v<version>`](https://github.com/baselabs/request_seal/releases), choosing
 the release that matches the package version. Its assets include the inspected
 `package.tgz`, `SHA256SUMS`, `pack.json`, `CHANGELOG.md`, `registry.json`, and npm
 provenance when available. The following example downloads the two archive-verification
-files for 0.5.1; select the version you intend to install:
+files for a release from this repository. Set the version you intend to install:
 
 ```sh
-version=0.5.1
+version=RELEASED_VERSION
 verification_dir="$(mktemp -d)"
 trap 'rm -rf "$verification_dir"' EXIT
 cd "$verification_dir"
-gh release download "v$version" --repo baselabs/request-seal-typescript --pattern package.tgz --pattern SHA256SUMS
+gh release download "baselabs_request_seal_core-v$version" --repo baselabs/request_seal --pattern package.tgz --pattern SHA256SUMS
 shasum -a 256 --check SHA256SUMS
 npm view "@request-seal/core@$version" dist --json
 ```
+
+For releases made before the repository move, use the original tag and registry
+checksums in the [release crosswalk](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/CROSSWALK.md).
 
 Compare the archive with npm's `dist.integrity` (SHA-512 in base64) and `dist.shasum`
 (SHA-1 in hex). These commands calculate them without extracting or executing it:

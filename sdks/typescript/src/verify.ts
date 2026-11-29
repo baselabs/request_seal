@@ -496,9 +496,9 @@ export async function verifyLabel(
  *   it. The two are mutually exclusive.
  * @returns `ok(verification)`, or a bounded error such as `core` `crypto.invalid_signature`,
  *   `freshness.expired`, `content.digest_mismatch`, `key.unknown_key`, or `replay.replayed`.
- * @see [Signing and verifying guide](https://github.com/baselabs/request-seal-typescript/blob/main/docs/guides/signing-and-verifying.md),
- *   [reference](https://github.com/baselabs/request-seal-typescript/blob/main/docs/reference/sign-and-verify.md), and the
- *   [error reasons](https://github.com/baselabs/request-seal-typescript/blob/main/docs/reference/errors.md).
+ * @see [Signing and verifying guide](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/guides/signing-and-verifying.md),
+ *   [reference](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/reference/sign-and-verify.md), and the
+ *   [error reasons](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/reference/errors.md).
  */
 export function verify(message: unknown, policy: unknown, options: unknown): Promise<Result<Verification>> {
   // The public entry carries the telemetry span; internal per-label calls do not.

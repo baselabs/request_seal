@@ -2,6 +2,9 @@
 
 ## Unreleased 2.0.0
 
+- Qualify the TypeScript SDK in this repository and use a package selector for
+  Hex and npm publication. The npm package keeps its name, @request-seal/core.
+
 - Accept the expanded custody context in replay stores and combine purpose-bound
   resolver results with credential or principal replay scopes.
 - Read built-in custody references once for signing and ordinary verification,

@@ -119,9 +119,9 @@ function append(m: HttpMessage, name: string, bytes: unknown): HttpMessage {
  * @returns `ok(message)`, or a `core` error such as `input.invalid_options`,
  *   `fields.label_in_use`, `input.signer_algorithm_mismatch`, `crypto.signing_failed`, or
  *   `crypto.signer_failed`.
- * @see [Signing and verifying guide](https://github.com/baselabs/request-seal-typescript/blob/main/docs/guides/signing-and-verifying.md),
- *   [reference](https://github.com/baselabs/request-seal-typescript/blob/main/docs/reference/sign-and-verify.md), and the
- *   [error reasons](https://github.com/baselabs/request-seal-typescript/blob/main/docs/reference/errors.md).
+ * @see [Signing and verifying guide](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/guides/signing-and-verifying.md),
+ *   [reference](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/reference/sign-and-verify.md), and the
+ *   [error reasons](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/reference/errors.md).
  */
 export async function sign(
   message: unknown,

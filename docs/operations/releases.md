@@ -5,7 +5,8 @@
 Release acceptance exercises advertised public entry points, package bytes,
 documentation and required counterparts. Named provider profiles use extension
 packages. The native TypeScript counterpart is `@request-seal/core` from
-`baselabs/request-seal-typescript`; both use the
+[sdks/typescript](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/README.md).
+Both use the
 [conformance corpus](../reference/corpus-format.md).
 
 Prepare and qualify a version commit before advancing the protected default
@@ -34,7 +35,7 @@ registry credentials and the later tag. Workflow changes require review before l
    the CycloneDX SBOM to the package.
 4. Give release maintainers the repository, full commit, version, publication contents
    and green run ID. They obtain owner approval and dispatch `publish.yml` from the
-   default branch with the full `release_commit`. They can select the exact
+   default branch with `package: request_seal` and the full `release_commit`. They can select the exact
    `qualification_run`. Each job checks the dispatch ref and both approved actors.
    The first job requires a successful `qualified` check on the selected commit and
    a dated, untagged release version. The performance verdict and near-cap teardown
@@ -61,6 +62,10 @@ registry credentials and the later tag. Workflow changes require review before l
 See the [consumer verification guide](../guides/verifying-releases.md) for GitHub
 release download and verification. After release, advance `@version`, documented
 installs, the corpus release identity and its digest pin.
+
+For @request-seal/core, follow the [npm release procedure](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/releasing.md).
+The npm dispatch uses the same qualification check and a package-specific archive,
+staging approval, and registry read-back.
 
 ### Performance gates
 
