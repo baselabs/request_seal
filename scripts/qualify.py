@@ -9,14 +9,15 @@ executions. Both direct results and every actual lane conclusion must succeed.""
 import argparse
 import json
 import os
+import re
 import sys
 from urllib.request import Request, urlopen
 
 VERDICT = "qualified"
-# Every proof job in .github/workflows/ci.yml; verify runs once per toolchain lane.
+# Every non-matrix proof job in .github/workflows/ci.yml.
 JOBS = ("process-ownership-macos", "toolchain", "mutations", "release-gate-self-check", "hex-package",
-        "hex-evidence")
-LANE_JOB = "verify"
+        "hex-evidence", "ts-browsers", "ts-reciprocal")
+MATRIX_JOBS = ("verify", "ts-node", "ts-native", "ts-os-trust-denied")
 MIX_ENVIRONMENTS = {"floor": ("test", "dev"), "mid": ("test",), "latest": ("test", "dev", "prod")}
 
 
@@ -34,12 +35,28 @@ def verification_matrix(outputs):
     ]}
 
 
-def expected_jobs(matrix):
+def expected_jobs(matrix, ts_nodes, ts_native, ts_deno_os_trust):
     """Check names of the proofs as the candidate run reports them."""
     lanes = [lane["lane"] for lane in json.loads(matrix)["include"]]
     if sorted(lanes) != ["floor", "latest", "mid"]:
         raise ValueError("Qualification requires exactly the floor, mid, and latest proofs")
-    names = [*JOBS, *(f"{LANE_JOB} ({lane})" for lane in lanes)]
+    nodes, native, denos = map(json.loads, (ts_nodes, ts_native, ts_deno_os_trust))
+    for versions in (nodes, denos):
+        if (not isinstance(versions, list) or not versions
+                or any(not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version)
+                       for version in versions)
+                or len(versions) != len(set(versions))):
+            raise ValueError("TypeScript qualification requires distinct, exact Node and Deno lanes")
+    if (not isinstance(native, list) or len(native) != 2
+            or any(not isinstance(lane, dict) or lane.get("runtime") not in ("deno", "bun")
+                   or not isinstance(lane.get("version"), str) or not re.fullmatch(r"\d+\.\d+\.\d+", lane["version"])
+                   for lane in native)
+            or {lane["runtime"] for lane in native} != {"deno", "bun"}):
+        raise ValueError("TypeScript qualification requires one exact Deno and Bun lane")
+    names = [*JOBS, *(f"verify ({lane})" for lane in lanes),
+             *(f"TS Node {version}" for version in nodes),
+             *(f"TS {lane['runtime']}" for lane in native),
+             *(f"TS Deno {version} denied OS roots" for version in denos)]
     return set(names)
 
 
@@ -51,7 +68,7 @@ def cache_matrix(matrix):
 
 def refusals(proofs_result, jobs, expected):
     """Every reason the run does not qualify; empty only when each proof ran and succeeded."""
-    direct = {*JOBS, LANE_JOB}
+    direct = {*JOBS, *MATRIX_JOBS}
     refused = []
     if not isinstance(proofs_result, dict) or set(proofs_result) != direct:
         refused.append("needs: missing or unexpected direct dependency")
@@ -111,7 +128,8 @@ def main():
             matrix = cache_matrix(matrix)
         print("matrix=" + json.dumps(matrix, separators=(",", ":")))
         return 0
-    expected = expected_jobs(environment["VERIFY_MATRIX"])
+    expected = expected_jobs(environment["VERIFY_MATRIX"], environment["TS_NODES"],
+                             environment["TS_NATIVE"], environment["TS_DENO_OS_TRUST"])
     jobs = run_jobs(environment["GITHUB_API_URL"], environment["GITHUB_REPOSITORY"],
                     environment["GITHUB_RUN_ID"], environment["GH_TOKEN"])
     refused = refusals(json.loads(environment.get("PROOFS_RESULTS", "null")), jobs, expected)

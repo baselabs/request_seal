@@ -128,11 +128,14 @@ def read_notebook(process, timeout, maximum_output):
     return output.decode("utf-8")
 
 
+PINNED_ACTION = re.compile(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*@[0-9a-f]{40}")
+POSTGRES_ACTION = "./.github/actions/postgres"
+
+
 def ci_action_errors(workflow, required_actions=None):
     """Require the build's essential actions and immutable commit identities.
 
-    A reference to a workflow in this repository (./.github/workflows/...) is fixed by the
-    commit being run, so it is the one reference that carries no commit identity."""
+    Local workflow calls and the PostgreSQL composite are fixed by the checked-out commit."""
     errors = []
     try:
         workflow = load_workflow(workflow)
@@ -152,10 +155,10 @@ def ci_action_errors(workflow, required_actions=None):
     if required_actions is None:
         required_actions = {"actions/checkout", "erlef/setup-beam", "actions/setup-python", "actions/setup-node"}
     local = re.compile(r"\./\.github/workflows/[A-Za-z0-9_.-]+\.yml")
-    pinned = re.compile(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*@[0-9a-f]{40}")
     if (not required_actions.issubset({ref.split("@", 1)[0] for ref in [*calls, *actions] if isinstance(ref, str)})
             or any(not isinstance(call, str) or not local.fullmatch(call) or ".." in call for call in calls)
-            or any(not isinstance(action, str) or not pinned.fullmatch(action) for action in actions)):
+            or any(not isinstance(action, str) or
+                   (action != POSTGRES_ACTION and not PINNED_ACTION.fullmatch(action)) for action in actions)):
         errors.append("CI actions must use immutable commit identities")
     return errors
 
@@ -164,15 +167,20 @@ def check_ci_actions():
     workflows = ROOT / ".github/workflows"
     errors = ci_action_errors((workflows / "ci.yml").read_text(), {
         "actions/checkout", "erlef/setup-beam", "actions/setup-python", "actions/setup-node",
-        "actions/attest", "baselabs/.github/.github/actions/hex-publish",
+        "actions/attest", "baselabs/.github/.github/actions/hex-publish", POSTGRES_ACTION,
+        "denoland/setup-deno", "oven-sh/setup-bun",
     })
     errors += ci_action_errors((workflows / "publish.yml").read_text(), {
-        "actions/checkout", "erlef/setup-beam", "actions/setup-python",
+        "actions/checkout", "erlef/setup-beam", "actions/setup-python", "actions/setup-node",
         "actions/upload-artifact", "actions/download-artifact",
         "baselabs/.github/.github/actions/hex-publish",
     })
     for workflow in sorted([*workflows.glob("*.yml"), *workflows.glob("*.yaml")]):
         errors += [f"{workflow.name}: {error}" for error in ci_action_errors(workflow.read_text(), set())]
+    action = load_workflow((ROOT / POSTGRES_ACTION / "action.yml").read_text())["runs"]
+    if action["using"] != "composite" or any(
+            "uses" in step and not PINNED_ACTION.fullmatch(step["uses"]) for step in action["steps"]):
+        errors.append("Platform PostgreSQL must be a composite with immutable external actions")
     if errors:
         raise ValueError("\n".join(errors))
     print("PASS: CI actions use immutable commits")

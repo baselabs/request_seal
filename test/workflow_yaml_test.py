@@ -108,11 +108,14 @@ class WorkflowYamlTest(unittest.TestCase):
 
     def test_all_real_workflows_load_with_known_values(self):
         sources = {name: load((ROOT / ".github/workflows" / name).read_text()) for name in
-                   ("ci.yml", "cache-warmer.yml", "publish.yml")}
+                   ("ci.yml", "cache-warmer.yml", "publish.yml", "pages.yml")}
         self.assertEqual(["kci/**"], sources["ci.yml"]["on"]["push"]["branches"])
         self.assertEqual({"workflow_dispatch"}, set(sources["publish.yml"]["on"]))
         inputs = sources["publish.yml"]["on"]["workflow_dispatch"]["inputs"]
-        self.assertEqual({"release_commit", "qualification_run"}, set(inputs))
+        self.assertEqual({"release_commit", "qualification_run", "package"}, set(inputs))
+        self.assertEqual({"type": "choice", "required": "true", "default": "request_seal",
+                          "options": ["request_seal", "@request-seal/core"],
+                          "description": "Registry package to publish"}, inputs["package"])
         self.assertEqual("true", inputs["release_commit"]["required"])
         self.assertEqual("false", inputs["qualification_run"]["required"])
         verify = sources["ci.yml"]["jobs"]["verify"]
@@ -127,9 +130,10 @@ class PlatformPostgresTest(unittest.TestCase):
         self.workflow = load(self.source)
         self.verify = self.workflow["jobs"]["verify"]
         self.steps = self.verify["steps"]
+        self.action = load((ROOT / ".github/actions/postgres/action.yml").read_text())["runs"]["steps"]
 
     def step(self, name):
-        matches = [step for step in self.steps if step.get("name") == name]
+        matches = [step for step in self.action if step.get("name") == name]
         self.assertEqual(1, len(matches), name)
         return matches[0]
 
@@ -170,34 +174,37 @@ fi
 docker pull "$engine"
 '''
         self.assertEqual({"name": "Check the public platform engine and pull its digest",
-                          "shell": "bash", "run": expected},
+                          "if": "inputs.mode == 'start'", "shell": "bash",
+                          "working-directory": "${{ github.workspace }}", "run": expected},
                          self.step("Check the public platform engine and pull its digest"))
 
     def test_startup_uses_pulled_engine_disposable_scratch_and_tcp_readiness(self):
         check = self.step("Check the public platform engine and pull its digest")
-        start = self.step("Start disposable PostgreSQL")
-        self.assertNotIn("if", start)
-        self.assertLess(self.steps.index(check), self.steps.index(start))
+        start = self.step("Start the disposable PostgreSQL server")
+        self.assertEqual("inputs.mode == 'start'", start["if"])
+        self.assertLess(self.action.index(check), self.action.index(start))
         script = start["run"]
         self.assertIn('engine="$(cat .github/postgres.ref)"\n', script)
         command = script[script.index("docker run"):script.index("\nready=false")]
         self.assertEqual([
-            "docker", "run", "--detach", "--pull=never", "--name", "$REQUESTSEAL_TEST_PG_SERVER",
+            "docker", "run", "--detach", "--pull=never", "--name", "$container",
             "--publish", "127.0.0.1:$TEST_PG_PORT:5432", "--tmpfs", "/var/lib/pg:uid=26,gid=26,mode=0750",
             "--tmpfs", "/tmp", "--env", "TEST_PG_USER", "--env", "TEST_PG_PASSWORD",
             "--env", "TEST_PG_DATABASE", "--entrypoint", "baselabs-test-postgres", "$engine",
         ], shlex.split(command.replace("\\\n", "")))
         self.assertIn("for ((attempt=0; attempt<60; attempt++)); do\n", script)
-        self.assertIn('docker exec "$REQUESTSEAL_TEST_PG_SERVER" pg_isready -h 127.0.0.1 '
+        self.assertIn('container="${REQUESTSEAL_TEST_PG_SERVER:?}"', script)
+        self.assertIn('docker exec "$container" pg_isready -h 127.0.0.1 '
                       '-U "$TEST_PG_USER" -d "$TEST_PG_DATABASE"', script)
         self.assertIn("    ready=true\n    break\n", script)
         self.assertIn("  sleep 1\n", script)
-        self.assertIn('if [ "$ready" != true ]; then\n  docker logs "$REQUESTSEAL_TEST_PG_SERVER"\n', script)
+        self.assertIn('if [ "$ready" != true ]; then\n  docker logs "$container"\n', script)
         self.assertIn("  exit 1\nfi\n", script)
         consumers = [step for step in self.steps if step.get("run") in (
             "mix test --warnings-as-errors", "python3 scripts/check_optional_clients.py", "python3 scripts/check.py")]
         self.assertEqual(4, len(consumers))
-        self.assertTrue(all(self.steps.index(start) < self.steps.index(step) for step in consumers))
+        activation = self.steps.index({"uses": "./.github/actions/postgres"})
+        self.assertTrue(all(activation < self.steps.index(step) for step in consumers))
         self.assertTrue(all("REQUESTSEAL_REPLAY_PG_URL" not in step.get("env", {}) for step in consumers))
 
     def test_fixture_password_and_contributor_url_are_workflow_environment_only(self):
@@ -220,13 +227,22 @@ docker pull "$engine"
             self.assertNotIn("REQUESTSEAL_REPLAY_PG_URL=", step.get("run", ""))
 
     def test_unconditional_log_then_removal_follows_every_consumer(self):
-        stop = self.step("Remove disposable PostgreSQL")
-        self.assertEqual("always()", stop["if"])
-        self.assertEqual(self.steps[-1], stop)
-        self.assertEqual('if docker container inspect "$REQUESTSEAL_TEST_PG_SERVER" > /dev/null 2>&1; then\n'
-                         '  docker logs "$REQUESTSEAL_TEST_PG_SERVER"\n'
-                         '  docker rm -f -v "$REQUESTSEAL_TEST_PG_SERVER"\nfi\n', stop["run"])
-        self.assertFalse(any("failure()" in str(step.get("if", "")) for step in self.steps))
+        stop = self.step("Remove the disposable PostgreSQL server")
+        self.assertEqual("always() && inputs.mode == 'stop'", stop["if"])
+        self.assertEqual(self.action[-1], stop)
+        self.assertIn('docker rm -f -v "$container"', stop["run"])
+        self.assertLess(stop["run"].index('docker logs "$container"'), stop["run"].index('docker rm'))
+        expected = {"uses": "./.github/actions/postgres", "if": "always()", "with": {"mode": "stop"}}
+        for job in ("verify", "ts-node", "ts-native", "ts-reciprocal"):
+            with self.subTest(job=job):
+                steps = self.workflow["jobs"][job]["steps"]
+                self.assertEqual(expected, steps[-1])
+                self.assertIn({"uses": "./.github/actions/postgres"}, steps)
+                probe = next(step for step in steps if step.get("name") == "Refuse a differing installed Python")
+                self.assertLess(steps.index(probe), steps.index({"uses": "./.github/actions/postgres"}))
+                self.assertFalse(any("failure()" in str(step.get("if", "")) for step in steps))
+
+
 
 class ActionPolicyTest(unittest.TestCase):
     def workflow(self, steps):

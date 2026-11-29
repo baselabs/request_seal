@@ -90,7 +90,8 @@ async function main(): Promise<void> {
   const published = ((document as Document).versions as Document)[identity.version] as Document;
   const dist = published.dist as Document;
   verifyReadBack(archive, await asset(dist.tarball));
-  writeFileSync('artifacts/registry.json', JSON.stringify({name: identity.name, version: identity.version, sourceCommit: process.env.GITHUB_SHA, dist}, null, 2) + '\n');
+  assert.match(process.env.RELEASE_COMMIT ?? '', /^[0-9a-f]{40}$/, 'RELEASE_COMMIT must identify the checked-out source');
+  writeFileSync('artifacts/registry.json', JSON.stringify({name: identity.name, version: identity.version, sourceCommit: process.env.RELEASE_COMMIT, dist}, null, 2) + '\n');
   if (dist.attestations !== undefined) {
     assert.ok(record(dist.attestations), 'Invalid npm attestations metadata');
     const provenance = await asset(dist.attestations.url);

@@ -19,6 +19,8 @@ jobs:
     timeout-minutes: 5 # no green run yet
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
+      nodejs: ${{ steps.pins.outputs.nodejs }}
+      npm: ${{ steps.npm-manager.outputs.npm }}
       python: ${{ steps.pins.outputs.python }}
       elixir: ${{ steps.pins.outputs.elixir }}
       otp: ${{ steps.pins.outputs.otp }}
@@ -43,6 +45,10 @@ jobs:
         env:
           TOOLCHAIN_OUTPUTS: ${{ toJSON(steps.pins.outputs) }}
         run: python3 scripts/qualify.py --matrix --cache-environments >> "$GITHUB_OUTPUT"
+      - name: Read the declared npm version
+        id: npm-manager
+        working-directory: sdks/typescript
+        run: python3 -I -B scripts/package-manager.py >> "$GITHUB_OUTPUT"
   mix:
     needs: toolchain
     runs-on: ubuntu-24.04
@@ -204,3 +210,63 @@ jobs:
             ${{ runner.temp }}/release-gate-build/candidate/deps
             ${{ runner.temp }}/release-gate-build/candidate/_build/prod
           key: ${{ steps.benchmark-cache.outputs.cache-primary-key }}
+  npm:
+    needs: toolchain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90 # no green run yet
+    defaults:
+      run:
+        shell: bash
+        working-directory: sdks/typescript
+    steps:
+      - name: Refuse any ref except the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        working-directory: .
+        run: test "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ needs.toolchain.outputs.python }}
+      - name: Refuse a differing installed Python
+        env:
+          EXPECTED_PYTHON: ${{ needs.toolchain.outputs.python }}
+        working-directory: .
+        run: scripts/toolchain.sh --installed "python=$EXPECTED_PYTHON"
+      - name: Look up the npm download cache
+        id: npm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          lookup-only: true
+          path: ~/.npm/_cacache
+          key: npm-sdk-${{ runner.os }}-${{ runner.arch }}-${{ needs.toolchain.outputs.npm }}-${{ hashFiles('sdks/typescript/**/package-lock.json') }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.npm-cache.outputs.cache-hit != 'true'
+        with:
+          node-version: ${{ needs.toolchain.outputs.nodejs }}
+          package-manager-cache: false
+      - name: Refuse a different Node version
+        if: steps.npm-cache.outputs.cache-hit != 'true'
+        env:
+          EXPECTED_NODE: ${{ needs.toolchain.outputs.nodejs }}
+        working-directory: .
+        run: scripts/toolchain.sh --installed "nodejs=$EXPECTED_NODE"
+      - name: Warm locked npm downloads
+        if: steps.npm-cache.outputs.cache-hit != 'true'
+        env:
+          EXPECTED_NPM: ${{ needs.toolchain.outputs.npm }}
+        run: |
+          npm install --global "npm@$EXPECTED_NPM" --ignore-scripts
+          test "$(npm --version)" = "$EXPECTED_NPM"
+          npm ci --ignore-scripts
+          for workspace in interop interop/adapters interop/browser interop/migration interop/reciprocal; do
+            npm ci --prefix "$workspace" --ignore-scripts
+          done
+      - name: Save the npm download cache
+        if: steps.npm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm/_cacache
+          key: ${{ steps.npm-cache.outputs.cache-primary-key }}

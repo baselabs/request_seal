@@ -33,9 +33,9 @@ and CA verification remain enabled.
 
 ## Install and run
 
-Use Node 24.21.0, Elixir 1.20.3, and Erlang/OTP 29.0.3. The projects assert
-Elixir 1.20.3 exactly in `mix.exs` and OTP release 29 at configuration load;
-`.tool-versions` and CI select the same patch pair. Install Hex and rebar3
+Use the default Node, Elixir, and Erlang versions in the repository root's
+`.tool-versions`. The projects require Elixir 1.20 and OTP 29. Hosted
+qualification checks the exact patch versions before starting either peer. Install Hex and rebar3
 non-interactively before starting peers:
 
 ```sh

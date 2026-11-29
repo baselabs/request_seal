@@ -40,3 +40,28 @@ updates:
           - "*"
     commit-message:
       prefix: "CI"
+  - package-ecosystem: npm
+    directory: /sdks/typescript
+    schedule:
+      interval: weekly
+    groups:
+      development:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directories:
+      - "/sdks/typescript/interop"
+      - "/sdks/typescript/interop/adapters"
+      - "/sdks/typescript/interop/browser"
+      - "/sdks/typescript/interop/migration"
+      - "/sdks/typescript/interop/reciprocal"
+    schedule:
+      interval: weekly
+    groups:
+      interop:
+        patterns: ["*"]
+  - package-ecosystem: mix
+    directory: /sdks/typescript/interop/replay
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: request_seal

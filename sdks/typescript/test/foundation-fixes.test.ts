@@ -64,7 +64,7 @@ test('child Context follows parent deadline and abort', async () => {
   await run(child.value, () => ok(1)); await run(parent.value, () => ok(1));
 });
 test('CI red proofs require marker and failure count', () => {
-  const ci = read('../.github/workflows/ci.yml');
+  const ci = read('../../../.github/workflows/ci.yml');
   assert.equal((ci.match(/scripts\/red-proof\.sh/g) ?? []).length, 4);
   const script = read('../scripts/red-proof.sh');
   assert.match(script, /Intentional red proof/); assert.match(script, /fail/); assert.match(script, /failed/);
@@ -108,7 +108,7 @@ test('OTP JSON edge fixture drives expectations', async () => {
   for (const edge of fixture.edges) assert.equal(decodeJson(new TextEncoder().encode(edge.literal)).ok, edge.accepted, edge.literal);
 });
 test('native CI pins exact releases and required tests', () => {
-  const ci = read('../.github/workflows/ci.yml');
+  const ci = read('../../../.github/workflows/ci.yml');
   const versions = readToolchain();
   for (const tool of ['deno', 'bun']) assert.match(versions.get(tool)!, /^\d+\.\d+\.\d+$/);
   assert.ok(JSON.parse(versions.get('deno_lanes')!).length > 0);

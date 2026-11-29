@@ -1,7 +1,7 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { workingTreeFiles } from "./repository-files.ts";
 
 import MarkdownIt from "markdown-it";
@@ -53,11 +53,11 @@ export function extractFences(file: string, source: string): Fence[] {
   return fences;
 }
 
-/** Collect every repository Markdown file except the changelog and dependencies. */
+/** Collect every SDK Markdown file except the changelog and dependencies. */
 export function documentationFences(root = process.cwd()): Fence[] {
   const files: string[] = [];
   // Include tracked documents and visible additions; ignore generated output and local hidden directories.
-  if (existsSync(join(root, ".git"))) {
+  if (spawnSync("git", ["rev-parse", "--is-inside-work-tree"], {cwd: root, encoding: "utf8"}).stdout?.trim() === "true") {
     files.push(...workingTreeFiles(root, ["*.md"]));
   } else {
     const walk = (directory: string) => {

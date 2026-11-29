@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 test("native and built lanes include the real Web Bot Auth discovery contracts", () => {
-  const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
+  const workflow = readFileSync("../../.github/workflows/ci.yml", "utf8");
   const commands = workflow.split("\n").map(line => line.trim());
   const deno = commands.find(line => line.startsWith("deno test --no-check "));
   const bun = commands.find(line => line.startsWith("bun test ") && !line.includes("test/red/"));

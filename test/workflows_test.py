@@ -11,14 +11,18 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import qualify  # noqa: E402
 from check import ci_action_errors  # noqa: E402
-from check_docs import source_configuration  # noqa: E402
+from check_docs import first_party_link_errors, public_paths, source_configuration  # noqa: E402
 from workflow_yaml import load as load_workflow  # noqa: E402
 from jwe_release_gates import ROUNDS  # noqa: E402
 
 WORKFLOWS = ROOT / ".github/workflows"
 PROOFS = {"process-ownership-macos", "toolchain", "verify", "mutations",
-          "release-gate-self-check", "hex-package", "hex-evidence"}
+          "release-gate-self-check", "hex-package", "hex-evidence",
+          "ts-node", "ts-native", "ts-os-trust-denied", "ts-browsers", "ts-reciprocal"}
 VERIFY_MATRIX = json.dumps({"include": [{"lane": lane} for lane in ("floor", "mid", "latest")]})
+TS_MATRICES = ('["22.0.1","24.0.1","26.0.1"]',
+               '[{"runtime":"deno","version":"2.0.1"},{"runtime":"bun","version":"1.0.1"}]',
+               '["2.0.2"]')
 
 
 def text(name):
@@ -71,7 +75,17 @@ def proof_condition_errors(source, ci_source):
         ("verify", "mix test --warnings-as-errors"): ["matrix.lane == 'floor'", "matrix.lane == 'mid'"],
         ("verify", "python3 scripts/check_optional_clients.py"): ["matrix.lane == 'floor'"],
         ("verify", "python3 scripts/check.py"): ["matrix.lane == 'latest'"],
-        ("verify", "Remove disposable PostgreSQL"): ["always()"],
+        ("verify", "./.github/actions/postgres"): ["always()"],
+        ("ts-node", "./.github/actions/postgres"): ["always()"],
+        ("ts-native", "./.github/actions/postgres"): ["always()"],
+        ("ts-native", "denoland/setup-deno"): ["matrix.runtime == 'deno'"],
+        ("ts-native", "oven-sh/setup-bun"): ["matrix.runtime == 'bun'"],
+        ("ts-native", "Prove Deno rejects a failure"): ["matrix.runtime == 'deno'"],
+        ("ts-native", "Prove Bun rejects a failure"): ["matrix.runtime == 'bun'"],
+        ("ts-native", "Deno core tests and conformance"): ["matrix.runtime == 'deno'"],
+        ("ts-native", "Bun core tests and conformance"): ["matrix.runtime == 'bun'"],
+        ("ts-reciprocal", "actions/upload-artifact"): ["always()"],
+        ("ts-reciprocal", "./.github/actions/postgres"): ["always()"],
         ("release-gate-self-check", "actions/upload-artifact"): ["always()"],
         ("hex-evidence", "Remove qualification scratch"): ["always()"],
     }
@@ -85,7 +99,7 @@ def proof_condition_errors(source, ci_source):
 
 def proof_jobs(conclusion="success", **changes):
     """A run's job listing as the Actions API reports it, every proof succeeding by default."""
-    names = sorted(qualify.expected_jobs(VERIFY_MATRIX))
+    names = sorted(qualify.expected_jobs(VERIFY_MATRIX, *TS_MATRICES))
     listing = [{"name": name, "status": "completed", "conclusion": conclusion} for name in names]
     listing.append({"name": "qualified", "status": "in_progress", "conclusion": None})
     for name, job in changes.items():
@@ -110,9 +124,9 @@ class QualificationTest(unittest.TestCase):
     def test_proofs_are_defined_once_in_the_candidate_run(self):
         ci = jobs(text("ci.yml"))
         self.assertEqual(PROOFS | {"qualified"}, set(ci))
-        self.assertEqual(PROOFS, {*qualify.JOBS, qualify.LANE_JOB})
+        self.assertEqual(PROOFS, {*qualify.JOBS, *qualify.MATRIX_JOBS})
         self.assertEqual("verify (${{ matrix.lane }})", ci["verify"]["name"])
-        self.assertEqual({"ci.yml", "cache-warmer.yml", "publish.yml"}, {p.name for p in workflows()})
+        self.assertEqual({"ci.yml", "cache-warmer.yml", "publish.yml", "pages.yml"}, {p.name for p in workflows()})
         self.assertFalse(any("uses" in body for body in ci.values()))
 
     def test_every_job_installs_and_checks_the_readers_exact_python_pin(self):
@@ -132,6 +146,12 @@ class QualificationTest(unittest.TestCase):
                     output = "steps.pins" if readers else "needs.toolchain"
                     expected = "${{ " + output + ".outputs.python }}"
                     setups = [step for step in steps if step.get("uses", "").startswith("actions/setup-python@")]
+                    if (path.name, job) in {("ci.yml", "ts-browsers"), ("ci.yml", "ts-os-trust-denied"),
+                                             ("pages.yml", "deploy")}:
+                        self.assertEqual([], setups)
+                        self.assertFalse(any("python3" in step.get("run", "") or
+                                             step.get("uses") == "./.github/actions/postgres" for step in steps))
+                        continue
                     self.assertEqual(1, len(setups))
                     setup = setups[0]
                     self.assertEqual(action, setup["uses"])
@@ -177,7 +197,10 @@ class QualificationTest(unittest.TestCase):
         self.assertEqual(set(ci) - {"qualified"}, set(verdict["needs"]))
         self.assertEqual({"actions": "read", "contents": "read"}, verdict["permissions"])
         self.assertEqual({"GH_TOKEN": "${{ github.token }}", "PROOFS_RESULTS": "${{ toJSON(needs) }}",
-                          "VERIFY_MATRIX": "${{ needs.toolchain.outputs.matrix }}"},
+                          "VERIFY_MATRIX": "${{ needs.toolchain.outputs.matrix }}",
+                          "TS_NODES": "${{ needs.toolchain.outputs.sdk-nodes }}",
+                          "TS_NATIVE": "${{ needs.toolchain.outputs.sdk-native }}",
+                          "TS_DENO_OS_TRUST": "${{ needs.toolchain.outputs.sdk-deno-os-trust }}"},
                          verdict["steps"][-1]["env"])
         self.assertEqual("python3 scripts/qualify.py", verdict["steps"][-1]["run"])
         for path in workflows():
@@ -187,21 +210,23 @@ class QualificationTest(unittest.TestCase):
     def test_inventory_is_every_proof_and_one_verify_leg_per_lane(self):
         self.assertEqual(
             {"process-ownership-macos", "toolchain", "mutations",
-             "release-gate-self-check", "hex-package", "hex-evidence", "verify (floor)", "verify (mid)", "verify (latest)"},
-            qualify.expected_jobs(VERIFY_MATRIX),
+             "release-gate-self-check", "hex-package", "hex-evidence", "verify (floor)", "verify (mid)", "verify (latest)",
+             "ts-browsers", "ts-reciprocal", "TS Node 22.0.1", "TS Node 24.0.1", "TS Node 26.0.1",
+             "TS deno", "TS bun", "TS Deno 2.0.2 denied OS roots"},
+            qualify.expected_jobs(VERIFY_MATRIX, *TS_MATRICES),
         )
 
     def test_inventory_refuses_missing_duplicated_or_unrecognized_lanes(self):
         for lanes in ([], ["floor", "mid"], ["floor", "floor", "latest"], ["floor", "mid", "extra"]):
             with self.subTest(lanes=lanes), self.assertRaises(ValueError):
-                qualify.expected_jobs(json.dumps({"include": [{"lane": lane} for lane in lanes]}))
+                qualify.expected_jobs(json.dumps({"include": [{"lane": lane} for lane in lanes]}), *TS_MATRICES)
         source = (ROOT / "scripts/qualify.py").read_text()
         self.assertNotIn(".tool-versions", source)
         self.assertNotIn("import toolchain", source)
 
     def test_verdict_refuses_every_outcome_but_each_proof_succeeding_once(self):
-        expected = qualify.expected_jobs(VERIFY_MATRIX)
-        leg = "verify (mid)"
+        expected = qualify.expected_jobs(VERIFY_MATRIX, *TS_MATRICES)
+        leg = "TS Node 22.0.1"
         self.assertEqual([], qualify.refusals(direct_results(), proof_jobs(), expected))
         for label, proofs_result, listing, reason in (
             ("aggregate failure", direct_results("failure"), proof_jobs(), "toolchain: aggregate result failure"),
@@ -230,7 +255,7 @@ class QualificationTest(unittest.TestCase):
                 self.assertIn(reason, qualify.refusals(proofs_result, listing, expected))
 
     def test_every_direct_dependency_must_exist_and_succeed(self):
-        expected = qualify.expected_jobs(VERIFY_MATRIX)
+        expected = qualify.expected_jobs(VERIFY_MATRIX, *TS_MATRICES)
         for name in PROOFS:
             for result in ("failure", "cancelled", "skipped", "neutral", None):
                 changed = direct_results()
@@ -250,7 +275,7 @@ class QualificationTest(unittest.TestCase):
                     limits = [int(value)] if value.isdigit() else list(map(int, re.findall(r"\b\d+\b", value)))
                     self.assertTrue(limits)
                     self.assertTrue(all(5 <= limit <= 90 for limit in limits))
-                    self.assertRegex(workflow.read_text(), r"timeout-minutes:.*(?:#.*(?:run|green)|\$\{\{)")
+                    self.assertRegex(workflow.read_text(), r"(?i)timeout-minutes:.*(?:#.*(?:run|green)|\$\{\{)")
 
     def test_cold_measurements_replace_the_restored_estimate(self):
         ci = text("ci.yml")
@@ -432,12 +457,12 @@ class QualificationTest(unittest.TestCase):
         self.assertNotIn("needs", preflight)
         self.assertNotIn("environment", preflight)
         self.assertEqual({"contents": "read", "checks": "read"}, preflight["permissions"])
-        self.assertEqual(publication["upload"]["if"], preflight["if"])
+        self.assertEqual("inputs.package == 'request_seal' && " + preflight["if"], publication["upload"]["if"])
         for job in ("teardown", "release-gate-round"):
             self.assertEqual("release-preflight", publication[job]["needs"])
-            self.assertEqual(preflight["if"], publication[job]["if"])
+            self.assertEqual(publication["upload"]["if"], publication[job]["if"])
         self.assertIn("needs.release-preflight.result == 'success'", publication["release-gate-verdict"]["if"])
-        qualification, candidate = preflight["steps"][-2:]
+        qualification, npm_candidate, candidate = preflight["steps"][-3:]
         self.assertNotIn("if", qualification)
         self.assertEqual({"GH_TOKEN": "${{ github.token }}",
                           "RELEASE_COMMIT": "${{ inputs.release_commit }}"}, qualification["env"])
@@ -446,14 +471,16 @@ class QualificationTest(unittest.TestCase):
                      '.status == "completed"', '.conclusion == "success"', '.app.slug == "github-actions"',
                      'exit 1'):
             self.assertIn(part, qualification["run"])
-        self.assertNotIn("if", candidate)
+        self.assertEqual("inputs.package == 'request_seal'", candidate["if"])
+        self.assertEqual("inputs.package == '@request-seal/core'", npm_candidate["if"])
+        self.assertIn('sdks/typescript/package.json', npm_candidate["run"])
         self.assertEqual("python3 scripts/release.py --check-candidate", candidate["run"])
 
     def test_publication_uses_the_qualified_commit_and_limits_the_registry_identity(self):
         source = text("publish.yml")
         workflow = load_workflow(source)
         self.assertEqual({"contents": "read"}, workflow["permissions"])
-        self.assertEqual({"upload"}, {name for name, job in workflow["jobs"].items() if "environment" in job})
+        self.assertEqual({"upload", "npm-stage"}, {name for name, job in workflow["jobs"].items() if "environment" in job})
         actors = 'contains(fromJSON(\'["corepay","palermo-git"]\'), github.actor) && contains(fromJSON(\'["corepay","palermo-git"]\'), github.triggering_actor)'
         for name, job in workflow["jobs"].items():
             with self.subTest(job=name):
@@ -541,13 +568,14 @@ class QualificationTest(unittest.TestCase):
         found = 0
         for workflow in workflows():
             steps = [step for body in jobs(workflow.read_text()).values() for step in body.get("steps", [])]
-            downloaded = {step.get("with", {}).get("name") for step in steps
-                          if step_identity(step) == "actions/download-artifact"}
+            downloads = [step["with"] for step in steps if step_identity(step) == "actions/download-artifact"]
+            downloaded = {download.get("name") for download in downloads}
             for step in steps:
                 if step_identity(step) == "actions/upload-artifact":
                     found += 1
                     with self.subTest(workflow=workflow.name, name=step["with"].get("name")):
-                        expected = "1" if step["with"].get("name") in downloaded else "7"
+                        expected = "1" if (step["with"].get("name") in downloaded or
+                                           step["with"]["name"].startswith("npm-inspected-")) else "7"
                         self.assertEqual(expected, step["with"].get("retention-days"))
         self.assertGreater(found, 0)
 
@@ -570,7 +598,7 @@ class QualificationTest(unittest.TestCase):
                         self.assertEqual(action + "@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", step["uses"])
                         self.assertNotIn("restore-keys", step["with"])
                     if action.startswith("actions/setup-"):
-                        self.assertNotIn("cache", step.get("with", {}))
+                        self.assertNotEqual("true", step.get("with", {}).get("cache"))
                     if action == "actions/setup-node":
                         self.assertEqual("false", step["with"]["package-manager-cache"])
 
@@ -592,8 +620,8 @@ class QualificationTest(unittest.TestCase):
         benchmark, = restores(warmer["benchmark"])
         self.assertEqual("${{ fromJSON(needs.toolchain.outputs.matrix) }}", warmer["mix"]["strategy"]["matrix"])
         self.assertEqual("${{ matrix.mix_env }}", warmer["mix"]["env"]["MIX_ENV"])
-        self.assertIn('python3 scripts/qualify.py --matrix --cache-environments',
-                      warmer["toolchain"]["steps"][-1]["run"])
+        cache_matrix = next(step for step in warmer["toolchain"]["steps"] if step.get("id") == "matrix")
+        self.assertIn('python3 scripts/qualify.py --matrix --cache-environments', cache_matrix["run"])
         self.assertEqual(template("${{ matrix.lane }}", "matrix", "${{ matrix.mix_env }}"), mix["with"]["key"])
         self.assertEqual(mix["with"]["key"], restore_for_plt["with"]["key"])
         self.assertEqual(mix["with"]["path"], restore_for_plt["with"]["path"])
@@ -642,6 +670,165 @@ class QualificationTest(unittest.TestCase):
         run = next(step for step in steps if "scripts/jwe_release_gates.py round" in step.get("run", ""))
         self.assertLess(steps.index(restored_benchmark), steps.index(run))
         self.assertIn('--build-directory "$RUNNER_TEMP/release-gate-build"', run["run"])
+
+
+class TypeScriptWorkflowTest(unittest.TestCase):
+    def test_package_metadata_and_root_ownership(self):
+        sdk = ROOT / "sdks/typescript"
+        for duplicate in (".github", ".tool-versions", "scripts/toolchain.sh",
+                          "interop/elixir/.tool-versions", "interop/replay/.tool-versions"):
+            self.assertFalse((sdk / duplicate).exists(), duplicate)
+        manifest = json.loads((sdk / "package.json").read_text())
+        self.assertEqual("@request-seal/core", manifest["name"])
+        repository = "https://github.com/baselabs/request_seal"
+        self.assertEqual({"type": "git", "url": f"git+{repository}.git", "directory": "sdks/typescript"},
+                         manifest["repository"])
+        self.assertEqual({"url": repository + "/issues"}, manifest["bugs"])
+        self.assertEqual(repository + "/tree/main/sdks/typescript#readme", manifest["homepage"])
+        lock = json.loads((sdk / "package-lock.json").read_text())
+        for entry in (lock, lock["packages"][""]):
+            self.assertEqual(manifest["name"], entry["name"])
+            self.assertEqual(manifest["version"], entry["version"])
+            for field in ("repository", "bugs", "homepage"):
+                if field in entry:
+                    self.assertEqual(manifest[field], entry[field])
+        self.assertEqual("* @corepay @palermo-git", (ROOT / ".github/CODEOWNERS").read_text().strip())
+        updates = load_workflow((ROOT / ".github/dependabot.yml").read_text())["updates"]
+        directories = {(item["package-ecosystem"], directory.lstrip("/"))
+                       for item in updates for directory in
+                       (item["directories"] if "directories" in item else [item["directory"]])}
+        npm_directories = {path.parent.relative_to(ROOT).as_posix() for path in sdk.rglob("package-lock.json")
+                           if "node_modules" not in path.parts}
+        self.assertEqual(npm_directories, {directory for ecosystem, directory in directories
+                                          if ecosystem == "npm" and directory.startswith("sdks/typescript")})
+        self.assertIn(("mix", "sdks/typescript/interop/replay"), directories)
+        self.assertEqual(1, sum(item["package-ecosystem"] == "github-actions" for item in updates))
+
+    def test_elixir_docs_link_to_public_sdk_source_outside_the_hex_archive(self):
+        configuration = source_configuration(ROOT)
+        paths = public_paths(ROOT)
+        references = {"WORKTREE": (configuration, dict.fromkeys(paths, "100644"))}
+        source = "https://github.com/baselabs/request_seal/blob/main/"
+        published = configuration["documents"]
+        for target in ("sdks/typescript/README.md", "sdks/typescript/CONTRIBUTING.md",
+                       "sdks/typescript/SECURITY.md", "sdks/typescript/docs/releasing.md"):
+            with self.subTest(target=target):
+                self.assertNotIn(target, published)
+                self.assertEqual([], first_party_link_errors(ROOT, "README.md", source + target, None,
+                                                              published, references))
+        for target, reason in (("sdks/typescript/missing.md", "missing"),
+                               ("docs/operations/releases.md", "repository-only document")):
+            errors = first_party_link_errors(ROOT, "README.md", source + target, None, published, references)
+            self.assertTrue(any(reason in error for error in errors), errors)
+
+    def test_sdk_workflow_preserves_lanes_and_uses_the_warmers_download_cache(self):
+        ci = jobs(text("ci.yml"))
+        warmer = jobs(text("cache-warmer.yml"))["npm"]
+        lookup = next(step for step in warmer["steps"] if step.get("id") == "npm-cache")
+        save = next(step for step in warmer["steps"] if step_identity(step) == "actions/cache/save")
+        cache = dict(lookup["with"])
+        self.assertEqual("true", cache.pop("lookup-only"))
+        self.assertEqual("~/.npm/_cacache", cache["path"])
+        self.assertIn("hashFiles('sdks/typescript/**/package-lock.json')", cache["key"])
+        self.assertEqual({"path": cache["path"], "key": "${{ steps.npm-cache.outputs.cache-primary-key }}"},
+                         save["with"])
+        for name in ("ts-node", "ts-native", "ts-os-trust-denied", "ts-browsers", "ts-reciprocal"):
+            with self.subTest(name=name):
+                job = ci[name]
+                self.assertEqual("toolchain", job["needs"])
+                self.assertIn(name, ci["qualified"]["needs"])
+                self.assertEqual({"shell": "bash", "working-directory": "sdks/typescript"}, job["defaults"]["run"])
+                steps = job["steps"]
+                restores = [step["with"] for step in steps if step_identity(step) == "actions/cache/restore"]
+                self.assertEqual([] if name == "ts-os-trust-denied" else [cache], restores)
+                commands = "\n".join(step.get("run", "") for step in steps)
+                self.assertNotIn("GH_TOKEN", str(job))
+                for command in re.findall(r"^npm ci[^\n]*", commands, re.M):
+                    self.assertIn("--ignore-scripts", command)
+                if name != "ts-os-trust-denied":
+                    self.assertIn("npm ci --ignore-scripts", commands)
+        reciprocal = "\n".join(step.get("run", "") for step in ci["ts-reciprocal"]["steps"])
+        self.assertIn("mix deps.get --check-locked && mix hex.audit && mix deps.audit", reciprocal)
+        parity = next(step for step in ci["ts-node"]["steps"] if "extract-elixir-reasons" in step.get("run", ""))
+        self.assertIn("511fed142044ccea28bdcbb317c091cb2c8a515d^{commit}", parity["run"])
+        self.assertEqual({"REQUEST_SEAL_REPO": "${{ github.workspace }}"}, parity["env"])
+
+    def test_npm_publisher_stages_only_the_checksum_bound_archive_then_verifies_registry(self):
+        source = text("publish.yml")
+        publication = jobs(source)
+        prepare, stage, readback, consumer = [publication["npm-" + name] for name in
+                                              ("prepare", "stage", "read-back", "published-package")]
+        self.assertEqual("release-preflight", prepare["needs"])
+        self.assertEqual("npm-prepare", stage["needs"])
+        self.assertIn("needs.npm-prepare.outputs.action == 'stage'", stage["if"])
+        self.assertEqual("publish", stage["environment"])
+        self.assertEqual({"contents": "read", "id-token": "write"}, stage["permissions"])
+        self.assertEqual(["npm-prepare", "npm-stage"], readback["needs"])
+        self.assertEqual(["npm-stage", "npm-read-back"], consumer["needs"])
+        for job in (prepare, readback, consumer):
+            self.assertNotIn("environment", job)
+            self.assertNotIn("id-token", job.get("permissions", {}))
+        for job in (prepare, stage, readback, consumer):
+            self.assertIn("inputs.package == '@request-seal/core'", job["if"])
+            self.assertNotRegex(str(job), r"NODE_AUTH_TOKEN|NPM_TOKEN|secrets\.")
+        prepare_steps = "\n".join(step.get("run", "") for step in prepare["steps"])
+        sequence = ("registry-check.ts existing", "baselabs_request_seal_core-v",
+                    "npm run build", "npm pack --json --ignore-scripts", "packaged CHANGELOG",
+                    "registry-check.ts plan")
+        order = [prepare_steps.index(command) for command in sequence]
+        self.assertEqual(sorted(order), order)
+        self.assertEqual("${{ steps.archive.outputs.artifact-id }}", prepare["outputs"]["archive-id"])
+        self.assertEqual("${{ steps.inspect.outputs.sha256 }}", prepare["outputs"]["sha256"])
+        self.assertEqual('test "$RELEASE_COMMIT" = "$GITHUB_SHA"',
+                         next(step["run"] for step in stage["steps"]
+                              if step.get("name") == "Require the dispatch commit for an npm provenance statement"))
+        for job, operation in ((stage, "npm stage publish ./artifacts/package.tgz --provenance --ignore-scripts"),
+                               (readback, "registry-check.ts read-back")):
+            download = next(step for step in job["steps"] if step_identity(step) == "actions/download-artifact")
+            self.assertEqual("${{ needs.npm-prepare.outputs.archive-id }}", download["with"]["artifact-ids"])
+            check = next(step for step in job["steps"] if "sha256sum --strict --check" in step.get("run", ""))
+            self.assertEqual({"EXPECTED_SHA256": "${{ needs.npm-prepare.outputs.sha256 }}"}, check["env"])
+            command = next(step for step in job["steps"] if operation in step.get("run", ""))
+            self.assertLess(job["steps"].index(download), job["steps"].index(check))
+            self.assertLess(job["steps"].index(check), job["steps"].index(command))
+        self.assertEqual(1, source.count("npm stage publish"))
+        self.assertNotIn("npm ci", str(stage))
+        self.assertNotIn("npm run build", str(stage))
+        self.assertIn('"$PUBLISHED" = true',
+                      "\n".join(step.get("run", "") for step in consumer["steps"]))
+        self.assertIn("npm audit signatures", str(consumer))
+        self.assertIn("${{ needs.npm-read-back.outputs.published }}", str(consumer))
+
+    def test_pages_is_dispatch_only_with_a_locked_sdk_build(self):
+        pages = load_workflow(text("pages.yml"))
+        self.assertEqual({"workflow_dispatch": ""}, pages["on"])
+        build, deploy = (pages["jobs"][name] for name in ("build", "deploy"))
+        self.assertEqual("build", deploy["needs"])
+        self.assertEqual("github-pages", build["environment"])
+        self.assertEqual("github-pages", deploy["environment"]["name"])
+        self.assertEqual(build["if"], deploy["if"])
+        self.assertIn("github.actor", build["if"])
+        self.assertIn("github.triggering_actor", build["if"])
+        for job in (build, deploy):
+            self.assertIn('test "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH"', job["steps"][0]["run"])
+        self.assertEqual({"shell": "bash", "working-directory": "sdks/typescript"}, build["defaults"]["run"])
+        self.assertEqual(["npm ci --ignore-scripts", "npm run docs"],
+                         [step["run"] for step in build["steps"][-3:-1]])
+        self.assertEqual({"path": "sdks/typescript/site-dist"}, build["steps"][-1]["with"])
+        self.assertEqual({"pages": "write", "id-token": "write"}, deploy["permissions"])
+
+    def test_shell_and_checkout_boundaries_cover_each_root_workflow(self):
+        for path in workflows():
+            workflow = load_workflow(path.read_text())
+            defaults = workflow["defaults"]["run"]
+            self.assertEqual("bash", defaults["shell"])
+            for name, job in workflow["jobs"].items():
+                self.assertEqual("bash", job.get("defaults", {"run": defaults})["run"]["shell"],
+                                 (path.name, name))
+                for step in job["steps"]:
+                    self.assertEqual("bash", step.get("shell", "bash"))
+                    if step_identity(step) == "actions/checkout":
+                        self.assertEqual("false", step["with"]["persist-credentials"])
 
 
 if __name__ == "__main__":

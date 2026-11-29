@@ -68,11 +68,12 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/baselabs/request-seal-typescript.git"
+    "url": "git+https://github.com/baselabs/request_seal.git",
+    "directory": "sdks/typescript"
   },
-  "homepage": "https://github.com/baselabs/request-seal-typescript#readme",
+  "homepage": "https://github.com/baselabs/request_seal/tree/main/sdks/typescript#readme",
   "bugs": {
-    "url": "https://github.com/baselabs/request-seal-typescript/issues"
+    "url": "https://github.com/baselabs/request_seal/issues"
   },
   "scripts": {
     "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json",

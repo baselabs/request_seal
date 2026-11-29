@@ -74,17 +74,14 @@ test("fence collection includes Markdown outside the guides", async () => {
 test("new and deleted repository Markdown follow the working tree before staging", async () => {
   const copy = await mkdtemp(join(tmpdir(), "request-seal-coverage-"));
   try {
-    // Git resolves index storage for ordinary checkouts and linked worktrees.
-    // The probe needs the real index inventory, not object history or local config.
     execFileSync("git", ["init", "--quiet", copy]);
-    const index = execFileSync("git", ["rev-parse", "--git-path", "index"], {encoding: "utf8"}).trim();
-    await cp(index, join(copy, ".git/index"));
-    // Preserve the Git-backed collector while isolating the probe from the working tree.
+    // Stage package-relative paths in the isolated repository.
     const files = [...new Set(fences.map(fence => fence.file))];
     for (const file of files) {
       await mkdir(dirname(join(copy, file)), {recursive: true});
       await cp(file, join(copy, file));
     }
+    execFileSync("git", ["-C", copy, "add", "--", ...files]);
     const file = "test/docs-coverage.md";
     await mkdir(join(copy, "test"), {recursive: true});
     await writeFile(join(copy, file), "```typescript\nthrow Error('new repository fence');\n```\n");
@@ -93,7 +90,7 @@ test("new and deleted repository Markdown follow the working tree before staging
     await rm(join(copy, deleted));
     const collected = documentationFences(copy);
     assert.equal(collected.some(fence => fence.file === deleted), false);
-    assert.ok(collected.some(f => f.file === "README.md"), "known README programs remain visible through the copied index");
+    assert.ok(collected.some(f => f.file === "README.md"), "known README programs remain visible through the isolated index");
     const found = collected.find(f => f.file === file);
     assert.ok(found);
     await assert.rejects(executeFence(found), /new repository fence/);

@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import unittest
@@ -34,7 +35,14 @@ def container_errors(name, source):
             errors.append(f"{name}: invalid job {job}")
             continue
         if "container" in body:
-            errors.append(f"{name}: job container")
+            container = body["container"]
+            if (name, job) != ("ci.yml", "ts-browsers") or not isinstance(container, dict) or (
+                    set(container) != {"image", "options"}
+                    or not isinstance(container["image"], str)
+                    or not re.fullmatch(r"mcr\.microsoft\.com/playwright:v\d+\.\d+\.\d+-noble@sha256:[0-9a-f]{64}",
+                                        container["image"])
+                    or container["options"] != "--init --ipc=host"):
+                errors.append(f"{name}: unauthorized job container")
         if "services" in body:
             errors.append(f"{name}: services in {job}")
     return errors
@@ -50,7 +58,9 @@ class ToolchainTest(unittest.TestCase):
     def test_workflows_only_read_versions_through_the_shared_reader(self):
         runtime_fields = {"erlef/setup-beam": ("elixir-version", "otp-version"),
                           "actions/setup-node": ("node-version",),
-                          "actions/setup-python": ("python-version",)}
+                          "actions/setup-python": ("python-version",),
+                          "denoland/setup-deno": ("deno-version",),
+                          "oven-sh/setup-bun": ("bun-version",)}
         for name, source in workflow_sources().items():
             self.assertIn('scripts/toolchain.sh >> "$GITHUB_OUTPUT"', source)
             self.assertNotIn("version-file:", source)
@@ -68,7 +78,7 @@ class ToolchainTest(unittest.TestCase):
                     action = step.get("uses", "").split("@", 1)[0]
                     for field in runtime_fields.get(action, ()):
                         self.assertRegex(step["with"][field],
-                                         r"^\$\{\{ (?:matrix\.(?:elixir|otp)|"
+                                         r"^\$\{\{ (?:matrix\.(?:elixir|otp|node|version|deno)|"
                                          r"(?:needs\.toolchain|steps\.pins)\.outputs\.\w+) \}\}$", name)
         ci = load_workflow(workflow_sources()["ci.yml"])["jobs"]
         reader = next(step for step in ci["toolchain"]["steps"] if step.get("id") == "pins")
@@ -88,6 +98,13 @@ class ToolchainTest(unittest.TestCase):
                     action = setup.get("uses", "").split("@", 1)[0]
                     if action == "erlef/setup-beam":
                         self.assertEqual("strict", setup["with"]["version-type"])
+                        if job.startswith("ts-"):
+                            refusal = steps[index + 1]
+                            self.assertEqual({"EXPECTED_ELIXIR": setup["with"]["elixir-version"],
+                                              "EXPECTED_OTP": setup["with"]["otp-version"]}, refusal["env"])
+                            self.assertEqual('scripts/toolchain.sh --installed "elixir=$EXPECTED_ELIXIR" "erlang=$EXPECTED_OTP"',
+                                             refusal["run"])
+                            continue
                         refusal = next(step for step in steps[index + 1:]
                                        if step.get("name") == "Refuse a differing installed runtime")
                         expected = {"ELIXIR": setup["with"]["elixir-version"],

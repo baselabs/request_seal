@@ -42,6 +42,10 @@ jobs:
     timeout-minutes: 5 # run 44170631454: cold 10s (<2.5m)
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
+      sdk-nodes: ${{ steps.sdk-matrix.outputs.nodes }}
+      sdk-native: ${{ steps.sdk-matrix.outputs.native }}
+      sdk-deno-os-trust: ${{ steps.sdk-matrix.outputs.deno_os_trust }}
+      npm: ${{ steps.npm-manager.outputs.npm }}
       nodejs: ${{ steps.pins.outputs.nodejs }}
       python: ${{ steps.pins.outputs.python }}
       elixir: ${{ steps.pins.outputs.elixir }}
@@ -65,6 +69,33 @@ jobs:
         env:
           TOOLCHAIN_OUTPUTS: ${{ toJSON(steps.pins.outputs) }}
         run: python3 scripts/qualify.py --matrix >> "$GITHUB_OUTPUT"
+      - name: Read the declared npm version
+        id: npm-manager
+        working-directory: sdks/typescript
+        run: python3 -I -B scripts/package-manager.py >> "$GITHUB_OUTPUT"
+      - name: Compose runtime matrices from shared outputs
+        id: sdk-matrix
+        env:
+          NODEJS: ${{ steps.pins.outputs.nodejs }}
+          NODEJS_LANES: ${{ steps.pins.outputs.nodejs_lanes }}
+          DENO: ${{ steps.pins.outputs.deno }}
+          DENO_LANES: ${{ steps.pins.outputs.deno_lanes }}
+          BUN: ${{ steps.pins.outputs.bun }}
+        run: |
+          python3 -I -B - >> "$GITHUB_OUTPUT" <<'PYTHON'
+          import json, os
+          matrices = {
+              'nodes': [os.environ['NODEJS'], *json.loads(os.environ['NODEJS_LANES'])],
+              'native': [{'runtime': 'deno', 'version': os.environ['DENO']},
+                         {'runtime': 'bun', 'version': os.environ['BUN']}],
+              'deno_os_trust': json.loads(os.environ['DENO_LANES']),
+          }
+          for name, value in matrices.items():
+              print(f'{name}={json.dumps(value, separators=(",", ":"))}')
+          PYTHON
+      - name: Check the SDK toolchain contracts
+        working-directory: sdks/typescript
+        run: python3 -I -B -m unittest discover -s test -p toolchain_test.py
   verify:
     name: verify (${{ matrix.lane }})
     needs: toolchain
@@ -140,64 +171,7 @@ jobs:
       - run: mix local.hex --force
       - run: mix local.rebar --force
       - run: mix deps.get --check-locked
-      - name: Check the public platform engine and pull its digest
-        shell: bash
-        run: |
-          engine="$(cat .github/postgres.ref)"
-          [[ "$engine" =~ ^ghcr\.io/baselabs/postgres:[0-9]+\.[0-9]+-inputs-[0-9a-f]{64}@sha256:[0-9a-f]{64}$ ]]
-          current_digest="$(python3 - <<'PY'
-          import json, re, time, urllib.error, urllib.request
-          host, path = 'ghcr.io', 'baselabs/postgres'
-          def read(request, answer):
-              for attempt in range(3):
-                  try:
-                      with urllib.request.urlopen(request, timeout=30) as response:
-                          return answer(response)
-                  except urllib.error.HTTPError as error:
-                      if (error.code != 429 and error.code < 500) or attempt == 2:
-                          raise
-                  except OSError:
-                      if attempt == 2:
-                          raise
-                  time.sleep(10 * (attempt + 1))
-          token = read(f'https://{host}/token?scope=repository:{path}:pull', lambda response: json.load(response)['token'])
-          request = urllib.request.Request(f'https://{host}/v2/{path}/manifests/current', method='HEAD', headers={
-              'Authorization': 'Bearer ' + token,
-              'Accept': ', '.join(('application/vnd.oci.image.index.v1+json', 'application/vnd.oci.image.manifest.v1+json',
-                                   'application/vnd.docker.distribution.manifest.list.v2+json',
-                                   'application/vnd.docker.distribution.manifest.v2+json'))})
-          digest = read(request, lambda response: response.headers.get('Docker-Content-Digest', ''))
-          if not re.fullmatch(r'sha256:[0-9a-f]{64}', digest):
-              raise SystemExit('ghcr.io/baselabs/postgres:current: registry named no digest')
-          print(digest)
-          PY
-          )"
-          if [ "${engine##*@}" != "$current_digest" ]; then
-            echo 'checked PostgreSQL digest differs from ghcr.io/baselabs/postgres:current' >&2; exit 1
-          fi
-          docker pull "$engine"
-      - name: Start disposable PostgreSQL
-        run: |
-          set -euo pipefail
-          engine="$(cat .github/postgres.ref)"
-          docker run --detach --pull=never --name "$REQUESTSEAL_TEST_PG_SERVER" \
-            --publish "127.0.0.1:$TEST_PG_PORT:5432" \
-            --tmpfs /var/lib/pg:uid=26,gid=26,mode=0750 --tmpfs /tmp \
-            --env TEST_PG_USER --env TEST_PG_PASSWORD --env TEST_PG_DATABASE \
-            --entrypoint baselabs-test-postgres "$engine"
-          ready=false
-          for ((attempt=0; attempt<60; attempt++)); do
-            if docker exec "$REQUESTSEAL_TEST_PG_SERVER" pg_isready -h 127.0.0.1 -U "$TEST_PG_USER" -d "$TEST_PG_DATABASE"; then
-              ready=true
-              break
-            fi
-            sleep 1
-          done
-          if [ "$ready" != true ]; then
-            docker logs "$REQUESTSEAL_TEST_PG_SERVER"
-            echo "::error::PostgreSQL did not become ready within 60 attempts"
-            exit 1
-          fi
+      - uses: ./.github/actions/postgres
       - if: matrix.lane == 'floor'
         run: mix test --warnings-as-errors
       - if: matrix.lane == 'mid'
@@ -208,14 +182,10 @@ jobs:
       # ash_onetime and ash_hooks floors available on that toolchain.
       - if: matrix.lane == 'latest'
         run: python3 scripts/check.py
-      # Log, then remove, on every outcome: the server log carries only fixture values.
-      - name: Remove disposable PostgreSQL
+      - uses: ./.github/actions/postgres
         if: always()
-        run: |
-          if docker container inspect "$REQUESTSEAL_TEST_PG_SERVER" > /dev/null 2>&1; then
-            docker logs "$REQUESTSEAL_TEST_PG_SERVER"
-            docker rm -f -v "$REQUESTSEAL_TEST_PG_SERVER"
-          fi
+        with:
+          mode: stop
   mutations:
     needs: toolchain
     runs-on: ubuntu-24.04
@@ -443,9 +413,384 @@ jobs:
       - name: Remove qualification scratch
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/qualified-hex" "$RUNNER_TEMP/qualified-docs" "$RUNNER_TEMP/request-seal-release-evidence"
+  ts-node:
+    defaults:
+      run:
+        shell: bash
+        working-directory: sdks/typescript
+    needs: toolchain
+    timeout-minutes: 8 # Run 44376795843: slowest cold Node lane 215s; no cache restored.
+    name: TS Node ${{ matrix.node }}
+    runs-on: ubuntu-24.04
+    env:
+      TEST_PG_DATABASE: requestseal_replay
+      TEST_PG_PORT: 15432
+      REQUESTSEAL_TEST_PG_SERVER: rs-sdk-${{ github.run_id }}-${{ github.run_attempt }}
+      REQUESTSEAL_REPLAY_PG_URL: postgresql://postgres:postgres@127.0.0.1:15432/requestseal_replay
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ${{ fromJSON(needs.toolchain.outputs.sdk-nodes) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ needs.toolchain.outputs.python }}
+      - name: Refuse a differing installed Python
+        env:
+          EXPECTED_PYTHON: ${{ needs.toolchain.outputs.python }}
+        working-directory: .
+        run: scripts/toolchain.sh --installed "python=$EXPECTED_PYTHON"
+      - uses: ./.github/actions/postgres
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+          check-latest: true
+      - name: Refuse a different Node version
+        env:
+          EXPECTED_NODE: ${{ matrix.node }}
+        working-directory: .
+        run: scripts/toolchain.sh --installed "nodejs=$EXPECTED_NODE"
+      - name: Restore npm download cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm/_cacache
+          key: npm-sdk-${{ runner.os }}-${{ runner.arch }}-${{ needs.toolchain.outputs.npm }}-${{ hashFiles('sdks/typescript/**/package-lock.json') }}
+      - name: Install the declared package manager
+        env:
+          EXPECTED_NPM: ${{ needs.toolchain.outputs.npm }}
+        run: |
+          npm install --global "npm@$EXPECTED_NPM" --ignore-scripts
+          test "$(npm --version)" = "$EXPECTED_NPM"
+      - run: npm ci --ignore-scripts
+      - run: npm ci --prefix interop --ignore-scripts
+      - run: npm audit --prefix interop --audit-level=high
+      - run: npm ci --prefix interop/adapters --ignore-scripts
+      - run: npm audit --prefix interop/adapters --audit-level=high
+      - run: npm ci --prefix interop/migration --ignore-scripts
+      - run: npm audit --prefix interop/migration --audit-level=high
+      - run: node --experimental-strip-types --no-warnings --test interop/migration/claims.test.ts
+      # The ubuntu-24.04 runner image supplies the required OpenSSH client tools.
+      - run: command -v ssh-agent ssh-keygen ssh-add && ssh -V
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          elixir-version: ${{ needs.toolchain.outputs.elixir }}
+          otp-version: ${{ needs.toolchain.outputs.otp }}
+          version-type: strict
+      - name: Refuse different Elixir or OTP versions
+        env:
+          EXPECTED_ELIXIR: ${{ needs.toolchain.outputs.elixir }}
+          EXPECTED_OTP: ${{ needs.toolchain.outputs.otp }}
+        working-directory: .
+        run: scripts/toolchain.sh --installed "elixir=$EXPECTED_ELIXIR" "erlang=$EXPECTED_OTP"
+      - name: Reextract the pinned Elixir error vocabulary
+        run: |
+          git cat-file -e '511fed142044ccea28bdcbb317c091cb2c8a515d^{commit}'
+          node --experimental-strip-types --no-warnings --test test/extract-elixir-reasons.ts
+        env:
+          REQUEST_SEAL_REPO: ${{ github.workspace }}
+      - name: Prove the test runner rejects a failure
+        run: |
+          bash scripts/red-proof.sh npm run test:red
+      - run: npm run check
+      - run: npm run docs
+      # High-severity audit findings block. Adjudicate each finding before changing this gate.
+      - run: npm audit --audit-level=high
+      - run: npm pack --dry-run
+      - uses: ./.github/actions/postgres
+        if: always()
+        with:
+          mode: stop
+  ts-native:
+    defaults:
+      run:
+        shell: bash
+        working-directory: sdks/typescript
+    needs: toolchain
+    timeout-minutes: 9 # Run 44221651870: slowest cold lane, Deno 261s; run 44376795843: cold Bun 236s; no cache restored.
+    name: TS ${{ matrix.runtime }}
+    runs-on: ubuntu-24.04
+    env:
+      TEST_PG_DATABASE: requestseal_replay
+      TEST_PG_PORT: 15432
+      REQUESTSEAL_TEST_PG_SERVER: rs-sdk-${{ github.run_id }}-${{ github.run_attempt }}
+      REQUESTSEAL_REPLAY_PG_URL: postgresql://postgres:postgres@127.0.0.1:15432/requestseal_replay
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.toolchain.outputs.sdk-native) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ needs.toolchain.outputs.python }}
+      - name: Refuse a differing installed Python
+        env:
+          EXPECTED_PYTHON: ${{ needs.toolchain.outputs.python }}
+        working-directory: .
+        run: scripts/toolchain.sh --installed "python=$EXPECTED_PYTHON"
+      - uses: ./.github/actions/postgres
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ needs.toolchain.outputs.nodejs }}
+          package-manager-cache: false
+      - name: Refuse a different Node version
+        env:
+          EXPECTED_NODE: ${{ needs.toolchain.outputs.nodejs }}
+        working-directory: .
+        run: scripts/toolchain.sh --installed "nodejs=$EXPECTED_NODE"
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        if: matrix.runtime == 'deno'
+        with:
+          deno-version: ${{ matrix.version }}
+          cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: matrix.runtime == 'bun'
+        with:
+          bun-version: ${{ matrix.version }}
+          no-cache: true
+      - name: Refuse a different native runtime version
+        env:
+          EXPECTED_RUNTIME: ${{ matrix.runtime }}
+          EXPECTED_VERSION: ${{ matrix.version }}
+        working-directory: .
+        run: scripts/toolchain.sh --installed "$EXPECTED_RUNTIME=$EXPECTED_VERSION"
+      - name: Restore npm download cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm/_cacache
+          key: npm-sdk-${{ runner.os }}-${{ runner.arch }}-${{ needs.toolchain.outputs.npm }}-${{ hashFiles('sdks/typescript/**/package-lock.json') }}
+      - name: Install the declared package manager
+        env:
+          EXPECTED_NPM: ${{ needs.toolchain.outputs.npm }}
+        run: |
+          npm install --global "npm@$EXPECTED_NPM" --ignore-scripts
+          test "$(npm --version)" = "$EXPECTED_NPM"
+      - run: npm ci --ignore-scripts
+      - run: npm ci --prefix interop --ignore-scripts
+      - run: npm audit --prefix interop --audit-level=high
+      - run: npm ci --prefix interop/adapters --ignore-scripts
+      - run: npm audit --prefix interop/adapters --audit-level=high
+      - run: command -v ssh-agent ssh-keygen ssh-add && ssh -V
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          elixir-version: ${{ needs.toolchain.outputs.elixir }}
+          otp-version: ${{ needs.toolchain.outputs.otp }}
+          version-type: strict
+      - name: Refuse different Elixir or OTP versions
+        env:
+          EXPECTED_ELIXIR: ${{ needs.toolchain.outputs.elixir }}
+          EXPECTED_OTP: ${{ needs.toolchain.outputs.otp }}
+        working-directory: .
+        run: scripts/toolchain.sh --installed "elixir=$EXPECTED_ELIXIR" "erlang=$EXPECTED_OTP"
+      - name: Prove Deno rejects a failure
+        if: matrix.runtime == 'deno'
+        run: |
+          # setup-python exports LD_LIBRARY_PATH; Deno refuses subprocesses under a scoped
+          # --allow-run while it is set, and nothing Deno starts here needs it.
+          unset LD_LIBRARY_PATH
+          bash scripts/red-proof.sh deno test --allow-read test/red/planted.test.ts
+      - name: Prove Bun rejects a failure
+        if: matrix.runtime == 'bun'
+        run: |
+          bash scripts/red-proof.sh bun test test/red/planted.test.ts
+      - run: npm run typecheck && npm run typecheck:web
+      - run: npm run build
+      - name: Deno core tests and conformance
+        if: matrix.runtime == 'deno'
+        run: |
+          # setup-python exports LD_LIBRARY_PATH; Deno refuses subprocesses under a scoped
+          # --allow-run while it is set, and nothing Deno starts here needs it.
+          unset LD_LIBRARY_PATH
+          deno test --no-check --allow-read --allow-write --allow-env --allow-net --allow-run=deno,node,npm,bash,sh,gh,git,openssl,cc,pkg-config,elixir,mix,ssh-agent,ssh-keygen,ssh-add,../../scripts/toolchain.sh test/*.test.ts
+          deno run --allow-read tools/conformance/cli.ts --corpus test/fixtures/corpus-smoke --smoke
+          deno run --allow-read tools/conformance/cli.ts --corpus conformance
+      # Bun --isolate intermittently recreates stdio with epoll_ctl EEXIST on Linux.
+      - name: Bun core tests and conformance
+        if: matrix.runtime == 'bun'
+        run: |
+          bun test --timeout 30000 test/*.test.ts
+          bun run tools/conformance/cli.ts --corpus test/fixtures/corpus-smoke --smoke
+          bun run tools/conformance/cli.ts --corpus conformance
+      - run: npm run self-checks && npm run build && npm run pack:check
+      # Findings block this lane until individually adjudicated.
+      - run: npm audit --audit-level=high
+      - run: npm pack --dry-run
+      - uses: ./.github/actions/postgres
+        if: always()
+        with:
+          mode: stop
+  ts-os-trust-denied:
+    defaults:
+      run:
+        shell: bash
+        working-directory: sdks/typescript
+    needs: toolchain
+    name: TS Deno ${{ matrix.deno }} denied OS roots
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5 # Run 44202576403: cold job 15s; no cache restored.
+    strategy:
+      fail-fast: false
+      matrix:
+        deno: ${{ fromJSON(needs.toolchain.outputs.sdk-deno-os-trust) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: ${{ matrix.deno }}
+          cache: false
+      - name: Refuse a different Deno version
+        env:
+          EXPECTED_DENO: ${{ matrix.deno }}
+        working-directory: .
+        run: scripts/toolchain.sh --installed "deno=$EXPECTED_DENO"
+      - name: Refuse OS roots without system permission
+        env:
+          REQUEST_SEAL_EXPECT_DENIED_ROOTS: '1'
+        run: deno test --no-check --allow-read --allow-env=REQUEST_SEAL_EXPECT_DENIED_ROOTS test/discovery-os-trust.test.ts
+  ts-browsers:
+    defaults:
+      run:
+        shell: bash
+        working-directory: sdks/typescript
+    runs-on: ubuntu-24.04
+    needs: toolchain
+    timeout-minutes: 5 # Run 44212181768: cold job 62s in the pinned Playwright image; no cache restored.
+    container:
+      image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f
+      options: --init --ipc=host
+    env:
+      HOME: /root # Firefox requires the current user's home in a root container.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ needs.toolchain.outputs.nodejs }}
+          package-manager-cache: false
+      - name: Refuse a different Node version
+        env:
+          EXPECTED_NODE: ${{ needs.toolchain.outputs.nodejs }}
+        working-directory: .
+        run: scripts/toolchain.sh --installed "nodejs=$EXPECTED_NODE"
+      - name: Restore npm download cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm/_cacache
+          key: npm-sdk-${{ runner.os }}-${{ runner.arch }}-${{ needs.toolchain.outputs.npm }}-${{ hashFiles('sdks/typescript/**/package-lock.json') }}
+      - name: Install the declared package manager
+        env:
+          EXPECTED_NPM: ${{ needs.toolchain.outputs.npm }}
+        run: |
+          npm install --global "npm@$EXPECTED_NPM" --ignore-scripts
+          test "$(npm --version)" = "$EXPECTED_NPM"
+      - run: npm ci --ignore-scripts
+      - run: npm ci --prefix interop/browser --ignore-scripts
+      - run: npm audit --prefix interop/browser --audit-level=high
+      - name: Refuse a different Playwright version
+        working-directory: sdks/typescript/interop/browser
+        run: |
+          expected="1.64.1"
+          actual="$(node -p 'require("playwright/package.json").version')"
+          test "$actual" = "$expected" || { echo "::error::Installed Playwright $actual differs from container image Playwright $expected; update the lockfile and image together"; exit 1; }
+      - run: npm run build
+      - run: npm run build --prefix interop/browser
+      - run: npm test --prefix interop/browser
+      - name: Prove every browser rejects a failure
+        run: bash scripts/red-proof.sh npm run test:red --prefix interop/browser
+  ts-reciprocal:
+    defaults:
+      run:
+        shell: bash
+        working-directory: sdks/typescript
+    needs: toolchain
+    timeout-minutes: 11 # Run 44215270545: cold job 325s; no cache restored.
+    runs-on: ubuntu-24.04
+    env:
+      REQUESTSEAL_REPLAY_ELIXIR: '1'
+      TEST_PG_DATABASE: requestseal_replay
+      TEST_PG_PORT: 15432
+      REQUESTSEAL_TEST_PG_SERVER: rs-sdk-${{ github.run_id }}-${{ github.run_attempt }}
+      REQUESTSEAL_REPLAY_PG_URL: postgresql://postgres:postgres@127.0.0.1:15432/requestseal_replay
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ needs.toolchain.outputs.python }}
+      - name: Refuse a differing installed Python
+        env:
+          EXPECTED_PYTHON: ${{ needs.toolchain.outputs.python }}
+        working-directory: .
+        run: scripts/toolchain.sh --installed "python=$EXPECTED_PYTHON"
+      - uses: ./.github/actions/postgres
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ needs.toolchain.outputs.nodejs }}
+          package-manager-cache: false
+      - name: Refuse a different Node version
+        env:
+          EXPECTED_NODE: ${{ needs.toolchain.outputs.nodejs }}
+        working-directory: .
+        run: scripts/toolchain.sh --installed "nodejs=$EXPECTED_NODE"
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          elixir-version: ${{ needs.toolchain.outputs.elixir }}
+          otp-version: ${{ needs.toolchain.outputs.otp }}
+          version-type: strict
+      - name: Refuse different Elixir or OTP versions
+        env:
+          EXPECTED_ELIXIR: ${{ needs.toolchain.outputs.elixir }}
+          EXPECTED_OTP: ${{ needs.toolchain.outputs.otp }}
+        working-directory: .
+        run: scripts/toolchain.sh --installed "elixir=$EXPECTED_ELIXIR" "erlang=$EXPECTED_OTP"
+      - name: Restore npm download cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm/_cacache
+          key: npm-sdk-${{ runner.os }}-${{ runner.arch }}-${{ needs.toolchain.outputs.npm }}-${{ hashFiles('sdks/typescript/**/package-lock.json') }}
+      - name: Install the declared package manager
+        env:
+          EXPECTED_NPM: ${{ needs.toolchain.outputs.npm }}
+        run: |
+          npm install --global "npm@$EXPECTED_NPM" --ignore-scripts
+          test "$(npm --version)" = "$EXPECTED_NPM"
+      - run: npm ci --ignore-scripts
+      - run: npm ci --prefix interop --ignore-scripts
+      - run: npm audit --prefix interop --audit-level=high
+      - run: npm ci --prefix interop/reciprocal --ignore-scripts
+      - run: npm audit --prefix interop/reciprocal --audit-level=high
+      - run: mix local.hex --force && mix local.rebar --force
+      - run: mix deps.get --check-locked && mix hex.audit && mix deps.audit && mix compile --warnings-as-errors
+        working-directory: sdks/typescript/interop/elixir
+      - run: mix deps.get --check-locked && mix hex.audit && mix deps.audit && mix compile --warnings-as-errors
+        working-directory: sdks/typescript/interop/replay
+      - run: npm run typecheck --prefix interop/reciprocal
+      - run: node --experimental-strip-types --no-warnings --test test/peer-process.test.ts test/replay-reciprocal.test.ts test/reciprocal.test.ts test/reciprocal-driver.test.ts test/reciprocal-record.test.ts
+      - run: npm run exchange --prefix interop/reciprocal
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: reciprocal-exchange
+          retention-days: 7
+          path: sdks/typescript/interop/reciprocal/.cache/exchange.jsonl
+      - uses: ./.github/actions/postgres
+        if: always()
+        with:
+          mode: stop
   qualified:
     if: always()
-    needs: [process-ownership-macos, toolchain, verify, mutations, release-gate-self-check, hex-package, hex-evidence]
+    needs: [process-ownership-macos, toolchain, verify, mutations, release-gate-self-check, hex-package, hex-evidence, ts-node, ts-native, ts-os-trust-denied, ts-browsers, ts-reciprocal]
     runs-on: ubuntu-24.04
     timeout-minutes: 5 # run 44281082286: cold 5s (<2.5m)
     permissions:
@@ -467,4 +812,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PROOFS_RESULTS: ${{ toJSON(needs) }}
           VERIFY_MATRIX: ${{ needs.toolchain.outputs.matrix }}
+          TS_NODES: ${{ needs.toolchain.outputs.sdk-nodes }}
+          TS_NATIVE: ${{ needs.toolchain.outputs.sdk-native }}
+          TS_DENO_OS_TRUST: ${{ needs.toolchain.outputs.sdk-deno-os-trust }}
         run: python3 scripts/qualify.py

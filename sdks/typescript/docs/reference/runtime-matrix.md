@@ -3,8 +3,8 @@
 CI runs on Linux (`ubuntu-24.04`). Development supports macOS and Linux;
 Windows developers use WSL2. The table below equals the CI runtime lanes: Node 22.12.0, 22.23.1, 24.21.0, and 26.11.1; Deno 2.5.6;
 Bun 1.3.14; the denied-roots-only check on Deno 2.9.7; Chromium 156.0.8078.80, Firefox 157.0, and WebKit 27.2 from
-Playwright 1.64.1. The separate `reciprocal` job runs on Node 24.21.0 with Erlang/OTP
-29.0.3 and Elixir 1.20.3. The complete matrix, including `browsers`, qualifies
+Playwright 1.64.1. The separate `ts-reciprocal` job uses the repository default Node, Elixir, and OTP.
+The complete matrix, including `ts-browsers`, qualifies
 a release commit before it lands; `publish.yml` stages the archive from the default branch.
 Node job names and installed-version assertions use the exact patch versions
 from the shared `scripts/toolchain.sh` reader's default and JSON lane outputs.
@@ -55,7 +55,7 @@ has a dedicated CI check without system permission for the denied-roots branch.
 Installed binaries
 can be selected per command without upgrading the developer's existing runtime.
 Run the native test and corpus commands exactly as declared in
-[ci.yml](../../.github/workflows/ci.yml).
+[ci.yml](../../../../.github/workflows/ci.yml).
 
 Missing, empty, or denied OS roots return `discovery/transport_unavailable`;
 no bundled or alternate store is substituted. Deno 2.9.7 requires `--allow-sys=ca`

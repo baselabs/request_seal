@@ -413,7 +413,11 @@ def first_party_link_errors(root, relative, url, version, published, references)
             errors = source_fragment_errors(fragment, (root / target).read_bytes()) if ref is None else git_source_errors(root, ref, target, fragment)
             if errors:
                 return errors
-        if published is not None and relative in published and Path(target).suffix in (".md", ".livemd"):
+        # A canonical GitHub source link can point to another package's own documentation.
+        # Those pages are checked by that package and are outside the Elixir archive.
+        separate_package = ref is None and kind == "github" and target.startswith(SEPARATE_PACKAGE_PREFIXES)
+        if (published is not None and relative in published and Path(target).suffix in (".md", ".livemd")
+                and not separate_package):
             if ref is None:
                 documents = configuration["documents"]
             else:
