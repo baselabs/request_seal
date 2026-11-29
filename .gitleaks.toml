@@ -354,3 +354,96 @@ paths = [
   '''^corpus/sources/rfc9180/ledger\.json$''',
   '''^scripts/import_derivation_vectors\.py$''',
 ]
+
+# TypeScript fixtures copied from the published corpus or verified against their
+# upstream vectors. The smoke cases exercise the same vectors through the CLI.
+[[allowlists]]
+description = "RFC 7515 Appendix A compact examples, including RFC 8725 Section 3.1 policy rejections"
+paths = [
+  '''^sdks/typescript/conformance/cases/jws/rfc7515-a-1\.json$''',
+  '''^sdks/typescript/conformance/cases/jws/rfc7515-a-2\.json$''',
+  '''^sdks/typescript/conformance/cases/jws/rfc7515-a-3\.json$''',
+  '''^sdks/typescript/conformance/cases/jws/rfc7515-a-4\.json$''',
+  '''^sdks/typescript/conformance/cases/jws/rfc7515-a-5\.json$''',
+  '''^sdks/typescript/conformance/cases/jws/sign-rfc7515-HS256\.json$''',
+  '''^sdks/typescript/conformance/cases/jws/sign-rfc7515-RS256\.json$''',
+  '''^sdks/typescript/conformance/sources/rfc7515/rfc7515\.json$''',
+  '''^sdks/typescript/test/fixtures/corpus-smoke/cases/jws/smoke-verify\.json$''',
+]
+
+[[allowlists]]
+description = "RFC 7516 Appendix A.1 compact JWE and its RSA-OAEP-256 rejection mutation"
+paths = [
+  '''^sdks/typescript/conformance/cases/jwe/oaep-hash-mismatch\.json$''',
+  '''^sdks/typescript/conformance/cases/jwe/rfc7516-a1\.json$''',
+  '''^sdks/typescript/test/fixtures/corpus-smoke/cases/jwe/smoke-decrypt\.json$''',
+]
+
+[[allowlists]]
+description = "RFC 7520 Sections 4-6 companion vectors from ietf-jose/cookbook at 13692b68bfc18b99557a5b1ed311fd5077bfff04"
+paths = [
+  '''^sdks/typescript/conformance/cases/jwe/rfc7520-5_2\.key_encryption_using_rsa-oaep_with_aes-gcm\.json$''',
+  '''^sdks/typescript/conformance/cases/jwe/rfc7520-5_6\.direct_encryption_using_aes-gcm\.json$''',
+  '''^sdks/typescript/conformance/cases/jws/rfc7520-4_1\.rsa_v15_signature\.json$''',
+  '''^sdks/typescript/conformance/cases/jws/rfc7520-4_2\.rsa-pss_signature\.json$''',
+  '''^sdks/typescript/conformance/cases/jws/rfc7520-4_3\.ecdsa_signature\.json$''',
+  '''^sdks/typescript/conformance/cases/jws/rfc7520-4_4\.hmac-sha2_integrity_protection\.json$''',
+  '''^sdks/typescript/conformance/sources/rfc7520/5_10\.including_additional_authentication_data\.json$''',
+  '''^sdks/typescript/conformance/sources/rfc7520/5_11\.protecting_specific_header_fields\.json$''',
+  '''^sdks/typescript/conformance/sources/rfc7520/5_12\.protecting_content_only\.json$''',
+  '''^sdks/typescript/conformance/sources/rfc7520/5_13\.encrypting_to_multiple_recipients\.json$''',
+  '''^sdks/typescript/conformance/sources/rfc7520/5_3\.key_wrap_using_pbes2-aes-keywrap_with-aes-cbc-hmac-sha2\.json$''',
+  '''^sdks/typescript/conformance/sources/rfc7520/5_4\.key_agreement_with_key_wrapping_using_ecdh-es_and_aes-keywrap_with_aes-gcm\.json$''',
+  '''^sdks/typescript/conformance/sources/rfc7520/5_7\.key_wrap_using_aes-gcm_keywrap_with_aes-cbc-hmac-sha2\.json$''',
+  '''^sdks/typescript/conformance/sources/rfc7520/5_8\.key_wrap_using_aes-keywrap_with_aes-gcm\.json$''',
+  '''^sdks/typescript/conformance/sources/rfc7520/5_9\.compressed_content\.json$''',
+  '''^sdks/typescript/conformance/sources/rfc7520/6\.nesting_signatures_and_encryption\.json$''',
+  '''^sdks/typescript/test/fixtures/corpus-smoke/cases/nested/smoke-decrypt\.json$''',
+  '''^sdks/typescript/test/fixtures/corpus-smoke/sources/rfc7520/6\.nesting_signatures_and_encryption\.json$''',
+]
+
+[[allowlists]]
+description = "RFC 8037 Appendix A.4 EdDSA compact signing examples"
+paths = [
+  '''^sdks/typescript/conformance/cases/jws/sign-rfc8037-EdDSA\.json$''',
+  '''^sdks/typescript/test/fixtures/corpus-smoke/cases/jws/smoke-sign\.json$''',
+]
+
+[[allowlists]]
+description = "RFC 9421 Appendix B.1 published example keys and the original RFC text"
+paths = [
+  '''^sdks/typescript/conformance/sources/rfc9421/keys/ed25519_private\.pem$''',
+  '''^sdks/typescript/conformance/sources/rfc9421/keys/p256_private\.pem$''',
+  '''^sdks/typescript/conformance/sources/rfc9421/keys/rsa_private\.pem$''',
+  '''^sdks/typescript/conformance/sources/rfc9421/keys/rsa_pss_private\.pem$''',
+  '''^sdks/typescript/test/fixtures/corpus-smoke/sources/rfc9421/keys/ed25519_private\.pem$''',
+  '''^sdks/typescript/test/fixtures/rfc9421-source/rfc9421\.txt$''',
+  '''^sdks/typescript/test/fixtures/upstream/crypto/ed25519_private\.pem$''',
+  '''^sdks/typescript/test/fixtures/upstream/crypto/p256_private\.pem$''',
+  '''^sdks/typescript/test/fixtures/upstream/crypto/rsa_private\.pem$''',
+  '''^sdks/typescript/test/fixtures/upstream/crypto/rsa_pss_private\.pem$''',
+]
+
+[[allowlists]]
+description = "RFC 8410 Section 10.3 published OneAsymmetricKey example"
+paths = [
+  '''^sdks/typescript/test/fixtures/upstream/crypto/rfc8410_10_3_oneasymmetrickey\.pem$''',
+]
+
+[[allowlists]]
+description = "C2SP Wycheproof testvectors_v1 at 12fd3aaf33eb5fa1f52e026912ee00c054f9d984"
+paths = [
+  '''^sdks/typescript/conformance/sources/wycheproof/aes_gcm_test\.json$''',
+  '''^sdks/typescript/conformance/sources/wycheproof/rsa_oaep_2048_sha256_mgf1sha256_test\.json$''',
+]
+
+[[allowlists]]
+description = "Fixture SHA-256 checksums checked by sdks/typescript/test/upstream-integrity.test.ts"
+condition = "AND"
+paths = [
+  '''^sdks/typescript/test/fixtures/upstream-inventory\.json$''',
+]
+regexTarget = "line"
+regexes = [
+  '''^\s*"httpwg-structured-fields/(key-generated|serialisation-tests/key-generated|serialisation-tests/token-generated|token-generated|token)\.json":\s+"[0-9a-f]{64}",?$''',
+]
