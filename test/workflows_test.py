@@ -865,6 +865,7 @@ class TypeScriptWorkflowTest(unittest.TestCase):
                      'sha256sum --strict --check SHA256SUMS'):
             self.assertIn(line, assembly["run"].splitlines())
         self.assertEqual("release-assets", bundle["with"]["name"])
+        self.assertEqual("true", bundle["with"]["overwrite"])
         self.assertEqual(["sdks/typescript/artifacts/" + name for name in (
             "request-seal-core-${{ needs.npm-prepare.outputs.version }}.tgz",
             "request-seal-core-${{ needs.npm-prepare.outputs.version }}-docs.tar.gz",

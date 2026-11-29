@@ -864,6 +864,7 @@ jobs:
             sdks/typescript/artifacts/provenance.sigstore.json
           if-no-files-found: error
           retention-days: 7
+          overwrite: true
 
   npm-published-package:
     if: ${{ !cancelled() && inputs.package == '@request-seal/core' && (needs.npm-stage.result == 'success' || needs.npm-stage.result == 'skipped') && needs.npm-read-back.result == 'success' && contains(fromJSON('["corepay","palermo-git"]'), github.actor) && contains(fromJSON('["corepay","palermo-git"]'), github.triggering_actor) }}
