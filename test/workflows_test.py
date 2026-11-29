@@ -147,6 +147,7 @@ class QualificationTest(unittest.TestCase):
                     expected = "${{ " + output + ".outputs.python }}"
                     setups = [step for step in steps if step.get("uses", "").startswith("actions/setup-python@")]
                     if (path.name, job) in {("ci.yml", "ts-browsers"), ("ci.yml", "ts-os-trust-denied"),
+                                             ("publish.yml", "npm-stage"),
                                              ("pages.yml", "deploy")}:
                         self.assertEqual([], setups)
                         self.assertFalse(any("python3" in step.get("run", "") or
@@ -484,11 +485,14 @@ class QualificationTest(unittest.TestCase):
         actors = 'contains(fromJSON(\'["corepay","palermo-git"]\'), github.actor) && contains(fromJSON(\'["corepay","palermo-git"]\'), github.triggering_actor)'
         for name, job in workflow["jobs"].items():
             with self.subTest(job=name):
-                first, checkout, ancestry, *_ = job["steps"]
+                first = job["steps"][0]
                 self.assertIn(actors, job["if"])
                 self.assertIn('test "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH"', first["run"])
                 self.assertIn('[[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]', first["run"])
                 self.assertEqual("${{ inputs.release_commit }}", first["env"]["RELEASE_COMMIT"])
+                if name == "npm-stage":
+                    continue
+                checkout, ancestry = job["steps"][1:3]
                 self.assertEqual({"ref": "${{ inputs.release_commit }}", "fetch-depth": "0",
                                   "persist-credentials": "false"}, checkout["with"])
                 self.assertIn('git merge-base --is-ancestor "$RELEASE_COMMIT"', ancestry["run"])
@@ -782,26 +786,90 @@ class TypeScriptWorkflowTest(unittest.TestCase):
         self.assertEqual('test "$RELEASE_COMMIT" = "$GITHUB_SHA"',
                          next(step["run"] for step in stage["steps"]
                               if step.get("name") == "Require the dispatch commit for an npm provenance statement"))
-        for job, operation in ((stage, "npm stage publish ./artifacts/package.tgz --provenance --ignore-scripts"),
+        for job, operation in ((stage, 'npm stage publish "$RUNNER_TEMP/npm-inspected/package.tgz" --provenance --ignore-scripts'),
                                (readback, "registry-check.ts read-back")):
             download = next(step for step in job["steps"] if step_identity(step) == "actions/download-artifact")
             self.assertEqual("${{ needs.npm-prepare.outputs.archive-id }}", download["with"]["artifact-ids"])
             check = next(step for step in job["steps"] if "sha256sum --strict --check" in step.get("run", ""))
             self.assertEqual({"EXPECTED_SHA256": "${{ needs.npm-prepare.outputs.sha256 }}"}, check["env"])
+            self.assertIn('printf \'%s  package.tgz\\n\' "$EXPECTED_SHA256" | sha256sum --strict --check', check["run"])
             command = next(step for step in job["steps"] if operation in step.get("run", ""))
             self.assertLess(job["steps"].index(download), job["steps"].index(check))
             self.assertLess(job["steps"].index(check), job["steps"].index(command))
         self.assertEqual(1, source.count("npm stage publish"))
-        self.assertNotIn("npm ci", str(stage))
-        self.assertNotIn("npm run build", str(stage))
         self.assertIn('"$PUBLISHED" = true',
                       "\n".join(step.get("run", "") for step in consumer["steps"]))
         self.assertIn("npm audit signatures", str(consumer))
         self.assertIn("${{ needs.npm-read-back.outputs.published }}", str(consumer))
 
+    def test_npm_stage_has_no_checkout_or_project_execution(self):
+        publication = jobs(text("publish.yml"))
+        prepare, stage = (publication[name] for name in ("npm-prepare", "npm-stage"))
+        self.assertEqual("${{ steps.pins.outputs.nodejs }}", prepare["outputs"]["nodejs"])
+        self.assertEqual("${{ steps.manager.outputs.npm }}", prepare["outputs"]["npm"])
+        steps = stage["steps"]
+        self.assertNotIn("defaults", stage)
+        self.assertEqual(["actions/setup-node", "actions/download-artifact"],
+                         [step_identity(step) for step in steps if "uses" in step])
+        self.assertEqual("${{ needs.npm-prepare.outputs.nodejs }}", steps[2]["with"]["node-version"])
+        self.assertEqual({"EXPECTED_NODE": "${{ needs.npm-prepare.outputs.nodejs }}"}, steps[3]["env"])
+        self.assertEqual({"EXPECTED_NPM": "${{ needs.npm-prepare.outputs.npm }}"}, steps[4]["env"])
+        self.assertEqual("${{ runner.temp }}/npm-inspected", steps[5]["with"]["path"])
+        self.assertEqual("${{ runner.temp }}/npm-inspected", steps[6]["working-directory"])
+        self.assertEqual("${{ runner.temp }}", steps[4]["working-directory"])
+        self.assertEqual("${{ runner.temp }}", steps[-1]["working-directory"])
+        self.assertEqual([
+            'test "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH"',
+            '[[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]',
+            'test "$RELEASE_COMMIT" = "$GITHUB_SHA"',
+            'test "$(node --version)" = "v$EXPECTED_NODE"',
+            'npm install --global "npm@$EXPECTED_NPM" --ignore-scripts',
+            'test "$(npm --version)" = "$EXPECTED_NPM"',
+            '[[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]',
+            'printf \'%s  package.tgz\\n\' "$EXPECTED_SHA256" | sha256sum --strict --check',
+            'npm stage publish "$RUNNER_TEMP/npm-inspected/package.tgz" --provenance --ignore-scripts',
+        ], [line for step in steps for line in step.get("run", "").splitlines()])
+
+    def test_npm_retains_inspected_bytes_on_refusal_and_bundles_published_archives(self):
+        publication = jobs(text("publish.yml"))
+        prepare, readback = (publication[name] for name in ("npm-prepare", "npm-read-back"))
+        self.assertIn("needs.npm-prepare.result == 'success'", readback["if"])
+        self.assertEqual("${{ steps.inspect.outputs.version }}", prepare["outputs"]["version"])
+        inspect = next(step for step in prepare["steps"] if step.get("id") == "inspect")
+        self.assertIn("Path('artifacts/SHA256SUMS').write_text", inspect["run"])
+        self.assertIn("git', 'ls-tree', '-rz', '--name-only', 'HEAD'", inspect["run"])
+        self.assertIn("package.extractfile(member).read() == committed", inspect["run"])
+        docs, plan, retained = prepare["steps"][-3:]
+        self.assertEqual({"RELEASE_COMMIT": "${{ inputs.release_commit }}",
+                          "VERSION": "${{ steps.inspect.outputs.version }}"}, docs["env"])
+        for text_part in ("test -f site-dist/index.html", "--arg package '@request-seal/core'",
+                          '--arg version "$VERSION" --arg commit "$RELEASE_COMMIT"',
+                          "'{package: $package, version: $version, commit: $commit}' > site-dist/release.json",
+                          "cd site-dist", 'tar -czf "../artifacts/request-seal-core-$VERSION-docs.tar.gz" -- *'):
+            self.assertIn(text_part, docs["run"])
+        self.assertEqual("registry", plan["id"])
+        self.assertEqual("always() && steps.inspect.outcome == 'success' && steps.changelog.outcome == 'success'",
+                         retained["if"])
+        self.assertEqual("sdks/typescript/artifacts/", retained["with"]["path"])
+        read, assembly, bundle = readback["steps"][-3:]
+        self.assertEqual("readback", read["id"])
+        self.assertEqual("steps.readback.outputs.published == 'true'", assembly["if"])
+        self.assertEqual(assembly["if"], bundle["if"])
+        self.assertEqual({"VERSION": "${{ needs.npm-prepare.outputs.version }}"}, assembly["env"])
+        for line in ('package="request-seal-core-$VERSION.tgz"', 'docs="request-seal-core-$VERSION-docs.tar.gz"',
+                     'mv -- package.tgz "$package"', 'sha256sum "$package" "$docs" > SHA256SUMS',
+                     'sha256sum --strict --check SHA256SUMS'):
+            self.assertIn(line, assembly["run"].splitlines())
+        self.assertEqual("release-assets", bundle["with"]["name"])
+        self.assertEqual(["sdks/typescript/artifacts/" + name for name in (
+            "request-seal-core-${{ needs.npm-prepare.outputs.version }}.tgz",
+            "request-seal-core-${{ needs.npm-prepare.outputs.version }}-docs.tar.gz",
+            "SHA256SUMS", "pack.json", "CHANGELOG.md", "registry.json", "provenance.json",
+        )], bundle["with"]["path"].splitlines())
+
     def test_pages_is_dispatch_only_with_a_locked_sdk_build(self):
         pages = load_workflow(text("pages.yml"))
-        self.assertEqual({"workflow_dispatch": ""}, pages["on"])
+        self.assertEqual({"workflow_dispatch"}, set(pages["on"]))
         build, deploy = (pages["jobs"][name] for name in ("build", "deploy"))
         self.assertEqual("build", deploy["needs"])
         self.assertEqual("github-pages", build["environment"])
@@ -811,6 +879,15 @@ class TypeScriptWorkflowTest(unittest.TestCase):
         self.assertIn("github.triggering_actor", build["if"])
         for job in (build, deploy):
             self.assertIn('test "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH"', job["steps"][0]["run"])
+        preflight = jobs(text("publish.yml"))["release-preflight"]["steps"]
+        guard, checkout, ancestry, qualification, pins = build["steps"][:5]
+        for actual, expected in zip((guard, checkout, ancestry, qualification),
+                                    (*preflight[:3], preflight[-3])):
+            self.assertEqual(expected, {key: value for key, value in actual.items() if key != "working-directory"})
+            if "run" in actual:
+                self.assertEqual(".", actual["working-directory"])
+        self.assertEqual("pins", pins["id"])
+        self.assertEqual({"contents": "read", "checks": "read"}, build["permissions"])
         self.assertEqual({"shell": "bash", "working-directory": "sdks/typescript"}, build["defaults"]["run"])
         self.assertEqual(["npm ci --ignore-scripts", "npm run docs"],
                          [step["run"] for step in build["steps"][-3:-1]])

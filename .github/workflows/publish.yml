@@ -483,8 +483,10 @@ jobs:
         working-directory: sdks/typescript
     timeout-minutes: 90 # no green run yet
     outputs:
+      nodejs: ${{ steps.pins.outputs.nodejs }}
       npm: ${{ steps.manager.outputs.npm }}
       action: ${{ steps.registry.outputs.action }}
+      version: ${{ steps.inspect.outputs.version }}
       sha256: ${{ steps.inspect.outputs.sha256 }}
       archive-id: ${{ steps.archive.outputs.artifact-id }}
     steps:
@@ -570,7 +572,7 @@ jobs:
         id: inspect
         run: |
           python3 - <<'PYTHON'
-          import hashlib, json, os, tarfile
+          import hashlib, json, os, subprocess, tarfile
           from pathlib import Path, PurePosixPath
           source = json.loads(Path('package.json').read_text())
           metadata = json.loads(Path('artifacts/pack.json').read_text())
@@ -579,6 +581,7 @@ jobs:
           target = Path('artifacts/package.tgz')
           archive.rename(target)
           allowed = set(source['files']) | {'package.json', 'README.md', 'LICENSE', 'NOTICE'}
+          tracked = set(subprocess.check_output(['git', 'ls-tree', '-rz', '--name-only', 'HEAD']).split(b'\0'))
           with tarfile.open(target, 'r:gz') as package:
               members = package.getmembers()
               paths = set()
@@ -593,6 +596,9 @@ jobs:
                   assert relative in allowed or any(relative.startswith(entry.rstrip('/') + '/') for entry in allowed), f'unexpected packed file: {relative}'
                   assert relative not in paths, f'duplicate packed file: {relative}'
                   paths.add(relative)
+                  if relative.encode() in tracked:
+                      committed = subprocess.check_output(['git', 'show', f'HEAD:./{relative}'])
+                      assert package.extractfile(member).read() == committed, f'packed file differs from release commit: {relative}'
               packed = json.load(package.extractfile('package/package.json'))
           assert (packed['name'], packed['version']) == (source['name'], source['version']), 'package identity differs'
           assert packed['name'] == '@request-seal/core', 'only the selected package may be staged'
@@ -668,11 +674,23 @@ jobs:
                   refuse(f'the packaged CHANGELOG has entries above {version}, under "{title}"')
           print(f'{archive}: the packaged CHANGELOG is stamped for {version}')
           PY
+      - name: Archive the API docs from the release commit
+        env:
+          RELEASE_COMMIT: ${{ inputs.release_commit }}
+          VERSION: ${{ steps.inspect.outputs.version }}
+        run: |
+          test -f site-dist/index.html
+          jq -n --arg package '@request-seal/core' --arg version "$VERSION" --arg commit "$RELEASE_COMMIT" \
+            '{package: $package, version: $version, commit: $commit}' > site-dist/release.json
+          cd site-dist
+          shopt -s dotglob
+          tar -czf "../artifacts/request-seal-core-$VERSION-docs.tar.gz" -- *
       - name: Decide whether the inspected bytes need staging
         id: registry
         run: node --experimental-strip-types --no-warnings scripts/registry-check.ts plan
       - name: Retain the inspected release archive for this run
         id: archive
+        if: always() && steps.inspect.outcome == 'success' && steps.changelog.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-inspected-${{ github.run_attempt }}
@@ -684,10 +702,6 @@ jobs:
     if: inputs.package == '@request-seal/core' && needs.npm-prepare.outputs.action == 'stage' && contains(fromJSON('["corepay","palermo-git"]'), github.actor) && contains(fromJSON('["corepay","palermo-git"]'), github.triggering_actor)
     needs: npm-prepare
     runs-on: ubuntu-24.04
-    defaults:
-      run:
-        shell: bash
-        working-directory: sdks/typescript
     timeout-minutes: 90 # no green run yet
     environment: publish
     permissions:
@@ -698,51 +712,24 @@ jobs:
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           RELEASE_COMMIT: ${{ inputs.release_commit }}
-        working-directory: .
         run: |
           test "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH"
           [[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.release_commit }}
-          fetch-depth: 0
-      - name: Require the release commit on the default branch
-        env:
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          RELEASE_COMMIT: ${{ inputs.release_commit }}
-        working-directory: .
-        run: |
-          test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
-          git merge-base --is-ancestor "$RELEASE_COMMIT" "refs/remotes/origin/$DEFAULT_BRANCH"
       - name: Require the dispatch commit for an npm provenance statement
         env:
           RELEASE_COMMIT: ${{ inputs.release_commit }}
-        working-directory: .
         run: test "$RELEASE_COMMIT" = "$GITHUB_SHA"
-      - name: Read exact tool versions
-        id: pins
-        working-directory: .
-        run: scripts/toolchain.sh >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: ${{ steps.pins.outputs.python }}
-      - name: Refuse a differing installed Python
-        env:
-          EXPECTED_PYTHON: ${{ steps.pins.outputs.python }}
-        working-directory: .
-        run: scripts/toolchain.sh --installed "python=$EXPECTED_PYTHON"
       - name: Set up Node from the tool versions
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: ${{ steps.pins.outputs.nodejs }}
+          node-version: ${{ needs.npm-prepare.outputs.nodejs }}
           package-manager-cache: false
       - name: Refuse a different Node version
         env:
-          EXPECTED_NODE: ${{ steps.pins.outputs.nodejs }}
-        working-directory: .
-        run: scripts/toolchain.sh --installed "nodejs=$EXPECTED_NODE"
+          EXPECTED_NODE: ${{ needs.npm-prepare.outputs.nodejs }}
+        run: test "$(node --version)" = "v$EXPECTED_NODE"
       - name: Install the declared package manager
+        working-directory: ${{ runner.temp }}
         env:
           EXPECTED_NPM: ${{ needs.npm-prepare.outputs.npm }}
         run: |
@@ -752,16 +739,17 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.npm-prepare.outputs.archive-id }}
-          path: sdks/typescript/artifacts
+          path: ${{ runner.temp }}/npm-inspected
       - name: Verify the transferred archive against the inspected checksum
-        working-directory: sdks/typescript/artifacts
+        working-directory: ${{ runner.temp }}/npm-inspected
         env:
           EXPECTED_SHA256: ${{ needs.npm-prepare.outputs.sha256 }}
         run: |
           [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
           printf '%s  package.tgz\n' "$EXPECTED_SHA256" | sha256sum --strict --check
       - name: Stage the inspected archive with trusted publishing
-        run: npm stage publish ./artifacts/package.tgz --provenance --ignore-scripts
+        working-directory: ${{ runner.temp }}
+        run: npm stage publish "$RUNNER_TEMP/npm-inspected/package.tgz" --provenance --ignore-scripts
 
   npm-read-back:
     if: ${{ !cancelled() && inputs.package == '@request-seal/core' && needs.npm-prepare.result == 'success' && contains(fromJSON('["corepay","palermo-git"]'), github.actor) && contains(fromJSON('["corepay","palermo-git"]'), github.triggering_actor) }}
@@ -833,7 +821,6 @@ jobs:
           artifact-ids: ${{ needs.npm-prepare.outputs.archive-id }}
           path: sdks/typescript/artifacts
       - name: Verify the transferred archive against the inspected checksum
-        id: archive-check
         working-directory: sdks/typescript/artifacts
         env:
           EXPECTED_SHA256: ${{ needs.npm-prepare.outputs.sha256 }}
@@ -845,15 +832,32 @@ jobs:
         env:
           RELEASE_COMMIT: ${{ inputs.release_commit }}
         run: node --experimental-strip-types --no-warnings scripts/registry-check.ts read-back
+      - name: Assemble the published release bundle
+        if: steps.readback.outputs.published == 'true'
+        working-directory: sdks/typescript/artifacts
+        env:
+          VERSION: ${{ needs.npm-prepare.outputs.version }}
+        run: |
+          package="request-seal-core-$VERSION.tgz"
+          docs="request-seal-core-$VERSION-docs.tar.gz"
+          mv -- package.tgz "$package"
+          sha256sum "$package" "$docs" > SHA256SUMS
+          sha256sum --strict --check SHA256SUMS
       - name: Retain all release files for the versioned GitHub release
-        if: always() && steps.archive-check.outcome == 'success'
+        if: steps.readback.outputs.published == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-assets
-          path: sdks/typescript/artifacts/
+          path: |
+            sdks/typescript/artifacts/request-seal-core-${{ needs.npm-prepare.outputs.version }}.tgz
+            sdks/typescript/artifacts/request-seal-core-${{ needs.npm-prepare.outputs.version }}-docs.tar.gz
+            sdks/typescript/artifacts/SHA256SUMS
+            sdks/typescript/artifacts/pack.json
+            sdks/typescript/artifacts/CHANGELOG.md
+            sdks/typescript/artifacts/registry.json
+            sdks/typescript/artifacts/provenance.json
           if-no-files-found: error
           retention-days: 7
-          overwrite: true
 
   npm-published-package:
     if: ${{ !cancelled() && inputs.package == '@request-seal/core' && (needs.npm-stage.result == 'success' || needs.npm-stage.result == 'skipped') && needs.npm-read-back.result == 'success' && contains(fromJSON('["corepay","palermo-git"]'), github.actor) && contains(fromJSON('["corepay","palermo-git"]'), github.triggering_actor) }}

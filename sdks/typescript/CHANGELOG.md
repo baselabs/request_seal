@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Keep npm staging free of release checkout code, retain the inspected archive
+  when registry planning refuses, and bundle the versioned npm tarball, API docs,
+  and checksums after public read-back. Require Pages deployments to build the
+  selected qualified release commit.
+
 - Qualify and release the SDK from baselabs/request_seal, with generated API
   reference at https://baselabs.github.io/request_seal/ and package-specific Git tags.
 

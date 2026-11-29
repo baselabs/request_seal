@@ -118,6 +118,8 @@ class WorkflowYamlTest(unittest.TestCase):
                           "description": "Registry package to publish"}, inputs["package"])
         self.assertEqual("true", inputs["release_commit"]["required"])
         self.assertEqual("false", inputs["qualification_run"]["required"])
+        self.assertEqual({"workflow_dispatch": {"inputs": {"release_commit": inputs["release_commit"]}}},
+                         sources["pages.yml"]["on"])
         verify = sources["ci.yml"]["jobs"]["verify"]
         self.assertEqual("verify (${{ matrix.lane }})", verify["name"])
         self.assertNotIn("services", verify)

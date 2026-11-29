@@ -23,11 +23,13 @@ commit has that check and is reachable from the default branch.
    output and checked for an exact match with `scripts/toolchain.sh --installed`
    before running publication tooling.
    It runs `npm ci --ignore-scripts`, builds the library and API docs,
-   inspects the package allowlist and exports, and hashes the exact archive. It uses no workflow cache or registry key.
+   inspects the package allowlist and exports, compares packed tracked files with
+   the release commit, and hashes the exact archive. It uses no workflow cache or registry key.
    Replace the former repository's trusted publisher with the sole binding for
    `baselabs/request_seal`, workflow `publish.yml`, and environment `publish`.
-   Grant stage-only permission. The workflow stages the inspected `package.tgz`
-   with provenance and disables lifecycle scripts during upload.
+   Grant stage-only permission. The staging job verifies the inspected archive's
+   checksum and stages it with provenance and lifecycle scripts disabled. It uses
+   the prepared runtime pins and runs without a source checkout.
 4. The owner approves the staged version on npmjs.com. Approval is a separate act;
    staging is not public publication. The dependent registry-install job refuses
    to report success until public read-back completes.
@@ -46,11 +48,15 @@ commit has that check and is reachable from the default branch.
    signatures`, checks the version and exports, and removes its temporary directory.
 7. The release maintainer reads publication back, compares the registry archive to
    the retained archive, and tags the published commit. The maintainer then creates
-   the GitHub release for `baselabs_request_seal_core-v<version>` with every file from `release-assets`:
-   `package.tgz`, `SHA256SUMS`, `pack.json`, `CHANGELOG.md`, `registry.json`, and
-   `provenance.json` when npm supplies attestations. The artifact is also retained
-   after an inspected upload fails or is held. Its expiry makes it unsuitable as
-   a consumer download location. Consumers use the versioned GitHub release.
+   the GitHub release for `baselabs_request_seal_core-v<version>` with every file
+   from `release-assets`. It contains `request-seal-core-<version>.tgz`, the
+   `request-seal-core-<version>-docs.tar.gz` API reference, a `SHA256SUMS` for the
+   two archives, `pack.json`, `CHANGELOG.md`, `registry.json`, and
+   `provenance.json` when npm supplies attestations. The docs archive's root
+   `release.json` names the package, version, and release commit.
+   The `npm-inspected-<run attempt>` artifact retains the inspected archive and
+   its checksum when planning or staging refuses or while approval is pending.
+   Consumers download the verification files from the versioned GitHub release.
 
 ## A dispatch while approval is pending
 
@@ -66,10 +72,11 @@ and a new version, not a replacement.
 
 ## API documentation deployment
 
-`pages.yml` is a separate owner-approved dispatch from the default branch. Both jobs
-use environment `github-pages` and the same actor restrictions as publication.
-It builds the API reference with the exact Node and npm versions and a frozen install,
-then deploys the [API reference](https://baselabs.github.io/request_seal/). A tag or default-branch push starts neither publication nor
-site deployment. No workflow creates a GitHub release or pushes a tag.
+`pages.yml` is a separate owner-approved dispatch from the default branch. Pass
+the full `release_commit` SHA. The build requires that commit to be reachable
+from the default branch and to have a successful `qualified` check on that SHA.
+Both jobs use environment `github-pages` and the same actor restrictions as
+publication. The workflow builds the [API reference](https://baselabs.github.io/request_seal/)
+from the selected commit with the exact Node and npm versions and a frozen install.
 
 See [release verification](../SECURITY.md#verifying-a-release) for consumer commands.

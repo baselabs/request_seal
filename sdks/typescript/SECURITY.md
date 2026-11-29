@@ -34,16 +34,18 @@ procedure](docs/releasing.md).
 Get the verification files from the [GitHub release for
 `baselabs_request_seal_core-v<version>`](https://github.com/baselabs/request_seal/releases), choosing
 the release that matches the package version. Its assets include the inspected
-`package.tgz`, `SHA256SUMS`, `pack.json`, `CHANGELOG.md`, `registry.json`, and npm
-provenance when available. The following example downloads the two archive-verification
-files for a release from this repository. Set the version you intend to install:
+npm archive, the API docs archive, and `SHA256SUMS`. The following example
+downloads and checks both archives for a release from this repository. Set the
+version you intend to install.
 
 ```sh
 version=RELEASED_VERSION
 verification_dir="$(mktemp -d)"
 trap 'rm -rf "$verification_dir"' EXIT
 cd "$verification_dir"
-gh release download "baselabs_request_seal_core-v$version" --repo baselabs/request_seal --pattern package.tgz --pattern SHA256SUMS
+gh release download "baselabs_request_seal_core-v$version" --repo baselabs/request_seal \
+  --pattern "request-seal-core-$version.tgz" --pattern "request-seal-core-$version-docs.tar.gz" \
+  --pattern SHA256SUMS
 shasum -a 256 --check SHA256SUMS
 npm view "@request-seal/core@$version" dist --json
 ```
@@ -55,8 +57,8 @@ Compare the archive with npm's `dist.integrity` (SHA-512 in base64) and `dist.sh
 (SHA-1 in hex). These commands calculate them without extracting or executing it:
 
 ```sh
-openssl dgst -sha512 -binary package.tgz | openssl base64 -A
-shasum -a 1 package.tgz
+openssl dgst -sha512 -binary "request-seal-core-$version.tgz" | openssl base64 -A
+shasum -a 1 "request-seal-core-$version.tgz"
 ```
 
 Check the registry's signatures and provenance from your installed consumer project:

@@ -1,6 +1,11 @@
 name: Pages
 on:
   workflow_dispatch:
+    inputs:
+      release_commit:
+        description: Full qualified release commit SHA on the default branch
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -16,20 +21,50 @@ jobs:
     if: contains(fromJSON('["corepay","palermo-git"]'), github.actor) && contains(fromJSON('["corepay","palermo-git"]'), github.triggering_actor)
     timeout-minutes: 5 # Run 43666140389: cold build job 20s; no cache restored.
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      checks: read
     defaults:
       run:
         shell: bash
         working-directory: sdks/typescript
     steps:
-      - name: Refuse a ref outside the default branch
+      - name: Refuse a non-default dispatch or invalid release SHA
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RELEASE_COMMIT: ${{ inputs.release_commit }}
         working-directory: .
         run: |
-          test "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH" || { echo "::error::Publication requires the default branch"; exit 1; }
+          test "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH"
+          [[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.release_commit }}
+          fetch-depth: 0
+      - name: Require the release commit on the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RELEASE_COMMIT: ${{ inputs.release_commit }}
+        working-directory: .
+        run: |
+          test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
+          git merge-base --is-ancestor "$RELEASE_COMMIT" "refs/remotes/origin/$DEFAULT_BRANCH"
+      - name: Require a successful qualification on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ inputs.release_commit }}
+        working-directory: .
+        run: |
+          if ! gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/commits/$RELEASE_COMMIT/check-runs?check_name=qualified&status=completed&filter=all&per_page=100" |
+            jq -e --arg sha "$RELEASE_COMMIT" '
+              any(.[].check_runs[]; .name == "qualified" and .head_sha == $sha and
+                  .status == "completed" and .conclusion == "success" and .app.slug == "github-actions")
+            ' >/dev/null; then
+            echo "::error::No successful qualified check could be confirmed for $RELEASE_COMMIT" >&2
+            exit 1
+          fi
       - name: Read exact tool versions
         id: pins
         working-directory: .

@@ -73,10 +73,13 @@ class ToolchainTest(unittest.TestCase):
             else:
                 self.assertNotIn(".tool-versions", source)
             self.assertNotRegex(source, r"(?:sh|bash) +scripts/toolchain\.sh")
-            for body in load_workflow(source)["jobs"].values():
+            for job, body in load_workflow(source)["jobs"].items():
                 for step in body["steps"]:
                     action = step.get("uses", "").split("@", 1)[0]
                     for field in runtime_fields.get(action, ()):
+                        if (name, job, action) == ("publish.yml", "npm-stage", "actions/setup-node"):
+                            self.assertEqual("${{ needs.npm-prepare.outputs.nodejs }}", step["with"][field])
+                            continue
                         self.assertRegex(step["with"][field],
                                          r"^\$\{\{ (?:matrix\.(?:elixir|otp|node|version|deno)|"
                                          r"(?:needs\.toolchain|steps\.pins)\.outputs\.\w+) \}\}$", name)
