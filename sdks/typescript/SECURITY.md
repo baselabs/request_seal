@@ -45,7 +45,7 @@ trap 'rm -rf "$verification_dir"' EXIT
 cd "$verification_dir"
 gh release download "baselabs_request_seal_core-v$version" --repo baselabs/request_seal \
   --pattern "request-seal-core-$version.tgz" --pattern "request-seal-core-$version-docs.tar.gz" \
-  --pattern SHA256SUMS
+  --pattern SHA256SUMS --pattern provenance.sigstore.json
 shasum -a 256 --check SHA256SUMS
 npm view "@request-seal/core@$version" dist --json
 ```
@@ -59,6 +59,15 @@ Compare the archive with npm's `dist.integrity` (SHA-512 in base64) and `dist.sh
 ```sh
 openssl dgst -sha512 -binary "request-seal-core-$version.tgz" | openssl base64 -A
 shasum -a 1 "request-seal-core-$version.tgz"
+```
+
+Check the signing workflow and the source commit named in the docs:
+
+```sh
+commit="$(tar -xzOf "request-seal-core-$version-docs.tar.gz" release.json | jq -er .commit)"
+gh attestation verify "request-seal-core-$version.tgz" --repo baselabs/request_seal \
+  --bundle provenance.sigstore.json --digest-alg sha512 --deny-self-hosted-runners \
+  --signer-workflow baselabs/request_seal/.github/workflows/publish.yml --source-digest "$commit"
 ```
 
 Check the registry's signatures and provenance from your installed consumer project:

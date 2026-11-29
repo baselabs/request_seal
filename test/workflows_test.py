@@ -787,7 +787,7 @@ class TypeScriptWorkflowTest(unittest.TestCase):
                          next(step["run"] for step in stage["steps"]
                               if step.get("name") == "Require the dispatch commit for an npm provenance statement"))
         for job, operation in ((stage, 'npm stage publish "$RUNNER_TEMP/npm-inspected/package.tgz" --provenance --ignore-scripts'),
-                               (readback, "registry-check.ts read-back")):
+                               (readback, 'registry-check.ts" read-back')):
             download = next(step for step in job["steps"] if step_identity(step) == "actions/download-artifact")
             self.assertEqual("${{ needs.npm-prepare.outputs.archive-id }}", download["with"]["artifact-ids"])
             check = next(step for step in job["steps"] if "sha256sum --strict --check" in step.get("run", ""))
@@ -853,6 +853,10 @@ class TypeScriptWorkflowTest(unittest.TestCase):
         self.assertEqual("sdks/typescript/artifacts/", retained["with"]["path"])
         read, assembly, bundle = readback["steps"][-3:]
         self.assertEqual("readback", read["id"])
+        self.assertEqual({"GH_TOKEN": "${{ github.token }}",
+                          "RELEASE_COMMIT": "${{ inputs.release_commit }}"}, read["env"])
+        self.assertIn('git show "$GITHUB_WORKFLOW_SHA:sdks/typescript/scripts/registry-check.ts"', read["run"])
+        self.assertIn('node --experimental-strip-types --no-warnings "$verifier/registry-check.ts" read-back', read["run"])
         self.assertEqual("steps.readback.outputs.published == 'true'", assembly["if"])
         self.assertEqual(assembly["if"], bundle["if"])
         self.assertEqual({"VERSION": "${{ needs.npm-prepare.outputs.version }}"}, assembly["env"])
@@ -864,7 +868,7 @@ class TypeScriptWorkflowTest(unittest.TestCase):
         self.assertEqual(["sdks/typescript/artifacts/" + name for name in (
             "request-seal-core-${{ needs.npm-prepare.outputs.version }}.tgz",
             "request-seal-core-${{ needs.npm-prepare.outputs.version }}-docs.tar.gz",
-            "SHA256SUMS", "pack.json", "CHANGELOG.md", "registry.json", "provenance.json",
+            "SHA256SUMS", "pack.json", "CHANGELOG.md", "registry.json", "provenance.json", "provenance.sigstore.json",
         )], bundle["with"]["path"].splitlines())
 
     def test_pages_is_dispatch_only_with_a_locked_sdk_build(self):

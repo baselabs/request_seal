@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Verify the served npm tarball's Sigstore provenance before recording its
+  source commit and refuse a dispatch for a different commit.
+
 - Keep npm staging free of release checkout code, retain the inspected archive
   when registry planning refuses, and bundle the versioned npm tarball, API docs,
   and checksums after public read-back. Require Pages deployments to build the

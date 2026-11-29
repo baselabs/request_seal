@@ -830,8 +830,13 @@ jobs:
       - name: Read the public package back without a key
         id: readback
         env:
+          GH_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ inputs.release_commit }}
-        run: node --experimental-strip-types --no-warnings scripts/registry-check.ts read-back
+        run: |
+          verifier="$(mktemp -d "$RUNNER_TEMP/npm-read-back.XXXXXX")"
+          trap 'rm -rf "$verifier"' EXIT
+          git show "$GITHUB_WORKFLOW_SHA:sdks/typescript/scripts/registry-check.ts" > "$verifier/registry-check.ts"
+          node --experimental-strip-types --no-warnings "$verifier/registry-check.ts" read-back
       - name: Assemble the published release bundle
         if: steps.readback.outputs.published == 'true'
         working-directory: sdks/typescript/artifacts
@@ -856,6 +861,7 @@ jobs:
             sdks/typescript/artifacts/CHANGELOG.md
             sdks/typescript/artifacts/registry.json
             sdks/typescript/artifacts/provenance.json
+            sdks/typescript/artifacts/provenance.sigstore.json
           if-no-files-found: error
           retention-days: 7
 

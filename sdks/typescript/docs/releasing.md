@@ -38,11 +38,13 @@ commit has that check and is reachable from the default branch.
    prints it. Planning reads npm's public state, so a dispatch before then stages
    the version again and npm refuses it with HTTP 409; nothing changes, and the
    next dispatch after npm shows the version continues. If npm serves this
-   version with the inspected archive's SHA-512 integrity and/or SHA-1 shasum,
-   the upload is skipped. Read-back also downloads the public tarball and compares
-   its bytes. A differing digest, differing downloaded bytes, deprecation, recorded
-   unpublication, or an existing `baselabs_request_seal_core-v<version>` Git tag refuses the release. Nothing
-   rejects a stage, replaces a version, or changes an npm dist-tag.
+   version with the inspected archive's digest, the upload is skipped. Read-back
+   requires npm's SHA-512 integrity, compares the downloaded tarball byte for byte,
+   and verifies its npm Sigstore attestation with `gh attestation verify`.
+   The signing certificate must name the release commit. A differing digest,
+   different downloaded bytes, missing or mismatched provenance, deprecation,
+   recorded unpublication, or an existing `baselabs_request_seal_core-v<version>`
+   Git tag refuses the release.
 6. The keyless `npm-published-package` job depends on upload. It installs the exact
    public version in a fresh consumer, verifies its provenance with `npm audit
    signatures`, checks the version and exports, and removes its temporary directory.
@@ -52,7 +54,8 @@ commit has that check and is reachable from the default branch.
    from `release-assets`. It contains `request-seal-core-<version>.tgz`, the
    `request-seal-core-<version>-docs.tar.gz` API reference, a `SHA256SUMS` for the
    two archives, `pack.json`, `CHANGELOG.md`, `registry.json`, and
-   `provenance.json` when npm supplies attestations. The docs archive's root
+   the npm attestations response as `provenance.json`, and the verified SLSA
+   bundle as `provenance.sigstore.json`. The docs archive's root
    `release.json` names the package, version, and release commit.
    The `npm-inspected-<run attempt>` artifact retains the inspected archive and
    its checksum when planning or staging refuses or while approval is pending.

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {existingPackage, publicationPlan, registryURL, verifyReadBack} from '../scripts/registry-check.ts';
+import {existingPackage, provenanceBundle, publicationPlan, registryURL, verifiedSourceCommit, verifyReadBack} from '../scripts/registry-check.ts';
 
 // Constructed response data exercises pure decisions; no registry or service is simulated.
 const identity = {name: '@request-seal/core', version: '0.5.1'};
@@ -59,4 +59,32 @@ test('read-back checks actual bytes and refuses unsafe registry asset destinatio
   for (const url of [undefined, 'invalid', 'http://registry.npmjs.org/a', 'https://example.com/a', 'https://user:pass@registry.npmjs.org/a', dist.tarball + '?token=value', dist.tarball + '#fragment']) {
     assert.throws(() => registryURL(url));
   }
+});
+
+test('read-back requires a single SLSA bundle alongside the npm publish attestation', () => {
+  const bundle = {mediaType: 'application/vnd.dev.sigstore.bundle.v0.3+json'};
+  const provenance = {predicateType: 'https://slsa.dev/provenance/v1', bundle};
+  const publish = {predicateType: 'https://github.com/npm/attestation/tree/main/specs/publish/v0.1', bundle: {}};
+  assert.equal(provenanceBundle({attestations: [publish, provenance]}), bundle);
+  assert.throws(() => provenanceBundle({attestations: [publish]}), /exactly one/);
+  assert.throws(() => provenanceBundle({attestations: [provenance, provenance]}), /exactly one/);
+  assert.throws(() => provenanceBundle({attestations: [{...provenance, bundle: null}]}), /Missing npm Sigstore/);
+  assert.throws(() => provenanceBundle({}), /Invalid npm attestations/);
+});
+
+test('matching public bytes cannot be attributed to a different release commit', () => {
+  const publishedCommit = 'a'.repeat(40);
+  const laterCommit = 'b'.repeat(40);
+  const verification = [{verificationResult: {
+    signature: {certificate: {sourceRepositoryDigest: publishedCommit}},
+  }}];
+  assert.equal(publicationPlan(identity, 200, pkg, archive), 'read-back');
+  verifyReadBack(archive, archive.slice());
+  assert.equal(verifiedSourceCommit(verification, publishedCommit), publishedCommit);
+  assert.throws(() => verifiedSourceCommit(verification, laterCommit), /differs from release_commit/);
+  assert.throws(() => verifiedSourceCommit([], publishedCommit), /exactly one verified/);
+  assert.throws(() => verifiedSourceCommit([{verificationResult: {}}], publishedCommit), /Missing verified npm signing certificate/);
+  assert.throws(() => verifiedSourceCommit([{verificationResult: {
+    signature: {certificate: {sourceRepositoryDigest: 'a'}},
+  }}], publishedCommit), /did not identify the source commit/);
 });

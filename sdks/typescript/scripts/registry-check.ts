@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {readFileSync, writeFileSync, appendFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
@@ -6,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 export type Identity = Readonly<{name: string; version: string}>;
 type Document = Record<string, unknown>;
 const registry = 'https://registry.npmjs.org';
+const slsaProvenance = 'https://slsa.dev/provenance/v1';
 const record = (value: unknown): value is Document => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Package absence is a different refusal from a version that has not been staged yet. */
@@ -55,6 +57,28 @@ export function verifyReadBack(inspected: Uint8Array, served: Uint8Array): void 
   assert.equal(Buffer.compare(inspected, served), 0, 'npm served bytes differ from the inspected package.tgz');
 }
 
+export function provenanceBundle(document: unknown): Document {
+  assert.ok(record(document) && Array.isArray(document.attestations), 'Invalid npm attestations document');
+  const entries = document.attestations.filter((entry): entry is Document => record(entry) && entry.predicateType === slsaProvenance);
+  assert.equal(entries.length, 1, 'Expected exactly one npm SLSA provenance entry');
+  const bundle = entries[0]?.bundle;
+  assert.ok(record(bundle), 'Missing npm Sigstore provenance bundle');
+  return bundle;
+}
+
+export function verifiedSourceCommit(results: unknown, releaseCommit: string): string {
+  assert.ok(Array.isArray(results) && results.length === 1, 'Expected exactly one verified npm provenance result');
+  const result: unknown = results[0];
+  assert.ok(record(result) && record(result.verificationResult), 'Missing verified npm provenance');
+  const {signature} = result.verificationResult;
+  assert.ok(record(signature) && record(signature.certificate), 'Missing verified npm signing certificate');
+  const {sourceRepositoryDigest} = signature.certificate;
+  assert.ok(typeof sourceRepositoryDigest === 'string' && /^[0-9a-f]{40}$/.test(sourceRepositoryDigest),
+    'npm signing certificate did not identify the source commit');
+  assert.equal(sourceRepositoryDigest, releaseCommit, 'npm provenance source commit differs from release_commit');
+  return sourceRepositoryDigest;
+}
+
 async function packageMetadata(name: string): Promise<{status: number; document: unknown}> {
   const response = await fetch(`${registry}/${encodeURIComponent(name)}`, {signal: AbortSignal.timeout(30_000), cache: 'no-store', redirect: 'error'});
   return {status: response.status, document: response.status === 200 ? await response.json() : null};
@@ -73,7 +97,8 @@ async function main(): Promise<void> {
   const {status, document} = await packageMetadata(identity.name);
   existingPackage(identity.name, status, document);
   if (mode === 'existing') return;
-  const archive = readFileSync('artifacts/package.tgz');
+  const archivePath = 'artifacts/package.tgz';
+  const archive = readFileSync(archivePath);
   const action = publicationPlan(identity, status, document, archive);
   const output = process.env.GITHUB_OUTPUT;
   assert.ok(output, 'GITHUB_OUTPUT is required');
@@ -89,15 +114,24 @@ async function main(): Promise<void> {
   }
   const published = ((document as Document).versions as Document)[identity.version] as Document;
   const dist = published.dist as Document;
+  assert.equal(typeof dist.integrity, 'string', 'Missing npm dist.integrity for public read-back');
   verifyReadBack(archive, await asset(dist.tarball));
-  assert.match(process.env.RELEASE_COMMIT ?? '', /^[0-9a-f]{40}$/, 'RELEASE_COMMIT must identify the checked-out source');
-  writeFileSync('artifacts/registry.json', JSON.stringify({name: identity.name, version: identity.version, sourceCommit: process.env.RELEASE_COMMIT, dist}, null, 2) + '\n');
-  if (dist.attestations !== undefined) {
-    assert.ok(record(dist.attestations), 'Invalid npm attestations metadata');
-    const provenance = await asset(dist.attestations.url);
-    assert.ok(record(JSON.parse(new TextDecoder().decode(provenance))), 'Invalid npm provenance document');
-    writeFileSync('artifacts/provenance.json', provenance);
-  }
+  const {RELEASE_COMMIT: releaseCommit, GITHUB_REPOSITORY: repository, GITHUB_REF: ref} = process.env;
+  assert.ok(releaseCommit && /^[0-9a-f]{40}$/.test(releaseCommit), 'RELEASE_COMMIT must identify the checked-out source');
+  assert.ok(repository && ref?.startsWith('refs/heads/'), 'Missing GitHub repository or source ref');
+  assert.ok(record(dist.attestations), 'Missing npm attestations metadata');
+  const provenance = await asset(dist.attestations.url);
+  const bundle = provenanceBundle(JSON.parse(new TextDecoder().decode(provenance)));
+  const bundlePath = 'artifacts/provenance.sigstore.json';
+  writeFileSync(bundlePath, JSON.stringify(bundle) + '\n');
+  const verified = execFileSync('gh', [
+    'attestation', 'verify', archivePath, '--bundle', bundlePath, '--digest-alg', 'sha512',
+    '--repo', repository, '--cert-identity', `https://github.com/${repository}/.github/workflows/publish.yml@${ref}`,
+    '--source-digest', releaseCommit, '--predicate-type', slsaProvenance, '--deny-self-hosted-runners', '--format', 'json',
+  ], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']});
+  const sourceCommit = verifiedSourceCommit(JSON.parse(verified), releaseCommit);
+  writeFileSync('artifacts/provenance.json', provenance);
+  writeFileSync('artifacts/registry.json', JSON.stringify({name: identity.name, version: identity.version, sourceCommit, dist}, null, 2) + '\n');
   appendFileSync(output, 'published=true\n');
   console.log(`Read back identical public bytes for ${identity.name}@${identity.version}; nothing was replaced.`);
 }
