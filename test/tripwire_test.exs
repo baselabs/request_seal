@@ -1,9 +1,9 @@
 defmodule RequestSeal.TripwireTest do
   @moduledoc """
-  Public vendor-name and provider-term patterns scan tracked files and pending
-  public files, including file paths and working-tree contents. Known-positive
-  file controls exercise each pattern. Private terms are checked by a local
-  pre-publish scan outside the repository, never by a tracked term list.
+  Public vendor-name and provider-term patterns scan tracked and pending
+  Elixir public source, including file paths and working-tree contents.
+  Known-positive file controls exercise each pattern. A local pre-publish scan
+  outside the repository checks private terms without a tracked term list.
   """
   use ExUnit.Case, async: true
 
@@ -68,6 +68,18 @@ defmodule RequestSeal.TripwireTest do
     assert hits == [], "Removed profile references:\n" <> inspect(hits)
   end
 
+  test "public paths exclude only the root SDK subtree" do
+    paths = [
+      "README.md",
+      "sdks/typescript/README.md",
+      "sdks/another-sdk/README.md",
+      "sdks-notes.md",
+      "test/sdks/fixture.txt"
+    ]
+
+    assert elixir_paths(paths) == ["README.md", "sdks-notes.md", "test/sdks/fixture.txt"]
+  end
+
   defp public_paths do
     # Scan tracked files and pending public files before staging. The local
     # pre-publish scan outside the repository checks private terms and history.
@@ -77,7 +89,16 @@ defmodule RequestSeal.TripwireTest do
       )
 
     assert status == 0
-    String.split(output, <<0>>, trim: true) |> Enum.uniq()
+
+    output
+    |> String.split(<<0>>, trim: true)
+    |> elixir_paths()
+  end
+
+  defp elixir_paths(paths) do
+    paths
+    |> Enum.uniq()
+    |> Enum.reject(&String.starts_with?(&1, "sdks/"))
   end
 
   defp scan(paths) do

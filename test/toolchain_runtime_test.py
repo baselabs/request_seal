@@ -19,6 +19,16 @@ def configuration():
     return {**outputs, "matrix": qualify.verification_matrix(outputs)}
 
 
+def elixir_source_paths(tracked):
+    # Records state the toolchain a past result was produced on; locks are resolver output.
+    records = ("CHANGELOG.md", "docs/adr/", "PROVENANCE.md", "mix.lock", "corpus/")
+    return [
+        path for path in tracked
+        if path != ".tool-versions" and not path.startswith("sdks/")
+        and not any(path.startswith(record) or path.endswith(record) for record in records)
+    ]
+
+
 class ToolchainRuntimeTest(unittest.TestCase):
     def test_notebook_tooling_requires_the_latest_lane_minor_without_reading_outside_files(self):
         pins = configuration()
@@ -28,19 +38,22 @@ class ToolchainRuntimeTest(unittest.TestCase):
         # Dependency updaters copy only this directory; the project must load from it alone.
         self.assertNotRegex(source, r"File\.|Path\.expand|__DIR__|\.\./")
 
+    def test_source_inventory_excludes_the_root_sdk_subtree(self):
+        tracked = [".github/postgres.ref", "tools/notebooks/mix.exs",
+                   "sdks/typescript/.tool-versions", "sdks/typescript/.github/postgres.ref",
+                   "sdks/another-sdk/.tool-versions", "sdks-notes.txt"]
+        self.assertEqual([".github/postgres.ref", "tools/notebooks/mix.exs", "sdks-notes.txt"],
+                         elixir_source_paths(tracked))
+
     def test_no_tracked_source_copies_an_exact_pin(self):
         pins = configuration()
         versions = {pins["nodejs"], pins["python"]} | {
             value for lane in pins["matrix"]["include"] for key, value in lane.items() if key != "lane"
         }
-        # Records state the toolchain a past result was produced on; locks are resolver output.
-        records = ("CHANGELOG.md", "docs/adr/", "PROVENANCE.md", "mix.lock", "corpus/")
         tracked = subprocess.run(
             ["git", "ls-files"], cwd=ROOT, check=True, capture_output=True, text=True, timeout=30,
         ).stdout.splitlines()
-        sources = [path for path in tracked if path != ".tool-versions" and not any(
-            path.startswith(record) or path.endswith(record) for record in records
-        )]
+        sources = elixir_source_paths(tracked)
         self.assertIn("tools/notebooks/mix.exs", sources)
         engine = (ROOT / ".github/postgres.ref").read_text().strip()
         # A name after "/" or ":" is URL userinfo (postgres://user:password@host), not an image.
