@@ -89,7 +89,7 @@ test('documented runtime lanes equal the exact CI lanes and the package floor', 
   assert.deepEqual(Object.keys(browser.devDependencies), ['playwright']);
   const publish = read('../../.github/workflows/publish.yml');
   assert.match(publish, /workflow_dispatch:/);
-  assert.match(publish, /npm stage publish \.\/artifacts\/package\.tgz --provenance/);
+  assert.match(publish, /npm stage publish "\$RUNNER_TEMP\/npm-inspected\/package\.tgz" --provenance/);
   assert.doesNotMatch(publish, /uses: \.\/\.github\/workflows\/ci.yml/);
   assert.match(browserJob, /runs-on: ubuntu-24\.04/);
 });
