@@ -447,3 +447,18 @@ regexTarget = "line"
 regexes = [
   '''^\s*"httpwg-structured-fields/(key-generated|serialisation-tests/key-generated|serialisation-tests/token-generated|token-generated|token)\.json":\s+"[0-9a-f]{64}",?$''',
 ]
+
+# One inline PKCS#1 block in a negative test. Its BEGIN and END markers are on one
+# line, under 200 characters apart: too short for a usable RSA private key (even a
+# 512-bit key needs about 400 base64 characters). Both conditions must match: that
+# file, and a block that short.
+[[allowlists]]
+description = "Short inline RSA PRIVATE KEY block in the TypeScript crypto negative tests"
+condition = "AND"
+paths = [
+  '''^sdks/typescript/test/crypto-fixes\.test\.ts$''',
+]
+regexTarget = "match"
+regexes = [
+  '''(?s)^-----BEGIN RSA PRIVATE KEY-----.{0,200}-----END RSA PRIVATE KEY-----$''',
+]
