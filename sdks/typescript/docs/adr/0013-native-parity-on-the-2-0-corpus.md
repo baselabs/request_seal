@@ -1,4 +1,4 @@
-# 0013 — Reach native parity with RequestSeal for Elixir 2.0 in 0.6
+# 0013 — Reach native parity with RequestSeal for Elixir 2.0 in 0.7
 
 ## Context
 
@@ -13,7 +13,7 @@ The existing 1.0.0 corpus already uses cases/<surface prefix>/<name>.json, and t
 
 ## Decision
 
-1. Release 0.6.0 repins `CORPUS_PIN` and `ELIXIR_ERROR_PIN` to the published Elixir 2.0.0, enforces manifest === cases/<id>.json and the ID’s surface-prefix equality, with named rejection tests for every mismatch, and executes every 2.0 surface under the strict gate
+1. Release 0.7.0 repins `CORPUS_PIN` and `ELIXIR_ERROR_PIN` to the published Elixir 2.0.0, enforces manifest === cases/<id>.json and the ID’s surface-prefix equality, with named rejection tests for every mismatch, and executes every 2.0 surface under the strict gate
    ([0005](0005-shared-corpus-and-separate-pins.md)).
 2. Every new primitive is native WebCrypto with no added dependency
    ([0002](0002-zero-runtime-dependencies-and-webcrypto.md)): A128KW and A256KW wrap and unwrap
@@ -37,11 +37,13 @@ The existing 1.0.0 corpus already uses cases/<surface prefix>/<name>.json, and t
 8. Native custody parity includes indexed UnwrapItem delivery through an owned sink, independent per-index settlement with results returned in input order, and capability-identity cleanup without releasing an already accepted key. Derivation carries an explicit target/curve and domain, yields an unusable provisional child, and requires acknowledged atomic commit before use. A lost commit outcome triggers releaseChild under a fresh 1,000 ms context; unconfirmed destruction returns the cleanup variant. Required release/child-release operations are idempotent, and all published derivation families and hpke.derive_key_pair vectors execute under the strict gate. Local generation follows the public algorithm/option contract. Coordinator process and control-loop details remain subject to the 2.8 redesign.
 9. The reciprocal exchange ([0008](0008-reciprocal-exchange-with-the-published-elixir-package.md))
    repins to the published 2.0.0 and adds rounds for the new algorithms. `CHANGELOG.md` lists
-   each break under 0.6.0.
+   each break under 0.7.0.
 
 ## Consequences
 
-Work starts when Elixir 2.0.0 is published, after which 0.6.0 is released. The 0.6 line is
+Amended 2026-11-30: the parity release moves from 0.6.0 to 0.7.0. Exports added before Elixir 2.0.0 was published ship as 0.6.0, because the [compatibility contract](../reference/compatibility.md) releases new exports in a minor; that release makes none of the breaks below.
+
+Work starts when Elixir 2.0.0 is published, after which 0.7.0 is released. The 0.7 line is
 breaking for callers that encrypt with GCMKW or `dir` or pass function signers. Per-runtime
 X25519 support must be observed on every lane, including the browsers
 ([0011](0011-pinned-browser-engine-lanes.md)). The camelCase option names here are this

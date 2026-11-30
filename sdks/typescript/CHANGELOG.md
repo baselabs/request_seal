@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 - 2026-11-30
 
 - Verify the served npm tarball's Sigstore provenance before recording its
   source commit and refuse a dispatch for a different commit.

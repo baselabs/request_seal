@@ -1,6 +1,6 @@
 {
   "name": "@request-seal/core",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Standards-based HTTP message signatures and JOSE for web-standard runtimes.",
   "type": "module",
   "license": "Apache-2.0",

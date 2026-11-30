@@ -8,10 +8,10 @@ Include the affected versions and a reproduction. Avoid private keys or live cre
 
 | Version | Security fixes |
 | --- | --- |
-| 0.5.x | Yes; use the latest patch |
-| 0.4.x and earlier | No; upgrade to 0.5.x. Releases affected by a published advisory are deprecated on npm |
+| 0.6.x | Yes; use the latest patch |
+| 0.5.x and earlier | No; upgrade to 0.6.x. Releases affected by a published advisory are deprecated on npm |
 
-Security fixes ship in the current 0.5.x line. Check the [changelog](CHANGELOG.md)
+Security fixes ship in the current 0.6.x line. Check the [changelog](CHANGELOG.md)
 for changes before upgrading. Version 0.1.0 was published manually without
 provenance; trusted publishing began with 0.2.0.
 
