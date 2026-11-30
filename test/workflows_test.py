@@ -147,7 +147,7 @@ class QualificationTest(unittest.TestCase):
                     expected = "${{ " + output + ".outputs.python }}"
                     setups = [step for step in steps if step.get("uses", "").startswith("actions/setup-python@")]
                     if (path.name, job) in {("ci.yml", "ts-browsers"), ("ci.yml", "ts-os-trust-denied"),
-                                             ("publish.yml", "npm-stage"),
+                                             ("publish.yml", "npm-stage"), ("publish.yml", "npm-stage-plan"),
                                              ("pages.yml", "deploy")}:
                         self.assertEqual([], setups)
                         self.assertFalse(any("python3" in step.get("run", "") or
@@ -362,7 +362,7 @@ class QualificationTest(unittest.TestCase):
         self.assertNotIn("teardown", proofs)
         self.assertEqual({"release-preflight", "release-gate-verdict", "teardown"}, set(pub["upload"]["needs"]))
         self.assertNotIn("environment", pub["teardown"])
-        self.assertEqual(pub["upload"]["if"], pub["teardown"]["if"])
+        self.assertEqual("inputs.package == 'request_seal' && " + pub["upload"]["if"], pub["teardown"]["if"])
         self.assertEqual("${{ inputs.release_commit }}", pub["teardown"]["steps"][1]["with"]["ref"])
         self.assertEqual("toolchain", proofs["mutations"]["needs"])
         for job, command in (
@@ -458,10 +458,10 @@ class QualificationTest(unittest.TestCase):
         self.assertNotIn("needs", preflight)
         self.assertNotIn("environment", preflight)
         self.assertEqual({"contents": "read", "checks": "read"}, preflight["permissions"])
-        self.assertEqual("inputs.package == 'request_seal' && " + preflight["if"], publication["upload"]["if"])
+        self.assertEqual(preflight["if"], publication["upload"]["if"])
         for job in ("teardown", "release-gate-round"):
             self.assertEqual("release-preflight", publication[job]["needs"])
-            self.assertEqual(publication["upload"]["if"], publication[job]["if"])
+            self.assertEqual("inputs.package == 'request_seal' && " + preflight["if"], publication[job]["if"])
         self.assertIn("needs.release-preflight.result == 'success'", publication["release-gate-verdict"]["if"])
         qualification, npm_candidate, candidate = preflight["steps"][-3:]
         self.assertNotIn("if", qualification)
@@ -490,7 +490,9 @@ class QualificationTest(unittest.TestCase):
                 self.assertIn('test "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH"', first["run"])
                 self.assertIn('[[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]', first["run"])
                 self.assertEqual("${{ inputs.release_commit }}", first["env"]["RELEASE_COMMIT"])
-                if name == "npm-stage":
+                if "environment" in job:
+                    self.assertEqual(actors, job["if"])
+                if name in ("npm-stage", "npm-stage-plan"):
                     continue
                 checkout, ancestry = job["steps"][1:3]
                 self.assertEqual({"ref": "${{ inputs.release_commit }}", "fetch-depth": "0",
@@ -763,8 +765,13 @@ class TypeScriptWorkflowTest(unittest.TestCase):
         prepare, stage, readback, consumer = [publication["npm-" + name] for name in
                                               ("prepare", "stage", "read-back", "published-package")]
         self.assertEqual("release-preflight", prepare["needs"])
-        self.assertEqual("npm-prepare", stage["needs"])
-        self.assertIn("needs.npm-prepare.outputs.action == 'stage'", stage["if"])
+        plan = publication["npm-stage-plan"]
+        self.assertEqual("npm-prepare", plan["needs"])
+        self.assertNotIn("environment", plan)
+        self.assertEqual({"contents": "read"}, plan["permissions"])
+        self.assertIn("inputs.package == '@request-seal/core' && needs.npm-prepare.outputs.action == 'stage'", plan["if"])
+        self.assertEqual(["npm-prepare", "npm-stage-plan"], stage["needs"])
+        self.assertNotIn("inputs.package", stage["if"])
         self.assertEqual("publish", stage["environment"])
         self.assertEqual({"contents": "read", "id-token": "write"}, stage["permissions"])
         self.assertEqual(["npm-prepare", "npm-stage"], readback["needs"])
@@ -772,8 +779,9 @@ class TypeScriptWorkflowTest(unittest.TestCase):
         for job in (prepare, readback, consumer):
             self.assertNotIn("environment", job)
             self.assertNotIn("id-token", job.get("permissions", {}))
-        for job in (prepare, stage, readback, consumer):
+        for job in (prepare, plan, readback, consumer):
             self.assertIn("inputs.package == '@request-seal/core'", job["if"])
+        for job in (prepare, plan, stage, readback, consumer):
             self.assertNotRegex(str(job), r"NODE_AUTH_TOKEN|NPM_TOKEN|secrets\.")
         prepare_steps = "\n".join(step.get("run", "") for step in prepare["steps"])
         sequence = ("registry-check.ts existing", "baselabs_request_seal_core-v",
