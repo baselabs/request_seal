@@ -366,6 +366,40 @@ defmodule RequestSeal.AshTest do
            }
   end
 
+  test "scope distinguishes a checked time bound from a signature without timestamps" do
+    {:ok, handle} = Custody.Local.generate("ed25519", [])
+    on_exit(fn -> Custody.Local.release(handle) end)
+    {:ok, key} = Custody.public_key(handle)
+    {:ok, message} = Message.request("GET", "https://example.com/", [], nil)
+    now = 1_618_884_474
+    components = ~s[("@method")]
+
+    {:ok, policy} =
+      Policy.new(%{
+        algorithms: ["ed25519"],
+        components: components,
+        key_resolver: fn _ -> {:ok, %{algorithm: "ed25519", key: key}} end,
+        freshness: %{clock: fn -> now end, max_age: nil, skew: 0, require_expires: false},
+        content: :not_required,
+        replay: :not_required
+      })
+
+    for {params, status} <- [{"", :unbounded}, {";created=#{now}", :evaluated}] do
+      spec = %{label: "sig", algorithm: "ed25519", signature_input: components <> params}
+      assert {:ok, signed} = RequestSeal.sign(message, spec, handle)
+      assert {:ok, v} = RequestSeal.verify(signed, policy, label: "sig")
+      binding = %{caller_binding() | unattributed: :anonymous}
+
+      assert {:ok, %{context: %{request_seal: %{freshness: ^status}}}} =
+               RequestSeal.Ash.scope(v, binding)
+
+      legacy = %{v | freshness: Map.delete(v.freshness, :checked?)}
+
+      assert {:ok, %{context: %{request_seal: %{freshness: ^status}}}} =
+               RequestSeal.Ash.scope(legacy, binding)
+    end
+  end
+
   test "binding requires every choice and rejects unknown keys and bare tenants" do
     v = %{verified() | principal: %{role: :reader, tenant: "a"}}
     b = caller_binding()

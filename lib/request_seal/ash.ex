@@ -91,11 +91,13 @@ defmodule RequestSeal.Ash do
       and `context` containing only `request_seal` facts: selected `label`,
       `profile`, the principal classification, canonical `covered` identifier
       strings, `content: :not_required | :checked`,
-      `freshness: :not_evaluated | :evaluated`, and
+      `freshness: :not_evaluated | :unbounded | :evaluated`, and
       `replay: :not_required | :claimed`. A `RequestSeal.Replay.Receipt`
       projects only to `:claimed`; context never includes receipt contents, the
       principal value, keyid, parameters, message bytes, or keys. These facts
-      are policy input, not an authorization decision or telemetry labels.
+      are policy input. Freshness is `:evaluated` when a time bound was
+      checked and `:unbounded` when the policy allowed both timestamps to be
+      absent.
     * `{:error, %RequestSeal.Error{layer: :binding}}` - reasons:
       `:invalid_verification`, `:invalid_binding`, `:unattributed`,
       `:actor_unbound`, and `:tenant_unbound`. Callback errors, malformed
@@ -190,11 +192,7 @@ defmodule RequestSeal.Ash do
                  covered: verification.signature.covered,
                  content:
                    if(verification.content == :not_required, do: :not_required, else: :checked),
-                 freshness:
-                   if(verification.freshness == :not_evaluated,
-                     do: :not_evaluated,
-                     else: :evaluated
-                   ),
+                 freshness: freshness_status(verification.freshness),
                  replay:
                    if(verification.replay == :not_required, do: :not_required, else: :claimed)
                }
@@ -224,15 +222,28 @@ defmodule RequestSeal.Ash do
            when kind in [:content, :representation],
            content
          )) and
-      (freshness == :not_evaluated or
-         match?(
-           %{now: now, created: _, expires: _, max_age: _, skew: _}
-           when is_integer(now),
-           freshness
-         ))
+      freshness_status(freshness) != nil
   end
 
   defp valid_verification?(_), do: false
+
+  defp freshness_status(:not_evaluated), do: :not_evaluated
+
+  defp freshness_status(
+         %{now: now, created: created, expires: expires, max_age: _, skew: _} = facts
+       )
+       when is_integer(now) and (is_nil(created) or is_integer(created)) and
+              (is_nil(expires) or is_integer(expires)) do
+    checked? = created != nil or expires != nil
+
+    case Map.get(facts, :checked?, checked?) do
+      true when checked? -> :evaluated
+      false when not checked? -> :unbounded
+      _ -> nil
+    end
+  end
+
+  defp freshness_status(_), do: nil
 
   defp profile?(%{name: :rfc9421} = p), do: map_size(p) == 1
 

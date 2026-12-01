@@ -386,7 +386,8 @@ defmodule RequestSeal.VerificationTest do
                         created: 1_618_884_480,
                         expires: if(age, do: nil, else: 1_618_884_540),
                         max_age: age,
-                        skew: skew
+                        skew: skew,
+                        checked?: true
                       }
                   }}
       else
@@ -441,6 +442,18 @@ defmodule RequestSeal.VerificationTest do
         :freshness
       )
     end
+  end
+
+  test "freshness facts report when neither time bound was checked" do
+    v = vector("B.2.6")
+
+    {without, message} =
+      resign(message(v), v, String.replace(parameters(v), ";created=1618884473", ""))
+
+    freshness = %{clock: fn -> 1_618_884_473 end, max_age: nil, skew: 0, require_expires: false}
+
+    assert {:ok, %{freshness: %{checked?: false, created: nil, expires: nil}}} =
+             RequestSeal.verify(message, policy(without, freshness: freshness), label: v["label"])
   end
 
   test "explicit labels, both dictionaries and parameter types are mandatory" do

@@ -155,6 +155,8 @@ The scope always requests `authorize?: true`. `RequestSeal.Ash.Scope.to_opts/1` 
 
 Ash's explicit actor, tenant, and authorization options override scope values; do not pass `authorize?: false` on an authenticated action. Context contains only bounded verification facts, excluding principal values, parameters, key IDs, bytes, keys, and receipt contents. A replay receipt becomes `replay: :claimed`.
 
+Context reports `freshness: :evaluated` when verification checked a time bound, `:unbounded` when the freshness policy allowed both timestamps to be absent, and `:not_evaluated` when the policy skipped freshness checks.
+
 Tenant filters constrain reads, not records already loaded under another tenant. For update/destroy actions, enforce the original record's tenant against the action tenant in your policies, and pass the intended `tenant:` explicitly or use `Scope.to_opts/1`. A query filter alone cannot guard a loaded record mutation. Map principals to minimal non-secret actors: Ash Forbidden inspection and enabled policy-breakdown logs can expose your actor.
 
 ## Errors

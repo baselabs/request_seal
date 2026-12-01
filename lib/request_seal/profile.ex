@@ -163,7 +163,8 @@ defmodule RequestSeal.Profile do
   ## Returns
 
     * `{:ok, :not_evaluated}` - when freshness is not evaluated.
-    * `{:ok, facts}` - freshness facts `%{now: _, created: _, expires: _, max_age: _, skew: _}`.
+    * `{:ok, facts}` - freshness facts with `now`, `created`, `expires`, `max_age`,
+      `skew`, and `checked?`. `checked?` indicates whether a time bound was checked.
     * `{:error, %RequestSeal.Error{}}` - reasons this function can return:
       `:missing_required_component`, `:unexpected_component` (layer
       `:policy`); `:invalid_clock`, `:missing_created`, `:missing_expires`,

@@ -2,6 +2,8 @@
 
 ## Unreleased 2.0.0
 
+- Record whether verification checked a time bound and report `:unbounded`
+  in Ash scope when a freshness policy accepted a signature without timestamps.
 - Require HTTP error statuses (400–599) when Plug verification, scope binding,
   or response signing sends a failure response.
 - Require repeated Plug verification to match the configured policy source,

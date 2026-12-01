@@ -624,7 +624,9 @@ defmodule RequestSeal.Conformance.Surfaces do
           "not_evaluated"
 
         f ->
-          Map.new(f, fn {k, value} ->
+          f
+          |> Map.take([:now, :created, :expires, :max_age, :skew])
+          |> Map.new(fn {k, value} ->
             {to_string(k), if(value == nil, do: nil, else: C.number(value))}
           end)
       end

@@ -20,8 +20,9 @@ defmodule RequestSeal.Verification do
   `content` is `:not_required` or the `RequestSeal.Digest.check/3` or
   `RequestSeal.Digest.check_stream/3` result (`kind`, `checked`, `bytes`,
   `unsupported`). `freshness` is `:not_evaluated` or
-  a map of `now`, `created`, `expires`, `max_age`, and `skew`. `replay` is
-  `:not_required` or a `RequestSeal.Replay.Receipt` after one atomic claim.
+  a map of `now`, `created`, `expires`, `max_age`, `skew`, and `checked?`.
+  `checked?` is true when verification checked a creation or expiration bound.
+  `replay` is `:not_required` or a `RequestSeal.Replay.Receipt` after one atomic claim.
   The receipt contains only adapter module and exclusive retention end. Generic `principal` is
   `:unattributed`: generic validity, including HMAC shared-secret possession,
   establishes no trusted identity. Profile implementations own any trusted

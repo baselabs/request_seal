@@ -48,7 +48,8 @@ defmodule RequestSeal.Freshness do
            created: created,
            expires: expires,
            max_age: policy.max_age,
-           skew: policy.skew
+           skew: policy.skew,
+           checked?: created != nil or expires != nil
          }}
     end
   end
