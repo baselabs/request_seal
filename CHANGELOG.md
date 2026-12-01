@@ -14,8 +14,6 @@
   body, including when the replay buffer is restored before verification.
 - Qualify the TypeScript SDK in this repository and use a package selector for
   Hex and npm publication. The npm package keeps its name, @request-seal/core.
-- Require a readable, nonempty Elixir security advisory feed before CI runs
-  `mix deps.audit` and log the fetched snapshot commit.
 
 - Accept the expanded custody context in replay stores and combine purpose-bound
   resolver results with credential or principal replay scopes.

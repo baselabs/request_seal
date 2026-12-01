@@ -13,8 +13,6 @@ hosted macOS, including kqueue timeout and closed-descriptor cleanup checks.
 mix deps.get
 python3 scripts/check.py
 ```
-CI fetches the Elixir security advisory database before auditing dependencies and
-fails if the feed is unreadable or empty.
 Tests use real local cryptography and temporary integration processes; no service starts automatically.
 Set `REQUESTSEAL_REPLAY_PG_URL` for database tests. Use `mix test --include live_source`
 for live directories; `REQUESTSEAL_DISCOVERY_CACERTS` can select a PEM trust bundle.

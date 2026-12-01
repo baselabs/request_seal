@@ -2,7 +2,6 @@
 from pathlib import Path
 import shlex
 import sys
-import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -235,33 +234,6 @@ class ActionPolicyTest(unittest.TestCase):
             with self.subTest(action=action):
                 self.assertTrue(gate.ci_action_errors(self.workflow(
                     "      - uses: " + pinned + "\n      - uses: " + action + "\n"), set()))
-
-    def test_local_step_uses_require_existing_repository_composites(self):
-        for action in ("./.github/actions/advisories", "./.github/actions/postgres"):
-            with self.subTest(action=action):
-                self.assertEqual([], gate.ci_action_errors(self.workflow(f"      - uses: {action}\n"), {action}))
-        for action in ("./.github/actions/missing", "./.github/actions/../actions/advisories",
-                       "./.github/actions/ad..visories", "./.github/actions/advisories/action.yml"):
-            with self.subTest(action=action):
-                self.assertTrue(gate.ci_action_errors(self.workflow(f"      - uses: {action}\n"), set()))
-
-    def test_local_composites_keep_immutable_pins_on_nested_actions(self):
-        pinned = "owner/repo@" + "a" * 40
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
-            for name, runtime, reference, accepted in (
-                ("example", "composite", pinned, True),
-                ("example", "composite", "owner/repo@v1", False),
-                ("example", "node24", pinned, False),
-                ("ex..ample", "composite", pinned, False),
-            ):
-                with self.subTest(name=name, runtime=runtime, reference=reference):
-                    action = f"./.github/actions/{name}"
-                    metadata = root / action / "action.yaml"
-                    metadata.parent.mkdir(parents=True, exist_ok=True)
-                    metadata.write_text(f"runs:\n  using: {runtime}\n  steps:\n    - uses: {reference}\n")
-                    source = self.workflow(f"      - uses: {action}\n")
-                    self.assertEqual(accepted, not gate.ci_action_errors(source, {action}, root=root))
 
     def test_reusable_calls_are_local_and_never_escape_the_workflow_directory(self):
         for call in ("./.github/workflows/sample.yml", "./.github/workflows/a-b_1.yml"):

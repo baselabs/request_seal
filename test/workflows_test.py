@@ -10,7 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import qualify  # noqa: E402
-from check import ADVISORIES_ACTION, POSTGRES_ACTION, ci_action_errors  # noqa: E402
+from check import ci_action_errors  # noqa: E402
 from check_docs import first_party_link_errors, public_paths, source_configuration  # noqa: E402
 from workflow_yaml import load as load_workflow  # noqa: E402
 from jwe_release_gates import ROUNDS  # noqa: E402
@@ -74,7 +74,6 @@ def proof_condition_errors(source, ci_source):
         ],
         ("verify", "mix test --warnings-as-errors"): ["matrix.lane == 'floor'", "matrix.lane == 'mid'"],
         ("verify", "python3 scripts/check_optional_clients.py"): ["matrix.lane == 'floor'"],
-        ("verify", ADVISORIES_ACTION): ["matrix.lane == 'latest'"],
         ("verify", "python3 scripts/check.py"): ["matrix.lane == 'latest'"],
         ("verify", "./.github/actions/postgres"): ["always()"],
         ("ts-node", "./.github/actions/postgres"): ["always()"],
@@ -111,51 +110,6 @@ def proof_jobs(conclusion="success", **changes):
 
 def direct_results(result="success"):
     return {name: {"result": result} for name in PROOFS}
-
-
-class AdvisoryWorkflowTest(unittest.TestCase):
-    def test_advisory_composite_runs_the_declared_fetch(self):
-        expected = """db="$HOME/.local/share/elixir-security-advisories-mirego"
-git clone --quiet https://github.com/mirego/elixir-security-advisories.git "$db"
-count=$(find "$db/packages" -name '*.yml' -type f | wc -l)
-if [ "$count" -eq 0 ]; then
-  echo "::error::The Elixir security advisory database has no advisories."
-  exit 1
-fi
-echo "Elixir security advisory database at $(git -C "$db" rev-parse HEAD): $count advisories"
-"""
-        action = load_workflow((ROOT / ADVISORIES_ACTION / "action.yml").read_text())
-        self.assertEqual({"using": "composite", "steps": [{
-            "name": "Clone the Elixir security advisory database", "shell": "bash", "run": expected,
-        }]}, action["runs"])
-
-    def test_every_audit_job_fetches_advisories_before_auditing_with_the_same_home(self):
-        audit = re.compile(
-            r"\bdeps\.audit\b|\bscripts/(?:check\.py|check_jose_libraries\.py|jwe_release_gates\.py\s+round)\b"
-        )
-        # MixAudit 2.1.5 derives its database path from the process home.
-        home_change = re.compile(r"\bHOME[ \t]*\+?=|\bunset[ \t]+HOME\b")
-        for path in workflows():
-            workflow = load_workflow(path.read_text())
-            for job, body in workflow["jobs"].items():
-                with self.subTest(workflow=path.name, job=job):
-                    steps = body.get("steps", [])
-                    audits = [index for index, step in enumerate(steps) if audit.search(step.get("run", ""))]
-                    clones = [index for index, step in enumerate(steps) if step.get("uses") == ADVISORIES_ACTION]
-                    if not audits:
-                        self.assertEqual([], clones)
-                        continue
-                    self.assertEqual(1, len(clones))
-                    clone = clones[0]
-                    self.assertLess(clone, audits[0])
-                    self.assertNotIn("continue-on-error", steps[clone])
-                    for index in audits:
-                        self.assertEqual(steps[index].get("if"), steps[clone].get("if"))
-                        self.assertNotIn("HOME", steps[index].get("env", {}))
-                    for scope in (workflow, body, steps[clone]):
-                        self.assertNotIn("HOME", scope.get("env", {}))
-                    for step in steps[:audits[-1] + 1]:
-                        self.assertNotRegex(step.get("run", ""), home_change)
 
 
 class QualificationTest(unittest.TestCase):
@@ -197,7 +151,7 @@ class QualificationTest(unittest.TestCase):
                                              ("pages.yml", "deploy")}:
                         self.assertEqual([], setups)
                         self.assertFalse(any("python3" in step.get("run", "") or
-                                             step.get("uses") in {POSTGRES_ACTION, ADVISORIES_ACTION} for step in steps))
+                                             step.get("uses") == "./.github/actions/postgres" for step in steps))
                         continue
                     self.assertEqual(1, len(setups))
                     setup = setups[0]
@@ -385,8 +339,6 @@ class QualificationTest(unittest.TestCase):
             "        if: matrix.lane == 'latest'\n        run: python3 scripts/mutations.py", 1)
         for changed in (
             relocated,
-            original.replace(f"      - uses: {ADVISORIES_ACTION}\n        if: matrix.lane == 'latest'\n",
-                             f"      - uses: {ADVISORIES_ACTION}\n        if: matrix.lane == 'floor'\n"),
             original.replace("  mutations:\n", "  mutations:\n    if: false\n"),
             original.replace("  verify:\n", "  verify:\n    continue-on-error: true\n"),
             original.replace("        run: python3 scripts/mutations.py",

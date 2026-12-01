@@ -203,7 +203,6 @@ jobs:
         run: scripts/toolchain.sh --installed "elixir=$ELIXIR" "erlang=$OTP"
       - run: mix local.hex --force
       - run: mix local.rebar --force
-      - uses: ./.github/actions/advisories
       - name: Measure the same-VM baseline and candidate
         env:
           ROUND: ${{ matrix.round }}

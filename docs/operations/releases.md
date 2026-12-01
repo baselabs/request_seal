@@ -330,10 +330,8 @@ punctuation, unbalanced closing parentheses and trailing entity references.
 
 Root, `tools/notebooks` and `scripts/jose_libraries` have separate lockfiles and
 advisory surfaces. Hosted qualification fetches each with `--check-locked` and
-runs both `mix hex.audit` and `mix deps.audit`. CI fetches the Elixir security
-advisory database before auditing dependencies and fails if the feed is
-unreadable or empty. Fresh consumers install from the unpacked Hex build and
-resolve dependencies without a seed lock. Shared Hex
+runs both `mix hex.audit` and `mix deps.audit`. Fresh consumers install from the
+unpacked Hex build and resolve dependencies without a seed lock. Shared Hex
 qualification checks the archive file set against the package declaration.
 Only a separate default-branch
 scheduled or dispatched drift report may otherwise resolve fresh; it has no
