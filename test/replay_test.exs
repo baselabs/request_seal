@@ -302,6 +302,7 @@ defmodule RequestSeal.ReplayTest do
       assert pending.claim.key == encode.("b3k2pp5k7z-50gnwp.yemd")
       assert pending.claim.namespace == Atom.to_string(encoding)
       assert pending.claim.retain_until == @created + 63
+      error(Replay.spend(Map.delete(pending, :clock)), :invalid_options, :input)
 
       :atomics.put(time, 1, @created + 63)
       error(Replay.spend(pending), :too_old, :freshness)

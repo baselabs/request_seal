@@ -154,6 +154,11 @@ for (const name of ['fetch', 'node-http'] as const) {
       assert.equal(result.error.reason, 'invalid_options');
       assert.equal(classify(result), 'refused');
       assert.equal(received, 0);
+      assert.equal(result.error.kind, 'adapter');
+      if (result.error.kind === 'adapter') {
+        assert.equal(result.error.stage, 'attach');
+        assert.equal(result.error.attempt, 0);
+      }
     });
   });
   test(`${name} delivery does not trust a response capture failure`, async () => {

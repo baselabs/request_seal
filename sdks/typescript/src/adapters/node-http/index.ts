@@ -1393,7 +1393,7 @@ async function signedRequestOperation(
       const {policy} = responseVerification.value;
       S.need(
         !isPolicy(policy) || policy.replay === "not_required" || policy.replay.spend !== "caller",
-        "node-http", "verify", "invalid_options",
+        "node-http", "attach", "invalid_options",
       );
     }
     let hops = 0, retry = 0;

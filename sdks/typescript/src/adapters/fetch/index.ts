@@ -660,7 +660,7 @@ async function signedFetchOperation(
       const {policy} = responseVerification.value;
       S.need(
         !isPolicy(policy) || policy.replay === "not_required" || policy.replay.spend !== "caller",
-        "fetch", "verify", "invalid_options",
+        "fetch", "attach", "invalid_options",
       );
     }
     // Constructing from another Request resets referrerPolicy unless explicit.

@@ -660,7 +660,7 @@
   },
   {
     "file": "lib/request_seal/replay.ex",
-    "line": 215,
+    "line": 228,
     "expression": "reason",
     "kind": "core",
     "allows": [
@@ -671,19 +671,19 @@
       "expired",
       "too_old"
     ],
-    "comment": "lib/request_seal/replay.ex:215: Forwards bounded errors from Freshness.read/1 and Freshness.recheck/2."
+    "comment": "lib/request_seal/replay.ex:228: Forwards bounded errors from Freshness.read/1 and Freshness.recheck/2."
   },
   {
     "file": "lib/request_seal/replay.ex",
-    "line": 326,
+    "line": 323,
     "expression": "reason",
     "kind": "replay",
     "allows": [],
-    "comment": "lib/request_seal/replay.ex:326: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/replay.ex:323: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/replay.ex",
-    "line": 327,
+    "line": 324,
     "expression": "authentication_reason ( reason )",
     "kind": "core",
     "allows": [
@@ -692,15 +692,15 @@
       "store_timeout",
       "store_failed"
     ],
-    "comment": "lib/request_seal/replay.ex:327: authentication_reason/1 preserves unavailable, indeterminate, and timeout and maps other store errors to store_failed."
+    "comment": "lib/request_seal/replay.ex:324: authentication_reason/1 preserves unavailable, indeterminate, and timeout and maps other store errors to store_failed."
   },
   {
     "file": "lib/request_seal/replay.ex",
-    "line": 372,
+    "line": 369,
     "expression": "reason",
     "kind": "replay",
     "allows": [],
-    "comment": "lib/request_seal/replay.ex:372: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/replay.ex:369: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/signature_base.ex",

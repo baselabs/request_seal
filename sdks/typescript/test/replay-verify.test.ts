@@ -5,6 +5,15 @@ import * as api from '../src/index.ts';
 import {coreError} from '../src/errors/types.ts';
 const A = api as any;
 function value<T>(r: api.ReplayStoreResult<T>): T { assert.equal(r.ok, true, JSON.stringify(r)); if (!r.ok) throw new Error('Rejected result'); return r.value; }
+
+function expectCoreError(result: api.Result<unknown>, reason: api.CoreError['reason'], layer: api.CoreError['layer']): void {
+  assert.ok(!result.ok && result.error.kind === 'core');
+  assert.ok(api.isRequestSealError(result.error));
+  const {correlation, ...fields} = result.error;
+  assert.match(correlation, /^[0-9a-f]{16}$/);
+  assert.deepEqual(fields, {kind: 'core', reason, layer, retryable: false, source: null, message: null, detail: null});
+}
+
 const context = () => value(api.withDeadline({timeoutMs: 10000}));
 async function setup() {
   const h = value(await api.Custody.local('ed25519', await readFile('test/fixtures/upstream/crypto/ed25519_private.pem', 'utf8')));
@@ -47,13 +56,13 @@ test('caller spend defers the same nonce claim and samples signed freshness once
       freshness: {...s.attrs.freshness, clock: () => { samples++; return now; }},
       replay: {...s.attrs.replay, spend: 'caller'},
     });
-    assert.deepEqual(
+    expectCoreError(
       api.Policy.create({...s.attrs, replay: {...s.attrs.replay, spend: 'other'}}),
-      api.err(coreError('invalid_policy', 'input')),
+      'invalid_policy', 'input',
     );
-    assert.deepEqual(
+    expectCoreError(
       api.Policy.create({...s.attrs, replay: {...s.attrs.replay, spend: 'caller', extra: true}}),
-      api.err(coreError('invalid_policy', 'input')),
+      'invalid_policy', 'input',
     );
     const first = value(await api.verify(message, policy, {label: 's'})).replay;
     const second = value(await api.verify(message, policy, {label: 's'})).replay;
@@ -63,15 +72,15 @@ test('caller spend defers the same nonce claim and samples signed freshness once
     first.claim.key.fill(0);
     assert.deepEqual(first.claim.key, new TextEncoder().encode('nonce'));
     now = 163;
-    assert.deepEqual(await api.Replay.spend(first), api.err(coreError('too_old', 'freshness')));
+    expectCoreError(await api.Replay.spend(first), 'too_old', 'freshness');
     assert.equal(samples, 3);
     assert.equal(s.events.includes('store'), false);
     now = 162;
     const results = await Promise.all([api.Replay.spend(first), api.Replay.spend(first)]);
     assert.equal(results.filter(result => result.ok && api.isReplayReceipt(result.value)).length, 1);
     assert.equal(results.filter(result => !result.ok && result.error.reason === 'replayed').length, 1);
-    assert.deepEqual(await api.Replay.spend(second), api.err(coreError('replayed', 'replay')));
-    assert.deepEqual(await api.verify(message, s.policy(), {label: 's'}), api.err(coreError('replayed', 'replay')));
+    expectCoreError(await api.Replay.spend(second), 'replayed', 'replay');
+    expectCoreError(await api.verify(message, s.policy(), {label: 's'}), 'replayed', 'replay');
   } finally {await s.h.release();}
 });
 for (const kind of ['input', 'fields', 'coverage', 'freshness', 'key', 'crypto', 'content', 'retention', 'identifier'] as const) test(`earlier ${kind} rejection never calls commitment or the counting store`, async () => {

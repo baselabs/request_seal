@@ -202,15 +202,28 @@ defmodule RequestSeal.Replay do
   `:store_indeterminate` may mean the claim took effect.
   """
   @spec spend(Pending.t()) :: {:ok, Receipt.t()} | {:error, RequestSeal.Error.t()}
-  def spend(%Pending{} = pending) do
-    if valid_pending?(pending) do
-      context = context!(timeout: pending.timeout)
+  def spend(
+        %Pending{
+          claim: claim,
+          store: store,
+          timeout: timeout,
+          clock: clock,
+          freshness: freshness
+        } = pending
+      ) do
+    valid =
+      map_size(pending) == 6 and Claim.valid?(claim) and Store.valid?(store) and
+        is_integer(timeout) and timeout in 1..300_000 and is_function(clock, 0) and
+        match?([_ | _], freshness)
+
+    if valid do
+      context = context!(timeout: timeout)
 
       claim_event(fn ->
         run(context, fn ->
-          with {:ok, interval} <- Freshness.read(pending.clock),
-               :ok <- recheck(pending.freshness, interval) do
-            submit(pending.store, pending.claim, context)
+          with {:ok, interval} <- Freshness.read(clock),
+               :ok <- recheck(freshness, interval) do
+            submit(store, claim, context)
           else
             {:error, reason} -> {:error, RequestSeal.Error.new(reason, :freshness)}
           end
@@ -253,22 +266,6 @@ defmodule RequestSeal.Replay do
       end)
     end
   end
-
-  defp valid_pending?(
-         %Pending{
-           claim: claim,
-           store: store,
-           timeout: timeout,
-           clock: clock,
-           freshness: freshness
-         } = pending
-       ) do
-    map_size(pending) == 6 and Claim.valid?(claim) and Store.valid?(store) and
-      is_integer(timeout) and timeout in 1..300_000 and is_function(clock, 0) and
-      match?([_ | _], freshness)
-  end
-
-  defp valid_pending?(_), do: false
 
   defp recheck(freshness, interval) do
     Enum.reduce_while(freshness, :ok, fn facts, :ok ->

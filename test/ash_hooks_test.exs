@@ -415,6 +415,7 @@ if Code.ensure_loaded?(AshHooks.Provider) do
       }
 
       caller = %{policy | replay: replay}
+
       assert {:ok, %{replay: %RequestSeal.Replay.Pending{}}} =
                RequestSeal.verify(signed, caller, label: "sig")
 

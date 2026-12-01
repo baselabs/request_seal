@@ -780,6 +780,7 @@ defmodule RequestSeal.WebBotAuthTest do
 
       default = policy(replay: replay, freshness: freshness)
       caller = put_in(default.replay[:spend], :caller)
+
       assert {:ok, %{replay: %RequestSeal.Replay.Pending{} = pending, signatures: signatures}} =
                WebBotAuth.verify(message, caller)
 

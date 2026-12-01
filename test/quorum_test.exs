@@ -77,11 +77,13 @@ defmodule RequestSeal.QuorumTest do
     caller = put_in(default.replay[:spend], :caller)
     assert Quorum.valid?(caller)
     refute Quorum.valid?(put_in(caller.replay[:spend], :other))
+
     assert {:ok, %{count: 2, replay: %Replay.Pending{} = pending}} =
              RequestSeal.verify_quorum(signed, caller, [])
 
     assert {:ok, %{replay: ^pending}} = RequestSeal.verify_quorum(signed, caller, [])
     assert {:ok, key} = Replay.Commitment.quorum_key(:namespace, {:nonce, nonce})
+
     assert pending.claim == %Replay.Claim{
              namespace: "operation",
              key: key,

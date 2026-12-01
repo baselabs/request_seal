@@ -636,7 +636,7 @@ defmodule RequestSeal.ReplayPostgresTest do
 
     test "spending a verified pending claim preserves an indeterminate commit", ctx do
       {proxy, store} = fault_store(ctx, :after_commit)
-      {signed, policy, _url, _claim} = fault_signature(store)
+      {signed, policy, _url, _claim} = signed_nonce(store)
       caller = put_in(policy.replay[:spend], :caller)
 
       assert {:ok, %{replay: %Replay.Pending{} = pending}} =
@@ -656,7 +656,7 @@ defmodule RequestSeal.ReplayPostgresTest do
   if Code.ensure_loaded?(RequestSeal.Plug.Verify) do
     test "Plug returns its configured 503 and retains the indeterminate replay reason", ctx do
       {proxy, store} = fault_store(ctx, :after_commit)
-      {signed, policy, url, claim} = fault_signature(store)
+      {signed, policy, url, claim} = signed_nonce(store)
 
       conn =
         Enum.reduce(signed.fields, Plug.Test.conn(:post, url, ""), fn field, conn ->
@@ -696,7 +696,7 @@ defmodule RequestSeal.ReplayPostgresTest do
     end
   end
 
-  defp fault_signature(store) do
+  defp signed_nonce(store, lifetime \\ 60) do
     nonce = :crypto.strong_rand_bytes(32)
     url = "https://messages.example.com/inbox"
     components = ~s[("@method" "@authority" "@path")]
@@ -714,7 +714,7 @@ defmodule RequestSeal.ReplayPostgresTest do
           algorithm: "ed25519",
           components: components,
           nonce: :random,
-          expires_in: 60
+          expires_in: lifetime
         },
         handle,
         nonce: nonce
@@ -727,7 +727,7 @@ defmodule RequestSeal.ReplayPostgresTest do
         key_resolver: fn _ -> {:ok, %{algorithm: "ed25519", key: key}} end,
         freshness: %{
           clock: fn -> System.system_time(:second) end,
-          max_age: 60,
+          max_age: lifetime,
           skew: 1,
           require_expires: true
         },
@@ -789,7 +789,12 @@ defmodule RequestSeal.ReplayPostgresTest do
   @tag :postgres_restart
   @tag timeout: 180_000
   test "database server restart preserves commitments and accepts new claims", ctx do
-    original = claim("restart", "nonce", System.os_time(:second) + 300)
+    {signed, policy, _url, _claim} = signed_nonce(ctx.store, 300)
+    caller = put_in(policy.replay[:spend], :caller)
+
+    assert {:ok, %{replay: %Replay.Pending{claim: original}}} =
+             RequestSeal.verify(signed, caller, label: "sig")
+
     assert :claimed = Replay.claim(ctx.store, original, timeout: 2000)
 
     cmd = System.fetch_env!("REQUESTSEAL_REPLAY_PG_RESTART_CMD")
@@ -801,15 +806,8 @@ defmodule RequestSeal.ReplayPostgresTest do
 
     assert :already_claimed = Replay.claim(ctx.store, original, timeout: 2000)
 
-    replay = %{
-      namespace: original.namespace,
-      commitment: fn identifier -> {:ok, identifier} end,
-      store: ctx.store,
-      timeout: 2000
-    }
-
     assert {:error, %RequestSeal.Error{reason: :replayed, layer: :replay, retryable: false}} =
-             Replay.commit(replay, original.key, original.retain_until)
+             RequestSeal.verify(signed, policy, label: "sig")
 
     assert :claimed = Replay.claim(ctx.store, %{original | key: "new-nonce"}, timeout: 2000)
   end
