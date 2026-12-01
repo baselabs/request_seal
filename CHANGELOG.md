@@ -2,6 +2,8 @@
 
 ## Unreleased 2.0.0
 
+- Derive Web Bot Auth replay commitments for key- and principal-scoped nonce
+  and operation claims, and enforce the configured retention bound.
 - Check the digest of bytes delivered by Plug body replay against the captured
   body, including when the replay buffer is restored before verification.
 - Qualify the TypeScript SDK in this repository and use a package selector for

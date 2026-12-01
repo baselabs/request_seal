@@ -28,9 +28,11 @@ defmodule RequestSeal.WebBotAuth do
     Message,
     PublicKey,
     Replay,
+    SignatureBase,
     SignatureFields
   }
 
+  alias RequestSeal.Replay.Commitment
   alias RequestSeal.StructuredFields, as: SF
   alias RequestSeal.StructuredFields.Value
   alias RequestSeal.Discovery.{Cache, KeySet, Source, Support}
@@ -62,10 +64,11 @@ defmodule RequestSeal.WebBotAuth do
   `:policy` after the signatures pass and before any claim: labels are not
   covered (RFC 9421 Section 7.2.5), and a claim over a set of signatures would
   change whenever the set does, so a stripped or recombined envelope would claim
-  afresh. The claim's facts hold only covered values (nonce, algorithm, key ID,
-  attributed agent, `created`, `expires`), never the label. A derived replay
-  retention end above 253,402,300,799 rejects with `:retention_exceeded` at
-  `:replay` before commitment or storage.
+  afresh. Callback facts include the nonce, algorithm, key ID, attributed
+  agent, `created`, and `expires`. Library-built replay uses the authenticated
+  scope and the nonce or covered operation values. A freshness window past the
+  configured retention end or 253,402,300,799 rejects with
+  `:retention_exceeded` at `:replay` before commitment or storage.
 
   ## Parameters
 
@@ -109,7 +112,7 @@ defmodule RequestSeal.WebBotAuth do
       verification: `:algorithm_not_permitted`, `:algorithm_mismatch`,
       `:signature_base_failed`, `:invalid_signature`, `:verifier_failed`;
       content: `:digest_not_covered`, `:digest_unsupported`, `:digest_mismatch`,
-      `:body_unavailable`; replay: `:missing_replay_identifier`,
+      `:body_unavailable`; replay: `:missing_replay_identifier`, `:ambiguous_replay_scope`,
       `:retention_exceeded`, `:commitment_failed`, `:replayed`,
       `:store_unavailable`, `:store_timeout`, `:store_failed`. Other reasons:
       see `RequestSeal.Error`.
@@ -297,7 +300,7 @@ defmodule RequestSeal.WebBotAuth do
         end)
 
       evidence = nested(selected, entries)
-      replay = replay(policy.replay, results)
+      replay = replay(policy, results, message, selected)
 
       {:ok,
        %Verification{
@@ -668,14 +671,50 @@ defmodule RequestSeal.WebBotAuth do
     end)
   end
 
-  defp replay(:not_required, _), do: :not_required
+  defp replay(%{replay: :not_required}, _, _, _), do: :not_required
 
-  defp replay(policy, results) do
+  defp replay(policy, results, message, selected) do
     # One claim per verification, over covered values only: the uncovered label
     # and the set of signatures stay out, so relabeling, stripping or
     # recombining captured signatures cannot produce a fresh claim.
     ensure(length(results) == 1, :unexpected_signature, :policy)
-    [{_label, v}] = results
+    [{label, v}] = results
+    [{^label, input}] = selected
+    claim_replay(policy.replay, v, message, input, policy.field_schemas)
+  end
+
+  defp claim_replay(%{scope: scope} = replay, v, message, input, field_schemas) do
+    ensure(
+      Authentication.retain_until(v.freshness) <= replay.retain_until,
+      :retention_exceeded,
+      :replay
+    )
+
+    components =
+      case replay.identifier do
+        :nonce ->
+          []
+
+        {:operation, _} ->
+          case SignatureBase.components(message, input, field_schemas: schemas(field_schemas)) do
+            {:ok, %{components: components}} -> components
+            {:error, _} -> fail(:missing_replay_identifier, :replay)
+          end
+      end
+
+    identifier = Commitment.select(replay.identifier, v.signature.parameters, components)
+
+    case Commitment.web_bot_auth_key(scope, v.principal, identifier) do
+      {:ok, digest} ->
+        replay = Map.put(replay, :commitment, fn _ -> {:ok, digest} end)
+        unwrap(Replay.commit(replay, %{}, replay.retain_until))
+
+      {:error, reason} ->
+        fail(reason, :replay)
+    end
+  end
+
+  defp claim_replay(replay, v, _, _, _) do
     p = v.signature.parameters
 
     ensure(
@@ -696,16 +735,9 @@ defmodule RequestSeal.WebBotAuth do
       profile: @profile
     }
 
-    f = v.freshness
-
-    retain =
-      min(
-        f.expires + f.skew,
-        if(f.max_age, do: f.created + f.max_age + f.skew + 1, else: f.expires + f.skew)
-      )
-
+    retain = Authentication.retain_until(v.freshness)
     ensure(retain <= 253_402_300_799, :retention_exceeded, :replay)
-    unwrap(Replay.commit(policy, facts, retain))
+    unwrap(Replay.commit(replay, facts, retain))
   end
 
   @doc """

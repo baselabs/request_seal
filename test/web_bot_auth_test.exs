@@ -724,6 +724,67 @@ defmodule RequestSeal.WebBotAuthTest do
     assert_error(WebBotAuth.verify(request("held-key"), held_replay), :store_unavailable, :replay)
   end
 
+  test "built-in nonce replay scopes claims by the verified key or attributed principal" do
+    pid = start_supervised!({ETS, max_entries: 20})
+    held = fn _ -> {:ok, %{algorithm: "ed25519", key: public("ed25519")}} end
+    retain_until = @now + 7200
+
+    for scope <- [:key, :principal] do
+      replay = %{
+        identifier: :nonce,
+        scope: scope,
+        namespace: "webbot-#{scope}",
+        timeout: 5000,
+        store: ETS.store(pid),
+        retain_until: retain_until
+      }
+
+      p = policy(replay: replay, unresolved: {:held_keys, held})
+      directory = request("directory")
+      assert {:ok, %{replay: %{retain_until: ^retain_until}}} = WebBotAuth.verify(directory, p)
+      assert_error(WebBotAuth.verify(directory, p), :replayed, :replay)
+
+      # The held-key fixture has the same key and nonce, with no agent association.
+      held_request = request("held-key")
+
+      if scope == :principal, do: assert({:ok, _} = WebBotAuth.verify(held_request, p))
+      assert_error(WebBotAuth.verify(held_request, p), :replayed, :replay)
+    end
+  end
+
+  test "built-in operation replay uses covered values and enforces configured retention" do
+    pid = start_supervised!({ETS, max_entries: 20})
+
+    replay = %{
+      identifier: {:operation, [~s["@authority"]]},
+      scope: :principal,
+      namespace: "webbot-operation",
+      timeout: 5000,
+      store: ETS.store(pid),
+      retain_until: @now + 3599
+    }
+
+    directory = request("directory")
+    opts = [components: ~s[("@authority")], replay: replay]
+    assert_error(WebBotAuth.verify(directory, policy(opts)), :retention_exceeded, :replay)
+
+    replay = %{replay | retain_until: @now + 3600}
+    p = policy(Keyword.put(opts, :replay, replay))
+    assert {:ok, _} = WebBotAuth.verify(directory, p)
+
+    without_nonce =
+      directory
+      |> change_input(&String.replace(&1, ~s[;nonce="#{input_nonce()}"], ""))
+      |> resign("agent")
+
+    refute Map.has_key?(SignatureFields.parameters(input(without_nonce, "agent")), "nonce")
+    assert_error(WebBotAuth.verify(without_nonce, p), :replayed, :replay)
+
+    unsupported = %{replay | scope: :credential}
+    attrs = Map.merge(policy_attrs(), %{components: p.components, replay: unsupported})
+    assert_error(Policy.new(attrs), :invalid_policy, :input)
+  end
+
   test "signer matches independent bytes and validates its contract" do
     m =
       request("directory")

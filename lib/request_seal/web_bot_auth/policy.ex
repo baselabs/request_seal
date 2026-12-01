@@ -10,7 +10,7 @@ defmodule RequestSeal.WebBotAuth.Policy do
   thumbprint, never an unresolved agent URL. Test keys default to rejection
   under Section 6.8.
 
-  With required replay, the commitment receives one facts map, the same shape
+  A caller-supplied replay commitment receives one facts map, the same shape
   generic verification passes: `identifier` (the nonce), `algorithm`, `keyid`,
   `agent` (`kind`, `identifier`, `type`, `origin`, `thumbprint`; held keys have
   no `identifier`), `created`, `expires`, and `profile`. Within the caller's
@@ -19,8 +19,10 @@ defmodule RequestSeal.WebBotAuth.Policy do
   and `thumbprint` fields. They exclude provenance and cache-refresh fields such as
   `fetched_at` and `revision`, so hashing the supplied facts is stable across directory
   refreshes. Full provenance remains available in the verification result.
-  Replay scope remains caller-owned,
-  as described in [RFC 9421 Section 7.2.2](https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2.2).
+  Library-built replay supports `:key` scope by the verified thumbprint and
+  `:principal` scope by the attributed agent identifier or held-key thumbprint.
+  It accepts a nonce or covered operation components within the caller's
+  namespace and configured `:retain_until` bound.
   Inspection omits callback environments and source configuration.
   """
   alias RequestSeal.{Error, Policy, SignatureFields}
@@ -90,8 +92,9 @@ defmodule RequestSeal.WebBotAuth.Policy do
       253,402,300,799 seconds). An optional `:require_expires` key is accepted,
       but expiration is always required.
     * `:content` - `:not_required` or a `RequestSeal.Policy` content map.
-    * `:replay` - `:not_required` or a `RequestSeal.Policy` replay map; its
-      commitment receives the facts described above.
+    * `:replay` - `:not_required`, a callback replay map, or a library-built
+      replay map with `:key` or `:principal` scope, as described above and in
+      `RequestSeal.Policy`.
 
   ## Options
 
@@ -155,7 +158,8 @@ defmodule RequestSeal.WebBotAuth.Policy do
       is_integer(p.max_lifetime) and p.max_lifetime in 1..604_800 and
       p.test_keys in [:reject, :allow] and p.untagged in [:ignore, :reject] and
       (p.unresolved == :reject or match?({:held_keys, fun} when is_function(fun, 1), p.unresolved)) and
-      freshness?(p.freshness) and generic_valid?(p)
+      freshness?(p.freshness) and not match?(%{scope: :credential}, p.replay) and
+      generic_valid?(p)
   end
 
   def valid?(_), do: false

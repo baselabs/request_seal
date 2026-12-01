@@ -34,6 +34,21 @@ defmodule RequestSeal.Replay.Commitment do
   def key(scope, identity), do: derive("rfc9421", scope_bytes(scope), identity)
 
   @doc false
+  def web_bot_auth_key(scope, principal, identity),
+    do: derive("web-bot-auth", web_bot_auth_scope(scope, principal), identity)
+
+  defp web_bot_auth_scope(:key, %{thumbprint: thumbprint}),
+    do: {:ok, IO.iodata_to_binary(["key", frame(["public", thumbprint])])}
+
+  defp web_bot_auth_scope(:principal, %{kind: :agent, identifier: identifier}),
+    do: {:ok, IO.iodata_to_binary(["principal", frame(["agent", identifier])])}
+
+  defp web_bot_auth_scope(:principal, %{kind: :key, thumbprint: thumbprint}),
+    do: {:ok, IO.iodata_to_binary(["principal", frame(["held-key", thumbprint])])}
+
+  defp web_bot_auth_scope(_, _), do: {:error, :ambiguous_replay_scope}
+
+  @doc false
   def quorum_key(scope, identity),
     do: derive("rfc9421/quorum", quorum_scope_bytes(scope), identity)
 
