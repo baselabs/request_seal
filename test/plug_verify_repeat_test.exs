@@ -49,7 +49,6 @@ defmodule RequestSeal.PlugVerifyRepeatTest do
 
     %{
       conn: conn,
-      key: key,
       loose: policy.(~s[("@method")]),
       strict: policy.(~s[("@method" "@authority")])
     }
@@ -80,6 +79,18 @@ defmodule RequestSeal.PlugVerifyRepeatTest do
     assert :error = RequestSeal.Plug.verification(second)
   end
 
+  test "the same name cannot reuse a verdict for a different policy", c do
+    first = verify(c.conn, c.loose, name: :inbox, assign: :loose)
+    assert {:ok, _} = RequestSeal.Plug.verification(first)
+
+    second = verify(first, c.strict, name: :inbox, assign: :strict, on_reject: {:halt, 401})
+    assert {:error, %Error{reason: :already_verified}} = second.private.request_seal.verification
+    assert :error = RequestSeal.Plug.verification(second)
+    refute Map.has_key?(second.assigns, :loose)
+    refute Map.has_key?(second.assigns, :strict)
+    assert {second.status, second.halted} == {401, true}
+  end
+
   test "an identical repeat keeps the first result", c do
     first = verify(c.conn, c.loose, assign: :sig)
     {:ok, verified} = RequestSeal.Plug.verification(first)
@@ -108,25 +119,37 @@ defmodule RequestSeal.PlugVerifyRepeatTest do
     first = verify(c.conn, c.loose, name: :inbox, assign: :sig)
     {:ok, verified} = RequestSeal.Plug.verification(first)
 
-    # A fresh Policy.new with the same choices: structurally equivalent, but
-    # its closure fields are new terms, so policy == fails. The stable :name
-    # is the caller's explicit assertion that the policy is the same.
-    {:ok, rebuilt} =
-      RequestSeal.Policy.new(%{
-        algorithms: ["ed25519"],
-        components: ~s[("@method")],
-        key_resolver: fn _ -> {:ok, %{algorithm: "ed25519", key: c.key}} end,
-        freshness: :not_evaluated,
-        content: :not_required,
-        replay: :not_required
-      })
-
-    refute rebuilt == c.loose
+    {:ok, rebuilt} = RequestSeal.Policy.new(Map.from_struct(c.loose))
 
     again = verify(first, rebuilt, name: :inbox, assign: :sig)
     assert {:ok, ^verified} = RequestSeal.Plug.verification(again)
     assert again.assigns.sig == verified
     refute again.halted
+  end
+
+  test "a named repeat resolves the same policy source only once", c do
+    source = fn ->
+      send(self(), :resolved_policy)
+      c.loose
+    end
+
+    other = fn ->
+      send(self(), :resolved_other_policy)
+      c.strict
+    end
+
+    first = verify(c.conn, source, name: :inbox)
+    assert {:ok, verified} = RequestSeal.Plug.verification(first)
+    assert_received :resolved_policy
+
+    again = verify(first, source, name: :inbox)
+    assert {:ok, ^verified} = RequestSeal.Plug.verification(again)
+    refute_received :resolved_policy
+
+    conflict = verify(again, other, name: :inbox)
+    result = conflict.private.request_seal.verification
+    assert {:error, %Error{reason: :already_verified}} = result
+    refute_received :resolved_other_policy
   end
 
   test "a named repeat fails closed without the same name", c do

@@ -2,6 +2,8 @@
 
 ## Unreleased 2.0.0
 
+- Require repeated Plug verification to match the configured policy source,
+  label, and name before reusing an earlier result.
 - Derive Web Bot Auth replay commitments for key- and principal-scoped nonce
   and operation claims, and enforce the configured retention bound.
 - Check the digest of bytes delivered by Plug body replay against the captured

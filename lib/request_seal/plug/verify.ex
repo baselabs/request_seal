@@ -39,14 +39,9 @@ if Code.ensure_loaded?(Plug.Conn) do
       * `:assign` - a non-Boolean atom or nil (default nil; Booleans reject).
         When set, a
         successful verification is also assigned under that key.
-      * `:name` - a stable repeat-identity atom (or 1..256-byte binary),
-        default nil. When set, a later Verify on the same connection reuses
-        the first result when its `:name` and `:label` are equal, even if the
-        `:policy` value is a rebuilt-equivalent policy whose function fields
-        make `==` fail — the name is the caller's explicit assertion that the
-        policy is the same one. A repeat with a different name, no name, or a
-        different label still fails closed `:already_verified`; a policy-based
-        repeat of a named verification never matches.
+      * `:name` - an optional repeat-identity atom (or 1..256-byte binary),
+        default nil. A later Verify on the same connection reuses the first
+        result only when its name, label, and configured policy source match.
 
     ## Returns
 
@@ -121,14 +116,16 @@ if Code.ensure_loaded?(Plug.Conn) do
     Verifies the captured request once and records the result in private state.
 
     A connection is verified at most once. A later Verify with the same
-    `:policy` and `:label` values as the first is idempotent: it reuses the
-    first result (assigning it under its own `:assign` on success) and applies
-    `:on_reject` again on a rejection. A later Verify with any other policy or
-    label fails closed: private state's `:verification` becomes
+    `:policy`, `:label`, and `:name` reuses the first result, assigns it under
+    its own `:assign` on success, and applies `:on_reject` again on rejection.
+    A different policy source, label, or name changes private state's
+    `:verification` to
     `{:error, %RequestSeal.Adapter.Error{reason: :already_verified}}`, so
     `RequestSeal.Plug.verification/1` returns `:error` from then on, every
     assign made by Verify on the connection is removed, and `:on_reject`
-    applies. The `:policy` and `:label` values are compared with `==`.
+    applies. Exact equality (`===`) compares the configured values, including
+    callbacks in a static policy. Policy functions and MFAs run only on the
+    first verification.
 
     Checks run in this order: a missing capture, the
     replay checks, policy resolution, target-dependent coverage, then
@@ -229,7 +226,7 @@ if Code.ensure_loaded?(Plug.Conn) do
         state.verification == nil ->
           verify(conn, state, opts)
 
-        state.verified_by == identity(opts) ->
+        state.verified_by === identity(opts) ->
           apply_result(conn, state, opts, state.verification)
 
         true ->
@@ -237,16 +234,8 @@ if Code.ensure_loaded?(Plug.Conn) do
       end
     end
 
-    # With :name set, repeat identity is the caller's stable name plus label;
-    # without it, the policy value plus label, compared with == as before.
-    defp identity(opts) do
-      if opts[:name] == nil,
-        do: {:policy, opts[:label], opts[:policy]},
-        else: {:name, opts[:label], opts[:name]}
-    end
+    defp identity(opts), do: {opts[:name], opts[:label], opts[:policy]}
 
-    # A repeat with any other policy or label must not inherit the earlier
-    # result: the connection is no longer verified and every Verify assign goes.
     defp refuse_repeat(conn, state, opts) do
       result = {:error, Error.new(:already_verified, :plug, :verify, 0)}
       conn = %{conn | assigns: Map.drop(conn.assigns, state.verify_assigns)}
