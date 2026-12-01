@@ -277,6 +277,51 @@ defmodule RequestSeal.ReplayTest do
     refute inspect(claim("sensitive-namespace", "sensitive-key", 100)) =~ "sensitive"
   end
 
+  test "caller spend uses the same key bytes and claims once after rechecking freshness", ctx do
+    time = :atomics.new(1, [])
+    :atomics.put(time, 1, @created)
+
+    for {encoding, encode} <- [
+          digest: &:crypto.hash(:sha256, &1),
+          framed: &IO.iodata_to_binary(Commitment.frame([&1]))
+        ] do
+      default = policy(ctx.store, fn facts -> {:ok, encode.(facts.identifier)} end)
+
+      default = %{
+        default
+        | freshness: %{default.freshness | clock: fn -> :atomics.get(time, 1) end},
+          replay: %{default.replay | namespace: Atom.to_string(encoding)}
+      }
+
+      caller = put_in(default.replay[:spend], :caller)
+      assert Policy.valid?(caller)
+      refute Policy.valid?(put_in(caller.replay[:spend], :other))
+      refute Policy.valid?(put_in(caller.replay[:extra], true))
+      assert {:ok, %{replay: %Replay.Pending{} = pending}} = verify(message(), caller)
+      assert {:ok, %{replay: ^pending}} = verify(message(), caller)
+      assert pending.claim.key == encode.("b3k2pp5k7z-50gnwp.yemd")
+      assert pending.claim.namespace == Atom.to_string(encoding)
+      assert pending.claim.retain_until == @created + 63
+
+      :atomics.put(time, 1, @created + 63)
+      error(Replay.spend(pending), :too_old, :freshness)
+      :atomics.put(time, 1, @created + 62)
+
+      results =
+        1..2
+        |> Task.async_stream(fn _ -> Replay.spend(pending) end, max_concurrency: 2)
+        |> Enum.map(fn {:ok, result} -> result end)
+
+      assert Enum.count(results, &match?({:ok, %Replay.Receipt{}}, &1)) == 1
+      assert Enum.count(results, &match?({:error, %{reason: :replayed}}, &1)) == 1
+      error(Replay.spend(pending), :replayed, :replay)
+      error(verify(message(), default), :replayed, :replay)
+      :atomics.put(time, 1, @created)
+    end
+
+    assert {:ok, 2} = ETS.sweep(ctx.pid, @created + 63)
+  end
+
   test "sweep preserves the last accepted second and next second fails before commitment", ctx do
     owner = self()
 
@@ -721,6 +766,23 @@ defmodule RequestSeal.ReplayTest do
       assert_receive :committed
       last = @created + 62
 
+      direct = put_in(p.replay.namespace, "caller-spend")
+      caller = put_in(direct.replay[:spend], :caller)
+      assert {:ok, %{replay: %Replay.Pending{} = pending}} = verify(message(), caller)
+      assert {:ok, %{replay: ^pending}} = verify(message(), caller)
+      assert_receive :committed
+      assert_receive :committed
+
+      results =
+        1..2
+        |> Task.async_stream(fn _ -> Replay.spend(pending) end, max_concurrency: 2)
+        |> Enum.map(fn {:ok, result} -> result end)
+
+      assert Enum.count(results, &match?({:ok, %Replay.Receipt{store: Postgres}}, &1)) == 1
+      assert Enum.count(results, &match?({:error, %{reason: :replayed}}, &1)) == 1
+      error(verify(message(), direct), :replayed, :replay)
+      assert_receive :committed
+
       context = %RequestSeal.Custody.Context{
         owner: self(),
         deadline: System.monotonic_time(:millisecond) + 2000
@@ -738,7 +800,7 @@ defmodule RequestSeal.ReplayTest do
       )
 
       refute_received :committed
-      assert {:ok, 1} = Postgres.sweep(store.ref, last + 1, context)
+      assert {:ok, 2} = Postgres.sweep(store.ref, last + 1, context)
     after
       Postgrex.query!(conn, "DROP TABLE #{table}", [])
       GenServer.stop(conn)

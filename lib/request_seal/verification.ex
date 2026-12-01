@@ -22,7 +22,8 @@ defmodule RequestSeal.Verification do
   `unsupported`). `freshness` is `:not_evaluated` or
   a map of `now`, `created`, `expires`, `max_age`, `skew`, and `checked?`.
   `checked?` is true when verification checked a creation or expiration bound.
-  `replay` is `:not_required` or a `RequestSeal.Replay.Receipt` after one atomic claim.
+  `replay` is `:not_required`, a `RequestSeal.Replay.Receipt` after one atomic
+  claim, or a `RequestSeal.Replay.Pending` when the caller spends.
   The receipt contains only adapter module and exclusive retention end. Generic `principal` is
   `:unattributed`: generic validity, including HMAC shared-secret possession,
   establishes no trusted identity. Profile implementations own any trusted
@@ -54,7 +55,7 @@ defmodule RequestSeal.Verification do
           signature: map(),
           content: :not_required | map(),
           freshness: :not_evaluated | map(),
-          replay: :not_required | RequestSeal.Replay.Receipt.t(),
+          replay: :not_required | RequestSeal.Replay.Receipt.t() | RequestSeal.Replay.Pending.t(),
           principal:
             :unattributed
             | %{required(:kind) => atom() | {atom(), atom()}, optional(atom()) => term()},

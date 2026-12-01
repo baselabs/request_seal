@@ -13,7 +13,8 @@ import {
   Message,
 } from "../message/index.ts";
 import { Policy } from "../policy.ts";
-import { verify, commitReplay } from "../verify.ts";
+import { verify } from "../verify.ts";
+import { completeReplay } from "../replay/verification.ts";
 import { completed } from "../verification.ts";
 import { isWebBotAuthPolicy, type WebBotAuthPolicy } from "./policy.ts";
 import {
@@ -482,7 +483,7 @@ async function verifyWebBotAuthSpanned(
         expires: params.expires as number,
         profile: WEB_BOT_AUTH_PROFILE,
       });
-      replay = await commitReplay(facts, end.value, p.replay, c);
+      replay = await completeReplay(facts, end.value, p.replay, c, () => p.freshness.clock(), f);
       const stamped = completed({ ...v, replay });
       if (!stamped.ok) throw stamped.error;
       results[label] = stamped.value as WebBotAuthSignature;

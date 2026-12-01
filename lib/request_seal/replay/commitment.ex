@@ -10,7 +10,7 @@ defmodule RequestSeal.Replay.Commitment do
   are separate operations.
   """
 
-  alias RequestSeal.{Custody, KeyHandle, KeyIdentity, PublicKey, SignatureFields}
+  alias RequestSeal.{Custody, KeyHandle, KeyIdentity, PublicKey, Replay, SignatureFields}
   alias RequestSeal.Replay.{Claim, Store}
 
   @type scope ::
@@ -83,7 +83,7 @@ defmodule RequestSeal.Replay.Commitment do
           retain_until: retain_until
         } = replay
       ) do
-    map_size(replay) == 6 and Claim.bounded?(namespace) and Store.valid?(store) and
+    Replay.settings_size?(replay, 6) and Claim.bounded?(namespace) and Store.valid?(store) and
       is_integer(timeout) and timeout in 1..300_000 and
       is_integer(retain_until) and retain_until in 1..253_402_300_799
   end

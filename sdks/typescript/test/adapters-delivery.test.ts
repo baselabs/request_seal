@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
 import { connect, createServer as createTCPServer, type AddressInfo, type Socket } from 'node:net';
-import { Custody, Policy, ok, remainingMs, withDeadline, type Result, type KeyHandle } from '../src/index.ts';
+import { Custody, Policy, createMemoryStore, ok, remainingMs, withDeadline, type Result, type KeyHandle } from '../src/index.ts';
 import { nodeAdapterTest } from './support/node-adapter-test.ts';
 import * as fetchAdapter from '../src/adapters/fetch/index.ts';
 import * as nodeAdapter from '../src/adapters/node-http/index.ts';
@@ -132,6 +132,28 @@ for (const name of ['fetch', 'node-http'] as const) {
       assert.equal(received, name === 'fetch' && !fetchVerification ? 0 : 1);
       assert.equal(result.error.kind, 'adapter');
       if (result.error.kind === 'adapter') assert.equal(result.error.stage, 'verify');
+    });
+  });
+  test(`${name} refuses a caller-spend response policy before transport`, async () => {
+    if (name === 'fetch' && !fetchVerification) return;
+    let received = 0;
+    await withPeer(createServer((_req, res) => {received++; res.end();}), async (url, key) => {
+      const policy = value(Policy.create({
+        algorithms: ['hmac-sha256'], components: '("@status")',
+        keyResolver: () => ok({algorithm: 'hmac-sha256', key}),
+        freshness: {clock: () => 100, maxAge: 60, skew: 0, requireExpires: false},
+        content: 'not_required',
+        replay: {
+          identifier: 'nonce', namespace: new Uint8Array([1]), timeoutMs: 1000,
+          commitment: () => ok(new Uint8Array([2])),
+          store: value(createMemoryStore({maxEntries: 1})), spend: 'caller',
+        },
+      }));
+      const result = await send(url, key, {verify: {policy, label: 'sig'}});
+      assert.ok(!result.ok);
+      assert.equal(result.error.reason, 'invalid_options');
+      assert.equal(classify(result), 'refused');
+      assert.equal(received, 0);
     });
   });
   test(`${name} delivery does not trust a response capture failure`, async () => {

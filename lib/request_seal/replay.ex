@@ -28,7 +28,8 @@ defmodule RequestSeal.Replay do
   """
   alias RequestSeal.Custody
   alias RequestSeal.Custody.Context
-  alias RequestSeal.Replay.{Claim, Error, Receipt, Store}
+  alias RequestSeal.Freshness
+  alias RequestSeal.Replay.{Claim, Error, Pending, Receipt, Store}
 
   @doc """
   Atomically record `claim` in the store `ref`, unless its namespace and key are already stored.
@@ -171,7 +172,7 @@ defmodule RequestSeal.Replay do
           replay,
         freshness
       ) do
-    map_size(replay) == 5 and Claim.bounded?(ns) and is_function(fun, 1) and
+    settings_size?(replay, 5) and Claim.bounded?(ns) and is_function(fun, 1) and
       Store.valid?(store) and is_integer(timeout) and timeout in 1..300_000 and
       is_map(freshness) and (freshness.require_expires or freshness.max_age != nil)
   end
@@ -179,10 +180,108 @@ defmodule RequestSeal.Replay do
   def policy?(_, _), do: false
 
   @doc false
-  def commit(replay, facts, retain_until, deadline \\ nil) do
-    start = System.monotonic_time()
+  def settings_size?(replay, size) do
+    case Map.fetch(replay, :spend) do
+      :error -> map_size(replay) == size
+      {:ok, spend} -> spend in [:verification, :caller] and map_size(replay) == size + 1
+    end
+  end
 
-    result = run_claim(replay, facts, retain_until, deadline)
+  @doc false
+  def caller_spend?(replay), do: match?(%{spend: :caller}, replay)
+
+  @doc """
+  Atomically spend the pending claim returned by verification.
+
+  The configured trusted clock is sampled once. Every signed freshness window
+  must still accept that sample before the configured store is called. The
+  original namespace, key, retention end, store, and timeout are used.
+
+  Returns a replay receipt on success or a `RequestSeal.Error` for invalid
+  input, stale freshness, a replay, or a store failure. A store error such as
+  `:store_indeterminate` may mean the claim took effect.
+  """
+  @spec spend(Pending.t()) :: {:ok, Receipt.t()} | {:error, RequestSeal.Error.t()}
+  def spend(%Pending{} = pending) do
+    if valid_pending?(pending) do
+      context = context!(timeout: pending.timeout)
+
+      claim_event(fn ->
+        run(context, fn ->
+          with {:ok, interval} <- Freshness.read(pending.clock),
+               :ok <- recheck(pending.freshness, interval) do
+            submit(pending.store, pending.claim, context)
+          else
+            {:error, reason} -> {:error, RequestSeal.Error.new(reason, :freshness)}
+          end
+        end)
+      end)
+    else
+      {:error, RequestSeal.Error.new(:invalid_options, :input)}
+    end
+  end
+
+  def spend(_), do: {:error, RequestSeal.Error.new(:invalid_options, :input)}
+
+  @doc false
+  def commit(replay, facts, retain_until, {clock, freshness}, deadline \\ nil) do
+    context = context!(timeout: replay.timeout)
+
+    context =
+      if deadline, do: %{context | deadline: min(context.deadline, deadline)}, else: context
+
+    if caller_spend?(replay) do
+      run(context, fn ->
+        claim = derive(replay, facts, retain_until, context)
+
+        {:ok,
+         %Pending{
+           claim: claim,
+           store: replay.store,
+           timeout: replay.timeout,
+           clock: clock,
+           freshness: Enum.map(freshness, &Map.take(&1, [:created, :expires, :max_age, :skew]))
+         }}
+      end)
+      |> authentication_result()
+    else
+      claim_event(fn ->
+        run(context, fn ->
+          claim = derive(replay, facts, retain_until, context)
+          submit(replay.store, claim, context)
+        end)
+      end)
+    end
+  end
+
+  defp valid_pending?(
+         %Pending{
+           claim: claim,
+           store: store,
+           timeout: timeout,
+           clock: clock,
+           freshness: freshness
+         } = pending
+       ) do
+    map_size(pending) == 6 and Claim.valid?(claim) and Store.valid?(store) and
+      is_integer(timeout) and timeout in 1..300_000 and is_function(clock, 0) and
+      match?([_ | _], freshness)
+  end
+
+  defp valid_pending?(_), do: false
+
+  defp recheck(freshness, interval) do
+    Enum.reduce_while(freshness, :ok, fn facts, :ok ->
+      case Freshness.recheck(facts, interval) do
+        {:ok, _} -> {:cont, :ok}
+        {:error, _} = error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp claim_event(operation) do
+    start = System.monotonic_time()
+    result = operation.() |> authentication_result()
 
     RequestSeal.Telemetry.emit(
       [:request_seal, :replay, :claim],
@@ -201,35 +300,27 @@ defmodule RequestSeal.Replay do
   defp claim_meta({:error, %RequestSeal.Error{} = error}),
     do: %{outcome: :error, reason: error.reason}
 
-  defp run_claim(replay, facts, retain_until, deadline) do
-    context = context!(timeout: replay.timeout)
-
-    context =
-      if deadline, do: %{context | deadline: min(context.deadline, deadline)}, else: context
-
-    run(context, fn ->
-      key =
-        case commitment(replay.commitment, facts) do
-          {:ok, key} -> key
-          _ -> throw({:commitment_failed})
-        end
-
-      claim = %Claim{namespace: replay.namespace, key: key, retain_until: retain_until}
-      ensure(Claim.valid?(claim), :invalid_claim)
-      ensure(Context.remaining(context) > 0, :store_timeout)
-
-      case invoke(replay.store, claim, context) do
-        :claimed ->
-          {:ok, %Receipt{store: replay.store.adapter, retain_until: retain_until}}
-
-        :already_claimed ->
-          {:error, RequestSeal.Error.new(:replayed, :replay)}
-
-        {:error, error} ->
-          {:error, RequestSeal.Error.new(authentication_reason(error.reason), :replay)}
+  defp derive(replay, facts, retain_until, context) do
+    key =
+      case commitment(replay.commitment, facts) do
+        {:ok, key} -> key
+        _ -> throw({:commitment_failed})
       end
-    end)
-    |> authentication_result()
+
+    claim = %Claim{namespace: replay.namespace, key: key, retain_until: retain_until}
+    ensure(Claim.valid?(claim), :invalid_claim)
+    ensure(Context.remaining(context) > 0, :store_timeout)
+    claim
+  end
+
+  defp submit(store, claim, context) do
+    ensure(Context.remaining(context) > 0, :store_timeout)
+
+    case invoke(store, claim, context) do
+      :claimed -> {:ok, %Receipt{store: store.adapter, retain_until: claim.retain_until}}
+      :already_claimed -> {:error, RequestSeal.Error.new(:replayed, :replay)}
+      {:error, %Error{}} = error -> error
+    end
   end
 
   defp authentication_result({:error, %Error{reason: reason}}),

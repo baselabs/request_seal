@@ -41,7 +41,8 @@ if Code.ensure_loaded?(AshHooks.Provider) do
     ## Options
 
       * `:policy` - a `RequestSeal.Policy`, or an arity-two function called as
-        `fun.(context.tenant, reference)` that returns one.
+        `fun.(context.tenant, reference)` that returns one. Policies with
+        `spend: :caller` return `{:error, :invalid_signature}`.
       * `:label` - the signature label to verify.
 
     ## Returns
@@ -120,7 +121,8 @@ if Code.ensure_loaded?(AshHooks.Provider) do
           policy -> policy
         end
 
-      with {:ok, lines} <- header_lines(context),
+      with false <- match?(%RequestSeal.Policy{replay: %{spend: :caller}}, policy),
+           {:ok, lines} <- header_lines(context),
            {:ok, message} <-
              RequestSeal.Message.request(context.method, context.request_uri, lines, body),
            {:ok, _} <- RequestSeal.verify(message, policy, label: opts[:label]) do

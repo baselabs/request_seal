@@ -88,6 +88,23 @@ RequestSeal.verify(signed, replay_policy, label: "sig")
 
 Your namespace and commitment define the security context. This example returns the nonce directly because the policy accepts one pinned key; it is not a general application commitment recipe. Supply your own binding for keys, profiles, and tenants. RequestSeal calls it after cryptography, coverage, freshness, and content checks, with authenticated facts, and accepts 1–256 returned bytes.
 
+## Spend a claim after checking the request
+
+Set `spend: :caller` in the replay map to derive the claim without contacting
+the store. RFC 9421, Web Bot Auth, and quorum verification return a
+`RequestSeal.Replay.Pending` in `verification.replay`. Once your request checks
+pass, call `RequestSeal.Replay.spend(verification.replay)`.
+
+Spending samples the configured trusted clock once and checks the signed
+freshness windows again. For a quorum, those are the windows of the assigned
+signatures. A successful spend returns the same receipt as verification-time
+spending. Competing spends use the same atomic store claim and the duplicate
+receives `:replayed`. Keep the pending value in trusted caller code.
+
+Plug, Req, Finch, Ash scope binding, and AshHooks require replay to be spent
+during verification when replay protection is enabled. Call the core verifier
+directly to use caller spend.
+
 ## 2. Sweep at the exclusive retention end
 
 ```elixir

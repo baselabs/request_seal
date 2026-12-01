@@ -70,6 +70,37 @@ test("documented profile commitment separates equal nonces while nonce-only comm
     rejection(await Seal.verify(m, generic, {label: "agent"}), "replayed");
   }
 });
+test("caller spend defers the Web Bot Auth commitment until signed freshness is rechecked", async () => {
+  let time = now;
+  const message = await request();
+  const counted = counting();
+  const replay = {
+    identifier: "nonce",
+    namespace: new Uint8Array([1]),
+    timeoutMs: 5000,
+    store: counted.store,
+    commitment: (facts: Seal.WebBotAuthReplayFacts) =>
+      Seal.ok(new TextEncoder().encode(facts.identifier)),
+  };
+  const freshness = {clock: () => time, maxAge: null, skew: 0};
+  const deferred = policy({freshness, replay: {...replay, spend: "caller"}});
+  const first = value(await Seal.WebBotAuth.verify(message, deferred));
+  const second = value(await Seal.WebBotAuth.verify(message, deferred));
+  assert.ok(Seal.isReplayPending(first.replay) && Seal.isReplayPending(second.replay));
+  assert.deepEqual(first.replay.claim, second.replay.claim);
+  assert.equal(Object.values(first.signatures)[0]!.replay, first.replay);
+  assert.equal(counted.claims.length, 0);
+  time = first.replay.retainUntil;
+  rejection(await Seal.Replay.spend(first.replay), "expired");
+  assert.equal(counted.claims.length, 0);
+  time = now;
+  const results = await Promise.all([Seal.Replay.spend(first.replay), Seal.Replay.spend(first.replay)]);
+  assert.equal(results.filter(result => result.ok && Seal.isReplayReceipt(result.value)).length, 1);
+  assert.equal(results.filter(result => !result.ok && result.error.reason === "replayed").length, 1);
+  rejection(await Seal.Replay.spend(second.replay), "replayed");
+  rejection(await Seal.WebBotAuth.verify(message, policy({freshness, replay})), "replayed");
+  assert.deepEqual(counted.claims.at(-1), first.replay.claim);
+});
 test("required replay claims one selected signature over covered facts only", async (t) => {
   const counted = counting();
   const committed: Seal.WebBotAuthReplayFacts[] = [];

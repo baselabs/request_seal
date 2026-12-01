@@ -752,6 +752,58 @@ defmodule RequestSeal.WebBotAuthTest do
     end
   end
 
+  test "caller spend preserves the authenticated nonce scope and signed expiry" do
+    pid = start_supervised!({ETS, max_entries: 20})
+    time = :atomics.new(1, [])
+    :atomics.put(time, 1, @now)
+    freshness = %{clock: fn -> :atomics.get(time, 1) end, skew: 0, max_age: nil}
+    message = request("directory")
+
+    for {namespace, settings} <- [
+          {"key", %{scope: :key, retain_until: @now + 7200}},
+          {"digest",
+           %{commitment: fn facts -> {:ok, :crypto.hash(:sha256, facts.identifier)} end}},
+          {"framed",
+           %{
+             commitment: fn facts ->
+               {:ok, IO.iodata_to_binary(RequestSeal.Replay.Commitment.frame([facts.identifier]))}
+             end
+           }}
+        ] do
+      replay =
+        Map.merge(settings, %{
+          identifier: :nonce,
+          namespace: namespace,
+          timeout: 5000,
+          store: ETS.store(pid)
+        })
+
+      default = policy(replay: replay, freshness: freshness)
+      caller = put_in(default.replay[:spend], :caller)
+      assert {:ok, %{replay: %RequestSeal.Replay.Pending{} = pending, signatures: signatures}} =
+               WebBotAuth.verify(message, caller)
+
+      [signature] = Map.values(signatures)
+      assert signature.replay == pending
+      assert {:ok, %{replay: ^pending}} = WebBotAuth.verify(message, caller)
+      assert pending.claim.namespace == namespace
+
+      :atomics.put(time, 1, signature.freshness.expires)
+      assert_error(RequestSeal.Replay.spend(pending), :expired, :freshness)
+      :atomics.put(time, 1, @now)
+
+      results =
+        1..2
+        |> Task.async_stream(fn _ -> RequestSeal.Replay.spend(pending) end, max_concurrency: 2)
+        |> Enum.map(fn {:ok, result} -> result end)
+
+      assert Enum.count(results, &match?({:ok, %RequestSeal.Replay.Receipt{}}, &1)) == 1
+      assert Enum.count(results, &match?({:error, %{reason: :replayed}}, &1)) == 1
+      assert_error(RequestSeal.Replay.spend(pending), :replayed, :replay)
+      assert_error(WebBotAuth.verify(message, default), :replayed, :replay)
+    end
+  end
+
   test "built-in operation replay uses covered values and enforces configured retention" do
     pid = start_supervised!({ETS, max_entries: 20})
 

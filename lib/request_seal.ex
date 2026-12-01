@@ -7,9 +7,11 @@ defmodule RequestSeal do
   passes, or a bounded `RequestSeal.Error`. Construct a `RequestSeal.Policy`
   with six explicit choices; no implicit label, algorithm, profile or trust
   association is selected. Success always reports principal `:unattributed`,
-  replay `:not_required` or a `RequestSeal.Replay.Receipt`, and authorization
+  replay `:not_required`, a `RequestSeal.Replay.Receipt`, or a
+  `RequestSeal.Replay.Pending`, and authorization
   `:not_evaluated`. Required replay derives a library commitment or invokes
-  the configured callback after validation, then makes one atomic claim.
+  the configured callback after validation. The replay policy selects when
+  to make the atomic claim.
   Use `verify_quorum/3` for an explicit multi-signature verdict with one
   assignment-independent replay claim.
 
@@ -89,8 +91,8 @@ defmodule RequestSeal do
   present. After the resolver: sender `alg` must equal the authoritative
   algorithm (JWS requires `alg` to be absent), that algorithm must be in the
   policy allowlist, then the signature base is built, the cryptography
-  verified, the content digest checked, and required replay commitment and
-  storage performed.
+  verified, the content digest checked, and required replay commitment
+  derived. Storage follows unless the replay policy selects caller spend.
 
   Dictionaries are RFC 8941: Signature-Input members must be string Inner
   Lists; Signature members are byte sequences of at most 1,024 bytes.
@@ -134,7 +136,8 @@ defmodule RequestSeal do
 
     * `{:ok, %RequestSeal.Verification{}}` - with `profile: %{name: :rfc9421}`,
       `principal: :unattributed`, `authorization: :not_evaluated`, and `replay`
-      either `:not_required` or a `RequestSeal.Replay.Receipt`.
+      set to `:not_required`, a `RequestSeal.Replay.Receipt`, or a
+      `RequestSeal.Replay.Pending` with `spend: :caller`.
     * `{:error, %RequestSeal.Error{}}` - reasons this function can return, by layer:
       * `:input` - `:invalid_options`, `:invalid_profile`, `:invalid_policy`,
         `:invalid_message`, `:limit`.
@@ -215,12 +218,14 @@ defmodule RequestSeal do
   end
 
   @doc """
-  Verify a configured RFC 9421 quorum, then atomically claim one replay key.
+  Verify a configured RFC 9421 quorum and derive one composite replay claim.
 
   Each candidate passes its slot policy at the same trusted freshness instant. The verdict counts
   distinct configured units and enforces required slots and bindings. Every
   verified candidate must agree on the composite replay identity. The claim
   excludes signature labels, key IDs, signature bytes and the selected set.
+  The default spends the claim atomically. With `spend: :caller`, pass the
+  pending claim in the result's `replay` field to `RequestSeal.Replay.spend/1`.
 
   Pass optional `:accept_signature` requests from `RequestSeal.AcceptSignature`
   to check their label, coverage and signed parameters before claiming.

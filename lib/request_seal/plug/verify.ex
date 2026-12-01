@@ -32,7 +32,7 @@ if Code.ensure_loaded?(Plug.Conn) do
         returns a policy directly and runs once per eligible request, after the
         capture and parser checks, before key resolution. Resolution runs
         synchronously; callers own deadlines for external work. No callback
-        diagnostics are retained.
+        diagnostics are retained. Policies with `spend: :caller` are invalid.
       * `:label` (required) - the signature label to verify.
       * `:on_reject` (required) - `:continue`, or `{:halt, status}` with an
         HTTP error status in 400..599.
@@ -78,7 +78,7 @@ if Code.ensure_loaded?(Plug.Conn) do
       end
     end
 
-    defp policy_source?(%Policy{} = policy), do: Policy.valid?(policy)
+    defp policy_source?(%Policy{} = policy), do: verification_policy?(policy)
     defp policy_source?(policy) when is_function(policy, 0), do: true
 
     defp policy_source?({module, function, args})
@@ -97,9 +97,12 @@ if Code.ensure_loaded?(Plug.Conn) do
           {module, function, args} -> apply(module, function, args)
         end
 
-      Signing.ensure(Policy.valid?(policy), :invalid_options)
+      Signing.ensure(verification_policy?(policy), :invalid_options)
       policy
     end
+
+    defp verification_policy?(policy),
+      do: Policy.valid?(policy) and not RequestSeal.Replay.caller_spend?(policy.replay)
 
     defp assign?(assign), do: assign == nil or (is_atom(assign) and not is_boolean(assign))
 

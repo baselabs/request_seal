@@ -7,6 +7,7 @@ import {
 import { sign } from "../../sign.ts";
 import { verify } from "../../verify.ts";
 import { isPolicy, type Policy } from "../../policy.ts";
+import { snapshotOptions } from "../../brand.ts";
 import type { Verification } from "../../verification.ts";
 import { type Context, run, withDeadline } from "../../context.ts";
 import { BODY_MAX_CHUNKS, TIMEOUT_MAX_MS } from "../../constants.ts";
@@ -419,7 +420,8 @@ export async function verifyRequest(
       "invalid_options",
     );
     S.need(
-      request instanceof Request && isPolicy(policy),
+      request instanceof Request && isPolicy(policy) &&
+        (policy.replay === "not_required" || policy.replay.spend !== "caller"),
       "fetch",
       "verify",
       "invalid_options",
@@ -520,7 +522,8 @@ export async function verifyResponse(
       "invalid_options",
     );
     S.need(
-      response instanceof Response && isPolicy(policy),
+      response instanceof Response && isPolicy(policy) &&
+        (policy.replay === "not_required" || policy.replay.spend !== "caller"),
       "fetch",
       "verify",
       "invalid_options",
@@ -649,8 +652,16 @@ async function signedFetchOperation(
       "attach",
       "invalid_request",
     );
-    if (a.verify !== undefined) {
-      S.need(canVerify, "fetch", "verify", "invalid_request");
+    if (a.verify !== undefined) S.need(canVerify, "fetch", "verify", "invalid_request");
+    const responseVerification = a.verify === undefined
+      ? undefined
+      : snapshotOptions(a.verify, ["policy", "label"]);
+    if (responseVerification?.ok) {
+      const {policy} = responseVerification.value;
+      S.need(
+        !isPolicy(policy) || policy.replay === "not_required" || policy.replay.spend !== "caller",
+        "fetch", "verify", "invalid_options",
+      );
     }
     // Constructing from another Request resets referrerPolicy unless explicit.
     const initialOptions = input instanceof Request &&
@@ -736,9 +747,10 @@ async function signedFetchOperation(
       });
       if (!received.ok) return received;
       let response = received.value;
-      if (a.verify !== undefined) {
+      if (responseVerification) {
         delivery.outcome = 'unknown';
-        const v = S.take(a.verify, ["policy", "label"], "fetch", "verify");
+        S.need(responseVerification.ok, "fetch", "verify", "invalid_options");
+        const v = responseVerification.value;
         const r = await verifyResponse(response, v.policy, {
           label: v.label,
           request: signed,

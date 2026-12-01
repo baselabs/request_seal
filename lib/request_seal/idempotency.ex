@@ -241,7 +241,9 @@ defmodule RequestSeal.Idempotency do
        ) do
     required = [~s["@method"], ~s["@target-uri"], ~s["content-digest"], ~s["idempotency-key"]]
 
-    with true <- Policy.valid?(policy) and Enum.any?(algorithms, &(&1 in ["sha-256", "sha-512"])),
+    with true <-
+           Policy.valid?(policy) and not RequestSeal.Replay.caller_spend?(policy.replay) and
+             Enum.any?(algorithms, &(&1 in ["sha-256", "sha-512"])),
          {:ok, input} <- RequestSeal.SignatureFields.inner(components),
          {:ok, ids} <- RequestSeal.SignatureFields.identifiers(input.value),
          true <- Enum.all?(required, &(&1 in ids)) do

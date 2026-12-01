@@ -2,7 +2,7 @@
 
 Required replay is an explicit Policy choice: `{identifier: "nonce", namespace,
 commitment, store, timeoutMs}` with bounded freshness. Verification authenticates
-all required layers before calling commitment once and claiming once, last.
+all required layers before calling commitment once and claiming once by default.
 Commitment receives frozen `{identifier, algorithm, keyid, tag, created, expires,
 profile}` without the signature label. Return `Result<Uint8Array>` with 1–256
 bytes. Namespace also contains 1–256 bytes. A namespace must use one freshness
@@ -11,6 +11,20 @@ and uniqueness. For interoperability, independently encode the same exact UTF-8
 identifier and SHA-256 it in both languages, with identical namespace bytes. This
 recipe suits only callers whose authenticated identifier defines their entire
 uniqueness scope; include additional authenticated facts when their scope needs them.
+
+## Spend a claim after checking the request
+
+Set `spend: "caller"` in the replay policy to derive a `ReplayPending` in
+`verification.replay` without calling the store. This works with `verify` and
+`WebBotAuth.verify`. Use `isReplayPending` to recognize the result. After your
+request checks pass, await `Replay.spend(verification.replay)`.
+
+Spending rechecks signed freshness using one sample of the configured clock
+and returns the same receipt as verification-time spending. Concurrent spends
+use the same atomic store claim and the duplicate receives `replayed`. The
+pending value is local to the verifier and its claim bytes are omitted from
+serialized verification facts. The Fetch and Node HTTP verification adapters
+require verification-time spending when replay protection is enabled.
 
 Replay reasons: `Claim.create` returns `replay/invalid_claim` for bad bytes or
 retention; `Replay.retainUntil`, `Replay.sweep`, and `createMemoryStore` return

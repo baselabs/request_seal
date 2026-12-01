@@ -55,7 +55,8 @@ defmodule RequestSeal.Quorum do
   and `scope: :namespace` or `scope: :principals`. The latter requires a
   trusted principal in every slot. Operation identifiers must be mandatory
   under every slot policy. All slots must use the same valid schema for each
-  structured operation field.
+  structured operation field. Set `spend: :caller` to receive a pending
+  claim. The default is `spend: :verification`.
 
   `:bindings` defaults to `[]`. It accepts at most 64 distinct
   `{:nested, outer: slot_id, inner: slot_id}` or

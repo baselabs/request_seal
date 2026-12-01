@@ -37,6 +37,8 @@ defmodule RequestSeal.OperationIdentityTest do
     refute first.fields == retry.fields
 
     policy = policy(ctx.key, replay, :nonce)
+    caller = put_in(policy.replay[:spend], :caller)
+    assert {:error, %{reason: :invalid_policy}} = Idempotency.prepare(first, caller, "sig", opts)
     assert {:ok, record} = Idempotency.prepare(first, policy, "sig", opts)
     assert {:error, %{reason: :replayed}} = Idempotency.prepare(first, policy, "sig", opts)
 

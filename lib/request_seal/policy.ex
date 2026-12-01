@@ -109,7 +109,7 @@ defmodule RequestSeal.Policy do
         requires full coverage of precisely that digest field, recomputes it,
         and requires every supported present algorithm to be selected.
         Unknown algorithms cannot establish integrity.
-      * `:replay` - `:not_required` or a map with exactly `:identifier`
+      * `:replay` - `:not_required` or a map with `:identifier`
         (`:nonce`), `:namespace` (caller tenant/trust context, 1..256 bytes),
         `:commitment` (arity-one function returning `{:ok, key}` with 1..256
         bytes or `:error`), `:store` (`RequestSeal.Replay.Store`), and
@@ -118,14 +118,17 @@ defmodule RequestSeal.Policy do
         After validation the function receives exactly `identifier`, `algorithm`,
         `keyid`, `tag`, `created`, `expires`, and `profile: %{name: :rfc9421}`
         or a package-namespaced extension stamp; never a signature label. Its result
-        is claimed once under the caller namespace. A derived retention end above
+        defines the claim key under the caller namespace. A derived retention end above
         253,402,300,799 rejects with `:retention_exceeded` at `:replay` before
         commitment or storage, even if the authenticated wire timestamp is valid.
         Alternatively use the library-built policy documented in
-        [Replay protection](replay-protection.html). It has exactly six keys,
+        [Replay protection](replay-protection.html). It requires six keys,
         `:identifier` (`:nonce` or `{:operation, ordered_identifiers}`),
         `:scope` (`:key`, `:credential` or `:principal`), `:namespace`,
         `:store`, `:timeout` and a fixed exclusive `:retain_until`.
+        Both maps accept optional `:spend` (`:verification` by default or
+        `:caller`). With caller spend, verification returns a
+        `RequestSeal.Replay.Pending` for `RequestSeal.Replay.spend/1`.
         Nonce is an authenticated
         RFC 9421 signature parameter, limited to 1,024 bytes; absent/empty nonce rejects.
         Retention ends at the first rejected second: minimum of `expires + skew`

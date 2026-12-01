@@ -428,7 +428,8 @@ if Code.ensure_loaded?(Finch) do
 
       * `{:ok, %RequestSeal.Verification{}}` - the verified facts.
       * `{:error, %RequestSeal.Adapter.Error{stage: :verify}}` - reasons:
-        `:invalid_options` (unknown or duplicate option), `:invalid_request` (as
+        `:invalid_options` (unknown or duplicate option or `spend: :caller`),
+        `:invalid_request` (as
         in `response_message/3`), `:body_unavailable` (non-binary body without
         `:digest_state`), `:limit` (a related request body over 16 MiB), and
         `:response_rejected` (the core verifier rejected; its bounded
@@ -489,6 +490,11 @@ if Code.ensure_loaded?(Finch) do
 
     @doc false
     def verify_value(message, policy, opts) do
+      Signing.ensure(
+        not match?(%RequestSeal.Policy{replay: %{spend: :caller}}, policy),
+        :invalid_options
+      )
+
       case RequestSeal.verify(message, policy, opts) do
         {:ok, _} = result -> result
         {:error, source} -> Signing.fail(:response_rejected, source)

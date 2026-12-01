@@ -20,6 +20,68 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
       }
     end
 
+    test "one pending spend wins and writes both managed stores", %{prefix: prefix} do
+      destination = AshOnetime.store(OwnedRepo, partition: "pending-destination", prefix: prefix)
+      retiring = AshOnetime.store(OwnedRepo, partition: "pending-retiring", prefix: prefix)
+      assert {:ok, pair} = Pair.store(destination, retiring)
+      {:ok, handle} = RequestSeal.Custody.Local.generate("ed25519", [])
+      on_exit(fn -> RequestSeal.Custody.Local.release(handle) end)
+      {:ok, key} = RequestSeal.Custody.public_key(handle)
+      {:ok, message} = RequestSeal.Message.request("GET", "https://example.test/", [], nil)
+      now = System.system_time(:second)
+      nonce = Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)
+      components = ~s[("@method")]
+
+      spec = %{
+        label: "sig",
+        algorithm: "ed25519",
+        signature_input: components <> ~s(;created=#{now};expires=#{now + 60};nonce="#{nonce}")
+      }
+
+      assert {:ok, signed} = RequestSeal.sign(message, spec, handle)
+
+      assert {:ok, policy} =
+               RequestSeal.Policy.new(%{
+                 algorithms: ["ed25519"],
+                 components: components,
+                 key_resolver: fn _ -> {:ok, %{algorithm: "ed25519", key: key}} end,
+                 freshness: %{clock: fn -> now end, max_age: 60, skew: 0, require_expires: true},
+                 content: :not_required,
+                 replay: %{
+                   identifier: :nonce,
+                   namespace: "pending",
+                   commitment: fn facts -> {:ok, facts.identifier} end,
+                   store: pair,
+                   timeout: 5_000,
+                   spend: :caller
+                 }
+               })
+
+      assert {:ok, %{replay: %Replay.Pending{} = pending}} =
+               RequestSeal.verify(signed, policy, label: "sig")
+
+      assert {:ok, %{replay: ^pending}} = RequestSeal.verify(signed, policy, label: "sig")
+      assert pending.claim.key == nonce
+
+      results =
+        1..2
+        |> Task.async_stream(fn _ -> Replay.spend(pending) end,
+          max_concurrency: 2,
+          timeout: 10_000
+        )
+        |> Enum.map(fn {:ok, result} -> result end)
+
+      assert Enum.count(results, &match?({:ok, %Replay.Receipt{store: Pair}}, &1)) == 1
+      assert Enum.count(results, &match?({:error, %{reason: :replayed}}, &1)) == 1
+      assert :already_claimed = Replay.claim(destination, pending.claim, timeout: 5_000)
+      assert :already_claimed = Replay.claim(retiring, pending.claim, timeout: 5_000)
+
+      assert {:error, %{reason: :replayed}} =
+               RequestSeal.verify(signed, put_in(policy.replay[:spend], :verification),
+                 label: "sig"
+               )
+    end
+
     test "claim, duplicate, binary identity, retention, partition isolation and external cleanup",
          %{prefix: prefix} do
       c = claim()

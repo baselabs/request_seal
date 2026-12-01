@@ -40,3 +40,10 @@ export type ReplayFacts = Readonly<{
 
 /** Successful atomic claim; contains only public adapter identity and retention. */
 export type ReplayReceipt = Readonly<{store: string; retainUntil: number}>;
+
+/** Authenticated claim awaiting an atomic spend. Its claim is omitted from JSON. */
+export type ReplayPending = Readonly<{
+  status: "pending";
+  retainUntil: number;
+  claim: ReplayClaim;
+}>;

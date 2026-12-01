@@ -55,6 +55,55 @@ defmodule RequestSeal.QuorumTest do
     assert {:error, %{reason: :replayed}} = RequestSeal.verify_quorum(first, quorum, [])
   end
 
+  test "caller spend claims the shared nonce once and honors the earliest assigned expiry", ctx do
+    time = :atomics.new(2, [])
+    :atomics.put(time, 1, @now)
+
+    clock = fn ->
+      :atomics.add(time, 2, 1)
+      :atomics.get(time, 1)
+    end
+
+    nonce = Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)
+    first = sign(ctx.message, ctx.keys, "primary", "one", nonce, {@now, @now + 30})
+    signed = sign(first, ctx.keys, "optional", "two", nonce)
+
+    slots =
+      Enum.map([slot(ctx, :one, "primary", true), slot(ctx, :two, "optional", true)], fn slot ->
+        put_in(slot.policy.freshness.clock, clock)
+      end)
+
+    default = quorum(ctx, {:nonce, :shared}, slots)
+    caller = put_in(default.replay[:spend], :caller)
+    assert Quorum.valid?(caller)
+    refute Quorum.valid?(put_in(caller.replay[:spend], :other))
+    assert {:ok, %{count: 2, replay: %Replay.Pending{} = pending}} =
+             RequestSeal.verify_quorum(signed, caller, [])
+
+    assert {:ok, %{replay: ^pending}} = RequestSeal.verify_quorum(signed, caller, [])
+    assert {:ok, key} = Replay.Commitment.quorum_key(:namespace, {:nonce, nonce})
+    assert pending.claim == %Replay.Claim{
+             namespace: "operation",
+             key: key,
+             retain_until: @now + 120
+           }
+
+    :atomics.put(time, 1, @now + 30)
+    assert {:error, %{reason: :expired, layer: :freshness}} = Replay.spend(pending)
+    assert :atomics.get(time, 2) == 3
+    :atomics.put(time, 1, @now + 29)
+
+    results =
+      1..2
+      |> Task.async_stream(fn _ -> Replay.spend(pending) end, max_concurrency: 2)
+      |> Enum.map(fn {:ok, result} -> result end)
+
+    assert Enum.count(results, &match?({:ok, %Replay.Receipt{}}, &1)) == 1
+    assert Enum.count(results, &match?({:error, %{reason: :replayed}}, &1)) == 1
+    assert {:error, %{reason: :replayed}} = Replay.spend(pending)
+    assert {:error, %{reason: :replayed}} = RequestSeal.verify_quorum(signed, default, [])
+  end
+
   test "aliases cannot count twice and a rejected threshold leaves the replay store empty", ctx do
     first = sign(ctx.message, ctx.keys, "primary", "one", "session")
     aliases = sign(first, ctx.keys, "primary", "two", "session")

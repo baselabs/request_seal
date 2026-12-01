@@ -59,6 +59,32 @@ defmodule RequestSeal.PlugVerifyRepeatTest do
     Verify.call(conn, Verify.init(options))
   end
 
+  test "static and resolved policies reject caller spend", c do
+    pid = start_supervised!({RequestSeal.Replay.ETS, max_entries: 1})
+
+    policy = %{
+      c.loose
+      | freshness: %{clock: fn -> 0 end, max_age: 60, skew: 0, require_expires: false},
+        replay: %{
+          identifier: :nonce,
+          namespace: "plug",
+          commitment: fn facts -> {:ok, facts.identifier} end,
+          store: RequestSeal.Replay.ETS.store(pid),
+          timeout: 1000,
+          spend: :caller
+        }
+    }
+
+    assert RequestSeal.Policy.valid?(policy)
+
+    assert_raise Error, fn ->
+      Verify.init(policy: policy, label: "sig", on_reject: :continue)
+    end
+
+    conn = verify(c.conn, fn -> policy end)
+    assert {:error, %Error{reason: :invalid_options}} = conn.private.request_seal.verification
+  end
+
   test "a stricter second Verify under :continue fails closed", c do
     first = verify(c.conn, c.loose, assign: :loose)
     assert {:ok, _} = RequestSeal.Plug.verification(first)

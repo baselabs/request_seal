@@ -2,6 +2,8 @@
 
 ## Unreleased 2.0.0
 
+- Let callers verify RFC 9421, Web Bot Auth, and quorum signatures before
+  atomically spending the derived replay claim with `RequestSeal.Replay.spend/1`.
 - Report a lost durable replay claim result as `{:error, :indeterminate}` from
   the store and `:store_indeterminate` from RequestSeal. `:unavailable` now
   means the call stored nothing. An indeterminate claim may have spent the nonce,

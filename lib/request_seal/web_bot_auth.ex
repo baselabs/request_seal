@@ -46,7 +46,7 @@ defmodule RequestSeal.WebBotAuth do
   def published_test_key_thumbprints, do: @test_keys
 
   @doc """
-  Verify all selected request signatures, then commit replay once.
+  Verify all selected request signatures and apply the configured replay policy.
 
   A signature is selected when its `tag` parameter is `"web-bot-auth"`. Each
   selected signature needs `created` and `expires` (lifetime positive and at most
@@ -93,7 +93,9 @@ defmodule RequestSeal.WebBotAuth do
     * `{:ok, %RequestSeal.WebBotAuth.Verification{}}` - `signatures` maps each
       selected label to a `RequestSeal.Verification` whose `principal` is
       `%{kind: :agent, ...}` with source provenance, or
-      `%{kind: :key, thumbprint: keyid}` for a held key.
+      `%{kind: :key, thumbprint: keyid}` for a held key. The envelope and its
+      selected signature carry a `RequestSeal.Replay.Pending` with
+      `spend: :caller`.
     * `{:error, %RequestSeal.Error{}}` - established reasons:
       `:invalid_policy`, `:invalid_options`, `:invalid_message`, `:limit`;
       signature fields: `:missing_signature_input`, `:missing_signature`,
@@ -680,10 +682,10 @@ defmodule RequestSeal.WebBotAuth do
     ensure(length(results) == 1, :unexpected_signature, :policy)
     [{label, v}] = results
     [{^label, input}] = selected
-    claim_replay(policy.replay, v, message, input, policy.field_schemas)
+    claim_replay(policy.replay, v, message, input, policy.field_schemas, policy.freshness.clock)
   end
 
-  defp claim_replay(%{scope: scope} = replay, v, message, input, field_schemas) do
+  defp claim_replay(%{scope: scope} = replay, v, message, input, field_schemas, clock) do
     ensure(
       Authentication.retain_until(v.freshness) <= replay.retain_until,
       :retention_exceeded,
@@ -707,14 +709,14 @@ defmodule RequestSeal.WebBotAuth do
     case Commitment.web_bot_auth_key(scope, v.principal, identifier) do
       {:ok, digest} ->
         replay = Map.put(replay, :commitment, fn _ -> {:ok, digest} end)
-        unwrap(Replay.commit(replay, %{}, replay.retain_until))
+        unwrap(Replay.commit(replay, %{}, replay.retain_until, {clock, [v.freshness]}))
 
       {:error, reason} ->
         fail(reason, :replay)
     end
   end
 
-  defp claim_replay(replay, v, _, _, _) do
+  defp claim_replay(replay, v, _, _, _, clock) do
     p = v.signature.parameters
 
     ensure(
@@ -737,7 +739,7 @@ defmodule RequestSeal.WebBotAuth do
 
     retain = Authentication.retain_until(v.freshness)
     ensure(retain <= 253_402_300_799, :retention_exceeded, :replay)
-    unwrap(Replay.commit(replay, facts, retain))
+    unwrap(Replay.commit(replay, facts, retain, {clock, [v.freshness]}))
   end
 
   @doc """

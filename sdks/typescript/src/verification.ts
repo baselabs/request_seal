@@ -4,6 +4,7 @@ import { encodeUtf8 } from "./runtime.ts";
 import { decimalSource, copyDecimalSource, type Bare, type Parameters } from "./structured-fields/index.ts";
 import type { DigestFacts } from "./digest.ts";
 import { isReplayReceipt } from "./replay/receipt.ts";
+import { isReplayPending } from "./replay/verification.ts";
 import { coreError } from "./errors/types.ts";
 import { ok, err, type Result } from "./result.ts";
 /** The clock, age, skew, and timestamps used in successful freshness validation. */
@@ -29,7 +30,8 @@ export type Verification = Readonly<{
   freshness: "not_evaluated" | FreshnessFacts;
   replay:
     | "not_required"
-    | import("./replay-port.ts").ReplayReceipt;
+    | import("./replay-port.ts").ReplayReceipt
+    | import("./replay-port.ts").ReplayPending;
   principal: "unattributed" | import("./web-bot-auth/verification.ts").AgentPrincipal | import("./web-bot-auth/verification.ts").HeldPrincipal;
   authorization: "not_evaluated";
 }>;
@@ -78,7 +80,8 @@ export function completed(value: Verification): Result<Verification> {
   if (!snapshot.ok) return snapshot;
   let replay: Verification["replay"] = "not_required";
   if (value.replay !== "not_required") {
-    if (!isReplayReceipt(value.replay)) return err(coreError("invalid_verification", "binding"));
+    if (!isReplayReceipt(value.replay) && !isReplayPending(value.replay))
+      return err(coreError("invalid_verification", "binding"));
     replay = value.replay;
   }
   const result = {
@@ -163,7 +166,9 @@ export function verificationFacts(value: unknown): Result<unknown> {
         ? "not_required"
         : { ...value.content, bytes: number(value.content.bytes) },
     freshness: wire(value.freshness),
-    replay: value.replay === "not_required" ? "not_required" : {store: "store", retain_until: number(value.replay.retainUntil)},
+    replay: value.replay === "not_required" ? "not_required"
+      : isReplayPending(value.replay) ? {status: "pending", retain_until: number(value.replay.retainUntil)}
+      : {store: "store", retain_until: number(value.replay.retainUntil)},
     principal: value.principal === 'unattributed' ? 'unattributed' : value.principal.kind === 'key' ? {thumbprint:value.principal.thumbprint} : {agent:value.principal.origin,source:value.principal.type,thumbprint:value.principal.thumbprint},
     authorization: value.authorization,
   });

@@ -345,6 +345,12 @@ defmodule RequestSeal.AshTest do
       timeout: 2000
     }
 
+    pending = verified("B.2.1", false, true, Map.put(replay, :spend, :caller))
+    assert %RequestSeal.Replay.Pending{} = pending.replay
+
+    assert {:error, %Error{reason: :invalid_options, layer: :input}} =
+             RequestSeal.Ash.scope(pending, %{caller_binding() | unattributed: :anonymous})
+
     v = verified("B.2.1", false, true, replay)
     assert %RequestSeal.Replay.Receipt{store: RequestSeal.Replay.ETS} = v.replay
 

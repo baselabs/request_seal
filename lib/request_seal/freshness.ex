@@ -18,6 +18,17 @@ defmodule RequestSeal.Freshness do
 
   def interval(_), do: {:error, :invalid_clock}
 
+  def recheck(%{created: created, expires: expires, max_age: max_age, skew: skew}, interval)
+      when is_integer(expires) or is_integer(max_age) do
+    check(
+      %{"created" => created, "expires" => expires},
+      %{max_age: max_age, skew: skew, require_expires: false},
+      interval
+    )
+  end
+
+  def recheck(_, _), do: {:error, :invalid_options}
+
   def check(params, policy, {lower, upper}) do
     created = params["created"]
     expires = params["expires"]

@@ -19,6 +19,7 @@ import {
 import { sign } from "../../sign.ts";
 import { verify } from "../../verify.ts";
 import { verifyWebBotAuth as coreVerifyWebBotAuth } from "../../web-bot-auth/verify.ts";
+import { isWebBotAuthPolicy } from "../../web-bot-auth/policy.ts";
 import type { WebBotAuthVerification } from "../../web-bot-auth/verification.ts";
 export type { WebBotAuthVerification } from "../../web-bot-auth/verification.ts";
 import { parseAddress } from "../../discovery/address.ts";
@@ -34,7 +35,7 @@ import {
   MESSAGE_MAX_OCCURRENCES,
 } from "../../constants.ts";
 import * as S from "../support.ts";
-import { deepFreeze } from "../../brand.ts";
+import { deepFreeze, snapshotOptions } from "../../brand.ts";
 type Request = IncomingMessage | Http2ServerRequest;
 /** Lossless incoming Node HTTP method, target, field, and transport facts. */
 export type Ingress = Readonly<{
@@ -822,6 +823,10 @@ export async function verifyRequest(
       "request_rejected",
     );
     S.context(a, "node-http", "verify");
+    S.need(
+      !isPolicy(policy) || policy.replay === "not_required" || policy.replay.spend !== "caller",
+      "node-http", "verify", "invalid_options",
+    );
     const state = beginVerification(req, c);
     const r = await verify(c.message, policy, a);
     if (!r.ok) {
@@ -885,6 +890,10 @@ export async function verifyWebBotAuth(
       "node-http",
       "verify",
       "request_rejected",
+    );
+    S.need(
+      !isWebBotAuthPolicy(policy) || policy.replay === "not_required" || policy.replay.spend !== "caller",
+      "node-http", "verify", "invalid_options",
     );
     const state = beginVerification(req, capture);
     const r = await coreVerifyWebBotAuth(capture.message, policy, a);
@@ -1105,6 +1114,10 @@ export async function verifyResponse(
     );
     const r = response as ClientResponse;
     S.need(request === r.request, "node-http", "verify", "invalid_request");
+    S.need(
+      !isPolicy(policy) || policy.replay === "not_required" || policy.replay.spend !== "caller",
+      "node-http", "verify", "invalid_options",
+    );
     const a = S.take(
       options,
       ["label", "context", "representation", "digestState"],
@@ -1373,6 +1386,16 @@ async function signedRequestOperation(
     fields = (fields as [string, string][]).map((p) => [...p]);
     const redirects = S.limitNumber(a.maxRedirects ?? 0, 10, "node-http"),
       retries = S.limitNumber(a.maxRetries ?? 0, 10, "node-http");
+    const responseVerification = a.verify === undefined
+      ? undefined
+      : snapshotOptions(a.verify, ["policy", "label"]);
+    if (responseVerification?.ok) {
+      const {policy} = responseVerification.value;
+      S.need(
+        !isPolicy(policy) || policy.replay === "not_required" || policy.replay.spend !== "caller",
+        "node-http", "verify", "invalid_options",
+      );
+    }
     let hops = 0, retry = 0;
     for (;;) {
       attempt++;
@@ -1410,9 +1433,10 @@ async function signedRequestOperation(
         delivery,
       );
       if (!response.ok) return response;
-      if (a.verify !== undefined) {
+      if (responseVerification) {
         delivery.outcome = 'unknown';
-        const v = S.take(a.verify, ["policy", "label"], "node-http", "verify");
+        S.need(responseVerification.ok, "node-http", "verify", "invalid_options");
+        const v = responseVerification.value;
         S.need(isPolicy(v.policy), "node-http", "verify", "invalid_options");
         const verified = await verifyResponse(
           response.value,

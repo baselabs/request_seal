@@ -139,6 +139,7 @@ defmodule RequestSeal.Authentication do
                     params,
                     algorithm,
                     freshness,
+                    policy.freshness,
                     Map.get(opts, :profile, %{name: :rfc9421}),
                     {scope, key, public, components}
                   )
@@ -600,13 +601,14 @@ defmodule RequestSeal.Authentication do
     end
   end
 
-  defp replay(:not_required, _, _, _, _, _), do: :not_required
+  defp replay(:not_required, _, _, _, _, _, _), do: :not_required
 
   defp replay(
          %{scope: kind} = policy,
          params,
          _,
          freshness,
+         %{clock: clock},
          profile,
          {scope, key, public, components}
        ) do
@@ -638,7 +640,8 @@ defmodule RequestSeal.Authentication do
         claim(
           Map.put(policy, :commitment, fn _ -> {:ok, digest} end),
           %{},
-          policy.retain_until
+          policy.retain_until,
+          {clock, [freshness]}
         )
 
       {:error, :ambiguous_replay_scope} ->
@@ -649,7 +652,7 @@ defmodule RequestSeal.Authentication do
     end
   end
 
-  defp replay(policy, params, algorithm, freshness, profile, _) do
+  defp replay(policy, params, algorithm, freshness, %{clock: clock}, profile, _) do
     identifier = params["nonce"]
 
     ensure(
@@ -668,7 +671,7 @@ defmodule RequestSeal.Authentication do
       profile: profile
     }
 
-    claim(policy, facts, retain_until(freshness))
+    claim(policy, facts, retain_until(freshness), {clock, [freshness]})
   end
 
   @doc false
@@ -684,11 +687,11 @@ defmodule RequestSeal.Authentication do
     Enum.min(bounds)
   end
 
-  defp claim(policy, facts, retain_until) do
+  defp claim(policy, facts, retain_until, freshness) do
     ensure(retain_until <= 253_402_300_799, :retention_exceeded, :replay)
 
-    case RequestSeal.Replay.commit(policy, facts, retain_until) do
-      {:ok, receipt} -> receipt
+    case RequestSeal.Replay.commit(policy, facts, retain_until, freshness) do
+      {:ok, replay} -> replay
       {:error, %{reason: reason}} -> fail(reason, :replay)
     end
   end

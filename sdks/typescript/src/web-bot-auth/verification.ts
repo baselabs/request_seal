@@ -1,5 +1,5 @@
 import type { Verification } from "../verification.ts";
-import type { ReplayFacts, ReplayReceipt } from "../replay-port.ts";
+import type { ReplayFacts } from "../replay-port.ts";
 import type { Proof } from "../discovery/body.ts";
 import { inspection } from "../brand.ts";
 /** Pinned Web Bot Auth profile metadata. */
@@ -45,13 +45,14 @@ export type WebBotAuthVerification = Readonly<{
   signatures: Readonly<Record<string, WebBotAuthSignature>>;
   evidence: Readonly<Record<string, readonly string[]>>;
   ignored: readonly string[];
-  replay: "not_required" | ReplayReceipt;
+  replay: Verification["replay"];
   authorization: "not_evaluated";
 }>;
 import { ok, err, type Result } from "../result.ts";
 import { coreError } from "../errors/types.ts";
 import { verificationFacts, isVerification } from "../verification.ts";
 import { isReplayReceipt } from "../replay/receipt.ts";
+import { isReplayPending } from "../replay/verification.ts";
 const envelopes = new WeakSet<object>();
 /** Check the private brand of a Web Bot Auth verification envelope. */
 export function isWebBotAuthVerification(
@@ -68,7 +69,7 @@ export function completedEnvelope(
 ): Result<WebBotAuthVerification> {
   if (
     !Object.values(signatures).every(isVerification) ||
-    (replay !== "not_required" && !isReplayReceipt(replay))
+    (replay !== "not_required" && !isReplayReceipt(replay) && !isReplayPending(replay))
   )
     return err(coreError("invalid_verification", "binding"));
   const result: WebBotAuthVerification = Object.assign(Object.create(null), {

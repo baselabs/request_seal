@@ -379,7 +379,8 @@ if Code.ensure_loaded?(AshHooks.Provider) do
           "{}"
         )
 
-      {:ok, signed} = RequestSeal.sign(message, HooksTestSupport.spec(), handle)
+      spec = Map.put(HooksTestSupport.spec(), :nonce, :random)
+      {:ok, signed} = RequestSeal.sign(message, spec, handle)
       headers = Map.new(signed.fields, &{&1.name, &1.value})
       {other_handle, other_key} = HooksTestSupport.key()
       on_exit(fn -> RequestSeal.Custody.Local.release(other_handle) end)
@@ -401,6 +402,27 @@ if Code.ensure_loaded?(AshHooks.Provider) do
       }
 
       assert :ok = RequestSeal.AshHooks.verify_signature("{}", context, "shared-ref", opts)
+
+      pid = start_supervised!({RequestSeal.Replay.ETS, max_entries: 1})
+
+      replay = %{
+        identifier: :nonce,
+        namespace: "hooks-inbound",
+        commitment: fn facts -> {:ok, facts.identifier} end,
+        store: RequestSeal.Replay.ETS.store(pid),
+        timeout: 1000,
+        spend: :caller
+      }
+
+      caller = %{policy | replay: replay}
+      assert {:ok, %{replay: %RequestSeal.Replay.Pending{}}} =
+               RequestSeal.verify(signed, caller, label: "sig")
+
+      assert {:error, :invalid_signature} =
+               RequestSeal.AshHooks.verify_signature("{}", context, "shared-ref",
+                 policy: caller,
+                 label: "sig"
+               )
 
       assert {:error, :invalid_signature} =
                RequestSeal.AshHooks.verify_signature(

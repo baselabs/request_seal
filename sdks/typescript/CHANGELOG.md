@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Let callers verify RFC 9421 and Web Bot Auth signatures before atomically
+  spending the derived replay claim with `Replay.spend`.
+
 ## 0.6.0 - 2026-11-30
 
 - Verify the served npm tarball's Sigstore provenance before recording its

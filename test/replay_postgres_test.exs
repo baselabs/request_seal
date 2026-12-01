@@ -633,54 +633,30 @@ defmodule RequestSeal.ReplayPostgresTest do
       assert {:error, :timeout} = Task.await(attempt)
       assert fault_rows(ctx, c) == 1
     end
+
+    test "spending a verified pending claim preserves an indeterminate commit", ctx do
+      {proxy, store} = fault_store(ctx, :after_commit)
+      {signed, policy, _url, _claim} = fault_signature(store)
+      caller = put_in(policy.replay[:spend], :caller)
+
+      assert {:ok, %{replay: %Replay.Pending{} = pending}} =
+               RequestSeal.verify(signed, caller, label: "sig")
+
+      assert fault_rows(ctx, pending.claim) == 0
+
+      assert {:error, %RequestSeal.Error{reason: :store_indeterminate, layer: :replay}} =
+               Replay.spend(pending)
+
+      PostgresFaultProxy.assert_fault(proxy, :reply_dropped)
+      assert fault_rows(ctx, pending.claim) == 1
+      assert :already_claimed = Replay.claim(ctx.store, pending.claim, timeout: 5_000)
+    end
   end
 
   if Code.ensure_loaded?(RequestSeal.Plug.Verify) do
     test "Plug returns its configured 503 and retains the indeterminate replay reason", ctx do
       {proxy, store} = fault_store(ctx, :after_commit)
-      nonce = :crypto.strong_rand_bytes(32)
-      c = claim("fault", Base.url_encode64(nonce, padding: false), 100)
-      url = "https://messages.example.com/inbox"
-      components = ~s[("@method" "@authority" "@path")]
-      {_public, seed} = :crypto.generate_key(:eddsa, :ed25519)
-      {:ok, handle} = RequestSeal.Custody.Local.new("ed25519", {:ed25519, seed})
-      {:ok, key} = RequestSeal.Custody.public_key(handle)
-      {:ok, message} = RequestSeal.Message.request("POST", url, [], "")
-
-      {:ok, signed} =
-        RequestSeal.sign(
-          message,
-          %{
-            label: "sig",
-            algorithm: "ed25519",
-            components: components,
-            nonce: :random,
-            expires_in: 60
-          },
-          handle,
-          nonce: nonce
-        )
-
-      {:ok, policy} =
-        RequestSeal.Policy.new(%{
-          algorithms: ["ed25519"],
-          components: components,
-          key_resolver: fn _ -> {:ok, %{algorithm: "ed25519", key: key}} end,
-          freshness: %{
-            clock: fn -> System.system_time(:second) end,
-            max_age: 60,
-            skew: 1,
-            require_expires: true
-          },
-          content: :not_required,
-          replay: %{
-            identifier: :nonce,
-            namespace: c.namespace,
-            commitment: fn facts -> {:ok, facts.identifier} end,
-            store: store,
-            timeout: 5_000
-          }
-        })
+      {signed, policy, url, claim} = fault_signature(store)
 
       conn =
         Enum.reduce(signed.fields, Plug.Test.conn(:post, url, ""), fn field, conn ->
@@ -716,8 +692,56 @@ defmodule RequestSeal.ReplayPostgresTest do
               }} = conn.private.request_seal.verification
 
       PostgresFaultProxy.assert_fault(proxy, :reply_dropped)
-      assert fault_rows(ctx, c) == 1
+      assert fault_rows(ctx, claim) == 1
     end
+  end
+
+  defp fault_signature(store) do
+    nonce = :crypto.strong_rand_bytes(32)
+    url = "https://messages.example.com/inbox"
+    components = ~s[("@method" "@authority" "@path")]
+    {_public, seed} = :crypto.generate_key(:eddsa, :ed25519)
+    {:ok, handle} = RequestSeal.Custody.Local.new("ed25519", {:ed25519, seed})
+    on_exit(fn -> RequestSeal.Custody.Local.release(handle) end)
+    {:ok, key} = RequestSeal.Custody.public_key(handle)
+    {:ok, message} = RequestSeal.Message.request("POST", url, [], "")
+
+    {:ok, signed} =
+      RequestSeal.sign(
+        message,
+        %{
+          label: "sig",
+          algorithm: "ed25519",
+          components: components,
+          nonce: :random,
+          expires_in: 60
+        },
+        handle,
+        nonce: nonce
+      )
+
+    {:ok, policy} =
+      RequestSeal.Policy.new(%{
+        algorithms: ["ed25519"],
+        components: components,
+        key_resolver: fn _ -> {:ok, %{algorithm: "ed25519", key: key}} end,
+        freshness: %{
+          clock: fn -> System.system_time(:second) end,
+          max_age: 60,
+          skew: 1,
+          require_expires: true
+        },
+        content: :not_required,
+        replay: %{
+          identifier: :nonce,
+          namespace: "fault",
+          commitment: fn facts -> {:ok, facts.identifier} end,
+          store: store,
+          timeout: 5_000
+        }
+      })
+
+    {signed, policy, url, claim("fault", Base.url_encode64(nonce, padding: false), 100)}
   end
 
   defp fault_store(ctx, fault) do

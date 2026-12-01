@@ -243,7 +243,7 @@ policy layer succeeds and contains one explicitly selected label:
 | `profile` | Generic `%{name: :rfc9421}`, Web Bot Auth name and exact draft revision, or a package-namespaced `{package, kind}` name via `RequestSeal.Profile`. |
 | `content` | `:not_required` or digest facts: `kind`, `checked`, `bytes`, and `unsupported`. |
 | `freshness` | `:not_evaluated` or `now`, `created`, `expires`, `max_age`, and `skew`. |
-| `replay` | `:not_required` or `RequestSeal.Replay.Receipt` after one atomic claim. |
+| `replay` | `:not_required`, `RequestSeal.Replay.Receipt`, or `RequestSeal.Replay.Pending`. |
 | `principal` | Generic `:unattributed`, or a Web Bot Auth agent association from a trusted source or held-key thumbprint. |
 | `authorization` | Always `:not_evaluated` in RequestSeal. |
 

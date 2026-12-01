@@ -40,6 +40,35 @@ defmodule RequestSeal.ClientAdaptersTest do
     )
   end
 
+  test "Req and Finch reject caller spend for response verification", %{handle: h} do
+    pid = start_supervised!({RequestSeal.Replay.ETS, max_entries: 1})
+    url = "http://example.test/resource"
+
+    policy = %{
+      Peer.policy(Peer.response_components(), h)
+      | freshness: %{clock: fn -> 0 end, max_age: 60, skew: 0, require_expires: false},
+        replay: %{
+          identifier: :nonce,
+          namespace: "client-response",
+          commitment: fn facts -> {:ok, facts.identifier} end,
+          store: RequestSeal.Replay.ETS.store(pid),
+          timeout: 1000,
+          spend: :caller
+        }
+    }
+
+    assert RequestSeal.Policy.valid?(policy)
+
+    assert {:error, %Error{reason: :invalid_options}} =
+             request(url, h, [], verify: %{policy: policy, label: "res", max_stream_bytes: 4096})
+
+    request = Finch.build(:get, url)
+    response = %Finch.Response{status: 200, headers: [], body: ""}
+
+    assert {:error, %Error{reason: :invalid_options, stage: :verify}} =
+             RequestSeal.Finch.verify(response, request, policy, label: "res")
+  end
+
   test "short signing specs default metadata on every Req retry", %{handle: h} do
     {origin, task} = Peer.start([%{status: 503}, %{}], h)
 

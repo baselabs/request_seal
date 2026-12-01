@@ -63,6 +63,8 @@ export type ReplayPolicy = Readonly<{
   ) => Result<Uint8Array> | Promise<Result<Uint8Array>>;
   store: ReplayStore;
   timeoutMs: number;
+  /** Who atomically spends the nonce. Defaults to verification. */
+  spend?: "verification" | "caller";
 }>;
 /** A branded verification policy with explicit key, freshness, content, and replay rules. */
 export type Policy = Readonly<{
@@ -240,10 +242,13 @@ export function createPolicy(input: unknown): Result<Policy> {
         "commitment",
         "store",
         "timeoutMs",
+        "spend",
       ]);
+      const hasSpend = Object.hasOwn(r, "spend");
       ensure(
-        Object.keys(r).length === 5 &&
+        Object.keys(r).length === (hasSpend ? 6 : 5) &&
           r.identifier === "nonce" &&
+          (!hasSpend || r.spend === "verification" || r.spend === "caller") &&
           boundedReplayBytes(r.namespace) &&
           typeof r.commitment === "function" &&
           integer(r.timeoutMs, 1, TIMEOUT_MAX_MS) &&
@@ -263,6 +268,7 @@ export function createPolicy(input: unknown): Result<Policy> {
         commitment: r.commitment as ReplayPolicy["commitment"],
         store: store.value,
         timeoutMs: r.timeoutMs,
+        ...(hasSpend ? {spend: r.spend as "verification" | "caller"} : {}),
       });
     }
     const schemas = fieldSchemas(

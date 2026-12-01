@@ -105,5 +105,6 @@ callbacks and assignment, and caps the replay store deadline. A remaining
 interval above 4,294,967,295 milliseconds is invalid.
 The replay store refuses a claim whose retention ends at or before its
 greatest sweep cutoff, even if verification started before the sweep. The verifier
-returns a replay receipt after the quorum verdict. Application
+returns a replay receipt by default. See [caller spending](replay-protection.md#spend-a-claim-after-checking-the-request)
+to check the request before spending the composite claim. Application
 authorization and effect uniqueness remain separate decisions.

@@ -26,7 +26,7 @@ defmodule RequestSeal.Quorum.Evaluation do
         unwrap(evaluate(message, quorum, requests, deadline))
 
       checkpoint(deadline)
-      replay = claim(key, quorum.replay, deadline)
+      replay = claim(key, quorum, assignments, deadline)
 
       {:ok,
        %Verification{
@@ -478,17 +478,12 @@ defmodule RequestSeal.Quorum.Evaluation do
     end
   end
 
-  defp claim(key, replay, deadline) do
-    commitment = fn _ -> {:ok, key} end
-
-    policy = %{
-      namespace: replay.namespace,
-      store: replay.store,
-      timeout: replay.timeout,
-      commitment: commitment
-    }
-
-    unwrap(Replay.commit(policy, %{}, replay.retain_until, deadline))
+  defp claim(key, quorum, assignments, deadline) do
+    [first | _] = quorum.slots
+    clock = first.policy.freshness.clock
+    freshness = for slot <- quorum.slots, v = assignments[slot.id], do: v.freshness
+    replay = Map.put(quorum.replay, :commitment, fn _ -> {:ok, key} end)
+    unwrap(Replay.commit(replay, %{}, replay.retain_until, {clock, freshness}, deadline))
   end
 
   defp scope(%{replay: %{scope: :namespace}}), do: :namespace

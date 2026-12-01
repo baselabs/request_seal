@@ -37,6 +37,43 @@ test('verified success calls the real counting store once and last with a brande
     console.log('VERIFY store=1 last=true receipt=branded; relabeling=replayed');
   } finally {await s.h.release();}
 });
+test('caller spend defers the same nonce claim and samples signed freshness once', async () => {
+  const s = await setup();
+  try {
+    let now = 100;
+    let samples = 0;
+    const message = await s.signed();
+    const policy = s.policy({
+      freshness: {...s.attrs.freshness, clock: () => { samples++; return now; }},
+      replay: {...s.attrs.replay, spend: 'caller'},
+    });
+    assert.deepEqual(
+      api.Policy.create({...s.attrs, replay: {...s.attrs.replay, spend: 'other'}}),
+      api.err(coreError('invalid_policy', 'input')),
+    );
+    assert.deepEqual(
+      api.Policy.create({...s.attrs, replay: {...s.attrs.replay, spend: 'caller', extra: true}}),
+      api.err(coreError('invalid_policy', 'input')),
+    );
+    const first = value(await api.verify(message, policy, {label: 's'})).replay;
+    const second = value(await api.verify(message, policy, {label: 's'})).replay;
+    assert.ok(api.isReplayPending(first) && api.isReplayPending(second));
+    assert.deepEqual(first.claim, second.claim);
+    assert.equal(s.events.includes('store'), false);
+    first.claim.key.fill(0);
+    assert.deepEqual(first.claim.key, new TextEncoder().encode('nonce'));
+    now = 163;
+    assert.deepEqual(await api.Replay.spend(first), api.err(coreError('too_old', 'freshness')));
+    assert.equal(samples, 3);
+    assert.equal(s.events.includes('store'), false);
+    now = 162;
+    const results = await Promise.all([api.Replay.spend(first), api.Replay.spend(first)]);
+    assert.equal(results.filter(result => result.ok && api.isReplayReceipt(result.value)).length, 1);
+    assert.equal(results.filter(result => !result.ok && result.error.reason === 'replayed').length, 1);
+    assert.deepEqual(await api.Replay.spend(second), api.err(coreError('replayed', 'replay')));
+    assert.deepEqual(await api.verify(message, s.policy(), {label: 's'}), api.err(coreError('replayed', 'replay')));
+  } finally {await s.h.release();}
+});
 for (const kind of ['input', 'fields', 'coverage', 'freshness', 'key', 'crypto', 'content', 'retention', 'identifier'] as const) test(`earlier ${kind} rejection never calls commitment or the counting store`, async () => {
   const s = await setup();
   try {

@@ -1,10 +1,6 @@
 import { snapshotOptions } from "./brand.ts";
 import { isContext, withDeadline, run, remainingMs, releaseContext, type Context } from "./context.ts";
-import {
-  CLOCK_MAX_SECONDS,
-  SIGNATURE_MAX_BYTES,
-  KEY_IDENTITY_MAX_BYTES,
-} from "./constants.ts";
+import { SIGNATURE_MAX_BYTES } from "./constants.ts";
 import {
   isMessage,
   isBody,
@@ -34,7 +30,7 @@ import {
   bounded,
   envelope,
 } from "./signature-fields.ts";
-import { emit, monotonicMs, span } from "./telemetry.ts";
+import { span } from "./telemetry.ts";
 import {
   completed,
   type Verification,
@@ -42,9 +38,9 @@ import {
 } from "./verification.ts";
 import type { InnerList, Item } from "./structured-fields/index.ts";
 import type { ReplayFacts } from "./replay-port.ts";
-import { createClaim, retainUntil as retention } from "./replay/claim.ts";
-import { createReceipt } from "./replay/receipt.ts";
-import { claim as submitClaim } from "./replay/store.ts";
+import { retainUntil as retention } from "./replay/claim.ts";
+import { completeReplay } from "./replay/verification.ts";
+import { readClock, checkFreshness } from "./freshness.ts";
 import { coreError, custodyError, isRequestSealError } from "./errors/types.ts";
 import { ok, err, type Result } from "./result.ts";
 async function freshness(
@@ -53,55 +49,17 @@ async function freshness(
   context: Context,
 ): Promise<Verification["freshness"]> {
   if (policy === "not_evaluated") return policy;
-  const clock = await run(context, async () => {
-    try {
-      return ok(policy.clock());
-    } catch {
-      return err(coreError("invalid_clock", "freshness"));
-    }
-  });
+  const clock = await run(context, () => readClock(() => policy.clock()));
   if (!clock.ok && clock.error.kind === "custody" && clock.error.reason === "deadline_exceeded") throw clock.error;
-  ensure(
-    clock.ok &&
-      typeof clock.value === "number" &&
-      Number.isSafeInteger(clock.value) &&
-      clock.value >= 0 &&
-      clock.value <= CLOCK_MAX_SECONDS,
-    "invalid_clock",
-    "freshness",
-  );
-  const now = clock.value,
-    created = (params.created ?? null) as number | null,
-    expires = (params.expires ?? null) as number | null;
-  ensure(
-    policy.maxAge === null || created !== null,
-    "missing_created",
-    "freshness",
-  );
-  ensure(
-    !policy.requireExpires || expires !== null,
-    "missing_expires",
-    "freshness",
-  );
-  ensure(
-    created === null || created <= now + policy.skew,
-    "created_in_future",
-    "freshness",
-  );
-  const earliest = Math.max(now - policy.skew, created ?? now - policy.skew);
-  ensure(expires === null || expires > earliest, "expired", "freshness");
-  ensure(
-    policy.maxAge === null || earliest <= created! + policy.maxAge,
-    "too_old",
-    "freshness",
-  );
-  return Object.freeze({
-    now,
-    created,
-    expires,
+  ensure(clock.ok, "invalid_clock", "freshness");
+  const checked = checkFreshness({
+    created: (params.created ?? null) as number | null,
+    expires: (params.expires ?? null) as number | null,
     maxAge: policy.maxAge,
     skew: policy.skew,
-  });
+  }, clock.value, policy.requireExpires);
+  if (!checked.ok) throw checked.error;
+  return checked.value;
 }
 /** Internal coverage/freshness pipeline shared by selected verification and preflight. */
 export async function authenticationPreflight(input: InnerList, components: InnerList, extra: Policy["extraComponents"], freshnessPolicy: Policy["freshness"] | (() => Policy["freshness"]), context: Context): Promise<Verification["freshness"]> {
@@ -185,17 +143,18 @@ async function replay(
   params: Readonly<Record<string, unknown>>,
   algorithm: SigningAlgorithm,
   fresh: Verification["freshness"],
-  policy: Policy["replay"],
+  policy: Policy,
   context: Context,
   profile: ReplayFacts["profile"],
 ): Promise<Verification["replay"]> {
-  if (policy === "not_required") return policy;
+  if (policy.replay === "not_required") return policy.replay;
   ensure(
     typeof params.nonce === "string" && params.nonce.length > 0,
     "missing_replay_identifier",
     "replay",
   );
-  ensure(fresh !== "not_evaluated", "invalid_policy", "input");
+  ensure(fresh !== "not_evaluated" && policy.freshness !== "not_evaluated", "invalid_policy", "input");
+  const freshnessPolicy = policy.freshness;
   const f = fresh as FreshnessFacts;
   const retained = retention({created: f.created, expires: f.expires, maxAge: f.maxAge, skew: f.skew});
   if (!retained.ok) {
@@ -214,85 +173,7 @@ async function replay(
     expires: f.expires,
     profile,
   });
-  return commitReplay(facts, retainUntil, policy, context);
-}
-/** Internal shared commit boundary; profile facts are supplied only after authentication. */
-export async function commitReplay<F>(
-  facts: F,
-  retainUntil: number,
-  policy: Omit<import('./policy.ts').ReplayPolicy, 'commitment'> & {commitment: (facts: F, context: Context) => Result<Uint8Array> | Promise<Result<Uint8Array>>},
-  context: Context,
-): Promise<Verification['replay']> {
-  const start = monotonicMs();
-  try {
-    const result = await commitReplaySpanned(facts, retainUntil, policy, context);
-    emit("replayClaim", monotonicMs() - start, "claimed");
-    return result;
-  } catch (error) {
-    const replayed = isRequestSealError(error) && error.kind === "core" && error.reason === "replayed";
-    emit("replayClaim", monotonicMs() - start, replayed ? "already_claimed" : "error", error);
-    throw error;
-  }
-}
-async function commitReplaySpanned<F>(
-  facts: F,
-  retainUntil: number,
-  policy: Omit<import('./policy.ts').ReplayPolicy, 'commitment'> & {commitment: (facts: F, context: Context) => Result<Uint8Array> | Promise<Result<Uint8Array>>},
-  context: Context,
-): Promise<Verification['replay']> {
-  const child = withDeadline({ parent: context, timeoutMs: policy.timeoutMs });
-  ensure(child.ok, "store_timeout", "replay");
-  try {
-    const receipt = await run(child.value, async (c) => {
-      if (remainingMs(c) <= 0) return err(coreError("store_timeout", "replay"));
-      let key: Uint8Array;
-      try {
-        const raw = await policy.commitment(facts, c);
-        const result = snapshotOptions(raw, ["ok", "value", "error"]);
-        if (!result.ok || Object.keys(result.value).length !== 2 || result.value.ok !== true || !(result.value.value instanceof Uint8Array) || result.value.value.length < 1 || result.value.value.length > KEY_IDENTITY_MAX_BYTES)
-          return err(coreError("commitment_failed", "replay"));
-        key = new Uint8Array(result.value.value);
-      } catch {
-        return err(coreError("commitment_failed", "replay"));
-      }
-      // Awaited caller work can settle after run has returned a deadline rejection.
-      // Check again before the external commit point, including caller-owned ports.
-      if (remainingMs(c) <= 0) return err(coreError("store_timeout", "replay"));
-      const claim = createClaim({namespace: policy.namespace, key, retainUntil});
-      if (!claim.ok) return err(coreError("commitment_failed", "replay"));
-      try {
-        const r = await submitClaim(policy.store, claim.value, c);
-        if (!r?.ok)
-          return err(
-            coreError(
-              r &&
-                !r.ok &&
-                r.error.kind === "replay" &&
-                (r.error.reason === "store_indeterminate" ||
-                  r.error.reason === "store_timeout" ||
-                  r.error.reason === "store_unavailable")
-                ? r.error.reason
-                : "store_failed",
-              "replay",
-            ),
-          );
-        if (r.value === "already_claimed")
-          return err(coreError("replayed", "replay"));
-        if (r.value !== "claimed")
-          return err(coreError("store_failed", "replay"));
-        return createReceipt({store: policy.store.identity ?? "caller", retainUntil});
-      } catch {
-        return err(coreError("store_failed", "replay"));
-      }
-    });
-    if (!receipt.ok) {
-      if (receipt.error.kind === "custody") fail("store_timeout", "replay");
-      throw receipt.error;
-    }
-    return receipt.value;
-  } finally {
-    releaseContext(child.value);
-  }
+  return completeReplay(facts, retainUntil, policy.replay, context, () => freshnessPolicy.clock(), f);
 }
 type ParsedSignature = Readonly<{input: InnerList; signature: Item}>;
 export async function verifyLabel(
@@ -463,7 +344,7 @@ export async function verifyLabel(
       if (contentResult.error.kind === "core") throw contentResult.error;
       fail("digest_unsupported", "content");
     }
-    const replayFacts = await replay(params, algorithm, fresh, policy.replay, c.value, profile);
+    const replayFacts = await replay(params, algorithm, fresh, policy, c.value, profile);
     const result = completed({
       label: a.label as string,
       signature: {

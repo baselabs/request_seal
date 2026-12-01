@@ -50,7 +50,7 @@ defmodule RequestSeal.Ash do
 
   alias RequestSeal.{Error, SignatureFields, Verification}
   alias RequestSeal.Ash.Scope
-  alias RequestSeal.Replay.Receipt
+  alias RequestSeal.Replay.{Pending, Receipt}
 
   @type binding :: %{
           actor: (term() -> {:ok, term()} | :error),
@@ -103,6 +103,8 @@ defmodule RequestSeal.Ash do
       `:actor_unbound`, and `:tenant_unbound`. Callback errors, malformed
       results, raises, throws, and exits retain no callback text. Meanings:
       `RequestSeal.Error`.
+    * `{:error, %RequestSeal.Error{reason: :invalid_options, layer: :input}}` -
+      the verification carries a pending replay claim.
 
   ## Examples
 
@@ -163,6 +165,9 @@ defmodule RequestSeal.Ash do
   @spec scope(Verification.t(), binding()) :: {:ok, Scope.t()} | {:error, Error.t()}
   def scope(verification, binding) do
     cond do
+      match?(%Verification{replay: %Pending{}}, verification) ->
+        {:error, Error.new(:invalid_options, :input)}
+
       not valid_verification?(verification) ->
         error(:invalid_verification)
 

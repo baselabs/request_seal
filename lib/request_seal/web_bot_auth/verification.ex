@@ -6,9 +6,9 @@ defmodule RequestSeal.WebBotAuth.Verification do
   profile revision and either an agent principal with trusted source provenance
   or a held-key thumbprint. `evidence` records inner labels whose entire component
   sets the outer signature covers, without implying delegation or authorization.
-  `ignored` contains labels outside this profile. `replay` is the receipt for
-  the single selected signature's claim when replay is required, otherwise
-  `:not_required`; authorization is always `:not_evaluated`.
+  `ignored` contains labels outside this profile. `replay` reflects the single
+  selected signature's replay policy. It is `:not_required`, a receipt, or a
+  pending claim. Authorization is always `:not_evaluated`.
   Inspection omits principals, key IDs, parameters, and source URLs.
   """
   defstruct [
@@ -25,7 +25,7 @@ defmodule RequestSeal.WebBotAuth.Verification do
           signatures: %{binary() => RequestSeal.Verification.t()},
           evidence: %{binary() => [binary()]},
           ignored: [binary()],
-          replay: :not_required | RequestSeal.Replay.Receipt.t(),
+          replay: :not_required | RequestSeal.Replay.Receipt.t() | RequestSeal.Replay.Pending.t(),
           authorization: :not_evaluated
         }
 end
