@@ -34,7 +34,11 @@ class ToolchainTest(unittest.TestCase):
         reader = REPOSITORY / 'scripts/toolchain.sh'
         self.assertEqual(hashlib.sha256(reader.read_bytes()).hexdigest(),
                          '25bbfa023b7f031256428b498fe300fcc460988fea81277072355e4c0d933764')
-        self.assertEqual(stat.S_IMODE(reader.stat().st_mode), 0o755)
+        # Git records one executable bit; the checkout's umask decides group and other bits.
+        index = subprocess.run(['git', 'ls-files', '-s', '--', 'scripts/toolchain.sh'], cwd=REPOSITORY,
+                               capture_output=True, text=True, check=True).stdout.split()
+        self.assertEqual(index[0], '100755')
+        self.assertEqual(reader.stat().st_mode & stat.S_IXUSR, stat.S_IXUSR)
 
     def test_complete_exact_inventory_through_shared_outputs(self):
         actual = shared_outputs()

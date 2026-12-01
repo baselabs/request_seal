@@ -53,7 +53,11 @@ class ToolchainTest(unittest.TestCase):
         reader = ROOT / "scripts/toolchain.sh"
         self.assertEqual("25bbfa023b7f031256428b498fe300fcc460988fea81277072355e4c0d933764",
                          hashlib.sha256(reader.read_bytes()).hexdigest())
-        self.assertEqual(0o111, reader.stat().st_mode & 0o111)
+        # Git records one executable bit; the checkout's umask decides group and other bits.
+        index = subprocess.run(["git", "ls-files", "-s", "--", "scripts/toolchain.sh"], cwd=ROOT,
+                               capture_output=True, text=True, check=True).stdout.split()
+        self.assertEqual("100755", index[0])
+        self.assertEqual(0o100, reader.stat().st_mode & 0o100)
 
     def test_workflows_only_read_versions_through_the_shared_reader(self):
         runtime_fields = {"erlef/setup-beam": ("elixir-version", "otp-version"),
