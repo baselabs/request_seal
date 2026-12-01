@@ -139,49 +139,25 @@ class PlatformPostgresTest(unittest.TestCase):
         self.assertEqual(1, len(matches), name)
         return matches[0]
 
-    def test_anonymous_current_digest_check_is_the_platform_step_verbatim(self):
-        # The platform engine's public-repository form, with only the copy path changed.
+    def test_engine_is_the_committed_digest_without_a_current_comparison(self):
+        # A job starts the engine its own commit names; currency is infra's pin move, not a job check.
         expected = r'''engine="$(cat .github/postgres.ref)"
 [[ "$engine" =~ ^ghcr\.io/baselabs/postgres:[0-9]+\.[0-9]+-inputs-[0-9a-f]{64}@sha256:[0-9a-f]{64}$ ]]
-current_digest="$(python3 - <<'PY'
-import json, re, time, urllib.error, urllib.request
-host, path = 'ghcr.io', 'baselabs/postgres'
-def read(request, answer):
-    for attempt in range(3):
-        try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                return answer(response)
-        except urllib.error.HTTPError as error:
-            if (error.code != 429 and error.code < 500) or attempt == 2:
-                raise
-        except OSError:
-            if attempt == 2:
-                raise
-        time.sleep(10 * (attempt + 1))
-token = read(f'https://{host}/token?scope=repository:{path}:pull', lambda response: json.load(response)['token'])
-request = urllib.request.Request(f'https://{host}/v2/{path}/manifests/current', method='HEAD', headers={
-    'Authorization': 'Bearer ' + token,
-    'Accept': ', '.join(('application/vnd.oci.image.index.v1+json', 'application/vnd.oci.image.manifest.v1+json',
-                         'application/vnd.docker.distribution.manifest.list.v2+json',
-                         'application/vnd.docker.distribution.manifest.v2+json'))})
-digest = read(request, lambda response: response.headers.get('Docker-Content-Digest', ''))
-if not re.fullmatch(r'sha256:[0-9a-f]{64}', digest):
-    raise SystemExit('ghcr.io/baselabs/postgres:current: registry named no digest')
-print(digest)
-PY
-)"
-if [ "${engine##*@}" != "$current_digest" ]; then
-  echo 'checked PostgreSQL digest differs from ghcr.io/baselabs/postgres:current' >&2; exit 1
-fi
 docker pull "$engine"
 '''
-        self.assertEqual({"name": "Check the public platform engine and pull its digest",
+        self.assertEqual({"name": "Pull the committed PostgreSQL engine",
                           "if": "inputs.mode == 'start'", "shell": "bash",
                           "working-directory": "${{ github.workspace }}", "run": expected},
-                         self.step("Check the public platform engine and pull its digest"))
+                         self.step("Pull the committed PostgreSQL engine"))
+        sources = [(ROOT / ".github/actions/postgres/action.yml").read_text(),
+                   *(path.read_text() for path in (ROOT / ".github/workflows").glob("*.yml"))]
+        for source in sources:
+            self.assertNotIn("postgres:current", source)
+            self.assertNotIn("manifests/current", source)
+            self.assertNotIn("/etc/baselabs/postgres.ref", source)
 
     def test_startup_uses_pulled_engine_disposable_scratch_and_tcp_readiness(self):
-        check = self.step("Check the public platform engine and pull its digest")
+        check = self.step("Pull the committed PostgreSQL engine")
         start = self.step("Start the disposable PostgreSQL server")
         self.assertEqual("inputs.mode == 'start'", start["if"])
         self.assertLess(self.action.index(check), self.action.index(start))
