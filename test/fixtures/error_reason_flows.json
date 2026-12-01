@@ -33,19 +33,19 @@
   },
   {
     "file": "lib/request_seal/ash.ex",
-    "line": 285,
+    "line": 296,
     "expression": "reason",
     "kind": "core",
     "allows": [],
-    "comment": "lib/request_seal/ash.ex:285: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/ash.ex:296: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/ash.ex",
-    "line": 288,
+    "line": 299,
     "expression": "reason",
     "kind": "core",
     "allows": [],
-    "comment": "lib/request_seal/ash.ex:288: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/ash.ex:299: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/authentication.ex",
@@ -628,19 +628,19 @@
   },
   {
     "file": "lib/request_seal/plug/scope.ex",
-    "line": 437,
+    "line": 442,
     "expression": "reason",
     "kind": "adapter",
     "allows": [],
-    "comment": "lib/request_seal/plug/scope.ex:437: Wraps the bounded scope refusal selected by the stage-specific call site."
+    "comment": "lib/request_seal/plug/scope.ex:442: Wraps the bounded scope refusal selected by the stage-specific call site."
   },
   {
     "file": "lib/request_seal/profile.ex",
-    "line": 355,
+    "line": 356,
     "expression": "reason",
     "kind": "core",
     "allows": [],
-    "comment": "lib/request_seal/profile.ex:355: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/profile.ex:356: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/quorum/evaluation.ex",
@@ -824,7 +824,7 @@
   },
   {
     "file": "lib/request_seal/web_bot_auth.ex",
-    "line": 267,
+    "line": 270,
     "expression": "reason",
     "kind": "core",
     "allows": [
@@ -835,22 +835,33 @@
       "missing_expires",
       "too_old"
     ],
-    "comment": "lib/request_seal/web_bot_auth.ex:267: Forwards the closed RequestSeal.Freshness clock and endpoint reasons."
+    "comment": "lib/request_seal/web_bot_auth.ex:270: Forwards the closed RequestSeal.Freshness clock and endpoint reasons."
   },
   {
     "file": "lib/request_seal/web_bot_auth.ex",
-    "line": 983,
+    "line": 713,
     "expression": "reason",
     "kind": "core",
-    "allows": [],
-    "comment": "lib/request_seal/web_bot_auth.ex:983: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "allows": [
+      "ambiguous_replay_scope",
+      "missing_replay_identifier"
+    ],
+    "comment": "lib/request_seal/web_bot_auth.ex:713: Forwards the closed RequestSeal.Replay.Commitment scope and identifier reasons."
   },
   {
     "file": "lib/request_seal/web_bot_auth.ex",
-    "line": 988,
+    "line": 1015,
     "expression": "reason",
     "kind": "core",
     "allows": [],
-    "comment": "lib/request_seal/web_bot_auth.ex:988: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/web_bot_auth.ex:1015: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+  },
+  {
+    "file": "lib/request_seal/web_bot_auth.ex",
+    "line": 1020,
+    "expression": "reason",
+    "kind": "core",
+    "allows": [],
+    "comment": "lib/request_seal/web_bot_auth.ex:1020: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   }
 ]
