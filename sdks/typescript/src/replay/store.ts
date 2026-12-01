@@ -29,6 +29,7 @@ function storeFailure(r: Result<Readonly<Partial<Record<'ok' | 'value' | 'error'
     if (isRequestSealError(error) && error.kind === 'replay') return err(error);
     switch (error) {
       case 'unavailable': return err(replayError('store_unavailable'));
+      case 'indeterminate': return err(replayError('store_indeterminate'));
       case 'timeout': return err(replayError('store_timeout'));
       case 'full': return err(replayError('store_full'));
       case 'failure': return err(replayError('store_failed'));

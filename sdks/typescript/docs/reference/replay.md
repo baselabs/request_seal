@@ -16,11 +16,11 @@ Replay reasons: `Claim.create` returns `replay/invalid_claim` for bad bytes or
 retention; `Replay.retainUntil`, `Replay.sweep`, and `createMemoryStore` return
 `replay/invalid_options`, and `Replay.retainUntil` returns `core/replay.retention_exceeded`
 when the end is past 253,402,300,799; `createReplayStore`, the PostgreSQL `createStore`, and `ddl` return
-`replay/invalid_store` for a malformed port or table name; stores return `store_unavailable`, `store_timeout`,
+`replay/invalid_store` for a malformed port or table name; stores return `store_unavailable`, `store_indeterminate`, `store_timeout`,
 `store_failed`, or `store_full`. During verification, a commitment that throws or
 returns anything but 1–256 bytes is `core/replay.commitment_failed`, a repeat is
 `core/replay.replayed`, and store errors become `core/replay.store_unavailable`,
-`store_timeout`, or `store_failed`. The [error vocabulary](error-parity.md) lists all of them.
+`store_indeterminate`, `store_timeout`, or `store_failed`. The [error vocabulary](error-parity.md) lists all of them.
 
 The library passes the profile to commitment but does not prefix the namespace
 or commitment output. This matches the reference: a nonce-only commitment in a
@@ -80,11 +80,11 @@ reject with `invalid_store`. Prototype methods must be bound explicitly into an
 object with those own keys. `Replay.store(port)` snapshots these choices into a
 branded store. Claims produced by `verify` carry safe-integer numbers. A
 bigint end arrives only from a direct `Claim.create`; the ReplayStore type remains
-`number | bigint`. A callback may return `{ok: false, error: "unavailable" | "timeout" |
-"full" | "failure"}`; claim and sweep map these to `store_unavailable`,
-`store_timeout`, `store_full`, and `store_failed`. Library replay errors remain
+`number | bigint`. A callback may return `{ok: false, error: "unavailable" | "indeterminate" |
+"timeout" | "full" | "failure"}`; claim and sweep map these to `store_unavailable`,
+`store_indeterminate`, `store_timeout`, `store_full`, and `store_failed`. Library replay errors remain
 accepted; all other error values map to `store_failed`. Required verification
-preserves unavailable and timeout; full and other store failures become
+preserves unavailable, indeterminate, and timeout; full and other store failures become
 `core/replay.store_failed`. All these errors are nonretryable.
 
 Successful Verification carries a frozen `{store, retainUntil}` receipt with no
@@ -137,16 +137,15 @@ const query = async (text, params, {signal}) => (await sql.query(text, [...param
 The library passes the Context signal to query and bounds settlement even when a
 driver cannot cancel work. pg query timeouts bound the driver's wait; they do not
 promise server cancellation. Use autocommit, never a surrounding caller transaction.
-A timed-out claim may still commit: its outcome is indeterminate, and required
-verification must fail closed. Cancellation cannot undo a commit. Required
-verification errors are nonretryable. Query exceptions
-expose only bounded reasons; neither SQL nor backend diagnostics appear in Results.
-Connection-error classification is per driver: this PostgreSQL adapter maps
-`ECONNREFUSED`, `ENOTFOUND`, `EHOSTUNREACH`, and `ENETUNREACH` to `store_unavailable`.
-A pg read timeout without a code maps to `store_failed`. An `AbortError` name, or the
-code `ABORT_ERR`, `ETIMEDOUT`, or SQLSTATE `57014` (statement timeout or cancel), maps to
-`store_timeout`; other codes, including `55P03` (lock timeout), map to `store_failed`. All are nonretryable. The reference's
-Postgrex driver classifies ordinary connection errors as `store_failed`.
+The call wrote nothing when it returns `store_unavailable`. The adapter reserves
+that reason for connection refusal, unresolved hostnames, and unreachable
+hosts or networks reported by the connect syscall. A lost query result
+reports `store_indeterminate`, including driver exceptions that do not
+identify a server rejection. An expired deadline, `AbortError`, `ABORT_ERR`,
+`ETIMEDOUT`, or SQLSTATE `57014` reports `store_timeout`. Other server
+rejections, including `55P03`, report `store_failed`. An indeterminate or
+timed-out claim may have committed. All these errors are nonretryable and
+contain only bounded reasons. The sender signs a new request to retry.
 
 For real database checks, install the isolated driver with
 `npm ci --prefix interop --ignore-scripts`, set `REQUESTSEAL_REPLAY_PG_URL`, and run

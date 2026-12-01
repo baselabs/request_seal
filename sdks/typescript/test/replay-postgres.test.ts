@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {setTimeout as delay} from 'node:timers/promises';
 import * as api from '../src/index.ts';
 import type {Pool} from '../interop/replay/pg.mjs';
 type QueryFactory = typeof import('../interop/replay/pg.mjs')['query'];
@@ -100,6 +101,33 @@ test('real PostgreSQL query faults are bounded and malformed claims never query'
     assert.equal(r.ok, false); assert.deepEqual(r.error, {kind: 'replay', reason: 'store_failed', retryable: false});
     assert.equal(calls, 1);
     console.log('POSTGRES missing table: store_failed; malformed claim query=0');
+  });
+});
+test('a backend terminated during a claim reports an indeterminate result', {timeout: 30000, skip: !url && process.env.CI === undefined ? 'REQUESTSEAL_REPLAY_PG_URL is unset' : false}, async t => {
+  await database(t, async (a,b,table,pg,query) => {
+    const blocker = await b.connect();
+    try {
+      await blocker.query('BEGIN');
+      await blocker.query(`LOCK TABLE "${table}" IN ACCESS EXCLUSIVE MODE`);
+      const store = value(pg.createStore({table, query: query(a)}));
+      const attempt = api.Replay.claim(store, claim(), context());
+      const deadline = performance.now() + 5_000;
+      let pid: number | undefined;
+      while (pid === undefined && performance.now() < deadline) {
+        const waiting = await b.query("SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND starts_with(query, $1)", [`INSERT INTO "${table}"`]);
+        pid = waiting.rows[0]?.pid;
+        if (pid === undefined) await delay(10);
+      }
+      assert.ok(pid, 'the claim reached the server and was waiting on the table lock');
+      const stopped = await b.query('SELECT pg_terminate_backend($1) AS stopped', [pid]);
+      assert.equal(stopped.rows[0]?.stopped, true);
+      const result = await attempt;
+      assert.equal(result.ok, false);
+      if (!result.ok) assert.deepEqual(result.error, {kind: 'replay', reason: 'store_indeterminate', retryable: false});
+    } finally {
+      try { await blocker.query('ROLLBACK'); } finally { blocker.release(); }
+    }
+    assert.equal((await b.query(`SELECT count(*) AS count FROM "${table}"`)).rows[0]?.count, '0');
   });
 });
 test('PostgreSQL retains the exact signed bigint minimum and sweeps negative ends at zero', {timeout: 30000, skip: !url && process.env.CI === undefined ? 'REQUESTSEAL_REPLAY_PG_URL is unset' : false}, async t => {

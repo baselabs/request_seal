@@ -22,7 +22,7 @@ test('caller store error vocabulary maps through claim, sweep, and required veri
   const s = await setup();
   try {
     const c = value(api.Claim.create({namespace: new Uint8Array([1]), key: new Uint8Array([1]), retainUntil: 200}));
-    const errors = [['unavailable', 'store_unavailable', 'store_unavailable'], ['timeout', 'store_timeout', 'store_timeout'], ['full', 'store_full', 'store_failed'], ['failure', 'store_failed', 'store_failed'], ['other', 'store_failed', 'store_failed']] as const;
+    const errors = [['unavailable', 'store_unavailable', 'store_unavailable'], ['indeterminate', 'store_indeterminate', 'store_indeterminate'], ['timeout', 'store_timeout', 'store_timeout'], ['full', 'store_full', 'store_failed'], ['failure', 'store_failed', 'store_failed'], ['other', 'store_failed', 'store_failed']] as const;
     for (const [error, reason, verifyReason] of errors) {
       const store = {claim: async (claim: api.ReplayClaim, ctx: api.Context) => {await s.memory.claim(claim, ctx); return {ok: false as const, error};}, sweep: async (now: number, ctx: api.Context) => {await s.memory.sweep(now, ctx); return {ok: false as const, error};}};
       for (const result of [await api.Replay.claim(store, c, context()), await api.Replay.sweep(store, 200, context())]) {

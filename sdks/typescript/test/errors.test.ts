@@ -9,9 +9,15 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
   assert.ok(fixture.entries.some((e: {rule_id: string}) => e.rule_id === 'core/crypto.invalid_signature'));
   assert.equal(fixture.entries.length, 217);
   assert.equal(fixture.modules.reduce((n: number, m: {reasons: string[]}) => n + m.reasons.length, 0), 216);
-  assert.equal(new Set(ERROR_PARITY.map(e => e.rule_id)).size, 217);
-  assert.deepEqual(ERROR_PARITY, fixture.entries);
-  assert.deepEqual(ERROR_RETRYABLE, Object.fromEntries(fixture.modules.map((m: {kind: string; retryable: {rules: unknown}}) => [m.kind, m.retryable.rules])));
+  assert.equal(new Set(ERROR_PARITY.map(e => e.rule_id)).size, fixture.entries.length + 2);
+  assert.deepEqual(ERROR_PARITY.filter(e => e.reason !== 'store_indeterminate'), fixture.entries);
+  assert.deepEqual(ERROR_PARITY.filter(e => e.reason === 'store_indeterminate'), [
+    {kind: 'core', layer: 'replay', reason: 'store_indeterminate', rule_id: 'core/replay.store_indeterminate'},
+    {kind: 'replay', reason: 'store_indeterminate', rule_id: 'replay/store_indeterminate'},
+  ]);
+  const retryable = Object.fromEntries(fixture.modules.map((m: {kind: string; retryable: {rules: Record<string, unknown>}}) => [m.kind, {...m.retryable.rules}]));
+  for (const kind of ['core', 'replay']) retryable[kind].store_indeterminate = {kind: 'constant', value: false};
+  assert.deepEqual(ERROR_RETRYABLE, retryable);
 });
 import { coreError, custodyError, discoveryError, joseError, adapterError, messageError, structuredFieldsError, signatureBaseError, digestError, cryptoError, replayError, isRequestSealError } from '../src/errors/types.ts';
 import { renderParity } from '../scripts/render-parity.ts';

@@ -6,8 +6,8 @@ export type ReplayClaim = Readonly<{
   key: Uint8Array;
   retainUntil: number | bigint;
 }>;
-/** Bounded callback vocabulary; normalized by Replay.claim and Replay.sweep. */
-export type ReplayStoreFailure = "unavailable" | "timeout" | "full" | "failure";
+/** Store callback failures. Unavailable means no write was sent. Indeterminate and timeout can mean it committed. */
+export type ReplayStoreFailure = "unavailable" | "indeterminate" | "timeout" | "full" | "failure";
 /** A store result with branded errors or the bounded callback failure vocabulary. */
 export type ReplayStoreResult<T> = Result<T> | Readonly<{ok: false; error: ReplayStoreFailure}>;
 /** A caller-owned atomic claim and expiration-sweep port. */

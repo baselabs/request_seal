@@ -2,6 +2,10 @@
 
 ## Unreleased 2.0.0
 
+- Report a lost durable replay claim result as `{:error, :indeterminate}` from
+  the store and `:store_indeterminate` from RequestSeal. `:unavailable` now
+  means the call stored nothing. An indeterminate claim may have spent the nonce,
+  so the sender must sign a new request to try again.
 - Record whether verification checked a time bound and report `:unbounded`
   in Ash scope when a freshness policy accepted a signature without timestamps.
 - Require HTTP error statuses (400–599) when Plug verification, scope binding,

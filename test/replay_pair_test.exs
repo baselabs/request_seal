@@ -72,7 +72,7 @@ defmodule RequestSeal.ReplayPairTest do
 
   test "unavailable stores fail closed and a destination write remains spent", ctx do
     GenServer.stop(ctx.retiring.ref)
-    assert {:error, %Error{reason: :store_unavailable}} = claim(ctx.pair, ctx.claim)
+    assert {:error, %Error{reason: :store_failed}} = claim(ctx.pair, ctx.claim)
     assert :already_claimed = claim(ctx.destination, ctx.claim)
 
     GenServer.stop(ctx.destination.ref)

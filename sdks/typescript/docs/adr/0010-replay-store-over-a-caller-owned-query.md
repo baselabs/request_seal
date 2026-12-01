@@ -16,9 +16,10 @@ already manage.
 2. A claim is one `INSERT ... ON CONFLICT (namespace, key) DO NOTHING`
    (`src/replay/postgres.ts:48`). One affected row is `claimed`, zero is `already_claimed`,
    and any other count is `store_failed`.
-3. Failures map to a closed set: abort and timeout codes to `store_timeout`, connection
-   refusal and unreachable hosts to `store_unavailable`, anything else to `store_failed`
-   (`src/replay/postgres.ts:21`). Backend diagnostics never escape.
+3. Abort and timeout codes map to `store_timeout`. A known connection setup
+   failure maps to `store_unavailable`; a definite server refusal maps to
+   `store_failed`. A lost query result maps to `store_indeterminate`.
+   Backend diagnostics never escape.
 4. `ddl(table)` and `ddlIndex(table)` return the table and retention-index SQL for a validated
    name (`src/replay/postgres.ts:12-19`); a sweep deletes rows whose `retain_until` has passed
    (`src/replay/postgres.ts:54`).

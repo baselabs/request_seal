@@ -216,11 +216,11 @@ if Code.ensure_loaded?(Postgrex) do
         (DBConnection `:queue_timeout`), or the server canceled the statement or
         could not take a lock (`query_canceled`, `lock_not_available`). The claim
         may have committed.
-      * `{:error, :unavailable}` - the connection process is not running or
-        exited; or the connection was lost before the deadline or
-        the server is shutting down or
-        refusing connections (`admin_shutdown`, `crash_shutdown`,
-        `cannot_connect_now`, `too_many_connections`).
+      * `{:error, :unavailable}` - the transaction callback never started, so
+        no claim was sent. The pool may be stopped or have no usable connection.
+      * `{:error, :indeterminate}` - the connection was lost after the
+        transaction callback started and before the deadline. The claim may
+        have committed.
       * `{:error, :failure}` - an invalid table name or claim, retention at or
         before the sweep cutoff, any other
         database error, or any other failure.
@@ -245,7 +245,9 @@ if Code.ensure_loaded?(Postgrex) do
     """
     @impl RequestSeal.Replay
     @spec claim({connection_ref(), binary()}, Claim.t(), Context.t()) ::
-            :claimed | :already_claimed | {:error, :failure | :timeout | :unavailable}
+            :claimed
+            | :already_claimed
+            | {:error, :failure | :timeout | :unavailable | :indeterminate}
     def claim({conn, table}, %Claim{} = claim, context) when connection_ref?(conn) do
       if table?(table) and Claim.valid?(claim) do
         transaction(conn, context, fn tx -> claim_row(tx, table, claim, context) end)
@@ -306,11 +308,11 @@ if Code.ensure_loaded?(Postgrex) do
         were not committed when the statement was canceled or never sent, and may
         or may not have committed when the connection closed at the deadline; a
         later sweep with the same `now` removes whatever remains.
-      * `{:error, :unavailable}` - the connection process is not running or
-        exited; or the connection was lost before the deadline or
-        the server is shutting down or
-        refusing connections (`admin_shutdown`, `crash_shutdown`,
-        `cannot_connect_now`, `too_many_connections`).
+      * `{:error, :unavailable}` - the transaction callback never started, so
+        no sweep was sent.
+      * `{:error, :indeterminate}` - the connection was lost after the
+        transaction callback started and before the deadline. The sweep may
+        have committed.
       * `{:error, :failure}` - `now` is outside the range, the table name is
         invalid, any other database error, or any other failure.
 
@@ -335,7 +337,8 @@ if Code.ensure_loaded?(Postgrex) do
     """
     @impl RequestSeal.Replay
     @spec sweep({connection_ref(), binary()}, integer(), Context.t()) ::
-            {:ok, non_neg_integer()} | {:error, :failure | :timeout | :unavailable}
+            {:ok, non_neg_integer()}
+            | {:error, :failure | :timeout | :unavailable | :indeterminate}
     def sweep({conn, table}, now, context)
         when connection_ref?(conn) and is_integer(now) and now in 0..253_402_300_799 do
       if table?(table) do
@@ -369,95 +372,106 @@ if Code.ensure_loaded?(Postgrex) do
     end
 
     defp transaction(conn, context, operation) do
-      bounded(context, fn remaining ->
-        result =
-          Postgrex.transaction(
-            conn,
-            fn tx ->
-              outcome =
-                with {:ok, _} <-
-                       query(tx, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED", [], context) do
-                  operation.(tx)
-                end
-
-              case outcome do
-                {:error, _} = error ->
-                  Postgrex.rollback(tx, error)
-
-                result ->
-                  if Context.remaining(context) == 0,
-                    do: Postgrex.rollback(tx, {:error, :timeout}),
-                    else: result
-              end
-            end,
-            timeout: remaining
-          )
-
-        case result do
-          {:ok, outcome} -> outcome
-          {:error, {:error, _} = error} -> error
-          {:error, error} -> query_error(error, context)
-        end
-      end)
-    end
-
-    defp query(conn, sql, params, context) do
-      bounded(context, fn remaining ->
-        case Postgrex.query(conn, sql, params, timeout: remaining) do
-          {:ok, result} -> {:ok, result}
-          {:error, error} -> query_error(error, context)
-        end
-      end)
-    end
-
-    defp bounded(context, callback) do
-      remaining = Context.remaining(context)
-
-      if remaining == 0 do
-        {:error, :timeout}
-      else
-        callback.(remaining)
+      case Context.remaining(context) do
+        0 -> {:error, :timeout}
+        remaining -> transaction(conn, context, operation, remaining, :atomics.new(1, []))
       end
     rescue
-      error in [DBConnection.ConnectionError, Postgrex.Error] -> query_error(error, context)
       _ -> {:error, :failure}
+    end
+
+    defp transaction(conn, context, operation, remaining, started) do
+      result =
+        Postgrex.transaction(
+          conn,
+          fn tx ->
+            # The callback runs after checkout and BEGIN. Keep the phase
+            # through COMMIT, which can raise after the callback returns.
+            :atomics.put(started, 1, 1)
+
+            outcome =
+              with {:ok, _} <-
+                     query(tx, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED", [], context) do
+                operation.(tx)
+              end
+
+            case outcome do
+              {:error, _} = error ->
+                Postgrex.rollback(tx, error)
+
+              result ->
+                if Context.remaining(context) == 0,
+                  do: Postgrex.rollback(tx, {:error, :timeout}),
+                  else: result
+            end
+          end,
+          timeout: remaining
+        )
+
+      case result do
+        {:ok, outcome} -> outcome
+        {:error, {:error, _} = error} -> error
+        {:error, error} -> query_error(error, context, :atomics.get(started, 1))
+      end
+    rescue
+      error in [DBConnection.ConnectionError, Postgrex.Error] ->
+        query_error(error, context, :atomics.get(started, 1))
+
+      DBConnection.OwnershipError ->
+        connection_failure(context, :atomics.get(started, 1))
+
+      _ ->
+        {:error, :failure}
     catch
-      :exit, {:noproc, _} -> {:error, :unavailable}
       :exit, {:timeout, _} -> {:error, :timeout}
-      :exit, _ -> {:error, :unavailable}
+      :exit, _ -> connection_failure(context, :atomics.get(started, 1))
       _, _ -> {:error, :failure}
     end
 
-    # The same classification as RequestSeal.Replay.AshOnetime: connection loss
-    # and server shutdown are unavailability; cancellation and lock waits are
-    # timeouts (indeterminate); other database errors remain failures.
-    # DBConnection 2.10 marks a dropped queued request with reason :queue_timeout.
-    # A client timeout closes the connection (reason :closed or :error, no
-    # timeout marker); the expired deadline we passed as the query timeout is
-    # the signal that distinguishes it from a lost connection.
-    defp query_error(%DBConnection.ConnectionError{reason: :queue_timeout}, _),
-      do: {:error, :timeout}
+    defp query(conn, sql, params, context) do
+      case Context.remaining(context) do
+        0 ->
+          {:error, :timeout}
 
-    defp query_error(%DBConnection.ConnectionError{}, context) do
-      if Context.remaining(context) == 0, do: {:error, :timeout}, else: {:error, :unavailable}
+        remaining ->
+          case Postgrex.query(conn, sql, params, timeout: remaining) do
+            {:ok, result} -> {:ok, result}
+            {:error, error} -> query_error(error, context, 1)
+          end
+      end
     end
 
-    defp query_error(error, _context), do: query_error(error)
+    defp query_error(%DBConnection.ConnectionError{reason: :queue_timeout}, _, _),
+      do: {:error, :timeout}
 
-    defp query_error(%Postgrex.Error{postgres: %{code: code}})
+    defp query_error(%DBConnection.ConnectionError{}, context, started),
+      do: connection_failure(context, started)
+
+    defp query_error(%Postgrex.Error{postgres: %{code: code}}, _, _)
          when code in [:query_canceled, :lock_not_available],
          do: {:error, :timeout}
 
-    defp query_error(%Postgrex.Error{postgres: %{code: code}})
+    defp query_error(%Postgrex.Error{postgres: %{pg_code: <<"08", _::binary>>}}, context, started),
+      do: connection_failure(context, started)
+
+    defp query_error(%Postgrex.Error{postgres: %{code: code}}, context, started)
          when code in [
                 :admin_shutdown,
                 :crash_shutdown,
                 :cannot_connect_now,
                 :too_many_connections
               ],
-         do: {:error, :unavailable}
+         do: connection_failure(context, started)
 
-    defp query_error(_), do: {:error, :failure}
+    defp query_error(_, _, _), do: {:error, :failure}
+
+    defp connection_failure(context, started) do
+      cond do
+        Context.remaining(context) == 0 -> {:error, :timeout}
+        started == 0 -> {:error, :unavailable}
+        true -> {:error, :indeterminate}
+      end
+    end
 
     defp table?(name),
       do:

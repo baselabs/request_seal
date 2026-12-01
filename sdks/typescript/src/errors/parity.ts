@@ -1,5 +1,5 @@
-// Derived from pinned Elixir constructors and call sites; regenerate with scripts/generate-parity.ts or scripts/render-parity.ts --update-table.
-/** The immutable reference release used for the error vocabulary. */
+// Derived from pinned Elixir reasons and the current replay outcome; regenerate with scripts/generate-parity.ts or scripts/render-parity.ts --update-table.
+/** The immutable reference release used for the baseline error vocabulary. */
 export const ELIXIR_ERROR_PIN = '511fed142044ccea28bdcbb317c091cb2c8a515d';
 const entries = [
   {
@@ -367,6 +367,12 @@ const entries = [
     "layer": "replay",
     "reason": "store_failed",
     "rule_id": "core/replay.store_failed"
+  },
+  {
+    "kind": "core",
+    "layer": "replay",
+    "reason": "store_indeterminate",
+    "rule_id": "core/replay.store_indeterminate"
   },
   {
     "kind": "core",
@@ -1087,6 +1093,11 @@ const entries = [
   },
   {
     "kind": "replay",
+    "reason": "store_indeterminate",
+    "rule_id": "replay/store_indeterminate"
+  },
+  {
+    "kind": "replay",
     "reason": "store_timeout",
     "rule_id": "replay/store_timeout"
   },
@@ -1424,6 +1435,10 @@ const retryableRules = {
       "value": false
     },
     "verifier_failed": {
+      "kind": "constant",
+      "value": false
+    },
+    "store_indeterminate": {
       "kind": "constant",
       "value": false
     }
@@ -1999,6 +2014,10 @@ const retryableRules = {
     "store_unavailable": {
       "kind": "constant",
       "value": false
+    },
+    "store_indeterminate": {
+      "kind": "constant",
+      "value": false
     }
   },
   "adapter": {
@@ -2070,7 +2089,7 @@ const retryableRules = {
 } as const;
 export const ERROR_RETRYABLE = Object.freeze(Object.fromEntries(Object.entries(retryableRules).map(([kind, rules]) => [kind, Object.freeze(Object.fromEntries(Object.entries(rules).map(([reason, rule]) => [reason, Object.freeze(rule)])))]))) as typeof retryableRules;
 
-/** The pinned reason, layer, and retryability table. */
+/** The reason, layer, and retryability table. */
 export const ERROR_PARITY = Object.freeze(entries.map(entry => Object.freeze(entry)));
 /** A pinned error reason and its layers and retryability metadata. */
 export type ParityEntry = typeof ERROR_PARITY[number];

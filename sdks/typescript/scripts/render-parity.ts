@@ -1,4 +1,4 @@
-import {PARITY_HEADER} from './parity-header.ts';
+import {PARITY_HEADER, parityData} from './parity-header.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { ERROR_PARITY, ELIXIR_ERROR_PIN, ERROR_RETRYABLE } from '../src/errors/parity.ts';
 export function renderParity(): string {
@@ -11,7 +11,7 @@ export function renderParity(): string {
 
 OBSERVED: extraction with \`REQUEST_SEAL_REPO=<reference-repo> node --experimental-strip-types --no-warnings scripts/extract-elixir-reasons.ts ${ELIXIR_ERROR_PIN} <output.json>\` reads pinned constructors and call sites through Git. Core and JOSE pairs follow helper arguments, defaults, guards, and variable bindings. Parameterized helper layers resolve only from bindings at actual call sites. The internal JOSE worker is called with the crypto layer, so JOSE deadline errors exist only on that layer. Structured Fields and Digest have open Elixir reason types: their reasons come from call sites; moduledoc lists only cross-check the extraction.
 
-The error vocabulary is pinned to v1.0.0 (release commit ${ELIXIR_ERROR_PIN}); the shared corpus is vendored from the same release's verified assets.
+The baseline error vocabulary is pinned to v1.0.0 (release commit ${ELIXIR_ERROR_PIN}); the shared corpus is vendored from the same release's verified assets. The table also includes the nonretryable \`store_indeterminate\` replay reasons shared with the current Elixir library.
 
 Under [ADR 0005](../adr/0005-shared-corpus-and-separate-pins.md), the error vocabulary can lead or lag the corpus. Signature-base parsing follows public Elixir 2.0's validation, but this package returns the v1.0.0-tied \`signature_base/invalid_signature_parameters\` for every parse refusal except input above 1,048,576 bytes (\`signature_base/limit\`). Public Elixir 2.0 returns \`signature_base/malformed\` for those parse refusals. This package will switch to \`malformed\` when the whole error vocabulary re-pins to the Elixir 2.0.0 release with the corpus under [RSC-corpus-repin-2.0](../ROADMAP.md).
 
@@ -38,10 +38,10 @@ if (process.argv[1]?.endsWith('/render-parity.ts')) {
     const retryExport = suffix.indexOf('export const ERROR_RETRYABLE = ');
     const retryEnd = suffix.indexOf('\n', retryExport);
     if (entriesStart < 0 || end < ' as const;'.length || retryStart < 0 || retryExport < 0 || retryEnd < 0 || !/^[a-f0-9]{40}$/.test(fixture.commit) || !Array.isArray(fixture.entries) || !Array.isArray(fixture.modules)) throw new Error('Invalid parity input');
-    const retryable = Object.fromEntries(fixture.modules.map((m: {kind: string; retryable: {rules: unknown}}) => [m.kind, m.retryable.rules]));
+    const {entries, retryable} = parityData(fixture);
     writeFileSync('src/errors/parity.ts', PARITY_HEADER
       + `export const ELIXIR_ERROR_PIN = '${fixture.commit}';\nconst entries = `
-      + JSON.stringify(fixture.entries, null, 2) + ' as const;'
+      + JSON.stringify(entries, null, 2) + ' as const;'
       + suffix.slice(0, retryStart) + 'const retryableRules = '
       + JSON.stringify(retryable, null, 2) + ' as const;\n'
       + 'export const ERROR_RETRYABLE = Object.freeze(Object.fromEntries(Object.entries(retryableRules).map(([kind, rules]) => [kind, Object.freeze(Object.fromEntries(Object.entries(rules).map(([reason, rule]) => [reason, Object.freeze(rule)])))]))) as typeof retryableRules;\n'

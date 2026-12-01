@@ -141,7 +141,7 @@ The function below maps any error to an HTTP status. It is a recommendation, not
 - **401** when the sender did not prove what your policy requires: no signature, a bad signature, a stale or replayed one, an unknown key, or coverage your policy refuses. A fresh, correct signature can succeed.
 - **403** when the signature is understood and your configuration refuses it: a revoked key, an untrusted agent, or a published test key.
 - **500** when your own code or configuration is wrong: an invalid policy, a resolver that threw, or an adapter used in the wrong order. The sender cannot fix these.
-- **503** when the failure is transient: anything the library marks `retryable`, a replay store that is down or slow, or key discovery that timed out. A timed-out replay claim may have committed, so the same signed request can come back as `replayed`; the sender should sign again.
+- **503** when the failure is transient: anything the library marks `retryable`, a replay store that is down or slow, or key discovery that timed out. An indeterminate or timed-out replay claim may have committed, so the same signed request can come back as `replayed`; the sender should sign again.
 
 The program checks that the table covers every reason in the error vocabulary, so a future reason cannot slip through unmapped.
 
@@ -167,7 +167,7 @@ const exceptions: Record<string, number> = {
   "core/input.invalid_message": 400, "core/input.invalid_request": 400, "core/input.limit": 400, "core/input.unsupported_component": 400,
   "core/key.key_resolver_failed": 500, "core/policy.test_key_rejected": 403,
   "core/internal.internal": 500, "core/replay.commitment_failed": 500,
-  "core/replay.store_failed": 503, "core/replay.store_timeout": 503, "core/replay.store_unavailable": 503,
+  "core/replay.store_failed": 503, "core/replay.store_indeterminate": 503, "core/replay.store_timeout": 503, "core/replay.store_unavailable": 503,
   "crypto/invalid_signature": 401, "crypto/invalid_data": 400, "custody/invalid_signature": 401, "custody/decryption_failed": 401,
   "discovery/revoked_key": 403, "discovery/invalid_options": 500, "discovery/invalid_source": 500, "discovery/domain_not_found": 500, "discovery/ambiguous_key_source": 500, "discovery/transport_unavailable": 500,
   "jose/crypto.entropy_failure": 500, "jose/crypto.signer_failed": 500, "jose/input.invalid_options": 500, "jose/input.invalid_policy": 500, "jose/key.key_resolver_failed": 500,
@@ -199,6 +199,7 @@ assert.equal(statusFor({ kind: "core", layer: "key", reason: "agent_unresolved",
 assert.equal(statusFor({ kind: "core", layer: "key", reason: "agent_unresolved", detail: "untrusted_agent" }), 403);
 assert.equal(statusFor({ kind: "adapter", reason: "request_rejected", source: { kind: "core", layer: "freshness", reason: "expired" } }), 401);
 assert.equal(statusFor({ kind: "discovery", reason: "connect_failed", retryable: true }), 503);
+assert.equal(statusFor({ kind: "core", layer: "replay", reason: "store_indeterminate" }), 503);
 assert.equal(statusFor({ kind: "core", layer: "replay", reason: "replayed" }), 401);
 ```
 

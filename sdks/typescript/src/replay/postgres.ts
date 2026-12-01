@@ -18,15 +18,24 @@ export function ddlIndex(table: unknown): Result<string> {
     ? ok(`CREATE INDEX "${table}_retain_until_idx" ON "${table}" (retain_until)`)
     : err(replayError('invalid_store'));
 }
-function failure(error: unknown): ReplayError {
+function failure(error: unknown, context: Context): ReplayError {
+  if (remainingMs(context) <= 0) return replayError('store_timeout');
   try {
     if (error !== null && typeof error === 'object') {
       const code: unknown = Reflect.get(error, 'code'), name: unknown = Reflect.get(error, 'name');
       if (name === 'AbortError' || code === 'ABORT_ERR' || code === 'ETIMEDOUT' || code === '57014') return replayError('store_timeout');
-      if (typeof code === 'string' && ['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH'].includes(code)) return replayError('store_unavailable');
+      if (typeof code === 'string') {
+        const syscall: unknown = Reflect.get(error, 'syscall');
+        if (code === 'ECONNREFUSED' || code === 'ENOTFOUND' ||
+            (syscall === 'connect' && ['EHOSTUNREACH', 'ENETUNREACH'].includes(code))) return replayError('store_unavailable');
+        if (typeof Reflect.get(error, 'severity') === 'string' &&
+            /^[0-9A-Z]{5}$/.test(code) && !code.startsWith('08') &&
+            !['57P01', '57P02', '57P03', '53300'].includes(code)) return replayError('store_failed');
+      }
     }
   } catch { /* Backend diagnostics never escape. */ }
-  return replayError('store_failed');
+  // The caller-owned query may have reached its autocommit point.
+  return replayError('store_indeterminate');
 }
 /** No database, pool, transaction, or timer starts here. Late commits remain indeterminate. */
 export function createStore(options: unknown): Result<ReplayStore> {
@@ -38,7 +47,7 @@ export function createStore(options: unknown): Result<ReplayStore> {
       try {
         const count = await query(sql, params, Object.freeze({signal: c.signal, remainingMs: remainingMs(c)}));
         return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? ok(count) : err(replayError('store_failed'));
-      } catch (e) {return err(failure(e));}
+      } catch (e) {return err(failure(e, c));}
     });
     return createReplayStore({
       identity: 'postgres',

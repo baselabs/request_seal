@@ -2,7 +2,7 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
   defmodule RequestSeal.ReplayAshOnetimeTest do
     use ExUnit.Case, async: false
     @moduletag :postgres
-    alias RequestSeal.{OwnedDatabase, OwnedRepo, Replay}
+    alias RequestSeal.{OwnedDatabase, OwnedRepo, PostgresFaultProxy, Replay, StoppedOwnedRepo}
     alias RequestSeal.Replay.{AshOnetime, Claim, Error, ETS, Pair}
     alias RequestSeal.Custody.Context
 
@@ -356,6 +356,100 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
                )
 
       assert :already_claimed = Replay.claim(store, c, timeout: 5_000)
+    end
+
+    describe "connection loss at the claim boundary" do
+      test "dropping BEGIN before dispatch leaves no claim", %{prefix: prefix} do
+        {proxy, store} = fault_store(prefix, "before-begin", :before_begin)
+        c = claim()
+
+        assert {:error, :unavailable} = AshOnetime.claim(store.ref, c, context(5_000))
+        PostgresFaultProxy.assert_fault(proxy, :begin_dropped)
+        assert fault_rows(prefix, "before-begin") == 0
+      end
+
+      test "dropping COMMIT before forwarding leaves an indeterminate claim and no row",
+           %{prefix: prefix} do
+        {proxy, store} = fault_store(prefix, "before-commit", :before_commit)
+        c = claim()
+
+        assert {:error, :indeterminate} = AshOnetime.claim(store.ref, c, context(5_000))
+        PostgresFaultProxy.assert_fault(proxy, :commit_dropped)
+        assert fault_rows(prefix, "before-commit") == 0
+      end
+
+      test "dropping the COMMIT reply leaves an indeterminate claim and a durable row",
+           %{prefix: prefix} do
+        {proxy, store} = fault_store(prefix, "after-commit", :after_commit)
+        c = claim()
+
+        assert {:error, %Error{reason: :store_indeterminate, retryable: false}} =
+                 Replay.claim(store, c, timeout: 5_000)
+
+        PostgresFaultProxy.assert_fault(proxy, :reply_dropped)
+        assert fault_rows(prefix, "after-commit") == 1
+        direct = AshOnetime.store(OwnedRepo, partition: "after-commit", prefix: prefix)
+        assert :already_claimed = Replay.claim(direct, c, timeout: 5_000)
+      end
+
+      test "a COMMIT reply lost after the deadline reports timeout", %{prefix: prefix} do
+        {proxy, store} = fault_store(prefix, "after-deadline", :after_deadline)
+        c = claim()
+        context = context(2_000)
+        attempt = Task.async(fn -> AshOnetime.claim(store.ref, c, context) end)
+
+        PostgresFaultProxy.drop_after(proxy, context.deadline)
+        assert {:error, :timeout} = Task.await(attempt)
+        assert fault_rows(prefix, "after-deadline") == 1
+      end
+
+      test "a pair reports uncertainty at either position and stops at a destination duplicate",
+           %{prefix: prefix} do
+        {proxy, uncertain} = fault_store(prefix, "pair-uncertain", :after_commit)
+        direct = AshOnetime.store(OwnedRepo, partition: "pair-direct", prefix: prefix)
+        {:ok, destination_fault} = Pair.store(uncertain, direct)
+        {:ok, retiring_fault} = Pair.store(direct, uncertain)
+
+        assert {:error, %Error{reason: :store_indeterminate}} =
+                 Replay.claim(destination_fault, claim(), timeout: 5_000)
+
+        PostgresFaultProxy.assert_fault(proxy, :reply_dropped)
+        assert fault_rows(prefix, "pair-uncertain") == 1
+        assert fault_rows(prefix, "pair-direct") == 0
+
+        c = claim()
+
+        assert {:error, %Error{reason: :store_indeterminate}} =
+                 Replay.claim(retiring_fault, c, timeout: 5_000)
+
+        PostgresFaultProxy.assert_fault(proxy, :reply_dropped)
+        assert fault_rows(prefix, "pair-uncertain") == 2
+        assert fault_rows(prefix, "pair-direct") == 1
+
+        assert :already_claimed = Replay.claim(retiring_fault, c, timeout: 5_000)
+        refute_received {PostgresFaultProxy, ^proxy, :reply_dropped}
+      end
+    end
+
+    defp context(timeout),
+      do: %Context{owner: self(), deadline: System.monotonic_time(:millisecond) + timeout}
+
+    defp fault_store(prefix, partition, fault) do
+      options = Ecto.Repo.Supervisor.parse_url(System.fetch_env!("REQUESTSEAL_REPLAY_PG_URL"))
+      {proxy, options} = PostgresFaultProxy.start(options, fault)
+      start_supervised!({StoppedOwnedRepo, Keyword.put(options, :log, false)})
+      assert %{rows: [[1]]} = StoppedOwnedRepo.query!("SELECT 1")
+      {proxy, AshOnetime.store(StoppedOwnedRepo, partition: partition, prefix: prefix)}
+    end
+
+    defp fault_rows(prefix, partition) do
+      %{rows: [[count]]} =
+        OwnedRepo.query!(
+          "SELECT count(*) FROM #{prefix}.ash_onetime_nonce_claims WHERE logical_partition = $1",
+          [partition]
+        )
+
+      count
     end
 
     def delay_commit_reply(_event, _measurements, metadata, owner) do

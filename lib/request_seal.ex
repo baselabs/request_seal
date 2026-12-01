@@ -154,7 +154,7 @@ defmodule RequestSeal do
         `:digest_mismatch`, `:body_unavailable`.
       * `:replay` - `:missing_replay_identifier`, `:retention_exceeded`,
         `:ambiguous_replay_scope`, `:commitment_failed`, `:replayed`, `:store_unavailable`,
-        `:store_timeout`, `:store_failed`.
+        `:store_indeterminate`, `:store_timeout`, `:store_failed`.
 
       Meanings: `RequestSeal.Error`.
 

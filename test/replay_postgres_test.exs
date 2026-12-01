@@ -1,6 +1,7 @@
 defmodule RequestSeal.ReplayPostgresTest do
   use ExUnit.Case, async: false
   @moduletag :postgres
+  alias RequestSeal.PostgresFaultProxy
   alias RequestSeal.Replay
   alias RequestSeal.Replay.{Claim, ETS, Pair, Postgres}
   alias RequestSeal.Custody.Context
@@ -573,7 +574,7 @@ defmodule RequestSeal.ReplayPostgresTest do
       assert [[true]] =
                Postgrex.query!(ctx.admin, "SELECT pg_terminate_backend($1)", [backend]).rows
 
-      assert {:error, %{reason: :store_unavailable, retryable: false}} = Task.await(task)
+      assert {:error, %{reason: :store_indeterminate, retryable: false}} = Task.await(task)
     after
       send(holder.pid, :release)
       Task.await(holder)
@@ -589,6 +590,146 @@ defmodule RequestSeal.ReplayPostgresTest do
 
     assert {:error, %{reason: :store_unavailable}} =
              Replay.claim(ctx.store, claim("a", "nonce", 100), timeout: 2000)
+  end
+
+  describe "connection loss at the claim boundary" do
+    test "dropping BEGIN before dispatch leaves no claim", ctx do
+      {proxy, store} = fault_store(ctx, :before_begin)
+      c = claim("fault", "before-begin", 100)
+
+      assert {:error, :unavailable} = Postgres.claim(store.ref, c, context(5_000))
+      PostgresFaultProxy.assert_fault(proxy, :begin_dropped)
+      assert fault_rows(ctx, c) == 0
+    end
+
+    test "dropping COMMIT before forwarding leaves an indeterminate claim and no row", ctx do
+      {proxy, store} = fault_store(ctx, :before_commit)
+      c = claim("fault", "before-commit", 100)
+
+      assert {:error, :indeterminate} = Postgres.claim(store.ref, c, context(5_000))
+      PostgresFaultProxy.assert_fault(proxy, :commit_dropped)
+      assert fault_rows(ctx, c) == 0
+    end
+
+    test "dropping the COMMIT reply leaves an indeterminate claim and a durable row", ctx do
+      {proxy, store} = fault_store(ctx, :after_commit)
+      c = claim("fault", "after-commit", 100)
+
+      assert {:error, %Replay.Error{reason: :store_indeterminate, retryable: false}} =
+               Replay.claim(store, c, timeout: 5_000)
+
+      PostgresFaultProxy.assert_fault(proxy, :reply_dropped)
+      assert fault_rows(ctx, c) == 1
+      assert :already_claimed = Replay.claim(ctx.store, c, timeout: 5_000)
+    end
+
+    test "a COMMIT reply lost after the deadline reports timeout", ctx do
+      {proxy, store} = fault_store(ctx, :after_deadline)
+      c = claim("fault", "after-deadline", 100)
+      context = context(2_000)
+      attempt = Task.async(fn -> Postgres.claim(store.ref, c, context) end)
+
+      PostgresFaultProxy.drop_after(proxy, context.deadline)
+      assert {:error, :timeout} = Task.await(attempt)
+      assert fault_rows(ctx, c) == 1
+    end
+  end
+
+  if Code.ensure_loaded?(RequestSeal.Plug.Verify) do
+    test "Plug returns its configured 503 and retains the indeterminate replay reason", ctx do
+      {proxy, store} = fault_store(ctx, :after_commit)
+      c = claim("fault", "plug-nonce", 100)
+      url = "https://messages.example.com/inbox"
+      components = ~s[("@method" "@authority" "@path")]
+      {_public, seed} = :crypto.generate_key(:eddsa, :ed25519)
+      {:ok, handle} = RequestSeal.Custody.Local.new("ed25519", {:ed25519, seed})
+      {:ok, key} = RequestSeal.Custody.public_key(handle)
+      {:ok, message} = RequestSeal.Message.request("POST", url, [], "")
+
+      {:ok, signed} =
+        RequestSeal.sign(
+          message,
+          %{
+            label: "sig",
+            algorithm: "ed25519",
+            components: components,
+            nonce: c.key,
+            expires_in: 60
+          },
+          handle
+        )
+
+      {:ok, policy} =
+        RequestSeal.Policy.new(%{
+          algorithms: ["ed25519"],
+          components: components,
+          key_resolver: fn _ -> {:ok, %{algorithm: "ed25519", key: key}} end,
+          freshness: %{
+            clock: fn -> System.system_time(:second) end,
+            max_age: 60,
+            skew: 1,
+            require_expires: true
+          },
+          content: :not_required,
+          replay: %{
+            identifier: :nonce,
+            namespace: c.namespace,
+            commitment: fn facts -> {:ok, facts.identifier} end,
+            store: store,
+            timeout: 5_000
+          }
+        })
+
+      conn =
+        Enum.reduce(signed.fields, Plug.Test.conn(:post, url, ""), fn field, conn ->
+          Plug.Conn.put_req_header(conn, String.downcase(field.name), field.value)
+        end)
+
+      capture =
+        RequestSeal.Plug.Capture.init(origin: :connection, max_body_bytes: 1_024, read_timeout: 5_000)
+
+      verify =
+        RequestSeal.Plug.Verify.init(policy: policy, label: "sig", on_reject: {:halt, 503})
+
+      conn =
+        conn
+        |> RequestSeal.Plug.Capture.call(capture)
+        |> RequestSeal.Plug.Verify.call(verify)
+
+      assert conn.status == 503
+      assert conn.halted
+
+      assert {:error,
+              %RequestSeal.Adapter.Error{
+                reason: :request_rejected,
+                source: %RequestSeal.Error{
+                  reason: :store_indeterminate,
+                  layer: :replay,
+                  retryable: false
+                }
+              }} = conn.private.request_seal.verification
+
+      PostgresFaultProxy.assert_fault(proxy, :reply_dropped)
+      assert fault_rows(ctx, c) == 1
+    end
+  end
+
+  defp fault_store(ctx, fault) do
+    {proxy, options} = PostgresFaultProxy.start(ctx.options, fault)
+    pool = start_supervised!({Postgrex, options})
+    assert %{rows: [[1]]} = Postgrex.query!(pool, "SELECT 1", [])
+    {proxy, Postgres.store(pool, table: ctx.table)}
+  end
+
+  defp fault_rows(ctx, claim) do
+    %{rows: [[count]]} =
+      Postgrex.query!(
+        ctx.admin,
+        "SELECT count(*) FROM #{ctx.table} WHERE namespace=$1 AND key=$2",
+        [claim.namespace, claim.key]
+      )
+
+    count
   end
 
   test "database rows survive replacement of caller pools", ctx do
@@ -682,7 +823,12 @@ defmodule RequestSeal.ReplayPostgresTest do
             :ok
 
           {:error, %Replay.Error{reason: reason, retryable: false}} ->
-            assert reason in [:store_unavailable, :store_timeout, :store_failed]
+            assert reason in [
+                     :store_unavailable,
+                     :store_indeterminate,
+                     :store_timeout,
+                     :store_failed
+                   ]
 
           other ->
             flunk("existing pools returned an unsafe restart result: #{inspect(other)}")

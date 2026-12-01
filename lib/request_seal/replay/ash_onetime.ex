@@ -177,8 +177,12 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
         `:queue_timeout`) or any failure observed after the deadline, such as a transaction rolled
         back when the pool closed the connection at the client timeout. The claim
         may have committed.
-      * `{:error, :unavailable}` - the repo is not running, a connection could not
-        be checked out, or the database is shutting down or refusing connections.
+      * `{:error, :unavailable}` - the transaction callback never started, so
+        no claim was sent. The repo may be stopped or have no usable connection.
+      * `{:error, :indeterminate}` - the connection was lost after the
+        transaction callback started and before the deadline, or ash_onetime
+        could not confirm the outcome of a dispatched claim. The claim may have
+        committed.
       * `{:error, :failure}` - an invalid claim, reference or context, an enclosing
         repo transaction, a retention end at or before the database clock or
         cleanup cutoff, or any other failure.
@@ -195,7 +199,9 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
     """
     @impl true
     @spec claim(ref(), Claim.t(), Context.t()) ::
-            :claimed | :already_claimed | {:error, :unavailable | :timeout | :failure}
+            :claimed
+            | :already_claimed
+            | {:error, :unavailable | :indeterminate | :timeout | :failure}
     def claim(
           {repo, partition, prefix} = ref,
           %Claim{} = claim,
@@ -203,10 +209,8 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
         )
         when map_size(context) == @context_size and is_pid(owner) and is_integer(deadline) do
       case attempt(ref, claim, context) do
-        # A client timeout surfaces as a rolled-back transaction or a closed
-        # connection with no timeout marker; the expired deadline that bounded
-        # the transaction is the signal that the outcome is indeterminate.
-        {:error, reason} when reason in [:unavailable, :failure] ->
+        # The database may surface a client timeout without a timeout marker.
+        {:error, reason} when reason in [:unavailable, :indeterminate, :failure] ->
           if valid_ref?(repo, partition, prefix) and Claim.valid?(claim) and
                Context.remaining(context) == 0,
              do: {:error, :timeout},
@@ -234,60 +238,76 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
           {:error, :failure}
 
         true ->
-          key = Base.url_encode64(claim.key, padding: false)
-          scope = Base.url_encode64(claim.namespace, padding: false)
-
-          repo.transaction(
-            fn ->
-              # The same PostgreSQL transaction timestamp anchors ash_onetime's
-              # admitted_at and cleanup floor, even when the host clock differs.
-              %{rows: [[now]]} =
-                Ecto.Adapters.SQL.query!(repo, "SELECT transaction_timestamp()", [],
-                  timeout: Context.remaining(context)
-                )
-
-              with true <- claim.retain_until > DateTime.to_unix(now),
-                   {:ok, verified} <-
-                     AshOnetime.Verified.new(
-                       key: key,
-                       issued_at: now,
-                       verifier_id: "request_seal.replay.v1"
-                     ) do
-                outcome =
-                  AshOnetime.Transaction.nonce(repo,
-                    operation: {__MODULE__, :claim},
-                    partition: partition,
-                    prefix: prefix,
-                    scope: scope,
-                    key: key,
-                    verified: [verified],
-                    max_age: claim.retain_until - DateTime.to_unix(now),
-                    clock_skew: 1
-                  )
-
-                if outcome == :ok or
-                     match?({:error, %AshOnetime.Error{code: :nonce_already_used}}, outcome) do
-                  check_cutoff(outcome, repo, prefix, claim.retain_until, context)
-                else
-                  outcome
-                end
-              else
-                _ -> repo.rollback(:invalid_claim)
-              end
-            end,
-            timeout: Context.remaining(context)
-          )
-          |> result()
+          transaction(repo, context, :atomics.new(1, []), fn ->
+            claim_nonce(repo, partition, prefix, claim, context)
+          end)
       end
     rescue
-      error in DBConnection.ConnectionError -> connection_error(error)
-      error in Postgrex.Error -> database_error(error)
+      _ -> {:error, :failure}
+    catch
+      _, _ -> {:error, :failure}
+    end
+
+    defp transaction(repo, context, started, operation) do
+      repo.transaction(
+        fn ->
+          # Preserve the phase after the callback returns, while Ecto commits.
+          :atomics.put(started, 1, 1)
+          operation.()
+        end,
+        timeout: Context.remaining(context)
+      )
+      |> result()
+    rescue
+      error in DBConnection.ConnectionError -> connection_error(error, started)
+      error in Postgrex.Error -> database_error(error, started)
+      DBConnection.OwnershipError -> connection_failure(started)
       _ -> {:error, :failure}
     catch
       :exit, {:timeout, _} -> {:error, :timeout}
-      :exit, {:noproc, _} -> {:error, :unavailable}
-      :exit, _ -> {:error, :unavailable}
+      :exit, _ -> connection_failure(started)
       _, _ -> {:error, :failure}
+    end
+
+    defp claim_nonce(repo, partition, prefix, claim, context) do
+      key = Base.url_encode64(claim.key, padding: false)
+      scope = Base.url_encode64(claim.namespace, padding: false)
+
+      # The same PostgreSQL transaction timestamp anchors ash_onetime's
+      # admitted_at and cleanup floor, even when the host clock differs.
+      %{rows: [[now]]} =
+        Ecto.Adapters.SQL.query!(repo, "SELECT transaction_timestamp()", [],
+          timeout: Context.remaining(context)
+        )
+
+      with true <- claim.retain_until > DateTime.to_unix(now),
+           {:ok, verified} <-
+             AshOnetime.Verified.new(
+               key: key,
+               issued_at: now,
+               verifier_id: "request_seal.replay.v1"
+             ) do
+        outcome =
+          AshOnetime.Transaction.nonce(repo,
+            operation: {__MODULE__, :claim},
+            partition: partition,
+            prefix: prefix,
+            scope: scope,
+            key: key,
+            verified: [verified],
+            max_age: claim.retain_until - DateTime.to_unix(now),
+            clock_skew: 1
+          )
+
+        if outcome == :ok or
+             match?({:error, %AshOnetime.Error{code: :nonce_already_used}}, outcome) do
+          check_cutoff(outcome, repo, prefix, claim.retain_until, context)
+        else
+          outcome
+        end
+      else
+        _ -> repo.rollback(:invalid_claim)
+      end
     end
 
     defp check_cutoff(outcome, repo, prefix, retain_until, context) do
@@ -334,24 +354,31 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
     end
 
     # DBConnection 2.10 marks a dropped queued request with reason :queue_timeout.
-    defp connection_error(%DBConnection.ConnectionError{reason: :queue_timeout}),
+    defp connection_error(%DBConnection.ConnectionError{reason: :queue_timeout}, _),
       do: {:error, :timeout}
 
-    defp connection_error(_), do: {:error, :unavailable}
+    defp connection_error(_, started), do: connection_failure(started)
 
-    defp database_error(%Postgrex.Error{postgres: %{code: code}})
+    defp database_error(%Postgrex.Error{postgres: %{code: code}}, _)
          when code in [:query_canceled, :lock_not_available], do: {:error, :timeout}
 
-    defp database_error(%Postgrex.Error{postgres: %{code: code}})
+    defp database_error(%Postgrex.Error{postgres: %{pg_code: <<"08", _::binary>>}}, started),
+      do: connection_failure(started)
+
+    defp database_error(%Postgrex.Error{postgres: %{code: code}}, started)
          when code in [
                 :admin_shutdown,
                 :crash_shutdown,
                 :cannot_connect_now,
                 :too_many_connections
               ],
-         do: {:error, :unavailable}
+         do: connection_failure(started)
 
-    defp database_error(_), do: {:error, :failure}
+    defp database_error(_, _), do: {:error, :failure}
+
+    defp connection_failure(started) do
+      if :atomics.get(started, 1) == 0, do: {:error, :unavailable}, else: {:error, :indeterminate}
+    end
 
     @doc """
     Refuse to sweep: cleanup is externally managed by ash_onetime's prune task or Oban worker.
@@ -387,15 +414,21 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
     defp result({:ok, {:error, %AshOnetime.Error{code: :nonce_already_used}}}),
       do: :already_claimed
 
-    defp result({:ok, {:error, %AshOnetime.Error{code: code}}}), do: error(code)
+    defp result({:ok, {:error, %AshOnetime.Error{code: code}}}), do: delegate_error(code)
     defp result({:error, _}), do: {:error, :failure}
     defp result(_), do: {:error, :failure}
 
-    defp error(code) when code in [:checkout_unavailable, :admission_unavailable, :disconnected],
-      do: {:error, :unavailable}
+    defp delegate_error(code)
+         when code in [
+                :checkout_unavailable,
+                :admission_unavailable,
+                :disconnected,
+                :dispatched_unknown
+              ],
+         do: {:error, :indeterminate}
 
-    defp error(code) when code in [:lock_timeout, :dispatched_unknown], do: {:error, :timeout}
-    defp error(_), do: {:error, :failure}
+    defp delegate_error(:lock_timeout), do: {:error, :timeout}
+    defp delegate_error(_), do: {:error, :failure}
 
     defp text?(s, max),
       do:

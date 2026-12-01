@@ -143,7 +143,11 @@ stopping the retiring store. A node-local store contributes its existing local
 history, so keep it alive across the switch to paired operation.
 
 A claim succeeds after two new writes. A retirement-side refusal leaves the
-destination entry spent. Budget the policy timeout for two sequential operations
+destination entry spent. An indeterminate destination stops the pair before
+the retiring claim. An indeterminate retiring claim returns the same result
+with the destination entry already spent. A retiring store that could not
+accept dispatch after the destination wrote yields `:store_failed`.
+Budget the policy timeout for two sequential operations
 and continue sweeping both stores under their existing retention rules.
 The shared deadline covers both adapters and synchronous telemetry, even on
 direct pair calls. A blocked adapter, blocked event handler, or late reply
@@ -218,7 +222,7 @@ operation mode uses ordered mandatory signed component values as its identifier.
 
 ## Errors
 
-`:missing_replay_identifier` means the policy has no usable authenticated replay identifier. `:replayed` means a prior claim exists. `:commitment_failed` means your function failed or returned an invalid result. `:store_unavailable`, `:store_timeout`, and `:store_failed` reject authentication, including full stores. A single deadline covers commitment and atomic storage; caller cancellation stops work but cannot undo a committed claim. A timeout may already have committed, so no replay error permits automatic retry. `:retention_exceeded` rejects before the claim when a signature window extends past the configured retention end, or when the derived retention end exceeds 253,402,300,799. `RequestSeal.Policy.new/1` returns `:invalid_policy` when required replay lacks bounded freshness (`require_expires: true` or a `max_age`). The [errors guide](errors.md) reproduces `:replayed` and `:missing_replay_identifier`.
+`:missing_replay_identifier` means the policy has no usable authenticated replay identifier. `:replayed` means a prior claim exists. `:commitment_failed` means your function failed or returned an invalid result. `:store_unavailable`, `:store_indeterminate`, `:store_timeout`, and `:store_failed` reject authentication, including full stores. A single deadline covers commitment and atomic storage; caller cancellation stops work but cannot undo a committed claim. `:store_unavailable` confirms that the call stored nothing. An indeterminate or timed-out claim may have committed. No replay error permits automatic retry. The sender signs a new request to retry. `:retention_exceeded` rejects before the claim when a signature window extends past the configured retention end, or when the derived retention end exceeds 253,402,300,799. `RequestSeal.Policy.new/1` returns `:invalid_policy` when required replay lacks bounded freshness (`require_expires: true` or a `max_age`). The [errors guide](errors.md) reproduces `:replayed` and `:missing_replay_identifier`.
 
 Module docs: `RequestSeal.Policy`, `RequestSeal.Replay`, `RequestSeal.Replay.ETS`, `RequestSeal.Replay.AshOnetime`, `RequestSeal.Replay.Postgres`, `RequestSeal.Replay.Store`, `RequestSeal.Replay.Receipt`, `RequestSeal.Error`.
 

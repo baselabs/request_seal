@@ -2,7 +2,8 @@ defmodule RequestSeal.Replay.Error do
   @moduledoc """
   Bounded replay boundary failures, without adapter diagnostics or caller bytes.
 
-  `retryable` is always false: a timeout may have committed and is indeterminate.
+  `retryable` is always false. A timed-out or indeterminate claim may have
+  committed. The sender must sign a new request to try again.
 
   Reasons:
 
@@ -11,7 +12,10 @@ defmodule RequestSeal.Replay.Error do
       or `ddl/1` rejected its arguments.
     * `:invalid_claim` - the claim fails `RequestSeal.Replay.Claim.valid?/1`.
     * `:invalid_options` - the options are not exactly `timeout: 1..300_000`.
-    * `:store_unavailable` - the adapter reported that the store is unreachable.
+    * `:store_unavailable` - the adapter confirmed this call stored nothing
+      because it could not dispatch the claim.
+    * `:store_indeterminate` - the adapter dispatched the claim and lost its
+      result. The claim may have been committed.
     * `:store_timeout` - the adapter reported a timeout, or the operation deadline
       expired; the claim may have been committed.
     * `:store_full` - the adapter reported that the store is at capacity.
@@ -25,6 +29,7 @@ defmodule RequestSeal.Replay.Error do
           | :invalid_claim
           | :invalid_options
           | :store_unavailable
+          | :store_indeterminate
           | :store_timeout
           | :store_full
           | :store_failed

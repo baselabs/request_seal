@@ -660,51 +660,45 @@
   },
   {
     "file": "lib/request_seal/replay.ex",
-    "line": 224,
+    "line": 229,
     "expression": "authentication_reason ( error.reason )",
     "kind": "core",
     "allows": [
       "store_unavailable",
+      "store_indeterminate",
       "store_timeout",
       "store_failed"
     ],
-    "comment": "lib/request_seal/replay.ex:224: authentication_reason/1 on lines 205-208 preserves two store reasons and maps everything else to store_failed."
+    "comment": "lib/request_seal/replay.ex:229: authentication_reason/1 preserves unavailable, indeterminate, and timeout and maps other store errors to store_failed."
   },
   {
     "file": "lib/request_seal/replay.ex",
-    "line": 230,
+    "line": 235,
     "expression": "reason",
     "kind": "replay",
     "allows": [],
-    "comment": "lib/request_seal/replay.ex:230: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/replay.ex:235: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/replay.ex",
-    "line": 231,
+    "line": 236,
     "expression": "authentication_reason ( reason )",
     "kind": "core",
     "allows": [
       "store_unavailable",
+      "store_indeterminate",
       "store_timeout",
       "store_failed"
     ],
-    "comment": "lib/request_seal/replay.ex:231: authentication_reason/1 on lines 205-208 preserves two store reasons and maps everything else to store_failed."
+    "comment": "lib/request_seal/replay.ex:236: authentication_reason/1 preserves unavailable, indeterminate, and timeout and maps other store errors to store_failed."
   },
   {
     "file": "lib/request_seal/replay.ex",
-    "line": 274,
+    "line": 281,
     "expression": "reason",
     "kind": "replay",
     "allows": [],
-    "comment": "lib/request_seal/replay.ex:274: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
-  },
-  {
-    "file": "lib/request_seal/replay/ash_onetime.ex",
-    "line": 390,
-    "expression": "code",
-    "kind": "replay",
-    "allows": [],
-    "comment": "lib/request_seal/replay/ash_onetime.ex:390: The local error/1 maps AshOnetime codes to raw Replay adapter outcomes, not new Replay.Error reasons."
+    "comment": "lib/request_seal/replay.ex:281: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/signature_base.ex",

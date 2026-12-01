@@ -122,7 +122,7 @@ The [replay reference](../reference/replay.md#postgresql) shows the same functio
 
 ### Failure behavior
 
-A store failure never lets a request through. During verification it becomes the `core` replay error `store_unavailable`, `store_timeout`, or `store_failed` (a full store and any other store error report `store_failed`), and none is marked retryable. Retrying inside the library could hide a claim that did commit: a timed-out claim may have landed. The right response is to answer with a transient error (see the status table in the [README](../../README.md#reason-to-http-status-recommendation)) and have the client sign again.
+A store failure never lets a request through. During verification it becomes the `core` replay error `store_unavailable`, `store_indeterminate`, `store_timeout`, or `store_failed` (a full store and any other store error report `store_failed`), and none is marked retryable. Retrying inside the library could hide a claim that did commit: an indeterminate or timed-out claim may have landed. The right response is to answer with a transient error (see the status table in the [README](../../README.md#reason-to-http-status-recommendation)) and have the client sign again.
 
 The replay deadline is capped by the caller's `Context`. If the caller aborts during the replay stage, the error is the nonretryable `store_timeout`, because the claim may already have committed; an abort earlier in verification is the retryable `custody/deadline_exceeded`.
 

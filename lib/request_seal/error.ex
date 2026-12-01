@@ -108,8 +108,10 @@ defmodule RequestSeal.Error do
     `:retention_exceeded` (derived claim retention end above 253,402,300,799;
     rejected before commitment or storage),
     `:commitment_failed` (callback fault, error, malformed or oversized key),
-    `:replayed`, `:store_unavailable`, `:store_timeout`, `:store_failed` (capacity,
-    adapter fault, or contract violation). Store timeouts are indeterminate.
+    `:replayed`, `:store_unavailable` (the claim was never sent),
+    `:store_indeterminate` (the claim result was lost), `:store_timeout`,
+    `:store_failed` (capacity, adapter fault, or contract violation). The
+    nonce may be spent after an indeterminate result or timeout.
   """
   defstruct [:reason, :layer, :correlation, :message, :source, retryable: false, detail: nil]
 
@@ -177,6 +179,7 @@ defmodule RequestSeal.Error do
           | :signer_failed
           | :signing_failed
           | :store_failed
+          | :store_indeterminate
           | :store_timeout
           | :store_unavailable
           | :tenant_unbound

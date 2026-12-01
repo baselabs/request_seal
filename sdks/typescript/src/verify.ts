@@ -268,8 +268,10 @@ async function commitReplaySpanned<F>(
               r &&
                 !r.ok &&
                 r.error.kind === "replay" &&
-                ["store_timeout", "store_unavailable"].includes(r.error.reason)
-                ? (r.error.reason as "store_timeout")
+                (r.error.reason === "store_indeterminate" ||
+                  r.error.reason === "store_timeout" ||
+                  r.error.reason === "store_unavailable")
+                ? r.error.reason
                 : "store_failed",
               "replay",
             ),

@@ -50,18 +50,23 @@ defmodule RequestSeal.Replay do
 
     * `:claimed` - the entry was stored by this call.
     * `:already_claimed` - an entry with the same namespace and key is stored.
-    * `{:error, :unavailable}` - the store could not be reached.
+    * `{:error, :unavailable}` - the claim was never sent or the local store
+      refused it before insertion. This call stored nothing.
+    * `{:error, :indeterminate}` - the claim was dispatched and its result was
+      lost. The entry may have been stored.
     * `{:error, :timeout}` - the deadline expired; the claim may have been committed.
     * `{:error, :full}` - the store is at capacity.
     * `{:error, :failure}` - the claim's retention ends at or before the cutoff,
       the claim or reference is invalid, or another failure occurred.
 
   `RequestSeal.Replay.claim/3` maps these to `RequestSeal.Replay.Error` reasons
-  `:store_unavailable`, `:store_timeout`, `:store_full` and `:store_failed`;
+  `:store_unavailable`, `:store_indeterminate`, `:store_timeout`, `:store_full` and `:store_failed`;
   any other adapter result also becomes `:store_failed`.
   """
   @callback claim(term(), Claim.t(), Context.t()) ::
-              :claimed | :already_claimed | {:error, :unavailable | :timeout | :full | :failure}
+              :claimed
+              | :already_claimed
+              | {:error, :unavailable | :indeterminate | :timeout | :full | :failure}
 
   @doc """
   Delete stored claims whose exclusive retention end is at or before `now`.
@@ -80,8 +85,8 @@ defmodule RequestSeal.Replay do
 
     * `{:ok, removed}` - the number of entries deleted.
     * `{:error, reason}` - an adapter-specific atom; the bundled adapters return
-      `:failure`, `:timeout` or `:unavailable`, and `RequestSeal.Replay.AshOnetime`
-      always returns `:externally_managed`.
+      `:failure`, `:timeout`, `:unavailable` or `:indeterminate`, and
+      `RequestSeal.Replay.AshOnetime` always returns `:externally_managed`.
   """
   @callback sweep(term(), 0..253_402_300_799, Context.t()) ::
               {:ok, non_neg_integer()} | {:error, atom()}
@@ -112,7 +117,7 @@ defmodule RequestSeal.Replay do
     * `:already_claimed` - the store already holds the namespace and key.
     * `{:error, %RequestSeal.Replay.Error{}}` - reasons this function can return:
       `:invalid_options`, `:invalid_store`, `:invalid_claim`, `:store_unavailable`,
-      `:store_timeout`, `:store_full`, `:store_failed`. `retryable` is always
+      `:store_indeterminate`, `:store_timeout`, `:store_full`, `:store_failed`. `retryable` is always
       false. Meanings: `RequestSeal.Replay.Error`.
 
   ## Examples
@@ -232,8 +237,9 @@ defmodule RequestSeal.Replay do
 
   defp authentication_result(other), do: other
 
-  defp authentication_reason(reason) when reason in [:store_unavailable, :store_timeout],
-    do: reason
+  defp authentication_reason(reason)
+       when reason in [:store_unavailable, :store_indeterminate, :store_timeout],
+       do: reason
 
   defp authentication_reason(_), do: :store_failed
 
@@ -253,6 +259,7 @@ defmodule RequestSeal.Replay do
       :claimed -> :claimed
       :already_claimed -> :already_claimed
       {:error, :unavailable} -> {:error, Error.new(:store_unavailable)}
+      {:error, :indeterminate} -> {:error, Error.new(:store_indeterminate)}
       {:error, :timeout} -> {:error, Error.new(:store_timeout)}
       {:error, :full} -> {:error, Error.new(:store_full)}
       _ -> {:error, Error.new(:store_failed)}

@@ -36,17 +36,27 @@ defmodule RequestSeal.Replay.Pair do
 
   @doc """
   Claims the destination first and, on a new claim, claims the retiring store.
+  A definite refusal is returned as soon as it is observed. An indeterminate
+  destination stops the claim there. An indeterminate retiring result is
+  returned after a successful destination claim. If the retiring store is
+  unavailable after the destination claimed, the pair returns `:failure`
+  because the destination has already stored the claim.
   The shared deadline covers both adapters and their synchronous events.
   Malformed contexts return `{:error, :failure}` before either adapter runs.
   """
   @impl RequestSeal.Replay
   @spec claim(term(), Claim.t(), Context.t()) ::
-          :claimed | :already_claimed | {:error, :unavailable | :timeout | :full | :failure}
+          :claimed
+          | :already_claimed
+          | {:error, :unavailable | :indeterminate | :timeout | :full | :failure}
   def claim({destination, retiring}, claim, %Context{} = context) do
     run(context, fn ->
       if distinct?(destination, retiring) and Claim.valid?(claim) do
         with :claimed <- invoke(:claim, :destination, destination, claim, context) do
-          invoke(:claim, :retiring, retiring, claim, context)
+          case invoke(:claim, :retiring, retiring, claim, context) do
+            {:error, :unavailable} -> {:error, :failure}
+            result -> result
+          end
         end
       else
         {:error, :failure}
@@ -128,7 +138,7 @@ defmodule RequestSeal.Replay.Pair do
   rescue
     _ -> {:error, :failure}
   catch
-    :exit, _ -> {:error, :unavailable}
+    :exit, _ -> {:error, :indeterminate}
     _, _ -> {:error, :failure}
   end
 
@@ -137,7 +147,7 @@ defmodule RequestSeal.Replay.Pair do
   defp normalize(:sweep, {:error, :externally_managed} = result), do: result
 
   defp normalize(_, {:error, reason} = result)
-       when reason in [:unavailable, :timeout, :full, :failure],
+       when reason in [:unavailable, :indeterminate, :timeout, :full, :failure],
        do: result
 
   defp normalize(_, _), do: {:error, :failure}

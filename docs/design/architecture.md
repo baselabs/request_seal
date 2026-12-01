@@ -209,7 +209,7 @@ has these callback declaration reference fragments.
 ```text
 # Implemented RequestSeal.Replay callbacks.
 @callback claim(term(), RequestSeal.Replay.Claim.t(), RequestSeal.Custody.Context.t()) ::
-  :claimed | :already_claimed | {:error, :unavailable | :timeout | :full | :failure}
+  :claimed | :already_claimed | {:error, :unavailable | :indeterminate | :timeout | :full | :failure}
 @callback sweep(term(), 0..253_402_300_799, RequestSeal.Custody.Context.t()) ::
   {:ok, non_neg_integer()} | {:error, atom()}
 ```

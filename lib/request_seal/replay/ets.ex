@@ -8,6 +8,8 @@ defmodule RequestSeal.Replay.ETS do
   refresh retention. The owner remembers the greatest successful sweep cutoff
   and refuses claims whose retention ends at or before it. Owner termination
   loses the claims and cutoff. Importing the module starts nothing.
+  ETS never returns `{:error, :indeterminate}`. Owner termination destroys
+  the table, and a call whose deadline expires returns `{:error, :timeout}`.
   Multi-node operators sweep at `now - max_internode_skew` to preserve claims
   while any verifier still accepts the authenticated input.
   One namespace should use one freshness bound because duplicates never extend retention.

@@ -73,8 +73,9 @@ Returned by `sign`, `verify`, Web Bot Auth, Accept-Signature, and policy constru
 | `core/replay.replayed` | The signature was already used. | Reject the request. |
 | `core/replay.retention_exceeded` | The claim would have to be kept past the largest supported time (253,402,300,799), during verification or from `Replay.retainUntil`. | Reject; the signature's window is too long. |
 | `core/replay.store_failed` | The replay store failed or is full; the claim may or may not have landed. | Answer with a transient error; the sender signs again. |
+| `core/replay.store_indeterminate` | The replay claim result was lost; it may have committed. | Answer with a transient error; the sender signs again. |
 | `core/replay.store_timeout` | The replay claim ran out of time; it may have committed. | Answer with a transient error; the sender signs again. |
-| `core/replay.store_unavailable` | The replay store could not be reached. | Answer with a transient error. |
+| `core/replay.store_unavailable` | The adapter could not dispatch the replay claim; the call stored nothing. | Answer with a transient error. |
 
 ## message
 
@@ -285,8 +286,9 @@ Returned by replay claims, stores, and `Replay` helpers. During verification the
 | `replay/invalid_store` | A store port or PostgreSQL table name is malformed. | Fix the store. |
 | `replay/store_failed` | The store failed. | Check the store. |
 | `replay/store_full` | The store is full: the memory store reached `maxEntries`, or a caller store port returned `"full"`. | Sweep, or use a larger or shared store. |
+| `replay/store_indeterminate` | The store operation result was lost; it may have committed. | Treat the outcome as unknown. |
 | `replay/store_timeout` | The store operation ran out of time; it may have committed. | Treat the outcome as unknown. |
-| `replay/store_unavailable` | The store could not be reached. | Check the database. |
+| `replay/store_unavailable` | The adapter could not dispatch the store operation. | Check the database. |
 
 ## adapter
 

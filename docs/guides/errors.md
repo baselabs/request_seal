@@ -13,7 +13,7 @@ Every failure is a bounded struct with a closed `reason` atom. No error carries 
 | `RequestSeal.Custody.Error` | `RequestSeal.Custody`, key handles | `reason`, `retryable` | `:deadline_exceeded`, `:custodian_unavailable` |
 | `RequestSeal.JOSE.Error` | JWS, JWE, nested JOSE, key management | `reason`, `layer` | `:deadline_exceeded` |
 | `RequestSeal.Discovery.Error` | Discovery fetch and cache | `reason`, `retryable` | `:connect_failed`, `:deadline_exceeded`, `:resolution_failed`, `:source_unavailable`, `:cache_overloaded`, and `:unexpected_status` for a 5xx response |
-| `RequestSeal.Replay.Error` | `RequestSeal.Replay.claim/3` | `reason` | Never; a timeout may already have committed |
+| `RequestSeal.Replay.Error` | `RequestSeal.Replay.claim/3` | `reason` | Never; an indeterminate or timed-out claim may have committed |
 | `RequestSeal.Message.Error`, `RequestSeal.Digest.Error`, `RequestSeal.SignatureBase.Error`, `RequestSeal.StructuredFields.Error`, `RequestSeal.Crypto.Error` | Message construction, digests, signature bases, Structured Fields, primitives | `reason` | Correct the input |
 
 Each struct's module documentation lists every reason with its meaning. For `RequestSeal.Error`, match `layer` first: it names the check that rejected the message (`:input`, `:fields`, `:policy`, `:key`, `:crypto`, `:content`, `:freshness`, `:replay`, `:negotiation`, `:binding`, `:profile`, or `:internal`), and `reason` names the rule. A `:signing_failed` error keeps the custody failure in `source`; an adapter's `:request_rejected` or `:response_rejected` keeps the core error in `source`.
@@ -196,7 +196,7 @@ Replay is claimed only after every other check passes, so a rejected request nev
 
 Retry only an error whose struct says `retryable: true`: custody `:deadline_exceeded` or `:custodian_unavailable`, JOSE `:deadline_exceeded`, and the discovery reasons in the table above. Retrying never authorizes repeating an application operation; decide that separately.
 
-Never retry a `RequestSeal.Error` by resending the same signed bytes: the verifier rejects them for the same reason, or as a replay. A replay store `:store_timeout` is indeterminate because the claim may have committed; treat that request as rejected and ask the sender to sign a new one.
+Never retry a `RequestSeal.Error` by resending the same signed bytes: the verifier rejects them for the same reason, or as a replay. `:store_unavailable` confirms the call stored nothing. With `:store_indeterminate` or `:store_timeout`, the claim may have committed. Treat the request as rejected and ask the sender to sign a new one. Both reasons take the same HTTP status and retry signal.
 
 Next: [signing and verifying](signing-and-verifying.md) for the full policy, [replay protection](replay-protection.md) for store failures, and [key custody](key-custody.md) for handle lifecycles.
 
@@ -228,7 +228,7 @@ module's `reason` type. Each module documents their meanings.
 
 ### RequestSeal.Error
 
-`:actor_unbound`, `:agent_unresolved`, `:algorithm_mismatch`, `:algorithm_not_permitted`, `:ambiguous_key_identity`, `:ambiguous_replay_scope`, `:binding_unsatisfied`, `:body_unavailable`, `:commitment_failed`, `:created_in_future`, `:deadline`, `:digest_mismatch`, `:digest_not_covered`, `:digest_unsupported`, `:duplicate_label`, `:duplicate_parameter`, `:expired`, `:inapplicable_component`, `:internal`, `:invalid_accept_signature`, `:invalid_binding`, `:invalid_clock`, `:invalid_keyid`, `:invalid_message`, `:invalid_options`, `:invalid_policy`, `:invalid_profile`, `:invalid_quorum`, `:invalid_request`, `:invalid_signature_agent`, `:invalid_signature_field`, `:invalid_signature_input`, `:invalid_signature`, `:invalid_verification`, `:issued_for_mismatch`, `:key_denied`, `:key_fingerprint_unknown`, `:key_issued_for_mismatch`, `:key_resolver_failed`, `:label_in_use`, `:label_mismatch`, `:lifetime_exceeded`, `:limit`, `:missing_created`, `:missing_expires`, `:missing_replay_identifier`, `:missing_required_component`, `:missing_signature_input`, `:missing_signature`, `:negotiation_unfulfillable`, `:negotiation_unfulfilled`, `:nested_coverage_incomplete`, `:no_web_bot_auth_signature`, `:nonqualifying_signature`, `:quorum_not_met`, `:replay_identity_mismatch`, `:replayed`, `:retention_exceeded`, `:scope_unbound`, `:signature_base_failed`, `:signer_algorithm_mismatch`, `:signer_failed`, `:signing_failed`, `:store_failed`, `:store_timeout`, `:store_unavailable`, `:tenant_unbound`, `:test_key_rejected`, `:too_old`, `:unattributed`, `:unexpected_component`, `:unexpected_signature`, `:unknown_key`, `:unknown_label`, `:unsupported_component`, `:verifier_failed`.
+`:actor_unbound`, `:agent_unresolved`, `:algorithm_mismatch`, `:algorithm_not_permitted`, `:ambiguous_key_identity`, `:ambiguous_replay_scope`, `:binding_unsatisfied`, `:body_unavailable`, `:commitment_failed`, `:created_in_future`, `:deadline`, `:digest_mismatch`, `:digest_not_covered`, `:digest_unsupported`, `:duplicate_label`, `:duplicate_parameter`, `:expired`, `:inapplicable_component`, `:internal`, `:invalid_accept_signature`, `:invalid_binding`, `:invalid_clock`, `:invalid_keyid`, `:invalid_message`, `:invalid_options`, `:invalid_policy`, `:invalid_profile`, `:invalid_quorum`, `:invalid_request`, `:invalid_signature_agent`, `:invalid_signature_field`, `:invalid_signature_input`, `:invalid_signature`, `:invalid_verification`, `:issued_for_mismatch`, `:key_denied`, `:key_fingerprint_unknown`, `:key_issued_for_mismatch`, `:key_resolver_failed`, `:label_in_use`, `:label_mismatch`, `:lifetime_exceeded`, `:limit`, `:missing_created`, `:missing_expires`, `:missing_replay_identifier`, `:missing_required_component`, `:missing_signature_input`, `:missing_signature`, `:negotiation_unfulfillable`, `:negotiation_unfulfilled`, `:nested_coverage_incomplete`, `:no_web_bot_auth_signature`, `:nonqualifying_signature`, `:quorum_not_met`, `:replay_identity_mismatch`, `:replayed`, `:retention_exceeded`, `:scope_unbound`, `:signature_base_failed`, `:signer_algorithm_mismatch`, `:signer_failed`, `:signing_failed`, `:store_failed`, `:store_indeterminate`, `:store_timeout`, `:store_unavailable`, `:tenant_unbound`, `:test_key_rejected`, `:too_old`, `:unattributed`, `:unexpected_component`, `:unexpected_signature`, `:unknown_key`, `:unknown_label`, `:unsupported_component`, `:verifier_failed`.
 
 ### RequestSeal.SignatureBase.Error
 
@@ -244,7 +244,7 @@ module's `reason` type. Each module documents their meanings.
 
 ### RequestSeal.Replay.Error
 
-`:invalid_store`, `:invalid_claim`, `:invalid_options`, `:store_unavailable`, `:store_timeout`, `:store_full`, `:store_failed`.
+`:invalid_store`, `:invalid_claim`, `:invalid_options`, `:store_unavailable`, `:store_indeterminate`, `:store_timeout`, `:store_full`, `:store_failed`.
 
 ### RequestSeal.Discovery.Error
 

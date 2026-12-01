@@ -1,11 +1,11 @@
-import {PARITY_HEADER} from './parity-header.ts';
+import {PARITY_HEADER, parityData} from './parity-header.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
 const fixture = JSON.parse(readFileSync('test/fixtures/elixir-reasons-511fed1.json', 'utf8'));
-const retryable = Object.fromEntries(fixture.modules.map((m: {kind: string; retryable: {rules: unknown}}) => [m.kind, m.retryable.rules]));
+const {entries, retryable} = parityData(fixture);
 const current = readFileSync('src/errors/parity.ts', 'utf8');
 const parityStart = current.indexOf('export const ERROR_PARITY');
 const commentStart = current.lastIndexOf('/**', parityStart);
 const footer = current.slice(commentStart >= 0 && current.slice(commentStart, parityStart).trim().endsWith('*/') ? commentStart : parityStart);
-const header = `${PARITY_HEADER}export const ELIXIR_ERROR_PIN = '${fixture.commit}';\nconst entries = ${JSON.stringify(fixture.entries, null, 2)} as const;\n\nconst retryableRules = ${JSON.stringify(retryable, null, 2)} as const;\nexport const ERROR_RETRYABLE = Object.freeze(Object.fromEntries(Object.entries(retryableRules).map(([kind, rules]) => [kind, Object.freeze(Object.fromEntries(Object.entries(rules).map(([reason, rule]) => [reason, Object.freeze(rule)])))]))) as typeof retryableRules;\n\n`;
+const header = `${PARITY_HEADER}export const ELIXIR_ERROR_PIN = '${fixture.commit}';\nconst entries = ${JSON.stringify(entries, null, 2)} as const;\n\nconst retryableRules = ${JSON.stringify(retryable, null, 2)} as const;\nexport const ERROR_RETRYABLE = Object.freeze(Object.fromEntries(Object.entries(retryableRules).map(([kind, rules]) => [kind, Object.freeze(Object.fromEntries(Object.entries(rules).map(([reason, rule]) => [reason, Object.freeze(rule)])))]))) as typeof retryableRules;\n\n`;
 writeFileSync('src/errors/parity.ts', header + footer);
-console.log(`Generated ${fixture.entries.length} error pairs and per-reason retryable rules`);
+console.log(`Generated ${entries.length} error pairs and per-reason retryable rules`);

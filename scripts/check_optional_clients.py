@@ -24,8 +24,11 @@ FLOOR_COVERAGE = {
         "test/plug_transport_test.exs", "test/plug_phoenix_test.exs", "test/plug_target_fidelity_test.exs",
         "test/support/plug_transport_helper.exs", "test/support/plug_phoenix_helper.exs",
     ),
-    "postgrex": ("test/replay_postgres_test.exs",),
-    "ash_onetime": ("test/replay_ash_onetime_test.exs", "test/support/owned_database.ex"),
+    "postgrex": ("test/replay_postgres_test.exs", "test/support/postgres_fault_proxy.ex"),
+    "ash_onetime": (
+        "test/replay_ash_onetime_test.exs", "test/support/owned_database.ex",
+        "test/support/postgres_fault_proxy.ex",
+    ),
     "ash_hooks": (
         "test/ash_hooks_test.exs", "test/support/owned_database.ex", "test/support/owned_hooks.ex",
     ),
