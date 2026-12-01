@@ -215,7 +215,7 @@ jobs:
         with:
           name: release-gate-round-${{ github.run_attempt }}-${{ matrix.round }}
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
           path: ${{ runner.temp }}/release-gate/round.json
   release-gate-verdict:
     if: ${{ inputs.package == 'request_seal' && !cancelled() && needs.release-preflight.result == 'success' && contains(fromJSON('["corepay","palermo-git"]'), github.actor) && contains(fromJSON('["corepay","palermo-git"]'), github.triggering_actor) }}

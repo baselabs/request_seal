@@ -576,12 +576,17 @@ class QualificationTest(unittest.TestCase):
             steps = [step for body in jobs(workflow.read_text()).values() for step in body.get("steps", [])]
             downloads = [step["with"] for step in steps if step_identity(step) == "actions/download-artifact"]
             downloaded = {download.get("name") for download in downloads}
+            # `gh run download "$GITHUB_RUN_ID" --pattern "<prefix>$…"` reads this run's artifacts.
+            same_run = [match.group(1).split("$", 1)[0] for step in steps
+                        for match in re.finditer(r'gh run download "\$GITHUB_RUN_ID"[^\n]*(?:\\\n[^\n]*)*?'
+                                                 r'--pattern "([^"]+)"', step.get("run", ""))]
             for step in steps:
                 if step_identity(step) == "actions/upload-artifact":
                     found += 1
-                    with self.subTest(workflow=workflow.name, name=step["with"].get("name")):
-                        expected = "1" if (step["with"].get("name") in downloaded or
-                                           step["with"]["name"].startswith("npm-inspected-")) else "7"
+                    name = step["with"].get("name")
+                    with self.subTest(workflow=workflow.name, name=name):
+                        expected = "1" if (name in downloaded or name.startswith("npm-inspected-") or
+                                           any(prefix and name.startswith(prefix) for prefix in same_run)) else "7"
                         self.assertEqual(expected, step["with"].get("retention-days"))
         self.assertGreater(found, 0)
 
