@@ -638,7 +638,8 @@ defmodule RequestSeal.ReplayPostgresTest do
   if Code.ensure_loaded?(RequestSeal.Plug.Verify) do
     test "Plug returns its configured 503 and retains the indeterminate replay reason", ctx do
       {proxy, store} = fault_store(ctx, :after_commit)
-      c = claim("fault", "plug-nonce", 100)
+      nonce = :crypto.strong_rand_bytes(32)
+      c = claim("fault", Base.url_encode64(nonce, padding: false), 100)
       url = "https://messages.example.com/inbox"
       components = ~s[("@method" "@authority" "@path")]
       {_public, seed} = :crypto.generate_key(:eddsa, :ed25519)
@@ -653,10 +654,11 @@ defmodule RequestSeal.ReplayPostgresTest do
             label: "sig",
             algorithm: "ed25519",
             components: components,
-            nonce: c.key,
+            nonce: :random,
             expires_in: 60
           },
-          handle
+          handle,
+          nonce: nonce
         )
 
       {:ok, policy} =
@@ -686,7 +688,11 @@ defmodule RequestSeal.ReplayPostgresTest do
         end)
 
       capture =
-        RequestSeal.Plug.Capture.init(origin: :connection, max_body_bytes: 1_024, read_timeout: 5_000)
+        RequestSeal.Plug.Capture.init(
+          origin: :connection,
+          max_body_bytes: 1_024,
+          read_timeout: 5_000
+        )
 
       verify =
         RequestSeal.Plug.Verify.init(policy: policy, label: "sig", on_reject: {:halt, 503})

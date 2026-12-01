@@ -10,8 +10,8 @@ test('PostgreSQL usage configures server timeouts and explains indeterminate fai
 });
 test('PostgreSQL docs explain driver-specific error classification and nonretryable results', async () => {
   const source = await doc();
-  for (const code of ['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH']) assert.ok(source.includes(code));
-  assert.match(source, /read timeout.*(?:without|no).*code.*store_failed/);
+  for (const code of ['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH']) assert.ok(source.includes(code));
+  assert.match(source, /read timeout without an error code\s+before the Context deadline also reports `store_indeterminate`/);
   assert.match(source, /per driver/);
   assert.match(source, /all.*nonretryable/i);
 });

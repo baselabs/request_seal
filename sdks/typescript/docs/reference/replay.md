@@ -137,15 +137,18 @@ const query = async (text, params, {signal}) => (await sql.query(text, [...param
 The library passes the Context signal to query and bounds settlement even when a
 driver cannot cancel work. pg query timeouts bound the driver's wait; they do not
 promise server cancellation. Use autocommit, never a surrounding caller transaction.
-The call wrote nothing when it returns `store_unavailable`. The adapter reserves
-that reason for connection refusal, unresolved hostnames, and unreachable
-hosts or networks reported by the connect syscall. A lost query result
-reports `store_indeterminate`, including driver exceptions that do not
-identify a server rejection. An expired deadline, `AbortError`, `ABORT_ERR`,
-`ETIMEDOUT`, or SQLSTATE `57014` reports `store_timeout`. Other server
-rejections, including `55P03`, report `store_failed`. An indeterminate or
-timed-out claim may have committed. All these errors are nonretryable and
-contain only bounded reasons. The sender signs a new request to retry.
+A timed-out claim may still commit. Required verification must fail closed
+when a claim times out or its result is indeterminate. The sender signs a new
+request to retry.
+
+Error diagnostics vary per driver. The adapter reports `store_unavailable` for
+`ECONNREFUSED` and `ENOTFOUND`, and for `EHOSTUNREACH` or `ENETUNREACH` from the
+connect syscall. These results confirm that the call wrote nothing. A lost query
+result reports `store_indeterminate`. A driver read timeout without an error code
+before the Context deadline also reports `store_indeterminate`. An expired
+deadline, `AbortError`, `ABORT_ERR`, `ETIMEDOUT`, or SQLSTATE `57014` reports
+`store_timeout`. Other server rejections, including `55P03`, report
+`store_failed`. All these errors are nonretryable and contain only bounded reasons.
 
 For real database checks, install the isolated driver with
 `npm ci --prefix interop --ignore-scripts`, set `REQUESTSEAL_REPLAY_PG_URL`, and run

@@ -451,8 +451,12 @@ if Code.ensure_loaded?(Postgrex) do
          when code in [:query_canceled, :lock_not_available],
          do: {:error, :timeout}
 
-    defp query_error(%Postgrex.Error{postgres: %{pg_code: <<"08", _::binary>>}}, context, started),
-      do: connection_failure(context, started)
+    defp query_error(
+           %Postgrex.Error{postgres: %{pg_code: <<"08", _::binary>>}},
+           context,
+           started
+         ),
+         do: connection_failure(context, started)
 
     defp query_error(%Postgrex.Error{postgres: %{code: code}}, context, started)
          when code in [
