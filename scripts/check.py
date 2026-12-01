@@ -129,13 +129,39 @@ def read_notebook(process, timeout, maximum_output):
 
 
 PINNED_ACTION = re.compile(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*@[0-9a-f]{40}")
+LOCAL_COMPOSITE = re.compile(r"\./\.github/actions/[A-Za-z0-9_-][A-Za-z0-9_.-]*")
 POSTGRES_ACTION = "./.github/actions/postgres"
+ADVISORIES_ACTION = "./.github/actions/advisories"
 
 
-def ci_action_errors(workflow, required_actions=None):
+def pinned_action(action):
+    return isinstance(action, str) and PINNED_ACTION.fullmatch(action) is not None
+
+
+def local_composite(action, root):
+    if not isinstance(action, str) or not LOCAL_COMPOSITE.fullmatch(action) or ".." in action:
+        return False
+    try:
+        path = root / action / "action.yml"
+        if not path.is_file():
+            path = path.with_suffix(".yaml")
+        if path.resolve() != path or not path.is_file():
+            return False
+        runs = load_workflow(path.read_text()).get("runs", {})
+    except (OSError, RuntimeError, ValueError):
+        return False
+    if not isinstance(runs, dict) or runs.get("using") != "composite":
+        return False
+    steps = runs.get("steps")
+    return isinstance(steps, list) and all(
+        isinstance(step, dict) and ("uses" not in step or pinned_action(step["uses"])) for step in steps
+    )
+
+
+def ci_action_errors(workflow, required_actions=None, *, root=ROOT):
     """Require the build's essential actions and immutable commit identities.
 
-    Local workflow calls and the PostgreSQL composite are fixed by the checked-out commit."""
+    Local workflow calls and repository composites are fixed by the checked-out commit."""
     errors = []
     try:
         workflow = load_workflow(workflow)
@@ -157,8 +183,7 @@ def ci_action_errors(workflow, required_actions=None):
     local = re.compile(r"\./\.github/workflows/[A-Za-z0-9_.-]+\.yml")
     if (not required_actions.issubset({ref.split("@", 1)[0] for ref in [*calls, *actions] if isinstance(ref, str)})
             or any(not isinstance(call, str) or not local.fullmatch(call) or ".." in call for call in calls)
-            or any(not isinstance(action, str) or
-                   (action != POSTGRES_ACTION and not PINNED_ACTION.fullmatch(action)) for action in actions)):
+            or any(not pinned_action(action) and not local_composite(action, root) for action in actions)):
         errors.append("CI actions must use immutable commit identities")
     return errors
 
@@ -167,20 +192,16 @@ def check_ci_actions():
     workflows = ROOT / ".github/workflows"
     errors = ci_action_errors((workflows / "ci.yml").read_text(), {
         "actions/checkout", "erlef/setup-beam", "actions/setup-python", "actions/setup-node",
-        "actions/attest", "baselabs/.github/.github/actions/hex-publish", POSTGRES_ACTION,
-        "denoland/setup-deno", "oven-sh/setup-bun",
+        "actions/attest", "baselabs/.github/.github/actions/hex-publish",
+        "denoland/setup-deno", "oven-sh/setup-bun", POSTGRES_ACTION, ADVISORIES_ACTION,
     })
     errors += ci_action_errors((workflows / "publish.yml").read_text(), {
         "actions/checkout", "erlef/setup-beam", "actions/setup-python", "actions/setup-node",
         "actions/upload-artifact", "actions/download-artifact",
-        "baselabs/.github/.github/actions/hex-publish",
+        "baselabs/.github/.github/actions/hex-publish", ADVISORIES_ACTION,
     })
     for workflow in sorted([*workflows.glob("*.yml"), *workflows.glob("*.yaml")]):
         errors += [f"{workflow.name}: {error}" for error in ci_action_errors(workflow.read_text(), set())]
-    action = load_workflow((ROOT / POSTGRES_ACTION / "action.yml").read_text())["runs"]
-    if action["using"] != "composite" or any(
-            "uses" in step and not PINNED_ACTION.fullmatch(step["uses"]) for step in action["steps"]):
-        errors.append("Platform PostgreSQL must be a composite with immutable external actions")
     if errors:
         raise ValueError("\n".join(errors))
     print("PASS: CI actions use immutable commits")

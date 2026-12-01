@@ -47,6 +47,8 @@ installed Python before running its checks. The
 qualification verdict consumes that same matrix.
 All three lockfiles fetch with `--check-locked` and retain separate advisory checks
 through both `mix hex.audit` and `mix deps.audit`.
+CI fetches the Elixir security advisory database before auditing dependencies and
+fails if the feed is unreadable or empty.
 Publishing safety is defined by the runtime guard and actual Hex artifact metadata.
 Qualification restores locked dependencies and compiled dependencies by lane,
 Elixir and OTP versions, Mix environment, runner OS and architecture, lockfile and Mix

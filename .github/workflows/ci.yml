@@ -178,6 +178,8 @@ jobs:
         run: mix test --warnings-as-errors
       - if: matrix.lane == 'floor'
         run: python3 scripts/check_optional_clients.py
+      - uses: ./.github/actions/advisories
+        if: matrix.lane == 'latest'
       # The latest gate also invokes check_optional_clients.py, including the
       # ash_onetime and ash_hooks floors available on that toolchain.
       - if: matrix.lane == 'latest'
@@ -261,6 +263,7 @@ jobs:
           key: release-gate-mix-latest-${{ needs.toolchain.outputs.elixir }}-${{ needs.toolchain.outputs.otp }}-prod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mix.lock') }}-${{ hashFiles('mix.exs', 'config/**/*.exs') }}-${{ hashFiles('bench/release_gates/*/mix.lock', 'bench/release_gates/*/mix.exs') }}
       - run: mix local.hex --force
       - run: mix local.rebar --force
+      - uses: ./.github/actions/advisories
       - name: Run both versions and validate the retained evidence
         run: |
           python3 scripts/jwe_release_gates.py round --id 1 --self-check --commit "$GITHUB_SHA" \
@@ -771,6 +774,7 @@ jobs:
       - run: npm ci --prefix interop/reciprocal --ignore-scripts
       - run: npm audit --prefix interop/reciprocal --audit-level=high
       - run: mix local.hex --force && mix local.rebar --force
+      - uses: ./.github/actions/advisories
       - run: mix deps.get --check-locked && mix hex.audit && mix deps.audit && mix compile --warnings-as-errors
         working-directory: sdks/typescript/interop/elixir
       - run: mix deps.get --check-locked && mix hex.audit && mix deps.audit && mix compile --warnings-as-errors

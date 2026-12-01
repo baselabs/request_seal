@@ -1,0 +1,19 @@
+name: Elixir security advisories
+description: Fetch and verify the advisory database used by mix deps.audit
+runs:
+  using: composite
+  steps:
+    # mix_audit ignores a failed clone or pull of its database and would then
+    # pass every graph against no advisories. The clone happens here, where a
+    # failure fails the job, and the audit runs only on a populated snapshot.
+    - name: Clone the Elixir security advisory database
+      shell: bash
+      run: |
+        db="$HOME/.local/share/elixir-security-advisories-mirego"
+        git clone --quiet https://github.com/mirego/elixir-security-advisories.git "$db"
+        count=$(find "$db/packages" -name '*.yml' -type f | wc -l)
+        if [ "$count" -eq 0 ]; then
+          echo "::error::The Elixir security advisory database has no advisories."
+          exit 1
+        fi
+        echo "Elixir security advisory database at $(git -C "$db" rev-parse HEAD): $count advisories"
