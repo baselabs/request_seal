@@ -213,8 +213,7 @@ defmodule RequestSeal.Replay do
       ) do
     valid =
       map_size(pending) == 6 and Claim.valid?(claim) and Store.valid?(store) and
-        is_integer(timeout) and timeout in 1..300_000 and is_function(clock, 0) and
-        match?([_ | _], freshness)
+        is_integer(timeout) and timeout in 1..300_000 and match?([_ | _], freshness)
 
     if valid do
       context = context!(timeout: timeout)
