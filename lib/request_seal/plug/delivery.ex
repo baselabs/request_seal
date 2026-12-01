@@ -37,12 +37,10 @@ if Code.ensure_loaded?(Plug.Conn) do
     def replayed?({__MODULE__, %{replay: %{read?: read?}}}), do: read?
     def replayed?(_), do: false
 
-    # This measures bytes handed to readers, not transformations a reader makes later.
-    # The comparison hashes the retained bytes directly: the running digest state
-    # is never finalized here, so later replay reads keep updating a live state.
+    # Finalizing copies the hash state, leaving it available for later EOF reads.
     def replay_matches?({__MODULE__, %{replay: r}}, bytes) when is_map(r) do
-      r.offset == byte_size(r.bytes) and byte_size(bytes) == byte_size(r.bytes) and
-        :crypto.hash(:sha256, r.bytes) == :crypto.hash(:sha256, bytes)
+      r.offset == byte_size(r.bytes) and r.bytes == bytes and
+        :crypto.hash_final(r.digest) == :crypto.hash(:sha256, bytes)
     end
 
     def replay_matches?(_, _), do: false

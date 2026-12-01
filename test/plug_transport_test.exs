@@ -1474,23 +1474,29 @@ defmodule RequestSeal.PlugTransportTest do
     test "#{protocol} fully drained replay still checks the full handed-out digest", %{
       handle: h
     } do
-      for tamper <- [false, true] do
+      for mode <- [:unchanged, :changed, :restored] do
         read = fn conn ->
           {:more, _, conn} = Plug.Conn.read_body(conn, length: 5)
           {adapter, payload} = conn.adapter
+          original = payload.replay.bytes
 
           bytes =
-            if tamper,
-              do: String.replace(payload.replay.bytes, "world", "earth"),
-              else: payload.replay.bytes
+            if mode == :unchanged, do: original, else: String.replace(original, "world", "earth")
 
           conn = %{
             conn
             | adapter: {adapter, %{payload | replay: %{payload.replay | bytes: bytes}}}
           }
 
-          {:ok, _, conn} = Plug.Conn.read_body(conn, [])
-          conn
+          {:ok, suffix, conn} = Plug.Conn.read_body(conn, [])
+          assert suffix == binary_part(bytes, 5, byte_size(bytes) - 5)
+
+          if mode == :restored do
+            {adapter, payload} = conn.adapter
+            %{conn | adapter: {adapter, %{payload | replay: %{payload.replay | bytes: original}}}}
+          else
+            conn
+          end
         end
 
         {origin, _} =
@@ -1503,7 +1509,7 @@ defmodule RequestSeal.PlugTransportTest do
         signed_body_request(origin, unquote(protocol), h)
         assert_receive {:observed, conn, {:ok, _}, verdict}, 5_000
 
-        if tamper do
+        if mode != :unchanged do
           assert verdict == :error
 
           assert {:error, %Error{reason: :parser_order, source: nil}} =
@@ -1513,6 +1519,7 @@ defmodule RequestSeal.PlugTransportTest do
         else
           assert {:ok, _} = verdict
           assert_receive {:resolved, _}, 5_000
+          assert {:ok, "", _} = Capture.read_body(conn, [])
         end
       end
     end

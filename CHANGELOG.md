@@ -2,6 +2,8 @@
 
 ## Unreleased 2.0.0
 
+- Check the digest of bytes delivered by Plug body replay against the captured
+  body, including when the replay buffer is restored before verification.
 - Qualify the TypeScript SDK in this repository and use a package selector for
   Hex and npm publication. The npm package keeps its name, @request-seal/core.
 - Require a readable, nonempty Elixir security advisory feed before CI runs
