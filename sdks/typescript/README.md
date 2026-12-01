@@ -5,6 +5,45 @@ stable interfaces, release boundaries, and security fixes.
 
 RequestSeal signs and verifies HTTP messages ([RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html)) and compact JOSE tokens in TypeScript. You choose trusted keys, required coverage, freshness, body integrity, and replay rules. Verification reports what those checks establish; your application decides access. The package uses WebCrypto, has no runtime dependencies, and runs on Node, Deno, and Bun.
 
+## Why use RequestSeal with the agents you already run
+
+Your agents already call APIs, receive webhooks and act for you. RequestSeal does not replace them, their prompts or their tools. It works one layer down, on each HTTP request, and answers the two questions every receiver has: who really sent this, and is it exactly what they sent?
+
+An API key works like a house key: whoever holds a copy gets in. A signature works like a signed, dated check: it covers one request, it is good for a short time, and a copy is refused.
+
+**A real case.** Your agent places orders through a supplier's API over the internet. A proxy, a debugging tool or a log on the way keeps a copy of one order request. Later someone sends that copy ten more times and changes the quantity on one of them.
+
+- *With an API key:* every copy carries the valid key, so the supplier accepts eleven orders, one with the wrong quantity.
+- *With RequestSeal:* the supplier's API checks each signature. The edited copy fails because the signed body no longer matches. The resent copies fail because replay protection has already seen that signature. Any copy sent after a minute fails because it is outside the freshness window.
+
+RequestSeal refused the copies and the edit. Whether the original order was a good one is still for your agent's logic and the supplier's own rules to decide. Verification returns a result, and your handler refuses the request when it fails.
+
+| | Your agents today | With RequestSeal added |
+| --- | --- | --- |
+| What proves the sender | An API key. Anyone who copies it from a log, a leaked environment or a tool the agent was tricked into calling can act as your agent. | A signature from a WebCrypto key imported as non-extractable, so there is no secret string to copy out of the process. |
+| A captured request | Can be sent again, or edited and sent, while the key is valid. | Changing any signed part (method, path, chosen headers, body) breaks the signature. With replay protection on, a second copy is refused, across instances when the store is shared. |
+| How long it works | Until the key is rotated or expires, often months. | Inside the freshness window your verifier sets, for example 60 seconds. |
+| Agents and crawlers calling your site | The User-Agent header and IP ranges. Any client can send any User-Agent. | Web Bot Auth: the agent signs, you check its key against agent directories you chose to trust, and you get the verified agent. |
+| Who sets the rules | Often the request itself, for example a header that names its own key. | Your policy: algorithms, keys, signed parts, freshness, body checks and replay. A key ID or URL in a request never picks the key. |
+
+**Where RequestSeal adds little**
+
+- Your agents only call your own services over mutual TLS with short-lived credentials. The connection already proves the sender.
+- The API you call does not check signatures. Signing helps only when the receiver verifies.
+
+**Where RequestSeal earns its place**
+
+- Requests that cross company lines, where the receiver cannot trust your network or your logs.
+- Actions with real effect, such as payments, orders and deletions, where a copied or altered request must fail.
+- Sites that receive agent and crawler traffic and want to know which agent is calling.
+
+**What RequestSeal does not do**
+
+- Decide access. A verified request from your own agent can still be a bad request. Permissions and business rules stay in your application.
+- Limit what an agent decides to do. It checks the request the agent sends, not the reasoning behind it.
+
+**Related open protocols.** Each does one job and can be used without the others. [ABP](https://github.com/baselabs/agent_blueprint_protocol) describes an agent and its declared limits so a host can check them. [CAP](https://github.com/baselabs/charter_agreement_protocol) records what the parties agreed and which version is in force. [BAP](https://github.com/baselabs/bounded_authority_protocol) lets a service check a signed grant for each action an agent attempts. [RequestSeal](https://github.com/baselabs/request_seal) lets a receiver check which key signed each HTTP request or response and that the signed parts arrived unchanged.
+
 ## Install
 
 ```sh
