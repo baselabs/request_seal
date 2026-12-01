@@ -296,6 +296,28 @@ defmodule RequestSeal.PlugScopeTest do
     assert refused(verified("/teams/" <> String.upcase(uuid), @covered), :invalid_scope, opts)
   end
 
+  test "a halting scope rejection requires an HTTP error status" do
+    compiled = options()
+
+    for status <- [200, 399, 199, 600] do
+      rejection = {:halt, status}
+
+      assert {:error, %{reason: :invalid_options, stage: :scope}} =
+               Scope.new(attrs(on_reject: rejection))
+
+      error =
+        assert_raise RequestSeal.Adapter.Error, fn ->
+          Scope.init(%{compiled | on_reject: rejection})
+        end
+
+      assert %{reason: :invalid_options, stage: :scope} = error
+    end
+
+    for status <- [400, 499, 500, 599] do
+      assert %Scope{on_reject: {:halt, ^status}} = options(on_reject: {:halt, status})
+    end
+  end
+
   defp forward_through_router(conn) do
     conn
     |> Plug.Conn.put_private(:scope_options, options())

@@ -47,7 +47,7 @@ if Code.ensure_loaded?(Plug.Conn) do
         `(algorithm, base)`.
       * `:signing_timeout` - 1..300,000 milliseconds.
       * `:clock` - arity-zero function returning Unix seconds.
-      * `:on_failure` - `{:respond, status}` with a final status in 200..599.
+      * `:on_failure` - `{:respond, status}` with an HTTP error status in 400..599.
 
     ## Returns
 
@@ -103,7 +103,7 @@ if Code.ensure_loaded?(Plug.Conn) do
       end
     end
 
-    defp failure?({:respond, status}), do: is_integer(status) and status in 200..599
+    defp failure?({:respond, status}), do: is_integer(status) and status in 400..599
     defp failure?(_), do: false
 
     @doc """

@@ -2,6 +2,8 @@
 
 ## Unreleased 2.0.0
 
+- Require HTTP error statuses (400–599) when Plug verification, scope binding,
+  or response signing sends a failure response.
 - Require repeated Plug verification to match the configured policy source,
   label, and name before reusing an earlier result.
 - Derive Web Bot Auth replay commitments for key- and principal-scoped nonce

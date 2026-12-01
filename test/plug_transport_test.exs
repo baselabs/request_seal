@@ -334,7 +334,7 @@ defmodule RequestSeal.PlugTransportTest do
     assert_receive {:sent, _}, 5_000
   end
 
-  test "failure and rejection accept only final statuses", %{handle: h} do
+  test "failure and rejection accept only HTTP error statuses", %{handle: h} do
     signing = [
       sign: T.spec(),
       signer: h,
@@ -345,7 +345,7 @@ defmodule RequestSeal.PlugTransportTest do
 
     verify = [policy: T.policy(), label: "sig", on_reject: :continue]
 
-    for status <- [100, 101, 199, 600] do
+    for status <- [100, 101, 199, 200, 299, 302, 399, 600] do
       for {plug, opts} <- [
             {SignResponse, Keyword.put(signing, :on_failure, {:respond, status})},
             {Verify, Keyword.put(verify, :on_reject, {:halt, status})}
@@ -357,7 +357,7 @@ defmodule RequestSeal.PlugTransportTest do
       end
     end
 
-    for status <- [200, 599] do
+    for status <- [400, 499, 500, 599] do
       assert SignResponse.init(Keyword.put(signing, :on_failure, {:respond, status}))
       assert Verify.init(Keyword.put(verify, :on_reject, {:halt, status}))
     end

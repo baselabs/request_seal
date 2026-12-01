@@ -143,6 +143,8 @@ Start your Phoenix endpoint with its development default port 4000. The companio
 [Req and Finch guide](req-and-finch.md) targets `http://127.0.0.1:4000/webhooks`;
 configure `:my_app, :webhook_url` when your receiver uses a different address.
 
+Verify and Scope require an HTTP status in 400–599 for `on_reject: {:halt, status}`.
+
 ## 4. Sign a buffered response
 
 Choose the response status, related request method/path, and body digest as the signed coverage:
@@ -185,6 +187,8 @@ end
 ```
 
 Cover the final bytes: disable server compression after signing. Bandit compresses only bodies of at least its `compress_threshold` (300 bytes by default), so a small signed response can verify while a larger one fails; set `compress: false` rather than relying on the threshold. File and chunked bodies cannot establish retained body integrity. Pending `resp_cookies` prevent signing `set-cookie`, because Plug merges cookies after callbacks; use explicit final response headers when signing cookies. Application plugs that modify captured private state are trusted server code.
+
+SignResponse requires an HTTP status in 400–599 for `on_failure: {:respond, status}`.
 
 ## Origin and transport options
 

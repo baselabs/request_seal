@@ -45,7 +45,8 @@ if Code.ensure_loaded?(Plug.Conn) do
     Required options are `:template` (such as `"/teams/:tenant/*"`), `:tenant`
     (the capture name as a string or atom), `:principal_tenant` (an arity-one
     function returning `{:ok, tenant}` for a verification's principal), and
-    `:on_reject` (`:continue` or `{:halt, status}`).
+    `:on_reject` (`:continue` or `{:halt, status}` with an HTTP error status
+    in 400..599).
 
     Literal segments use URI unreserved characters. Capture names are unique
     lowercase names with digits and underscores. A final `*` permits additional
@@ -94,7 +95,11 @@ if Code.ensure_loaded?(Plug.Conn) do
     @doc "Compiles options for a Plug pipeline, raising an adapter error on invalid options."
     @impl Plug
     @spec init(map() | keyword() | t()) :: t()
-    def init(%__MODULE__{} = options), do: options
+    def init(%__MODULE__{} = options) do
+      if valid_rejection?(options.on_reject),
+        do: options,
+        else: raise(Error.new(:invalid_options, :plug, :scope, 0))
+    end
 
     def init(options) do
       case new(options) do
@@ -431,7 +436,7 @@ if Code.ensure_loaded?(Plug.Conn) do
       do: Regex.match?(~r/\A[!#$%&'*+.^_`|~0-9a-z-]+\z/, value)
 
     defp valid_rejection?(:continue), do: true
-    defp valid_rejection?({:halt, status}), do: is_integer(status) and status in 200..599
+    defp valid_rejection?({:halt, status}), do: is_integer(status) and status in 400..599
     defp valid_rejection?(_), do: false
 
     defp reject(reason), do: {:error, Error.new(reason, :plug, :scope, 0)}

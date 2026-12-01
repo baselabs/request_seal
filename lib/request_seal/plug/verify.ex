@@ -34,8 +34,8 @@ if Code.ensure_loaded?(Plug.Conn) do
         synchronously; callers own deadlines for external work. No callback
         diagnostics are retained.
       * `:label` (required) - the signature label to verify.
-      * `:on_reject` (required) - `:continue`, or `{:halt, status}` with a final
-        status in 200..599.
+      * `:on_reject` (required) - `:continue`, or `{:halt, status}` with an
+        HTTP error status in 400..599.
       * `:assign` - a non-Boolean atom or nil (default nil; Booleans reject).
         When set, a
         successful verification is also assigned under that key.
@@ -109,7 +109,7 @@ if Code.ensure_loaded?(Plug.Conn) do
           (is_binary(name) and byte_size(name) in 1..256)
 
     defp rejection?(:continue), do: true
-    defp rejection?({:halt, status}), do: is_integer(status) and status in 200..599
+    defp rejection?({:halt, status}), do: is_integer(status) and status in 400..599
     defp rejection?(_), do: false
 
     @doc """
