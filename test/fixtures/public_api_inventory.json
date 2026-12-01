@@ -361,7 +361,8 @@
   "RequestSeal.Replay": [
     "callback claim/3",
     "callback sweep/3",
-    "function claim/3"
+    "function claim/3",
+    "function spend/1"
   ],
   "RequestSeal.Replay.AshOnetime": [
     "function claim/3",
@@ -395,6 +396,10 @@
     "function claim/3",
     "function store/2",
     "function sweep/3"
+  ],
+  "RequestSeal.Replay.Pending": [
+    "type t/0",
+    "type window/0"
   ],
   "RequestSeal.Replay.Postgres": [
     "function claim/3",
