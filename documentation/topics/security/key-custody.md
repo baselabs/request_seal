@@ -305,13 +305,14 @@ The Owner sets process sensitivity before reading sources, passes each decoded s
 initialization. Its holders monitor the Owner. The Owner never deletes environment variables and
 rereads every source on restart.
 
-**Restart rule:** fetch per signing operation, as below. If you cache a handle,
-an Owner restart makes that old handle return custody `:key_not_found` ; fetch a new handle and
-retry signing once. If fetching returns `:owner_unavailable` during restart, wait for the supervised
-Owner to become available before fetching again. Releasing an Owner's handle also ends that holder
-and makes its status `:unconfigured` until restart; keep its lifetime under the supervision tree's
-control. Readiness is a snapshot, so signing can still encounter an unavailable holder after a
-successful fetch.
+Fetch the handle for each signing operation. After the owner restarts, a cached
+handle returns `:key_not_found`. Fetch a new handle and retry signing once.
+If fetching returns `:owner_unavailable`, wait for the supervised owner to
+become available before fetching again.
+
+Releasing the owner's handle ends its holder and makes its status
+`:unconfigured` until restart. Let the supervisor manage this lifetime. A
+holder can become unavailable between a successful fetch and signing.
 
 The explicit signature form accepts a handle without generating or reordering your signature
 parameters. It follows

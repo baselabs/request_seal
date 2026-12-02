@@ -396,16 +396,6 @@ references; consumers must not generate their own expected values during a confo
 
 ## Sources
 
-Primary standards: [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html), [RFC
-9651](https://www.rfc-editor.org/rfc/rfc9651.html), [RFC
-9530](https://www.rfc-editor.org/rfc/rfc9530.html), [RFC
-8725](https://www.rfc-editor.org/rfc/rfc8725.html), [RFC
-7515](https://www.rfc-editor.org/rfc/rfc7515.html), [RFC
-7516](https://www.rfc-editor.org/rfc/rfc7516.html), [RFC
-7517](https://www.rfc-editor.org/rfc/rfc7517.html), [RFC
-7638](https://www.rfc-editor.org/rfc/rfc7638.html), and [RFC
-8037](https://www.rfc-editor.org/rfc/rfc8037.html).
-
-These sources define mechanisms; the [testing
-guide](../../../CONTRIBUTING.md#what-each-kind-of-evidence-establishes) separates published vectors,
-local construction, and peer evidence.
+See [standards and counterpart contracts](standards.md) for the normative sources.
+The [testing guide](../../../CONTRIBUTING.md#what-each-kind-of-evidence-establishes)
+explains what published vectors, local construction, and peer evidence establish.

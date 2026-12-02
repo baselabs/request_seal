@@ -14,13 +14,14 @@ your trusted publisher's HTTPS endpoint. System CA roots and public addresses ar
 approved private publisher, set `JWKS_CA_FILE` to a PEM CA file and `JWKS_PERMITTED_ADDRESSES` to
 comma-separated IP addresses. Select the source independently of message-supplied key IDs.
 
-Sources: [RFC 7517](https://www.rfc-editor.org/rfc/rfc7517.html), [RFC
-7638](https://www.rfc-editor.org/rfc/rfc7638.html), [Web Bot Auth
-protocol-00](https://www.ietf.org/archive/id/draft-ietf-webbotauth-httpsig-protocol-00.html), and
-[CIMD-02](https://www.ietf.org/archive/id/draft-ietf-oauth-client-id-metadata-document-02.html), with the
-stricter root-path rule of
-[CIMD-03](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03) Section
-3: a client identifier whose path is only `/` rejects.
+The discovery sources follow [RFC 7517](https://www.rfc-editor.org/rfc/rfc7517.html),
+[RFC 7638](https://www.rfc-editor.org/rfc/rfc7638.html),
+[Web Bot Auth protocol-00](https://www.ietf.org/archive/id/draft-ietf-webbotauth-httpsig-protocol-00.html),
+and [CIMD-02](https://www.ietf.org/archive/id/draft-ietf-oauth-client-id-metadata-document-02.html).
+
+The verifier also applies the stricter root-path rule in
+[CIMD-03](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03)
+Section 3. It rejects a client identifier whose path is only `/`.
 
 ## 1. Fetch only your configured source
 
