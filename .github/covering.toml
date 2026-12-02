@@ -1,0 +1,80 @@
+gate = [
+  "python3 scripts/covering_parity.py check",
+  "python3 -B scripts/check.py --gate",
+]
+setup = [
+  "actions/checkout",
+  "actions/setup-python",
+  "erlef/setup-beam",
+  "actions/setup-node",
+  "actions/cache/restore",
+]
+
+[[ci_only]]
+job = "gate"
+step = "Install the workflow parser on hosted runners when needed"
+reason = "Installs PyYAML for Ubuntu's system Python when absent. The covering environment supplies PyYAML."
+
+[[ci_only]]
+job = "gate"
+step = "pins"
+reason = "Writes Actions outputs for runner setup and the dependent proof jobs."
+
+[[ci_only]]
+job = "gate"
+step = "Refuse a differing installed Python"
+reason = "Checks the hosted Python installation against the toolchain step's output."
+
+[[ci_only]]
+job = "gate"
+step = "matrix"
+reason = "Turns the toolchain step's outputs into the Actions matrix for the Elixir proof jobs."
+
+[[ci_only]]
+job = "gate"
+step = "Read the declared npm version"
+reason = "Writes the npm version to Actions outputs for runner setup and cache keys."
+
+[[ci_only]]
+job = "gate"
+step = "Compose runtime matrices from shared outputs"
+reason = "Writes the Actions matrices for the SDK proof jobs."
+
+[[ci_only]]
+job = "gate"
+step = "Refuse a differing installed runtime"
+reason = "Checks the hosted Elixir, Erlang/OTP and Node installations against the toolchain step's outputs."
+
+[[ci_only]]
+job = "gate"
+step = "Install the shared action's Hex version"
+reason = "Bootstraps the pinned Hex archive on the disposable runner. The covering environment supplies Hex."
+
+[[ci_only]]
+job = "gate"
+step = "Install the declared package manager"
+reason = "Installs npm globally on the runner and checks its version against an Actions output. The covering environment supplies npm."
+
+[[ignore_env]]
+name = "TEST_PG_USER"
+reason = "Names the PostgreSQL fixture role for integration jobs. The gate opens no database connection."
+
+[[ignore_env]]
+name = "TEST_PG_PASSWORD"
+reason = "Configures the disposable PostgreSQL fixture for integration jobs. The gate opens no database connection."
+
+[[ignore_env]]
+name = "TEST_PG_DATABASE"
+reason = "Names the PostgreSQL fixture database for integration jobs. The gate opens no database connection."
+
+[[ignore_env]]
+name = "TEST_PG_PORT"
+reason = "Sets the PostgreSQL fixture port for integration jobs. The gate opens no database connection."
+
+[[ignore_env]]
+name = "MIX_OS_CONCURRENCY_LOCK"
+reason = "Disables the Mix build lock on the hosted runner, where the gate runs Mix serially."
+
+[[ignore_env]]
+name = "HEX_PUBLISH_MIRROR_SHA"
+reason = "Pins the public source of the Hex version used by the CI-only Hex setup step."

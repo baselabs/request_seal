@@ -146,6 +146,9 @@
 - Document RequestSeal's steward, license, and name policy, and require matching
   Developer Certificate of Origin sign-offs in qualification.
 
+- Check that qualification and the covering command use the same ordered
+  edit checks, and declare the setup steps specific to hosted CI.
+
 - Gate publication on near-cap JWE teardown and hosted paired JWE page and
   single-open measurements against RequestSeal 1.0.0.
 

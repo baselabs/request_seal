@@ -169,8 +169,20 @@ class QualificationTest(unittest.TestCase):
                     self.assertNotIn("if", refusal)
                     self.assertEqual({"EXPECTED_PYTHON": expected}, refusal["env"])
                     self.assertEqual(probe, refusal["run"])
-                    self.assertFalse(any("python3" in step.get("run", "")
-                                         for step in steps[:steps.index(setup)]))
+                    early_python = [step for step in steps[:steps.index(setup)]
+                                    if "python3" in step.get("run", "")]
+                    if (path.name, job) == ("ci.yml", "gate"):
+                        self.assertEqual("ubuntu-24.04", body["runs-on"])
+                        self.assertEqual("edit-computable", body["env"]["GATE_CLASS"])
+                        self.assertEqual(2, len(early_python))
+                        bootstrap, parity = early_python
+                        self.assertIn("if ! python3 -c 'import yaml'", bootstrap["run"])
+                        self.assertIn("apt-get install -y -q --no-install-recommends python3-yaml",
+                                      bootstrap["run"])
+                        self.assertEqual("python3 scripts/covering_parity.py check", parity["run"])
+                        self.assertNotIn("if", parity)
+                    else:
+                        self.assertEqual([], early_python)
                     if readers:
                         self.assertLess(steps.index(readers[0]), steps.index(setup))
                     else:

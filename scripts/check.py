@@ -559,10 +559,11 @@ if __name__ == "__main__":
     modes.add_argument("--notebooks-only", action="store_true",
                        help="Run only notebooks; cannot combine with focused check flags")
     modes.add_argument("--gate", action="store_true",
-                       help="Run only the edit-computable gates; cannot combine with focused check flags")
+                       help="Run only the hosted gate battery; cannot combine with focused check flags")
     modes.add_argument("--proofs", choices=("tests", "analysis"),
                        help="Run one hosted Elixir proof shard; cannot combine with focused check flags")
-    parser.add_argument("--base", default="origin/main", help="Comparison ref for the default covering run")
+    parser.add_argument("--base", default="origin/main",
+                        help="Comparison ref for the changed-path proofs after the declared gate commands")
     for flag in ("--ci-actions-only", "--corpus-release-only", "--sbom-only"):
         parser.add_argument(flag, dest="focused_checks", action=SelectCheck, nargs=0,
                             help="Run only this check; can combine with other focused checks, "
@@ -590,10 +591,11 @@ if __name__ == "__main__":
             test_proofs()
         elif args.proofs == "analysis":
             analysis_proofs()
-        else:
+        elif args.gate:
             check_gate()
-            if not args.gate:
-                covering_proofs(args.base)
+        else:
+            run([sys.executable, "-B", "scripts/covering_parity.py", "gate"])
+            covering_proofs(args.base)
     except subprocess.TimeoutExpired as error:
         raise SystemExit(f"Command deadline exceeded after {error.timeout}s: {error.cmd}")
     except subprocess.CalledProcessError as error:

@@ -624,6 +624,22 @@ class DestinationRegressionTest(unittest.TestCase):
 
 
 class ReleaseWorkflowTest(unittest.TestCase):
+    def test_covering_stops_at_the_first_failing_declared_command(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "scripts").mkdir()
+            for name in ("check.py", "covering_parity.py", "processes.py", "release.py", "workflow_yaml.py"):
+                shutil.copyfile(ROOT / "scripts" / name, root / "scripts" / name)
+            (root / ".github").mkdir()
+            (root / ".github/covering.toml").write_text(
+                'gate = ["echo first", "exit 42", "echo too-late"]\n')
+            result = run([sys.executable, "-I", "-B", "scripts/check.py"], cwd=root,
+                         capture_output=True, text=True, check=False, timeout=30)
+        self.assertEqual(42, result.returncode, result.stderr)
+        self.assertIn("first", result.stdout.splitlines())
+        self.assertNotIn("too-late", result.stdout.splitlines())
+        self.assertNotIn("git merge-base", result.stdout)
+
     def test_each_focused_check_has_its_own_help_option(self):
         result = run([sys.executable, "-B", str(ROOT / "scripts/check.py"), "--help"], capture_output=True, text=True, check=True, timeout=30)
         modes = ("--notebooks-only", "--gate", "--proofs")
