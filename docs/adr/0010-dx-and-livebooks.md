@@ -25,5 +25,4 @@ Documentation failures block release like API failures. The tool graph remains s
 
 ## Available notebooks
 
-Environment, RFC Ed25519, sign/verify, Plug webhook, Web Bot Auth, and JOSE notebooks
-are listed in [Executable Livebooks](../../livebooks/overview.md).
+[Executable Livebooks](../../livebooks/overview.md) lists every shipped notebook.
