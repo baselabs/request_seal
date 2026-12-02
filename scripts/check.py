@@ -116,8 +116,7 @@ def check_dependency_locks():
     for directory in sorted({path.parent for path in paths if path.name in names[2:]}):
         if not all((directory / name).is_file() for name in names[2:]):
             raise ValueError(f"{directory.relative_to(ROOT)}: package.json and package-lock.json must be committed together")
-        install = directory in (SDK, SDK / "interop/reciprocal")
-        run(["npm", "ci", "--ignore-scripts", "--no-audit", *([] if install else ["--dry-run"])], directory)
+        run(["npm", "ci", "--ignore-scripts", "--no-audit", "--dry-run"], directory)
 
 
 def check_postgres_declaration():
@@ -126,11 +125,15 @@ def check_postgres_declaration():
         raise ValueError(".github/postgres.ref must name the platform image by tag and digest")
 
 
-# These tooling tests consume generated docs, released artifacts, or a running BEAM.
+# These tooling tests consume generated docs, released artifacts, or live processes and sockets.
 # Everything else in test/*_test.py runs on source or tooling fixtures in the gate.
 PYTHON_PROOFS = (
+    "http_deadline_test.",
+    "http_proxy_test.",
+    "processes_test.",
     "public_docs_test.NotebookProcessTest.",
     "process_integration_test.ProcessIntegrationTest.test_beam_death_",
+    "process_integration_test.ProcessIntegrationTest.test_cleanup_pipe_",
     "documentation_links_test.DocumentationLinksTest.test_current_and_published_",
     "documentation_links_test.DocumentationLinksTest.test_failed_published_",
     "documentation_links_test.DocumentationLinksTest.test_missing_pages_",
@@ -139,6 +142,18 @@ PYTHON_PROOFS = (
     "documentation_links_test.DocumentationLinksTest.test_every_approved_",
     "documentation_links_test.DocumentationLinksTest.test_released_hex_",
     "documentation_links_test.DocumentationLinksTest.test_unavailable_published_",
+    "release_test.ReleaseIdentityTest.test_dispatch_and_push_fetch_",
+    "release_test.DestinationRegressionTest.test_redirect_failure_",
+    "release_test.DestinationRegressionTest.test_decode_failure_",
+    "release_test.DestinationRegressionTest.test_slow_drip_",
+    "release_test.DestinationRegressionTest.test_body_reads_",
+    "release_test.DestinationRegressionTest.test_truncated_body_",
+    "release_test.DestinationRegressionTest.test_issue_number_redirect_",
+    "release_test.ReleaseWorkflowTest.test_postpublication_check_",
+    "release_test.ReleaseWorkflowTest.test_live_http_",
+    "release_test.ReleaseWorkflowTest.test_permanent_http_",
+    "release_test.ReleaseWorkflowTest.test_429_retry_",
+    "release_test.ReleaseWorkflowTest.test_socket_timeout_",
 )
 
 
@@ -179,18 +194,6 @@ def check_gate():
     run([sys.executable, "-I", "-B", "-m", "unittest", "discover", "-v", "-s", "test",
          "-p", "dco_test.py"], SDK)
     run([sys.executable, "-I", "-B", "scripts/check-dco.py"], SDK)
-    run(["npm", "run", "typecheck"], SDK)
-    run(["npm", "run", "typecheck:web"], SDK)
-    run(["npm", "run", "typecheck"], SDK / "interop/reciprocal")
-    run(["git", "cat-file", "-e", "511fed142044ccea28bdcbb317c091cb2c8a515d^{commit}"])
-    run(["node", "--experimental-strip-types", "--no-warnings", "--test", "--test-reporter=tap",
-         "test/extract-elixir-reasons.ts"], SDK, extra_env={"REQUEST_SEAL_REPO": str(ROOT)})
-    run(["bash", "scripts/red-proof.sh", "npm", "run", "test:red"], SDK)
-    # Deno forbids inherited loader paths when scoped subprocess permissions are used.
-    deno_environment = {name: value for name, value in os.environ.items() if name != "LD_LIBRARY_PATH"}
-    run(["bash", "scripts/red-proof.sh", "deno", "test", "--allow-read", "test/red/planted.test.ts"],
-        SDK, env=deno_environment)
-    run(["bash", "scripts/red-proof.sh", "bun", "test", "test/red/planted.test.ts"], SDK)
 
 
 def check_dco(root=ROOT):
@@ -490,7 +493,7 @@ def analysis_proofs():
 
 
 def sdk_proofs():
-    for directory in (SDK / "interop", SDK / "interop/adapters", SDK / "interop/migration"):
+    for directory in (SDK, SDK / "interop", SDK / "interop/adapters", SDK / "interop/migration"):
         run(["npm", "ci", "--ignore-scripts"], directory)
     for task in ("build", "test", "self-checks", "conformance", "pack:check", "docs"):
         run(["npm", "run", task], SDK)

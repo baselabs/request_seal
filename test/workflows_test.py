@@ -85,6 +85,8 @@ def proof_condition_errors(source, ci_source):
         ("ts-native", "./.github/actions/postgres"): ["always()"],
         ("ts-native", "denoland/setup-deno"): ["matrix.runtime == 'deno'"],
         ("ts-native", "oven-sh/setup-bun"): ["matrix.runtime == 'bun'"],
+        ("ts-native", "Prove Deno rejects a failure"): ["matrix.runtime == 'deno'"],
+        ("ts-native", "Prove Bun rejects a failure"): ["matrix.runtime == 'bun'"],
         ("ts-native", "Deno core tests and conformance"): ["matrix.runtime == 'deno'"],
         ("ts-native", "Bun core tests and conformance"): ["matrix.runtime == 'bun'"],
         ("ts-reciprocal", "actions/upload-artifact"): ["always()"],
@@ -768,6 +770,12 @@ class TypeScriptWorkflowTest(unittest.TestCase):
                     self.assertIn("npm ci --ignore-scripts", commands)
         reciprocal = "\n".join(step.get("run", "") for step in ci["ts-reciprocal"]["steps"])
         self.assertIn("mix deps.get --check-locked && mix hex.audit && mix deps.audit", reciprocal)
+        self.assertIn("npm run typecheck --prefix interop/reciprocal", reciprocal)
+        node = ci["ts-node"]["steps"]
+        extraction = next(step for step in node if "extract-elixir-reasons" in step.get("run", ""))
+        self.assertIn("511fed142044ccea28bdcbb317c091cb2c8a515d^{commit}", extraction["run"])
+        self.assertEqual({"REQUEST_SEAL_REPO": "${{ github.workspace }}"}, extraction["env"])
+        self.assertLess(node.index(extraction), node.index({"uses": "./.github/actions/postgres"}))
 
     def test_npm_publisher_stages_only_the_checksum_bound_archive_then_verifies_registry(self):
         source = text("publish.yml")

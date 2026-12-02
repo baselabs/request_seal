@@ -104,7 +104,7 @@ class ToolchainTest(unittest.TestCase):
                         self.assertLess(script.index('unset LD_LIBRARY_PATH'),
                                         re.search(r"^\s+(?:bash scripts/red-proof\.sh )?deno ", script, re.M).start())
                     checked += 1
-        self.assertEqual(checked, 1, 'the native product proof after setup-python is checked')
+        self.assertEqual(checked, 2, 'both Deno steps after setup-python are checked')
 
     def test_native_version_probes_are_separate_from_deno_test_library_path_changes(self):
         for name, command in (

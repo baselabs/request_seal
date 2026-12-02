@@ -8,6 +8,10 @@ name: CI
 # - The macOS process-ownership job exercises Darwin process groups and kqueue on macOS.
 # - The floor and mid verification jobs and the Node, Deno and Bun matrices prove compatibility
 #   on each installed runtime. Deno denied-roots proves the sandbox under its restricted permissions.
+# - SDK and reciprocal typechecks use installed TypeScript and dependencies. The Node vocabulary
+#   test runs the Elixir parser against a pinned commit in full Git history. The planted-failure
+#   checks exercise the Node, Deno and Bun test runners on their pinned versions.
+# - The analysis cell's Python runtime checks use real processes, sockets, generated docs and released artifacts.
 # - Mutations require a clean candidate checkout. Browser proofs use the pinned Playwright image.
 # - Reciprocal exchange starts a real Elixir peer and PostgreSQL and retains the cross-runtime evidence.
 # - The Deno/Bun package tests and the npm dry-run listing check the built SDK on their hosted lanes.
@@ -40,8 +44,12 @@ jobs:
   # macOS, mutations, release benchmark/evidence, Hex package/evidence, browsers and reciprocal.
   gate:
     runs-on: ubuntu-24.04
-    # Former toolchain job: run 46674091031, cold 26s plus 274s. Measure the expanded gate on its first green.
-    timeout-minutes: 5
+    # 511s from historical steps + 89s for new source checks, unused-lock checks and cold variance.
+    # Run 46674091031: toolchain 26s; verify BEAM/Node setup 9s/6s.
+    # Run 46807110997: npm setup 3s + cache restore 3s; frozen installs up to 2s each (7 x 2s).
+    # Run 45224811554, verify latest: root/notebook format <=1s/3s; frozen Mix fetch up to 4s
+    # (7 x 4s); full Python discovery 418s bounds the source-only slice. Measure the gate on its first green.
+    timeout-minutes: 10
     env:
       # This job runs Mix serially. Remove when the Elixir pin includes the Mix lock fixes.
       MIX_OS_CONCURRENCY_LOCK: 0
@@ -106,24 +114,12 @@ jobs:
         with:
           node-version: ${{ steps.pins.outputs.nodejs }}
           package-manager-cache: false
-      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
-        with:
-          deno-version: ${{ steps.pins.outputs.deno }}
-          cache: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: ${{ steps.pins.outputs.bun }}
       - name: Refuse a differing installed runtime
         env:
           ELIXIR: ${{ steps.pins.outputs.elixir }}
           OTP: ${{ steps.pins.outputs.otp }}
           NODEJS: ${{ steps.pins.outputs.nodejs }}
         run: scripts/toolchain.sh --installed "elixir=$ELIXIR" "erlang=$OTP" "nodejs=$NODEJS"
-      - name: Refuse differing native runtime versions
-        env:
-          DENO: ${{ steps.pins.outputs.deno }}
-          BUN: ${{ steps.pins.outputs.bun }}
-        run: scripts/toolchain.sh --installed "deno=$DENO" "bun=$BUN"
       - name: Restore npm download cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -531,7 +527,6 @@ jobs:
           EXPECTED_PYTHON: ${{ needs.gate.outputs.python }}
         working-directory: .
         run: scripts/toolchain.sh --installed "python=$EXPECTED_PYTHON"
-      - uses: ./.github/actions/postgres
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
@@ -553,16 +548,10 @@ jobs:
         run: |
           npm install --global "npm@$EXPECTED_NPM" --ignore-scripts
           test "$(npm --version)" = "$EXPECTED_NPM"
+      - name: Prove Node rejects a failure
+        run: bash scripts/red-proof.sh npm run test:red
       - run: npm ci --ignore-scripts
-      - run: npm ci --prefix interop --ignore-scripts
-      - run: npm audit --prefix interop --audit-level=high
-      - run: npm ci --prefix interop/adapters --ignore-scripts
-      - run: npm audit --prefix interop/adapters --audit-level=high
-      - run: npm ci --prefix interop/migration --ignore-scripts
-      - run: npm audit --prefix interop/migration --audit-level=high
-      - run: node --experimental-strip-types --no-warnings --test --test-reporter=tap interop/migration/claims.test.ts
-      # The ubuntu-24.04 runner image supplies the required OpenSSH client tools.
-      - run: command -v ssh-agent ssh-keygen ssh-add && ssh -V
+      - run: npm run typecheck && npm run typecheck:web
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           elixir-version: ${{ needs.gate.outputs.elixir }}
@@ -574,6 +563,22 @@ jobs:
           EXPECTED_OTP: ${{ needs.gate.outputs.otp }}
         working-directory: .
         run: scripts/toolchain.sh --installed "elixir=$EXPECTED_ELIXIR" "erlang=$EXPECTED_OTP"
+      - name: Reextract the pinned Elixir error vocabulary
+        env:
+          REQUEST_SEAL_REPO: ${{ github.workspace }}
+        run: |
+          git cat-file -e '511fed142044ccea28bdcbb317c091cb2c8a515d^{commit}'
+          node --experimental-strip-types --no-warnings --test --test-reporter=tap test/extract-elixir-reasons.ts
+      - run: npm ci --prefix interop --ignore-scripts
+      - run: npm audit --prefix interop --audit-level=high
+      - run: npm ci --prefix interop/adapters --ignore-scripts
+      - run: npm audit --prefix interop/adapters --audit-level=high
+      - run: npm ci --prefix interop/migration --ignore-scripts
+      - run: npm audit --prefix interop/migration --audit-level=high
+      - uses: ./.github/actions/postgres
+      - run: node --experimental-strip-types --no-warnings --test --test-reporter=tap interop/migration/claims.test.ts
+      # The ubuntu-24.04 runner image supplies the required OpenSSH client tools.
+      - run: command -v ssh-agent ssh-keygen ssh-add && ssh -V
       - run: npm run build && npm test && npm run self-checks && npm run conformance && npm run pack:check
       - run: npm run docs
       # High-severity audit findings block. Adjudicate each finding before changing this gate.
@@ -614,7 +619,6 @@ jobs:
           EXPECTED_PYTHON: ${{ needs.gate.outputs.python }}
         working-directory: .
         run: scripts/toolchain.sh --installed "python=$EXPECTED_PYTHON"
-      - uses: ./.github/actions/postgres
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ needs.gate.outputs.nodejs }}
@@ -640,6 +644,15 @@ jobs:
           EXPECTED_VERSION: ${{ matrix.version }}
         working-directory: .
         run: scripts/toolchain.sh --installed "$EXPECTED_RUNTIME=$EXPECTED_VERSION"
+      - name: Prove Deno rejects a failure
+        if: matrix.runtime == 'deno'
+        run: |
+          # setup-python exports a loader path that Deno rejects with scoped child permissions.
+          unset LD_LIBRARY_PATH
+          bash scripts/red-proof.sh deno test --allow-read test/red/planted.test.ts
+      - name: Prove Bun rejects a failure
+        if: matrix.runtime == 'bun'
+        run: bash scripts/red-proof.sh bun test test/red/planted.test.ts
       - name: Restore npm download cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -652,6 +665,7 @@ jobs:
           npm install --global "npm@$EXPECTED_NPM" --ignore-scripts
           test "$(npm --version)" = "$EXPECTED_NPM"
       - run: npm ci --ignore-scripts
+      - run: npm run typecheck && npm run typecheck:web
       - run: npm ci --prefix interop --ignore-scripts
       - run: npm audit --prefix interop --audit-level=high
       - run: npm ci --prefix interop/adapters --ignore-scripts
@@ -669,6 +683,7 @@ jobs:
         working-directory: .
         run: scripts/toolchain.sh --installed "elixir=$EXPECTED_ELIXIR" "erlang=$EXPECTED_OTP"
       - run: npm run build
+      - uses: ./.github/actions/postgres
       - name: Deno core tests and conformance
         if: matrix.runtime == 'deno'
         run: |
@@ -801,7 +816,6 @@ jobs:
           EXPECTED_PYTHON: ${{ needs.gate.outputs.python }}
         working-directory: .
         run: scripts/toolchain.sh --installed "python=$EXPECTED_PYTHON"
-      - uses: ./.github/actions/postgres
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ needs.gate.outputs.nodejs }}
@@ -838,6 +852,8 @@ jobs:
       - run: npm audit --prefix interop --audit-level=high
       - run: npm ci --prefix interop/reciprocal --ignore-scripts
       - run: npm audit --prefix interop/reciprocal --audit-level=high
+      - run: npm run typecheck --prefix interop/reciprocal
+      - uses: ./.github/actions/postgres
       - run: mix local.hex --force && mix local.rebar --force
       - run: mix deps.get --check-locked && mix hex.audit && mix deps.audit && mix compile --warnings-as-errors
         working-directory: sdks/typescript/interop/elixir
