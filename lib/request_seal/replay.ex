@@ -4,11 +4,10 @@ defmodule RequestSeal.Replay do
 
   Adapters implement `c:claim/3` and `c:sweep/3`. Claiming never evicts entries.
   A sweep atomically removes eligible entries and advances the store's cutoff.
-  After a successful sweep, claims whose exclusive retention end is at or
-  before the greatest successful cutoff fail with `{:error, :failure}` from
-  the adapter and `:store_failed` from the public API. This applies even after
-  empty sweeps, older sweeps, and verification already in flight. An adapter
-  that delegates cleanup enforces its delegate's cutoff at claim admission.
+  ETS and Postgrex refuse claims whose exclusive retention end is at or
+  before their greatest successful cutoff. AshOnetime compares the proof's
+  cleanup deadline with its persisted cleanup bound. The cutoff still applies
+  after empty sweeps, older sweeps, and verification already in flight.
   A durable adapter reports success only after its transaction commits.
   Postgrex accepts a connection or pool process. AshOnetime refuses calls
   from a transaction already open in the calling process for its repo.
@@ -31,14 +30,26 @@ defmodule RequestSeal.Replay do
   alias RequestSeal.Freshness
   alias RequestSeal.Replay.{Claim, Error, Pending, Receipt, Store}
 
+  @typedoc "Bounded failures that a replay adapter can return from a claim."
+  @type claim_failure ::
+          :unavailable
+          | :indeterminate
+          | :timeout
+          | :full
+          | :failure
+          | :late_replay
+          | :maintenance_undeclared
+          | :install_mismatch
+          | :maintenance_unverified
+          | :maintenance_overdue
+
   @doc """
   Atomically record `claim` in the store `ref`, unless its namespace and key are already stored.
 
   `RequestSeal.Replay.claim/3` validates the claim and builds `context` before
   calling the adapter. An adapter honors `context` as the operation deadline
   and never evicts or refreshes an existing entry while claiming.
-  It checks the sweep cutoff atomically with the insert, before admitting
-  a claim or returning that it was already claimed.
+  It checks the sweep cutoff atomically with the insert before admitting a new claim.
 
   ## Parameters
 
@@ -61,13 +72,14 @@ defmodule RequestSeal.Replay do
       the claim or reference is invalid, or another failure occurred.
 
   `RequestSeal.Replay.claim/3` maps these to `RequestSeal.Replay.Error` reasons
-  `:store_unavailable`, `:store_indeterminate`, `:store_timeout`, `:store_full` and `:store_failed`;
-  any other adapter result also becomes `:store_failed`.
+  `:store_unavailable`, `:store_indeterminate`, `:store_timeout`, `:store_full`, and `:store_failed`.
+  It preserves `:late_replay` and the four install and maintenance reasons from
+  `RequestSeal.Replay.AshOnetime`. Other results become `:store_failed`.
   """
   @callback claim(term(), Claim.t(), Context.t()) ::
               :claimed
               | :already_claimed
-              | {:error, :unavailable | :indeterminate | :timeout | :full | :failure}
+              | {:error, claim_failure()}
 
   @doc """
   Delete stored claims whose exclusive retention end is at or before `now`.
@@ -118,8 +130,9 @@ defmodule RequestSeal.Replay do
     * `:already_claimed` - the store already holds the namespace and key.
     * `{:error, %RequestSeal.Replay.Error{}}` - reasons this function can return:
       `:invalid_options`, `:invalid_store`, `:invalid_claim`, `:store_unavailable`,
-      `:store_indeterminate`, `:store_timeout`, `:store_full`, `:store_failed`. `retryable` is always
-      false. Meanings: `RequestSeal.Replay.Error`.
+      `:store_indeterminate`, `:store_timeout`, `:store_full`, `:store_failed`, `:late_replay`,
+      `:maintenance_undeclared`, `:install_mismatch`, `:maintenance_unverified`, and
+      `:maintenance_overdue`. `retryable` is always false. See `RequestSeal.Replay.Error`.
 
   ## Examples
 
@@ -349,6 +362,11 @@ defmodule RequestSeal.Replay do
       {:error, :indeterminate} -> {:error, Error.new(:store_indeterminate)}
       {:error, :timeout} -> {:error, Error.new(:store_timeout)}
       {:error, :full} -> {:error, Error.new(:store_full)}
+      {:error, :late_replay} -> {:error, Error.new(:late_replay)}
+      {:error, :maintenance_undeclared} -> {:error, Error.new(:maintenance_undeclared)}
+      {:error, :install_mismatch} -> {:error, Error.new(:install_mismatch)}
+      {:error, :maintenance_unverified} -> {:error, Error.new(:maintenance_unverified)}
+      {:error, :maintenance_overdue} -> {:error, Error.new(:maintenance_overdue)}
       _ -> {:error, Error.new(:store_failed)}
     end
   end

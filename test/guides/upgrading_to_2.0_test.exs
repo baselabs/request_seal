@@ -18,6 +18,19 @@ defmodule RequestSeal.GuideUpgradingTo20Test do
     binding =
       E.eval(
         ~S'''
+        store_opts = [install: install, partition: "webhooks", prefix: prefix]
+        ''',
+        binding ++ [install: RequestSeal.OwnedReplayInstall, prefix: "replay"],
+        "documentation/how-to/upgrading-to-2.0.md",
+        2
+      )
+
+    assert Keyword.fetch!(binding, :store_opts) ==
+             [install: RequestSeal.OwnedReplayInstall, partition: "webhooks", prefix: "replay"]
+
+    binding =
+      E.eval(
+        ~S'''
         {:ok, http_handle} = RequestSeal.Custody.Local.generate("ed25519", [])
         {:ok, http_key} = RequestSeal.Custody.public_key(http_handle)
         {:ok, message} = RequestSeal.Message.request("GET", "https://example.com/", [], nil)
@@ -39,7 +52,7 @@ defmodule RequestSeal.GuideUpgradingTo20Test do
         ''',
         binding,
         "documentation/how-to/upgrading-to-2.0.md",
-        2
+        3
       )
 
     binding =
@@ -61,7 +74,7 @@ defmodule RequestSeal.GuideUpgradingTo20Test do
         ''',
         binding,
         "documentation/how-to/upgrading-to-2.0.md",
-        3
+        4
       )
 
     binding =
@@ -88,7 +101,7 @@ defmodule RequestSeal.GuideUpgradingTo20Test do
         ''',
         binding,
         "documentation/how-to/upgrading-to-2.0.md",
-        4
+        5
       )
 
     binding =
@@ -103,7 +116,7 @@ defmodule RequestSeal.GuideUpgradingTo20Test do
         ''',
         binding,
         "documentation/how-to/upgrading-to-2.0.md",
-        5
+        6
       )
 
     binding =
@@ -116,10 +129,33 @@ defmodule RequestSeal.GuideUpgradingTo20Test do
         ''',
         binding,
         "documentation/how-to/upgrading-to-2.0.md",
-        6
+        7
       )
 
     assert is_list(binding)
-    E.assert_fences("documentation/how-to/upgrading-to-2.0.md", 6)
+    E.assert_fences("documentation/how-to/upgrading-to-2.0.md", 7)
+  end
+
+  if Code.ensure_loaded?(AshOnetime.Transaction) do
+    @tag :postgres
+    test "the upgraded store example claims through the supervised install" do
+      prefix = RequestSeal.OwnedDatabase.start()
+      RequestSeal.OwnedDatabase.start_install(prefix)
+
+      store =
+        RequestSeal.Replay.AshOnetime.store(RequestSeal.OwnedRepo,
+          install: RequestSeal.OwnedReplayInstall,
+          partition: "webhooks",
+          prefix: prefix
+        )
+
+      claim = %RequestSeal.Replay.Claim{
+        namespace: "upgrade",
+        key: "nonce",
+        retain_until: System.system_time(:second) + 60
+      }
+
+      assert :claimed = RequestSeal.Replay.claim(store, claim, timeout: 5_000)
+    end
   end
 end

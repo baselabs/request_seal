@@ -207,8 +207,10 @@ defmodule RequestSeal.GuideReplayProtectionTest do
     @tag :postgres
     test "durable replay fence uses ash_onetime", %{binding: common, executed: executed} do
       prefix = RequestSeal.OwnedDatabase.start()
-      on_exit(fn -> RequestSeal.OwnedDatabase.drop(prefix) end)
-      binding = common ++ [repo: RequestSeal.OwnedRepo, prefix: prefix]
+      RequestSeal.OwnedDatabase.start_install(prefix)
+
+      binding =
+        common ++ [repo: RequestSeal.OwnedRepo, install: RequestSeal.OwnedReplayInstall, prefix: prefix]
 
       Process.put(
         {RequestSeal.DocsExamples, "documentation/topics/security/replay-protection.md"},
@@ -219,7 +221,7 @@ defmodule RequestSeal.GuideReplayProtectionTest do
         E.eval(
           ~S'''
           durable_store = RequestSeal.Replay.AshOnetime.store(repo,
-            partition: "demo-api", prefix: prefix)
+            install: install, partition: "demo-api", prefix: prefix)
           durable_replay = %{replay | store: durable_store}
           {:ok, durable_policy} = RequestSeal.Policy.new(%{Map.from_struct(policy) | replay: durable_replay})
           {:ok, durable_signed} = RequestSeal.sign(message, signing, handle)

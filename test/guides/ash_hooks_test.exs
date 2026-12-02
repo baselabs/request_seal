@@ -22,12 +22,11 @@ if Code.ensure_loaded?(AshHooks.Provider) do
     alias RequestSeal.DocsExamples, as: E
 
     test "every webhook fence executes with a real delivery ledger and HTTP receiver" do
-      prefix = RequestSeal.OwnedDatabase.start()
+      RequestSeal.OwnedDatabase.start()
       RequestSeal.HooksTestSupport.tables()
 
       on_exit(fn ->
         RequestSeal.HooksTestSupport.drop()
-        RequestSeal.OwnedDatabase.drop(prefix)
       end)
 
       binding = []

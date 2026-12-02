@@ -47,10 +47,49 @@ after a clock rollback.
   against the existing table. Open admission after the migration commits and
   every writer and sweeper is upgraded. For a new table, `ddl/1` initializes
   its cutoff.
-- For AshOnetime, execute the statements from
-  `RequestSeal.Replay.AshOnetime.cleanup_guard_ddl(prefix, last_cutoff)`
-  in order in a single migration transaction after the ash_onetime migrations.
-  Use `0` for a fresh schema with no prior pruning.
+
+### AshOnetime replay stores
+
+Pass the host's supervised `AshOnetime.Install` module as `:install` to the existing
+`RequestSeal.Replay.AshOnetime.store(repo, opts)` call. Keep its logical `:partition` and
+schema `:prefix`. Pass the schema explicitly if the old call omitted `:prefix` and its
+repo used a schema other than `"public"`.
+
+Given the supervised `install` and its schema `prefix`, pass these options to
+`RequestSeal.Replay.AshOnetime.store(repo, store_opts)`:
+
+```elixir
+store_opts = [install: install, partition: "webhooks", prefix: prefix]
+```
+
+Drain all RequestSeal 1.x and AshOnetime 1.9 request nodes, plus their maintenance jobs, before
+migrating any participating schema. A RequestSeal node using the legacy fence refuses claims
+once its cutoff table is gone. AshOnetime 1.9.2 admits nonces without reading the native bound.
+
+1. Before AshOnetime's 2.0 migrations, detach the legacy trigger in each schema that has
+   a RequestSeal cutoff. In a host migration's `up/0`, run
+   `execute(RequestSeal.Replay.AshOnetime.cleanup_handover_ddl(prefix(), :detach))`.
+   This leaves the saved cutoff table in place.
+2. Apply the operation-hold, external-state, and maintenance migrations in the
+   [AshOnetime upgrade guide](https://hexdocs.pm/ash_onetime/upgrading.html).
+3. In a second host migration, run
+   `execute(RequestSeal.Replay.AshOnetime.cleanup_handover_ddl(prefix(), :transfer))`.
+   It raises the native bound from the saved cutoff, then drops the legacy table.
+   Run both host migrations with DDL transactions enabled as the installation owner.
+   Skip both handover steps for fresh stores.
+4. Replace `CleanupWorker`, `PartitionWorker`, `ReapWorker` and the `ash_onetime.prune`,
+   `ash_onetime.reap` and `ash_onetime.roll_partitions` tasks with
+   `AshOnetime.Oban.MaintenanceWorker` on `:ash_onetime_maintenance` or
+   `mix ash_onetime.maintain --install MyApp.Onetime`. Resume admission and scheduled
+   cleanup after the cutoff transfer commits and each install is ready.
+
+Keep the replay policy's `max_age` fixed during the migration, along with the explicit retention
+end where one is configured and the AshOnetime cleanup margin. Raising `max_age` can readmit a
+proof whose claim has already been swept. Before raising it, drain the old policy and wait a full
+retention period under the proposed window after the last old proof. See
+[replay protection](../topics/security/replay-protection.md#choose-local-or-persistent-storage).
+
+### ETS replay stores
 
 For a running ETS owner, pause claims and sweeps and suspend the owner. Use
 `:sys.change_code/4` with `{:swept_through, last_cutoff}` to preserve its

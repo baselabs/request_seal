@@ -69,12 +69,11 @@ if Code.ensure_loaded?(AshHooks.Provider) do
     alias RequestSeal.AshHooks.Http
 
     setup_all do
-      prefix = OwnedDatabase.start()
+      OwnedDatabase.start()
       HooksTestSupport.tables()
 
       on_exit(fn ->
         HooksTestSupport.drop()
-        OwnedDatabase.drop(prefix)
       end)
 
       :ok

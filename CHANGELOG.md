@@ -36,9 +36,14 @@
   record capture on assignment-aware custody handles.
 
 - Enforce monotonic sweep cutoffs across replay adapters. Initialize existing
-  Postgrex tables with `RequestSeal.Replay.Postgres.cutoff_ddl/2` and install
-  the delegated cleanup guard with `RequestSeal.Replay.AshOnetime.cleanup_guard_ddl/2`.
-  Existing stores require a trusted upper bound on prior sweeps or pruning.
+  Postgrex tables with `RequestSeal.Replay.Postgres.cutoff_ddl/2` using a trusted
+  upper bound on prior sweeps.
+- Adopt AshOnetime 2.x for durable replay. The store requires a host-owned install
+  and uses AshOnetime's native nonce cleanup bound. Transfer a legacy cutoff with
+  `RequestSeal.Replay.AshOnetime.cleanup_handover_ddl/2`. Direct replay claims report
+  specific nonretryable install and maintenance refusals.
+- Use `RequestSeal.AshOnetime.Custody` for AshOnetime token signing and verification
+  with RequestSeal key handles.
 - Require durable replay adapters to own their commit and preserve the
   claims of a running ETS owner when installing its trusted sweep cutoff.
 - Reject late replay claims at the local store's sweep cutoff and account for

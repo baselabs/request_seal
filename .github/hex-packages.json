@@ -47,6 +47,7 @@
       "lib/request_seal/ash.ex",
       "lib/request_seal/ash/scope.ex",
       "lib/request_seal/ash_hooks.ex",
+      "lib/request_seal/ash_onetime.ex",
       "lib/request_seal/authentication.ex",
       "lib/request_seal/body.ex",
       "lib/request_seal/crypto.ex",
@@ -184,7 +185,7 @@
       "ash_onetime": {
         "app": "ash_onetime",
         "optional": true,
-        "requirement": "~> 1.9 and >= 1.9.2",
+        "requirement": "~> 2.0",
         "repository": "hexpm"
       },
       "finch": {

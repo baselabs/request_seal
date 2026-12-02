@@ -10,7 +10,7 @@ defmodule RequestSeal.Replay.Pair do
   """
   @behaviour RequestSeal.Replay
 
-  alias RequestSeal.Custody
+  alias RequestSeal.{Custody, Replay}
   alias RequestSeal.Custody.Context
   alias RequestSeal.Replay.{Claim, Error, ETS, Store}
 
@@ -48,7 +48,7 @@ defmodule RequestSeal.Replay.Pair do
   @spec claim(term(), Claim.t(), Context.t()) ::
           :claimed
           | :already_claimed
-          | {:error, :unavailable | :indeterminate | :timeout | :full | :failure}
+          | {:error, Replay.claim_failure()}
   def claim({destination, retiring}, claim, %Context{} = context) do
     run(context, fn ->
       if distinct?(destination, retiring) and Claim.valid?(claim) do
@@ -148,6 +148,16 @@ defmodule RequestSeal.Replay.Pair do
 
   defp normalize(_, {:error, reason} = result)
        when reason in [:unavailable, :indeterminate, :timeout, :full, :failure],
+       do: result
+
+  defp normalize(:claim, {:error, reason} = result)
+       when reason in [
+              :late_replay,
+              :maintenance_undeclared,
+              :install_mismatch,
+              :maintenance_unverified,
+              :maintenance_overdue
+            ],
        do: result
 
   defp normalize(_, _), do: {:error, :failure}

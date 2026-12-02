@@ -322,7 +322,7 @@ nonempty authenticated nonce in nonce mode.
 Its operation mode selects the exact signed values of ordered mandatory components. Required replay uses
 bounded freshness, one shared commitment/store deadline, and caller cancellation. ETS is
 caller-supervised and local; Postgres uses a caller connection and explicit DDL. `Replay.AshOnetime`
-(Elixir 1.20, ash_onetime 1.9.2 or newer within 1.x) is the recommended durable store; its sweeping
+(see [compatibility](compatibility.md)) is the recommended durable store; its sweeping
 belongs to ash_onetime. Claims never evict, and explicit sweeps delete only at the exclusive retention
 end.
 

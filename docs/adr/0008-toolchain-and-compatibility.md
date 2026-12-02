@@ -68,7 +68,7 @@ Owned integrations exercise real PostgreSQL migrations and Bandit delivery.
 
 Published dependencies declare tested floors independently of the development lock.
 Stable ranges use `>= FLOOR and < NEXT_MAJOR.0.0`; existing 0.x ranges and
-ash_onetime's `~> 1.9 and >= 1.9.2` retain their shapes.
+ash_onetime's `~> 2.0` use pessimistic ranges.
 Fresh consumers install from the unpacked Hex build without a seed lock and
 resolve every published dependency available on the toolchain at
 its exact floor, assert the lock, compile with warnings as errors, and run its

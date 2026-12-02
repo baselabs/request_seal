@@ -8,8 +8,8 @@ defmodule RequestSeal.Replay.Error do
   Reasons:
 
     * `:invalid_store` - the store is not a `RequestSeal.Replay.Store` whose
-      loaded adapter exports `claim/3` and `sweep/3`, or an adapter's `store/2`
-      or `ddl/1` rejected its arguments.
+      loaded adapter exports `claim/3` and `sweep/3`, or an adapter rejected
+      its store or migration arguments.
     * `:invalid_claim` - the claim fails `RequestSeal.Replay.Claim.valid?/1`.
     * `:invalid_options` - the options are not exactly `timeout: 1..300_000`.
     * `:store_unavailable` - the adapter confirmed this call stored nothing
@@ -19,6 +19,16 @@ defmodule RequestSeal.Replay.Error do
     * `:store_timeout` - the adapter reported a timeout, or the operation deadline
       expired; the claim may have been committed.
     * `:store_full` - the adapter reported that the store is at capacity.
+    * `:late_replay` - AshOnetime refused the nonce window or the claim's
+      exclusive retention end has passed.
+    * `:maintenance_undeclared` - the target lacks a live AshOnetime install
+      registration.
+    * `:install_mismatch` - the target belongs to another install or a required
+      database object is absent.
+    * `:maintenance_unverified` - the install lacks a current verified
+      maintenance verdict.
+    * `:maintenance_overdue` - the maintenance refusal deadline passed or
+      partition coverage fell below the admission floor.
     * `:store_failed` - the adapter reported any other failure or returned an
       unexpected value, or the operation worker exited.
   """
@@ -32,6 +42,11 @@ defmodule RequestSeal.Replay.Error do
           | :store_indeterminate
           | :store_timeout
           | :store_full
+          | :late_replay
+          | :maintenance_undeclared
+          | :install_mismatch
+          | :maintenance_unverified
+          | :maintenance_overdue
           | :store_failed
   @type t :: %__MODULE__{reason: reason(), retryable: false}
   @doc false

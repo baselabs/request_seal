@@ -682,7 +682,7 @@ class BuildContractsTest(unittest.TestCase):
         self.assertEqual("1.20.4", published["plug"]["floor"])
         self.assertEqual("0.22.4", published["postgrex"]["floor"])
         if "ash_onetime" in published:
-            self.assertEqual("1.9.2", published["ash_onetime"]["floor"])
+            self.assertEqual("2.0.0", published["ash_onetime"]["floor"])
             self.assertEqual("3.0.0", published["ash_hooks"]["floor"])
         self.assertFalse(dependencies["phoenix"]["published"])
         self.assertFalse(dependencies["dialyxir"]["published"])

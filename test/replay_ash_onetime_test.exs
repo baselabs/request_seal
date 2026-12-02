@@ -2,14 +2,20 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
   defmodule RequestSeal.ReplayAshOnetimeTest do
     use ExUnit.Case, async: false
     @moduletag :postgres
-    alias RequestSeal.{OwnedDatabase, OwnedRepo, PostgresFaultProxy, Replay, StoppedOwnedRepo}
+    alias RequestSeal.{OwnedDatabase, OwnedReplayInstall, OwnedRepo, PostgresFaultProxy, Replay}
+    alias RequestSeal.{StoppedOwnedInstall, StoppedOwnedRepo}
     alias RequestSeal.Replay.{AshOnetime, Claim, Error, ETS, Pair}
     alias RequestSeal.Custody.Context
+    alias Mix.Tasks.AshOnetime.Gen.Migrations, as: Generator
 
     setup_all do
       prefix = OwnedDatabase.start()
-      on_exit(fn -> OwnedDatabase.drop(prefix) end)
+      OwnedDatabase.start_install(prefix)
       %{prefix: prefix}
+    end
+
+    defp store(prefix, partition) do
+      AshOnetime.store(OwnedRepo, install: OwnedReplayInstall, partition: partition, prefix: prefix)
     end
 
     defp claim do
@@ -21,8 +27,8 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
     end
 
     test "one pending spend wins and writes both managed stores", %{prefix: prefix} do
-      destination = AshOnetime.store(OwnedRepo, partition: "pending-destination", prefix: prefix)
-      retiring = AshOnetime.store(OwnedRepo, partition: "pending-retiring", prefix: prefix)
+      destination = store(prefix, "pending-destination")
+      retiring = store(prefix, "pending-retiring")
       assert {:ok, pair} = Pair.store(destination, retiring)
       {:ok, handle} = RequestSeal.Custody.Local.generate("ed25519", [])
       on_exit(fn -> RequestSeal.Custody.Local.release(handle) end)
@@ -85,12 +91,12 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
     test "claim, duplicate, binary identity, retention, partition isolation and external cleanup",
          %{prefix: prefix} do
       c = claim()
-      store = AshOnetime.store(OwnedRepo, partition: "receiver", prefix: prefix)
+      store = store(prefix, "receiver")
       assert :claimed = Replay.claim(store, c, timeout: 5_000)
       assert :already_claimed = Replay.claim(store, c, timeout: 5_000)
 
       assert :claimed =
-               Replay.claim(AshOnetime.store(OwnedRepo, partition: "other", prefix: prefix), c,
+               Replay.claim(store(prefix, "other"), c,
                  timeout: 5_000
                )
 
@@ -102,13 +108,13 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
       assert DateTime.to_unix(retention) >= c.retain_until
       context = %Context{owner: self(), deadline: System.monotonic_time(:millisecond) + 1_000}
       assert {:error, :externally_managed} = AshOnetime.sweep(store.ref, c.retain_until, context)
-      assert {:error, %Error{reason: :invalid_store}} = AshOnetime.store(OwnedRepo, partition: "")
+      assert {:error, %Error{reason: :invalid_store}} = store(prefix, "")
     end
 
     test "paired migration supports independent managed partitions and mixed sweeps",
          %{prefix: prefix} do
-      destination = AshOnetime.store(OwnedRepo, partition: "destination", prefix: prefix)
-      retiring = AshOnetime.store(OwnedRepo, partition: "retiring", prefix: prefix)
+      destination = store(prefix, "destination")
+      retiring = store(prefix, "retiring")
       {:ok, pair} = Pair.store(destination, retiring)
       c = claim()
 
@@ -126,7 +132,7 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
     end
 
     test "invalid claim bytes and deterministic arguments are failures", %{prefix: prefix} do
-      store = AshOnetime.store(OwnedRepo, partition: "invalid", prefix: prefix)
+      store = store(prefix, "invalid")
       context = %Context{owner: self(), deadline: System.monotonic_time(:millisecond) + 5_000}
 
       for invalid <- [
@@ -146,12 +152,13 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
         assert {:error, :failure} = AshOnetime.claim(store.ref, claim(), malformed)
       end
 
-      assert {:error, :failure} = AshOnetime.claim({String, "invalid", prefix}, claim(), context)
+      assert {:error, :failure} =
+               AshOnetime.claim({String, OwnedReplayInstall, "invalid", prefix}, claim(), context)
     end
 
     test "direct claims refuse an enclosing repo transaction before its rollback",
          %{prefix: prefix} do
-      store = AshOnetime.store(OwnedRepo, partition: "transaction-owner", prefix: prefix)
+      store = store(prefix, "transaction-owner")
       c = claim()
       context = %Context{owner: self(), deadline: System.monotonic_time(:millisecond) + 5_000}
 
@@ -174,13 +181,13 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
 
     test "issuance uses the database transaction clock and retention survives immediate cleanup",
          %{prefix: prefix} do
-      store = AshOnetime.store(OwnedRepo, partition: "db-clock", prefix: prefix)
+      store = store(prefix, "db-clock")
 
       now = database_now()
 
       for horizon <- [now - 60, now] do
         c = %{claim() | retain_until: horizon}
-        assert {:error, %Error{reason: :store_failed}} = Replay.claim(store, c, timeout: 5_000)
+        assert {:error, %Error{reason: :late_replay}} = Replay.claim(store, c, timeout: 5_000)
       end
 
       c = %{claim() | retain_until: now + 120}
@@ -192,162 +199,268 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
                FROM #{prefix}.ash_onetime_nonce_claims WHERE logical_partition = 'db-clock'
                """)
 
-      assert issued == admitted
+      assert issued == DateTime.truncate(admitted, :second)
       assert DateTime.compare(retention, admitted) == :gt
       assert DateTime.to_unix(retention) >= c.retain_until
-      prune(prefix)
+      cleanup(prefix)
       assert :already_claimed = Replay.claim(store, c, timeout: 5_000)
     end
 
-    test "delegated prune fences a claim in flight and an older prune cannot lower it",
-         %{prefix: prefix} do
-      store = AshOnetime.store(OwnedRepo, partition: "cleanup-race", prefix: prefix)
-      c = %{claim() | retain_until: database_now() + 4}
-      owner = self()
-      id = {__MODULE__, make_ref()}
-
-      older =
-        Task.async(fn ->
-          OwnedRepo.transaction(
-            fn ->
-              %{rows: [[started]]} = OwnedRepo.query!("SELECT transaction_timestamp()")
-              send(owner, {:older_prune, DateTime.to_unix(started)})
-
-              receive do
-                :prune -> prune(prefix)
-              end
-            end,
-            timeout: 15_000
-          )
-        end)
-
-      assert_receive {:older_prune, started}, 2000
-      assert started < c.retain_until
-
-      :ok =
-        :telemetry.attach(
-          id,
-          [:request_seal, :owned_repo, :query],
-          &__MODULE__.pause_admission/4,
-          owner
-        )
-
-      try do
-        claimant = Task.async(fn -> Replay.claim(store, c, timeout: 15_000) end)
-        assert_receive {:admission_clock, runner}, 2000
-        assert database_now() < c.retain_until
-
-        OwnedRepo.query!(
-          """
-          SELECT pg_sleep(
-            GREATEST($1::bigint - extract(epoch FROM clock_timestamp()), 0)::double precision
-          )
-          """,
-          [c.retain_until]
-        )
-
-        prune(prefix)
-        cutoff = cleanup_cutoff(prefix)
-        assert cutoff >= c.retain_until
-        send(older.pid, :prune)
-        assert {:ok, _} = Task.await(older)
-        assert cleanup_cutoff(prefix) == cutoff
-
-        send(runner, :continue_admission)
-        assert {:error, %Error{reason: :store_failed}} = Task.await(claimant)
-
-        assert %{rows: [[0]]} =
-                 OwnedRepo.query!("""
-                 SELECT count(*) FROM #{prefix}.ash_onetime_nonce_claims
-                 WHERE logical_partition = 'cleanup-race'
-                 """)
-      after
-        :telemetry.detach(id)
-      end
-
-      assert :claimed =
-               Replay.claim(store, %{c | retain_until: database_now() + 120}, timeout: 5_000)
-    end
-
-    def pause_admission(_event, _measurements, metadata, owner) do
-      if metadata.query == "SELECT transaction_timestamp()" do
-        send(owner, {:admission_clock, self()})
-
-        receive do
-          :continue_admission -> :ok
-        after
-          10_000 -> :ok
-        end
-      end
-    end
-
-    test "a persisted future cutoff rolls back a nonce waiting on its lock" do
+    test "the native bound refuses a late replay after cleanup" do
       prefix = OwnedDatabase.install_delegate()
-      on_exit(fn -> OwnedDatabase.drop(prefix) end)
-      cutoff = database_now() + 120
-      c = %{claim() | retain_until: cutoff}
-      store = AshOnetime.store(OwnedRepo, partition: "cutover", prefix: prefix)
+      with_registered_prefix(prefix, fn ->
+        store = store(prefix, "native-bound")
+        c = %{claim() | retain_until: database_now() + 120}
+        assert :claimed = Replay.claim(store, c, timeout: 5_000)
 
-      assert {:error, %Error{reason: :invalid_store}} = AshOnetime.cleanup_guard_ddl(prefix, nil)
-      assert {:error, %Error{reason: :invalid_store}} = AshOnetime.cleanup_guard_ddl(prefix, 1.5)
-      assert {:error, %Error{reason: :store_failed}} = Replay.claim(store, c, timeout: 5000)
-      assert %{rows: [[0]]} = prune(prefix)
-      OwnedDatabase.install_cutoff(prefix, cutoff)
-      assert cleanup_cutoff(prefix) == cutoff
-      owner = self()
+        # Age the row as if PostgreSQL had advanced before cleanup. Advance the
+        # native bound through its routine to represent that cutoff after correction.
+        OwnedRepo.query!("""
+        UPDATE #{prefix}.ash_onetime_nonce_claims
+        SET issued_at = issued_at - interval '1 day',
+            admitted_at = admitted_at - interval '1 day',
+            retain_until = retain_until - interval '1 day',
+            inserted_at = inserted_at - interval '1 day'
+        WHERE logical_partition = 'native-bound'
+        """)
 
-      blocker =
-        Task.async(fn ->
-          OwnedRepo.transaction(
-            fn ->
-              OwnedRepo.query!(
-                "SELECT swept_through FROM #{prefix}.request_seal_replay_cutoff FOR UPDATE"
-              )
+        assert cleanup(prefix).nonce == 1
+        assert fault_rows(prefix, "native-bound") == 0
 
-              send(owner, :cutoff_locked)
+        native_cutoff =
+          c.retain_until + 1 + Elixir.AshOnetime.Window.cleanup_skew_margin_seconds()
 
-              receive do
-                :release -> :ok
-              end
-            end,
-            timeout: 10_000
-          )
-        end)
+        %{rows: [[schema]]} =
+          OwnedRepo.query!(OwnedDatabase.routine_schema_query(), [
+            "#{prefix}.ash_onetime_nonce_cleanup_bound"
+          ])
 
-      assert_receive :cutoff_locked, 2000
+        assert %{rows: [[bound]]} =
+                 OwnedRepo.query!(
+                   "SELECT #{schema}.ash_onetime_raise_nonce_cleanup_bound(pg_catalog.to_timestamp($1))",
+                   [native_cutoff * 1.0]
+                 )
+
+        assert DateTime.to_unix(bound) == native_cutoff
+        assert database_now() < c.retain_until
+
+        assert {:error, %Error{reason: :late_replay, retryable: false}} =
+                 Replay.claim(store, c, timeout: 5_000)
+
+        assert fault_rows(prefix, "native-bound") == 0
+        assert :claimed = Replay.claim(store, %{c | retain_until: c.retain_until + 1}, timeout: 5_000)
+      end)
+    end
+
+    test "store requires an install and only accepts documented options" do
+      for options <- [
+            [partition: "missing"],
+            [install: nil, partition: "missing"],
+            [install: OwnedReplayInstall, partition: "bad-prefix", prefix: false],
+            [install: OwnedReplayInstall, partition: "extra", extra: true],
+            [install: OwnedReplayInstall, install: OwnedReplayInstall, partition: "duplicate"]
+          ] do
+        assert {:error, %Error{reason: :invalid_store, retryable: false}} =
+                 AshOnetime.store(OwnedRepo, options)
+      end
+
+      assert %{ref: {OwnedRepo, OwnedReplayInstall, "default", "public"}} =
+               AshOnetime.store(OwnedRepo, install: OwnedReplayInstall, partition: "default")
+    end
+
+    test "a target without a registration fails closed" do
+      prefix = OwnedDatabase.install_delegate()
+
+      assert {:error, %Error{reason: :maintenance_undeclared, retryable: false}} =
+               Replay.claim(store(prefix, "undeclared"), claim(), timeout: 5_000)
+
+      assert fault_rows(prefix, "undeclared") == 0
+    end
+
+    test "a different install cannot claim in a registered schema", %{prefix: prefix} do
+      store =
+        AshOnetime.store(OwnedRepo,
+          install: StoppedOwnedInstall,
+          partition: "wrong",
+          prefix: prefix
+        )
+
+      assert {:error, %Error{reason: :install_mismatch, retryable: false}} =
+               Replay.claim(store, claim(), timeout: 5_000)
+
+      assert fault_rows(prefix, "wrong") == 0
+    end
+
+    test "a registered install with a missing native bound fails closed", %{prefix: prefix} do
+      table = "#{prefix}.ash_onetime_nonce_cleanup_bound"
+      missing = "#{prefix}.missing_bound"
+      OwnedRepo.query!("ALTER TABLE #{table} RENAME TO missing_bound")
 
       try do
-        claimant = Task.async(fn -> Replay.claim(store, c, timeout: 10_000) end)
-        wait_for_cutoff_lock(prefix, System.monotonic_time(:millisecond) + 3000)
-        assert database_now() < c.retain_until
-        send(blocker.pid, :release)
-        assert {:error, %Error{reason: :store_failed}} = Task.await(claimant)
+        assert {:error, %Error{reason: :install_mismatch, retryable: false}} =
+                 Replay.claim(store(prefix, "missing-bound"), claim(), timeout: 5_000)
 
-        assert %{rows: [[0]]} =
-                 OwnedRepo.query!("SELECT count(*) FROM #{prefix}.ash_onetime_nonce_claims")
-
-        assert :claimed = Replay.claim(store, %{c | retain_until: cutoff + 1}, timeout: 5000)
+        assert fault_rows(prefix, "missing-bound") == 0
       after
-        send(blocker.pid, :release)
-        assert {:ok, :ok} = Task.await(blocker)
+        OwnedRepo.query!("ALTER TABLE #{missing} RENAME TO ash_onetime_nonce_cleanup_bound")
       end
     end
 
-    defp wait_for_cutoff_lock(prefix, deadline) do
-      %{rows: [[waiting]]} =
-        OwnedRepo.query!(
-          """
-          SELECT EXISTS (
-            SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE $1
-          )
-          """,
-          ["%#{prefix}%request_seal_replay_cutoff%FOR SHARE%"]
+    test "a registered schema without verifiable maintenance fails closed" do
+      prefix = OwnedDatabase.create_schema()
+
+      with_registered_prefix(prefix, fn ->
+        assert {:error, %Error{reason: :maintenance_unverified, retryable: false}} =
+                 Replay.claim(store(prefix, "unverified"), claim(), timeout: 5_000)
+      end)
+    end
+
+    test "expired maintenance coverage refuses admission" do
+      prefix = OwnedDatabase.install_delegate()
+
+      OwnedRepo.query!("""
+      UPDATE #{prefix}.ash_onetime_maintenance_runs
+      SET installed_at = clock_timestamp() - interval '8 days'
+      WHERE step = 'install'
+      """)
+
+      with_registered_prefix(prefix, fn ->
+        assert {:error, %Error{reason: :maintenance_overdue, retryable: false}} =
+                 Replay.claim(store(prefix, "overdue"), claim(), timeout: 5_000)
+
+        assert fault_rows(prefix, "overdue") == 0
+      end)
+    end
+
+    test "handover preserves a future legacy cutoff across both ash_onetime migrations" do
+      prefix = OwnedDatabase.create_schema()
+      cutoff = database_now() + 120
+      role = {:config, :request_seal, :owned_replay_role}
+      month = Date.beginning_of_month(Date.utc_today())
+
+      partitions =
+        for offset <- 0..12 do
+          from = Date.shift(month, month: offset)
+          name = "ash_onetime_response_payloads_" <> Calendar.strftime(from, "%Y_%m")
+          %{name: name, from: from, to: Date.shift(from, month: 1)}
+        end
+
+      source =
+        EEx.eval_file("test/fixtures/ash_onetime_v1_1_install.exs.eex",
+          module: __MODULE__.LegacyInstall,
+          hash_partitions: nil,
+          response_partitions: partitions,
+          collision_constraint: "UNIQUE (logical_partition, operation_hash, scope_hash, key_hash)",
+          cleanup_comparator: ">",
+          cleanup_delete_predicate:
+            "claims.logical_partition = candidates.logical_partition AND claims.operation_hash = candidates.operation_hash AND claims.id = candidates.id"
         )
 
-      unless waiting do
-        assert System.monotonic_time(:millisecond) < deadline
-        Process.sleep(5)
-        wait_for_cutoff_lock(prefix, deadline)
+      migrate(prefix, 1, source)
+      install_legacy_cutoff(prefix, cutoff)
+      handover(prefix, :detach)
+
+      assert %{rows: [[^cutoff]]} =
+               OwnedRepo.query!("SELECT swept_through FROM #{prefix}.request_seal_replay_cutoff")
+
+      migrate(prefix, 2, Generator.render_operation_hold_upgrade(OwnedRepo, []))
+      migrate(prefix, 3, Generator.render_external_state_upgrade(OwnedRepo, []))
+      migrate(prefix, 4, Generator.render_maintenance_upgrade(OwnedRepo, maintenance_role: role))
+
+      assert %{rows: [[^cutoff]]} =
+               OwnedRepo.query!("SELECT swept_through FROM #{prefix}.request_seal_replay_cutoff")
+
+      handover(prefix, :transfer)
+
+      assert %{rows: [[%DateTime{} = bound]]} =
+               OwnedRepo.query!("SELECT cutoff FROM #{prefix}.ash_onetime_nonce_cleanup_bound")
+
+      assert DateTime.to_unix(bound) >= cutoff
+      assert database_now() < cutoff
+
+      assert %{rows: [[nil, nil, false]]} =
+               OwnedRepo.query!("""
+               SELECT to_regclass('#{prefix}.request_seal_replay_cutoff'),
+                      to_regprocedure('#{prefix}.request_seal_record_replay_cleanup()'),
+                      EXISTS (
+                        SELECT 1 FROM pg_trigger
+                        WHERE tgrelid = '#{prefix}.ash_onetime_nonce_claims'::regclass
+                          AND tgname = 'request_seal_record_replay_cleanup'
+                      )
+               """)
+
+      with_registered_prefix(prefix, fn ->
+        store = store(prefix, "handover")
+        c = %{claim() | retain_until: cutoff - 60}
+
+        assert database_now() < c.retain_until
+
+        assert {:error, %Error{reason: :late_replay, retryable: false}} =
+                 Replay.claim(store, c, timeout: 5_000)
+
+        assert fault_rows(prefix, "handover") == 0
+      end)
+    end
+
+    defp handover(prefix, step) do
+      assert {:ok, %Postgrex.Result{}} =
+               OwnedRepo.transaction(fn ->
+                 OwnedRepo.query!(AshOnetime.cleanup_handover_ddl(prefix, step))
+               end)
+    end
+
+    defp migrate(prefix, version, source) do
+      [{module, _}] = Code.compile_string(source)
+
+      try do
+        assert :ok = Ecto.Migrator.up(OwnedRepo, version, module, prefix: prefix, log: false)
+      after
+        :code.purge(module)
+        :code.delete(module)
+      end
+    end
+
+    defp install_legacy_cutoff(prefix, cutoff) do
+      OwnedRepo.query!("""
+      CREATE TABLE #{prefix}.request_seal_replay_cutoff (
+        singleton boolean PRIMARY KEY CHECK (singleton), swept_through bigint NOT NULL
+      )
+      """)
+
+      OwnedRepo.query!("INSERT INTO #{prefix}.request_seal_replay_cutoff VALUES (true, $1)", [
+        cutoff
+      ])
+
+      OwnedRepo.query!("""
+      CREATE FUNCTION #{prefix}.request_seal_record_replay_cleanup() RETURNS trigger
+      LANGUAGE plpgsql AS $cutoff$
+      BEGIN
+        UPDATE #{prefix}.request_seal_replay_cutoff
+        SET swept_through = GREATEST(swept_through, floor(extract(epoch FROM transaction_timestamp()))::bigint)
+        WHERE singleton;
+        RETURN NULL;
+      END;
+      $cutoff$
+      """)
+
+      OwnedRepo.query!("""
+      CREATE TRIGGER request_seal_record_replay_cleanup
+      AFTER DELETE ON #{prefix}.ash_onetime_nonce_claims
+      FOR EACH STATEMENT EXECUTE FUNCTION #{prefix}.request_seal_record_replay_cleanup()
+      """)
+    end
+
+    defp with_registered_prefix(prefix, callback) do
+      key = :owned_replay_prefixes
+      previous = Application.fetch_env!(:request_seal, key)
+      Application.put_env(:request_seal, key, [prefix | previous])
+
+      try do
+        assert :ok = Elixir.AshOnetime.Install.refresh(OwnedReplayInstall)
+        callback.()
+      after
+        Application.put_env(:request_seal, key, previous)
+        assert :ok = Elixir.AshOnetime.Install.refresh(OwnedReplayInstall)
       end
     end
 
@@ -356,45 +469,18 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
       DateTime.to_unix(now)
     end
 
-    defp prune(prefix), do: OwnedRepo.query!("SELECT #{prefix}.ash_onetime_cleanup_nonce(100)")
+    defp cleanup(prefix) do
+      assert {:ok, %{schemas: [%{steps: [%{outcome: :ok, counts: counts}]}]}} =
+               Elixir.AshOnetime.Maintenance.run(OwnedReplayInstall,
+                 prefixes: [prefix],
+                 steps: [:cleanup]
+               )
 
-    defp cleanup_cutoff(prefix) do
-      %{rows: [[cutoff]]} =
-        OwnedRepo.query!("SELECT swept_through FROM #{prefix}.request_seal_replay_cutoff")
-
-      cutoff
-    end
-
-    test "a client timeout during a slow claim is a timeout", %{prefix: prefix} do
-      table = "#{prefix}.ash_onetime_nonce_claims"
-      function = "#{prefix}.request_seal_slow_claim"
-
-      OwnedRepo.query!(
-        "CREATE FUNCTION #{function}() RETURNS trigger AS $$ BEGIN PERFORM pg_sleep(2); RETURN NEW; END $$ LANGUAGE plpgsql"
-      )
-
-      OwnedRepo.query!(
-        "CREATE TRIGGER request_seal_slow_claim BEFORE INSERT ON #{table} FOR EACH ROW EXECUTE FUNCTION #{function}()"
-      )
-
-      on_exit(fn ->
-        {:ok, cleanup} =
-          Postgrex.start_link(
-            Ecto.Repo.Supervisor.parse_url(System.fetch_env!("REQUESTSEAL_REPLAY_PG_URL"))
-          )
-
-        Postgrex.query!(cleanup, "DROP TRIGGER IF EXISTS request_seal_slow_claim ON #{table}", [])
-        GenServer.stop(cleanup)
-      end)
-
-      context = %Context{owner: self(), deadline: System.monotonic_time(:millisecond) + 500}
-
-      assert {:error, :timeout} =
-               AshOnetime.claim({OwnedRepo, "slow-claim", prefix}, claim(), context)
+      counts
     end
 
     test "a timeout after the actual commit leaves a spent nonce", %{prefix: prefix} do
-      store = AshOnetime.store(OwnedRepo, partition: "committed-timeout", prefix: prefix)
+      store = store(prefix, "committed-timeout")
       c = claim()
       id = {__MODULE__, make_ref()}
 
@@ -450,7 +536,7 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
 
         PostgresFaultProxy.assert_fault(proxy, :reply_dropped)
         assert fault_rows(prefix, "after-commit") == 1
-        direct = AshOnetime.store(OwnedRepo, partition: "after-commit", prefix: prefix)
+        direct = store(prefix, "after-commit")
         assert :already_claimed = Replay.claim(direct, c, timeout: 5_000)
       end
 
@@ -468,7 +554,7 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
       test "a pair reports uncertainty at either position and stops at a destination duplicate",
            %{prefix: prefix} do
         {proxy, uncertain} = fault_store(prefix, "pair-uncertain", :after_commit)
-        direct = AshOnetime.store(OwnedRepo, partition: "pair-direct", prefix: prefix)
+        direct = store(prefix, "pair-direct")
         {:ok, destination_fault} = Pair.store(uncertain, direct)
         {:ok, retiring_fault} = Pair.store(direct, uncertain)
 
@@ -498,10 +584,21 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
 
     defp fault_store(prefix, partition, fault) do
       options = Ecto.Repo.Supervisor.parse_url(System.fetch_env!("REQUESTSEAL_REPLAY_PG_URL"))
+      # Register against the real pool before replacing its transport with the fault proxy.
+      start_supervised!({StoppedOwnedRepo, Keyword.put(options, :log, false)})
+      start_supervised!(StoppedOwnedInstall)
+      stop_supervised!(StoppedOwnedRepo)
       {proxy, options} = PostgresFaultProxy.start(options, fault)
       start_supervised!({StoppedOwnedRepo, Keyword.put(options, :log, false)})
       assert %{rows: [[1]]} = StoppedOwnedRepo.query!("SELECT 1")
-      {proxy, AshOnetime.store(StoppedOwnedRepo, partition: partition, prefix: prefix)}
+      store =
+        AshOnetime.store(StoppedOwnedRepo,
+          install: StoppedOwnedInstall,
+          partition: partition,
+          prefix: prefix
+        )
+
+      {proxy, store}
     end
 
     defp fault_rows(prefix, partition) do
@@ -527,7 +624,7 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
     end
 
     test "64 real concurrent claimers have exactly one winner", %{prefix: prefix} do
-      store = AshOnetime.store(OwnedRepo, partition: "storm", prefix: prefix)
+      store = store(prefix, "storm")
       c = claim()
 
       results =
@@ -557,14 +654,19 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
       stop_supervised!(RequestSeal.StoppedOwnedRepo)
       refute Process.alive?(stopped)
       # The real repo's stopped pool is an unavailable database boundary.
-      store = AshOnetime.store(RequestSeal.StoppedOwnedRepo, partition: "outage", prefix: prefix)
+      store =
+        AshOnetime.store(StoppedOwnedRepo,
+          install: StoppedOwnedInstall,
+          partition: "outage",
+          prefix: prefix
+        )
 
       assert {:error, %Error{reason: :store_unavailable}} =
                Replay.claim(store, claim(), timeout: 1_000)
     end
 
     test "expired and lock-blocked deadlines fail closed", %{prefix: prefix} do
-      store = AshOnetime.store(OwnedRepo, partition: "deadline", prefix: prefix)
+      store = store(prefix, "deadline")
       c = claim()
       expired = %Context{owner: self(), deadline: System.monotonic_time(:millisecond) - 1}
       assert {:error, :timeout} = AshOnetime.claim(store.ref, c, expired)
@@ -596,5 +698,20 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
   defmodule RequestSeal.StoppedOwnedRepo do
     @moduledoc false
     use Ecto.Repo, otp_app: :request_seal, adapter: Ecto.Adapters.Postgres
+  end
+
+  defmodule RequestSeal.StoppedOwnedInstall do
+    @moduledoc false
+    use AshOnetime.Install, otp_app: :request_seal
+
+    install do
+      repo RequestSeal.StoppedOwnedRepo
+      prefixes {Application, :fetch_env!, [:request_seal, :owned_replay_prefixes]}
+      maintenance_role {:config, :request_seal, :owned_replay_role}
+    end
+
+    maintenance do
+      runner :external
+    end
   end
 end

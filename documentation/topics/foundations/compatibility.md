@@ -89,7 +89,7 @@ in a subsequent major release.
 | `:req` | `~> 0.7.4` | 0.7.4 | Req signing and response verification. Add Finch for transport. |
 | `:finch` | `>= 0.25.0 and < 0.26.0` | 0.25.0 | Finch transport and caller-started pools. |
 | `:ash` | `>= 3.39.2 and < 4.0.0` | 3.39.2 | Ash scope and authorization. See [CVE-2026-126333](https://cna.erlef.org/cves/CVE-2026-126333.html), [CVE-2026-135701](https://cna.erlef.org/cves/CVE-2026-135701.html), [CVE-2026-137159](https://cna.erlef.org/cves/CVE-2026-137159.html), [CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html) and [CVE-2026-137446](https://cna.erlef.org/cves/CVE-2026-137446.html). |
-| `:ash_onetime` | `~> 1.9 and >= 1.9.2` | 1.9.2 | Durable atomic replay. Requires Elixir 1.20. |
+| `:ash_onetime` | `~> 2.0` | 2.0.0 | Install-bound durable atomic replay. Requires Elixir 1.20. |
 | `:ash_hooks` | `>= 3.0.0 and < 4.0.0` | 3.0.0 | Webhook signing and verification. Requires Elixir 1.20. |
 | `:postgrex` | `>= 0.22.4 and < 0.24.0` | 0.22.4 | PostgreSQL replay storage using a caller-owned connection. |
 | `:db_connection` (development lock) | Locked | 2.10.3 | Repository test dependency. See [CVE-2026-133555](https://cna.erlef.org/cves/CVE-2026-133555.html). |

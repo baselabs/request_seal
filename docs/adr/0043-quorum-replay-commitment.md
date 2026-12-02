@@ -38,10 +38,9 @@ signer sets interpret the same wire bytes identically. Signatures and their
 dictionary fields cannot appear in the commitment input. The exclusive
 retention end is fixed in the replay policy. All qualifying signature windows
 must fit it, including when the only supplied signatures are required ones.
-Every replay store rejects a late claim at or before its greatest successful
-sweep cutoff. ETS and Postgrex advance the cutoff with deletion. The ash_onetime
-integration records the delegate's cutoff in the cleanup transaction and
-checks it before committing nonce admission.
+ETS and Postgrex advance the cutoff with deletion and refuse claims whose
+retention end is at or before it. The AshOnetime integration uses AshOnetime's
+native nonce cleanup bound during admission.
 
 ## Reasons
 

@@ -48,6 +48,11 @@
     "type reason/0",
     "type t/0"
   ],
+  "RequestSeal.AshOnetime.Custody": [
+    "function algorithms/0",
+    "function sign/4",
+    "function verify/5"
+  ],
   "RequestSeal.Custody": [
     "callback binding/2",
     "callback commit/3",
@@ -362,11 +367,12 @@
     "callback claim/3",
     "callback sweep/3",
     "function claim/3",
-    "function spend/1"
+    "function spend/1",
+    "type claim_failure/0"
   ],
   "RequestSeal.Replay.AshOnetime": [
     "function claim/3",
-    "function cleanup_guard_ddl/2",
+    "function cleanup_handover_ddl/2",
     "function store/2",
     "function sweep/3",
     "type ref/0"

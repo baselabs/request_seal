@@ -271,7 +271,8 @@ module's `reason` type. Each module documents their meanings.
 ### RequestSeal.Replay.Error
 
 `:invalid_store` , `:invalid_claim` , `:invalid_options` , `:store_unavailable` ,
-`:store_indeterminate` , `:store_timeout` , `:store_full` , `:store_failed` .
+`:store_indeterminate`, `:store_timeout`, `:store_full`, `:store_failed`, `:late_replay`,
+`:maintenance_undeclared`, `:install_mismatch`, `:maintenance_unverified`, `:maintenance_overdue`.
 
 ### RequestSeal.Discovery.Error
 

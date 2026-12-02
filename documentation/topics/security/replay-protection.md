@@ -196,22 +196,18 @@ successful sweep cutoff, including after sweeps that remove zero entries. A late
 claim, ETS checks that the calling process and applicable local lifetime owners are still alive. A
 committed claim remains spent after cancellation.
 
-For durable replay, prefer `RequestSeal.Replay.AshOnetime` with optional `{:ash_onetime, "~> 1.9 and >=
-1.9.2", optional: true}` on Elixir 1.20 or newer. Install ash_onetime's migrations in your existing repo
-using `mix ash_onetime.gen.migrations --repo MyApp.Repo`, then `mix ecto.migrate`, as specified by its
-public [migration task](https://hexdocs.pm/ash_onetime/Mix.Tasks.AshOnetime.Gen.Migrations.html) and
-[transaction contract](https://hexdocs.pm/ash_onetime/AshOnetime.Transaction.html).
+For durable replay, use `RequestSeal.Replay.AshOnetime`. See [compatibility](../foundations/compatibility.md#supported-dependencies)
+for the dependency range. Install the database schema and supervise an `AshOnetime.Install` after the
+repo and its Oban instance, if used. Follow the [AshOnetime operations guide](https://hexdocs.pm/ash_onetime/operations.html)
+to declare and schedule maintenance. For an existing RequestSeal store, follow the
+[upgrade guide](../../how-to/upgrading-to-2.0.md#migrate-replay-stores).
 
-In each new schema, run `RequestSeal.Replay.AshOnetime.cleanup_guard_ddl(prefix, 0)` in order in one
-migration transaction after the delegate's migrations. For a previously used schema, pause all nonce
-writers and pruning, establish a trusted upper bound on prior prune timestamps, and supply that bound
-instead of `0`. A clock reading alone cannot establish the bound after a clock rollback. Keep admission
-closed if the bound is unknown. Given your existing `repo` and schema `prefix` (`nil` for its default
-schema):
+Given your running `repo`, supervised `install` module, and its schema `prefix` (`nil` selects
+`"public"`):
 
 ```elixir
 durable_store = RequestSeal.Replay.AshOnetime.store(repo,
-  partition: "demo-api", prefix: prefix)
+  install: install, partition: "demo-api", prefix: prefix)
 durable_replay = %{replay | store: durable_store}
 {:ok, durable_policy} = RequestSeal.Policy.new(%{Map.from_struct(policy) | replay: durable_replay})
 {:ok, durable_signed} = RequestSeal.sign(message, signing, handle)
@@ -221,15 +217,20 @@ durable_replay = %{replay | store: durable_store}
 
 Each claim commits in its own READ COMMITTED repo transaction under the remaining deadline. Direct
 adapter calls from an enclosing repo transaction fail. Namespace and commitment bytes are base64url
-encoded. ash_onetime enforces nonce uniqueness and uses its database clock and retention margin for
-cleanup eligibility. RequestSeal records the latest cutoff inside the delegate's cleanup transaction. A
-claim checks that persisted cutoff and the current database clock before commit.
+encoded. AshOnetime owns nonce uniqueness, the cleanup margin, and the persisted cleanup bound.
+A proof whose cleanup deadline is at or before that bound cannot create a new claim. Duplicate
+claims never extend retention. A timeout can leave a committed nonce.
 
-It rolls back if its retention ends at or before either boundary. Duplicate claims do not extend
-retention. A timeout can leave a committed nonce. `RequestSeal.Replay.AshOnetime.sweep/3` returns
-`{:error, :externally_managed}`; use `mix ash_onetime.prune` or its Oban cleanup worker. For atomic nonce
+Keep `max_age` fixed for an operation. Raising it can extend a proof's cleanup deadline and readmit
+a proof whose claim was already swept. Before raising it, drain the old policy and wait a full
+retention period under the proposed window after the last old proof. For operation and quorum
+policies that use an explicit retention end, keep that end fixed as well.
+
+`RequestSeal.Replay.AshOnetime.sweep/3` returns `{:error, :externally_managed}`. Schedule
+`AshOnetime.Oban.MaintenanceWorker` on `:ash_onetime_maintenance` or run
+`mix ash_onetime.maintain --install MyApp.Onetime` with an external scheduler. For atomic nonce
 spending with an application effect, verify with replay explicitly `:not_required` and call
-`AshOnetime.Transaction.nonce/2` inside that application's transaction.
+`AshOnetime.Transaction.nonce/2` with `install:` and the schema inside the effect transaction.
 
 The Postgrex-only adapter remains available. For PostgreSQL, add `:postgrex` (`>= 0.22.4 and < 0.24.0`),
 start the Postgrex application and your connection, execute the SQL returned by
@@ -266,7 +267,8 @@ means a prior claim exists. `:commitment_failed` means your function failed or r
 result. `:store_unavailable`, `:store_indeterminate`, `:store_timeout`, and `:store_failed` reject
 authentication, including full stores. A single deadline covers commitment and atomic storage; caller
 cancellation stops work but cannot undo a committed claim. `:store_unavailable` confirms that the call
-stored nothing.
+stored nothing. Direct store callers can inspect the native-bound and maintenance
+reasons in `RequestSeal.Replay.Error`.
 
 An indeterminate or timed-out claim may have committed. No replay error permits automatic retry. The
 sender signs a new request to retry. `:retention_exceeded` rejects before the claim when a signature
