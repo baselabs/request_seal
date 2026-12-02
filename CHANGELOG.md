@@ -40,8 +40,8 @@
   upper bound on prior sweeps.
 - Adopt AshOnetime 2.x for durable replay. The store requires a host-owned install
   and uses AshOnetime's native nonce cleanup bound. Transfer a legacy cutoff with
-  `RequestSeal.Replay.AshOnetime.cleanup_handover_ddl/2`. Direct replay claims report
-  specific nonretryable install and maintenance refusals.
+  `RequestSeal.Replay.AshOnetime.cleanup_handover_ddl/2`. Replay claims and verification
+  preserve specific nonretryable nonce-window, install, and maintenance refusals.
 - Use `RequestSeal.AshOnetime.Custody` for AshOnetime token signing and verification
   with RequestSeal key handles.
 - Require durable replay adapters to own their commit and preserve the

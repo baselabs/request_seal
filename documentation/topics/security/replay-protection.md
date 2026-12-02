@@ -140,9 +140,10 @@ one freshness bound per namespace; duplicate claims never extend retention. Clai
 entries, and no RequestSeal adapter schedules a background sweep.
 
 Each successful sweep raises the store's cutoff, including when it removes zero entries. An older
-sweep never lowers it. The store atomically refuses claims whose retention ends at or before its
-cutoff, even if verification started earlier. The adapter returns `{:error, :failure}` and the
-public API returns `:store_failed` .
+sweep never lowers it. ETS and Postgrex atomically refuse claims whose retention ends at or before
+their cutoff, even if verification started earlier. Those adapters return `{:error, :failure}`
+and the public API returns `:store_failed`. AshOnetime uses its proof cleanup deadline and reports
+`:late_replay` when the native bound refuses the claim.
 
 ## Move replay claims to a new store
 
@@ -267,8 +268,13 @@ means a prior claim exists. `:commitment_failed` means your function failed or r
 result. `:store_unavailable`, `:store_indeterminate`, `:store_timeout`, and `:store_failed` reject
 authentication, including full stores. A single deadline covers commitment and atomic storage; caller
 cancellation stops work but cannot undo a committed claim. `:store_unavailable` confirms that the call
-stored nothing. Direct store callers can inspect the native-bound and maintenance
-reasons in `RequestSeal.Replay.Error`.
+stored nothing.
+
+AshOnetime reports `:late_replay` when the nonce window has ended or the cleanup bound refuses it.
+The install and maintenance reasons are `:maintenance_undeclared`, `:install_mismatch`,
+`:maintenance_unverified`, and `:maintenance_overdue`. Verification and caller spending return
+these reasons at layer `:replay` in `RequestSeal.Error`. Direct claims return them in
+`RequestSeal.Replay.Error`.
 
 An indeterminate or timed-out claim may have committed. No replay error permits automatic retry. The
 sender signs a new request to retry. `:retention_exceeded` rejects before the claim when a signature

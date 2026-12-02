@@ -26,10 +26,7 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
       }
     end
 
-    test "one pending spend wins and writes both managed stores", %{prefix: prefix} do
-      destination = store(prefix, "pending-destination")
-      retiring = store(prefix, "pending-retiring")
-      assert {:ok, pair} = Pair.store(destination, retiring)
+    defp signed_nonce(store, spend \\ :verification) do
       {:ok, handle} = RequestSeal.Custody.Local.generate("ed25519", [])
       on_exit(fn -> RequestSeal.Custody.Local.release(handle) end)
       {:ok, key} = RequestSeal.Custody.public_key(handle)
@@ -57,11 +54,20 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
                    identifier: :nonce,
                    namespace: "pending",
                    commitment: fn facts -> {:ok, facts.identifier} end,
-                   store: pair,
+                   store: store,
                    timeout: 5_000,
-                   spend: :caller
+                   spend: spend
                  }
                })
+
+      {signed, policy, nonce}
+    end
+
+    test "one pending spend wins and writes both managed stores", %{prefix: prefix} do
+      destination = store(prefix, "pending-destination")
+      retiring = store(prefix, "pending-retiring")
+      assert {:ok, pair} = Pair.store(destination, retiring)
+      {signed, policy, nonce} = signed_nonce(pair, :caller)
 
       assert {:ok, %{replay: %Replay.Pending{} = pending}} =
                RequestSeal.verify(signed, policy, label: "sig")
@@ -208,9 +214,14 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
 
     test "the native bound refuses a late replay after cleanup" do
       prefix = OwnedDatabase.install_delegate()
+
       with_registered_prefix(prefix, fn ->
         store = store(prefix, "native-bound")
-        c = %{claim() | retain_until: database_now() + 120}
+        {signed, policy, _} = signed_nonce(store, :caller)
+
+        assert {:ok, %{replay: %Replay.Pending{claim: c} = pending}} =
+                 RequestSeal.verify(signed, policy, label: "sig")
+
         assert :claimed = Replay.claim(store, c, timeout: 5_000)
 
         # Age the row as if PostgreSQL had advanced before cleanup. Advance the
@@ -247,6 +258,16 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
         assert {:error, %Error{reason: :late_replay, retryable: false}} =
                  Replay.claim(store, c, timeout: 5_000)
 
+        assert_verification_refusal(
+          signed,
+          put_in(policy.replay[:spend], :verification),
+          :late_replay
+        )
+
+        assert {:error,
+                %RequestSeal.Error{reason: :late_replay, layer: :replay, retryable: false}} =
+                 Replay.spend(pending)
+
         assert fault_rows(prefix, "native-bound") == 0
         assert :claimed = Replay.claim(store, %{c | retain_until: c.retain_until + 1}, timeout: 5_000)
       end)
@@ -270,10 +291,12 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
 
     test "a target without a registration fails closed" do
       prefix = OwnedDatabase.install_delegate()
+      store = store(prefix, "undeclared")
 
       assert {:error, %Error{reason: :maintenance_undeclared, retryable: false}} =
-               Replay.claim(store(prefix, "undeclared"), claim(), timeout: 5_000)
+               Replay.claim(store, claim(), timeout: 5_000)
 
+      assert_verification_refusal(store, :maintenance_undeclared)
       assert fault_rows(prefix, "undeclared") == 0
     end
 
@@ -288,6 +311,7 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
       assert {:error, %Error{reason: :install_mismatch, retryable: false}} =
                Replay.claim(store, claim(), timeout: 5_000)
 
+      assert_verification_refusal(store, :install_mismatch)
       assert fault_rows(prefix, "wrong") == 0
     end
 
@@ -310,8 +334,12 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
       prefix = OwnedDatabase.create_schema()
 
       with_registered_prefix(prefix, fn ->
+        store = store(prefix, "unverified")
+
         assert {:error, %Error{reason: :maintenance_unverified, retryable: false}} =
-                 Replay.claim(store(prefix, "unverified"), claim(), timeout: 5_000)
+                 Replay.claim(store, claim(), timeout: 5_000)
+
+        assert_verification_refusal(store, :maintenance_unverified)
       end)
     end
 
@@ -325,11 +353,126 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
       """)
 
       with_registered_prefix(prefix, fn ->
-        assert {:error, %Error{reason: :maintenance_overdue, retryable: false}} =
-                 Replay.claim(store(prefix, "overdue"), claim(), timeout: 5_000)
+        store = store(prefix, "overdue")
 
+        assert {:error, %Error{reason: :maintenance_overdue, retryable: false}} =
+                 Replay.claim(store, claim(), timeout: 5_000)
+
+        {signed, policy, _} = signed_nonce(store)
+        assert_verification_refusal(signed, policy, :maintenance_overdue)
+        assert_quorum_refusal(signed, policy, store)
+        assert_web_bot_auth_refusal(store)
         assert fault_rows(prefix, "overdue") == 0
       end)
+    end
+
+    defp assert_verification_refusal(store, reason) do
+      {signed, policy, _} = signed_nonce(store)
+      assert_verification_refusal(signed, policy, reason)
+    end
+
+    defp assert_verification_refusal(signed, policy, reason) do
+      id = make_ref()
+      event = [:request_seal, :replay, :claim]
+
+      handler = fn _, _, metadata, ref -> send(self(), {ref, metadata}) end
+      assert :ok = :telemetry.attach(id, event, handler, id)
+
+      try do
+        assert {:error, %RequestSeal.Error{reason: ^reason, layer: :replay, retryable: false}} =
+                 RequestSeal.verify(signed, policy, label: "sig")
+
+        assert_received {^id, %{outcome: :error, reason: ^reason}}
+      after
+        :telemetry.detach(id)
+      end
+    end
+
+    defp assert_quorum_refusal(signed, policy, store) do
+      slot = %{
+        id: :signer,
+        label: "sig",
+        required: true,
+        policy: %{policy | replay: :not_required}
+      }
+
+      assert {:ok, quorum} =
+               RequestSeal.Quorum.new(%{
+                 slots: [slot],
+                 mode: :all,
+                 unit: :key,
+                 invalid: :reject,
+                 unexpected: :reject,
+                 replay: %{
+                   identifier: {:nonce, :shared},
+                   scope: :namespace,
+                   namespace: "quorum",
+                   retain_until: policy.freshness.clock.() + 120,
+                   store: store,
+                   timeout: 5_000
+                 }
+               })
+
+      assert {:error,
+              %RequestSeal.Error{
+                reason: :maintenance_overdue,
+                layer: :replay,
+                retryable: false
+              }} =
+               RequestSeal.verify_quorum(signed, quorum,
+                 deadline: System.monotonic_time(:millisecond) + 5_000
+               )
+    end
+
+    defp assert_web_bot_auth_refusal(store) do
+      {:ok, handle} = RequestSeal.Custody.Local.generate("ed25519", [])
+      on_exit(fn -> RequestSeal.Custody.Local.release(handle) end)
+      {:ok, key} = RequestSeal.Custody.public_key(handle)
+      {:ok, thumbprint} = RequestSeal.PublicKey.thumbprint(key)
+      {:ok, message} = RequestSeal.Message.request("GET", "https://example.test/", [], nil)
+      now = System.system_time(:second)
+
+      spec = %{
+        label: "crawler",
+        agent: %{location: "https://crawler.example", type: :directory},
+        key: key,
+        algorithm: "ed25519",
+        created: now,
+        expires: now + 60,
+        nonce: "crawl-overdue"
+      }
+
+      assert {:ok, signed} = RequestSeal.WebBotAuth.sign(message, spec, handle)
+
+      held = fn
+        %{keyid: ^thumbprint} -> {:ok, %{algorithm: "ed25519", key: key}}
+        _ -> :error
+      end
+
+      assert {:ok, policy} =
+               RequestSeal.WebBotAuth.Policy.new(%{
+                 algorithms: ["ed25519"],
+                 agents: fn _ -> :error end,
+                 cache: nil,
+                 unresolved: {:held_keys, held},
+                 freshness: %{clock: fn -> now end, skew: 0, max_age: 60},
+                 content: :not_required,
+                 replay: %{
+                   identifier: :nonce,
+                   namespace: "crawlers",
+                   commitment: fn facts -> {:ok, facts.identifier} end,
+                   store: store,
+                   timeout: 5_000
+                 }
+               })
+
+      assert {:error,
+              %RequestSeal.Error{
+                reason: :maintenance_overdue,
+                layer: :replay,
+                retryable: false
+              }} =
+               RequestSeal.WebBotAuth.verify(signed, policy)
     end
 
     test "handover preserves a future legacy cutoff across both ash_onetime migrations" do

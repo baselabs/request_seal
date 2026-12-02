@@ -157,7 +157,9 @@ defmodule RequestSeal do
         `:digest_mismatch`, `:body_unavailable`.
       * `:replay` - `:missing_replay_identifier`, `:retention_exceeded`,
         `:ambiguous_replay_scope`, `:commitment_failed`, `:replayed`, `:store_unavailable`,
-        `:store_indeterminate`, `:store_timeout`, `:store_failed`.
+        `:store_indeterminate`, `:store_timeout`, `:store_failed`, `:late_replay`,
+        `:maintenance_undeclared`, `:install_mismatch`, `:maintenance_unverified`,
+        `:maintenance_overdue`.
 
       Meanings: `RequestSeal.Error`.
 
@@ -226,6 +228,7 @@ defmodule RequestSeal do
   excludes signature labels, key IDs, signature bytes and the selected set.
   The default spends the claim atomically. With `spend: :caller`, pass the
   pending claim in the result's `replay` field to `RequestSeal.Replay.spend/1`.
+  Claim refusals return a `RequestSeal.Error` at layer `:replay`.
 
   Pass optional `:accept_signature` requests from `RequestSeal.AcceptSignature`
   to check their label, coverage and signed parameters before claiming.

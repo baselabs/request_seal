@@ -116,8 +116,9 @@ defmodule RequestSeal.WebBotAuth do
       content: `:digest_not_covered`, `:digest_unsupported`, `:digest_mismatch`,
       `:body_unavailable`; replay: `:missing_replay_identifier`, `:ambiguous_replay_scope`,
       `:retention_exceeded`, `:commitment_failed`, `:replayed`,
-      `:store_unavailable`, `:store_indeterminate`, `:store_timeout`, `:store_failed`. Other reasons:
-      see `RequestSeal.Error`.
+      `:store_unavailable`, `:store_indeterminate`, `:store_timeout`, `:store_failed`,
+      `:late_replay`, `:maintenance_undeclared`, `:install_mismatch`,
+      `:maintenance_unverified`, `:maintenance_overdue`. Other reasons: see `RequestSeal.Error`.
 
   ## Examples
 

@@ -338,7 +338,16 @@ defmodule RequestSeal.Replay do
   defp authentication_result(other), do: other
 
   defp authentication_reason(reason)
-       when reason in [:store_unavailable, :store_indeterminate, :store_timeout],
+       when reason in [
+              :store_unavailable,
+              :store_indeterminate,
+              :store_timeout,
+              :late_replay,
+              :maintenance_undeclared,
+              :install_mismatch,
+              :maintenance_unverified,
+              :maintenance_overdue
+            ],
        do: reason
 
   defp authentication_reason(_), do: :store_failed

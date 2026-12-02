@@ -110,8 +110,14 @@ defmodule RequestSeal.Error do
     `:commitment_failed` (callback fault, error, malformed or oversized key),
     `:replayed`, `:store_unavailable` (the claim was never sent),
     `:store_indeterminate` (the claim result was lost), `:store_timeout`,
-    `:store_failed` (capacity, adapter fault, or contract violation). The
-    nonce may be spent after an indeterminate result or timeout.
+    `:store_failed` (capacity, adapter fault, or contract violation).
+    The nonce may be spent after an indeterminate result or timeout.
+  * AshOnetime `:replay` refusals include `:late_replay` (the nonce window has ended
+    or its cleanup deadline is at or before the bound), `:maintenance_undeclared` (no live
+    install registration), `:install_mismatch` (wrong install or a required
+    database object is absent), `:maintenance_unverified` (maintenance lacks
+    a current verified verdict), and `:maintenance_overdue` (maintenance passed
+    its refusal deadline or partition coverage is below the admission floor).
   """
   defstruct [:reason, :layer, :correlation, :message, :source, retryable: false, detail: nil]
 
@@ -134,6 +140,7 @@ defmodule RequestSeal.Error do
           | :duplicate_parameter
           | :expired
           | :inapplicable_component
+          | :install_mismatch
           | :internal
           | :invalid_accept_signature
           | :invalid_binding
@@ -155,8 +162,12 @@ defmodule RequestSeal.Error do
           | :key_fingerprint_unknown
           | :label_in_use
           | :label_mismatch
+          | :late_replay
           | :lifetime_exceeded
           | :limit
+          | :maintenance_overdue
+          | :maintenance_undeclared
+          | :maintenance_unverified
           | :missing_created
           | :missing_expires
           | :missing_replay_identifier

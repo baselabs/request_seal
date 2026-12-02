@@ -690,17 +690,22 @@
       "store_unavailable",
       "store_indeterminate",
       "store_timeout",
+      "late_replay",
+      "maintenance_undeclared",
+      "install_mismatch",
+      "maintenance_unverified",
+      "maintenance_overdue",
       "store_failed"
     ],
-    "comment": "lib/request_seal/replay.ex:336: authentication_reason/1 preserves unavailable, indeterminate, and timeout and maps other store errors to store_failed."
+    "comment": "lib/request_seal/replay.ex:336: authentication_reason/1 preserves bounded replay refusals and maps other store errors to store_failed."
   },
   {
     "file": "lib/request_seal/replay.ex",
-    "line": 386,
+    "line": 395,
     "expression": "reason",
     "kind": "replay",
     "allows": [],
-    "comment": "lib/request_seal/replay.ex:386: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/replay.ex:395: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/signature_base.ex",
@@ -820,7 +825,7 @@
   },
   {
     "file": "lib/request_seal/web_bot_auth.ex",
-    "line": 272,
+    "line": 273,
     "expression": "reason",
     "kind": "core",
     "allows": [
@@ -831,33 +836,33 @@
       "missing_expires",
       "too_old"
     ],
-    "comment": "lib/request_seal/web_bot_auth.ex:272: Forwards the closed RequestSeal.Freshness clock and endpoint reasons."
+    "comment": "lib/request_seal/web_bot_auth.ex:273: Forwards the closed RequestSeal.Freshness clock and endpoint reasons."
   },
   {
     "file": "lib/request_seal/web_bot_auth.ex",
-    "line": 715,
+    "line": 716,
     "expression": "reason",
     "kind": "core",
     "allows": [
       "ambiguous_replay_scope",
       "missing_replay_identifier"
     ],
-    "comment": "lib/request_seal/web_bot_auth.ex:715: Forwards the closed RequestSeal.Replay.Commitment scope and identifier reasons."
+    "comment": "lib/request_seal/web_bot_auth.ex:716: Forwards the closed RequestSeal.Replay.Commitment scope and identifier reasons."
   },
   {
     "file": "lib/request_seal/web_bot_auth.ex",
-    "line": 1017,
+    "line": 1018,
     "expression": "reason",
     "kind": "core",
     "allows": [],
-    "comment": "lib/request_seal/web_bot_auth.ex:1017: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/web_bot_auth.ex:1018: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/web_bot_auth.ex",
-    "line": 1022,
+    "line": 1023,
     "expression": "reason",
     "kind": "core",
     "allows": [],
-    "comment": "lib/request_seal/web_bot_auth.ex:1022: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/web_bot_auth.ex:1023: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   }
 ]
