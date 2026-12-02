@@ -37,8 +37,16 @@ def verification_matrix(outputs):
 
 def expected_jobs(matrix, ts_nodes, ts_native, ts_deno_os_trust):
     """Check names of the proofs as the candidate run reports them."""
-    shards = [(lane["lane"], lane["proof"]) for lane in json.loads(matrix)["include"]]
-    if sorted(shards) != [("floor", "tests"), ("latest", "analysis"), ("latest", "tests"), ("mid", "tests")]:
+    required = [("floor", "tests"), ("latest", "analysis"), ("latest", "tests"), ("mid", "tests")]
+    decoded = json.loads(matrix)
+    lanes = decoded.get("include") if isinstance(decoded, dict) else None
+    if not isinstance(lanes, list) or any(
+        not isinstance(lane, dict) or (lane.get("lane"), lane.get("proof")) not in required
+        for lane in lanes
+    ):
+        raise ValueError("Qualification requires floor, mid, latest tests, and latest analysis")
+    shards = [(lane["lane"], lane["proof"]) for lane in lanes]
+    if sorted(shards) != required:
         raise ValueError("Qualification requires floor, mid, latest tests, and latest analysis")
     nodes, native, denos = map(json.loads, (ts_nodes, ts_native, ts_deno_os_trust))
     for versions in (nodes, denos):
@@ -143,8 +151,12 @@ def main():
             matrix = qualification_matrix(matrix)
         print("matrix=" + json.dumps(matrix, separators=(",", ":")))
         return 0
-    expected = expected_jobs(environment["VERIFY_MATRIX"], environment["TS_NODES"],
-                             environment["TS_NATIVE"], environment["TS_DENO_OS_TRUST"])
+    try:
+        expected = expected_jobs(environment["VERIFY_MATRIX"], environment["TS_NODES"],
+                                 environment["TS_NATIVE"], environment["TS_DENO_OS_TRUST"])
+    except ValueError as error:
+        print(f"Qualification refused: {error}")
+        return 1
     jobs = run_jobs(environment["GITHUB_API_URL"], environment["GITHUB_REPOSITORY"],
                     environment["GITHUB_RUN_ID"], environment["GH_TOKEN"])
     refused = refusals(json.loads(environment.get("PROOFS_RESULTS", "null")), jobs, expected)

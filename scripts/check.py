@@ -60,23 +60,26 @@ SDK = ROOT / "sdks/typescript"
 
 
 def hex_declaration_differences(declared, prepared, field=""):
-    if isinstance(declared, dict) and isinstance(prepared, dict):
-        for key in sorted(declared.keys() | prepared.keys()):
-            path = f"{field}.{key}" if field else key
-            if key not in declared:
-                yield f"{path}: declared <missing>, Hex produced {prepared[key]!r}"
-            elif key not in prepared:
-                yield f"{path}: declared {declared[key]!r}, Hex produced <missing>"
-            else:
-                yield from hex_declaration_differences(declared[key], prepared[key], path)
-    elif field == "request_seal.files" and isinstance(declared, list) and all(isinstance(path, str) for path in declared):
-        declared_counts, prepared_counts = Counter(declared), Counter(prepared)
-        for path in sorted(declared_counts.keys() | prepared_counts.keys()):
-            before, after = declared_counts[path], prepared_counts[path]
-            if before != after:
-                yield f"{field}[{path!r}]: declared count {before}, Hex count {after}"
-    elif type(declared) is not type(prepared) or declared != prepared:
-        yield f"{field or '.github/hex-packages.json'}: declared {declared!r}, Hex produced {prepared!r}"
+    missing = object()
+    pending = [(field, declared, prepared)]
+    while pending:
+        field, declared, prepared = pending.pop()
+        if declared is missing:
+            yield f"{field}: declared <missing>, Hex produced {prepared!r}"
+        elif prepared is missing:
+            yield f"{field}: declared {declared!r}, Hex produced <missing>"
+        elif isinstance(declared, dict) and isinstance(prepared, dict):
+            for key in sorted(declared.keys() | prepared.keys(), reverse=True):
+                path = f"{field}.{key}" if field else key
+                pending.append((path, declared.get(key, missing), prepared.get(key, missing)))
+        elif field == "request_seal.files" and isinstance(declared, list) and all(isinstance(path, str) for path in declared):
+            declared_counts, prepared_counts = Counter(declared), Counter(prepared)
+            for path in sorted(declared_counts.keys() | prepared_counts.keys()):
+                before, after = declared_counts[path], prepared_counts[path]
+                if before != after:
+                    yield f"{field}[{path!r}]: declared count {before}, Hex count {after}"
+        elif type(declared) is not type(prepared) or declared != prepared:
+            yield f"{field or '.github/hex-packages.json'}: declared {declared!r}, Hex produced {prepared!r}"
 
 
 def check_hex_declaration():
@@ -553,13 +556,17 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
-    modes.add_argument("--notebooks-only", action="store_true", help="Run only notebooks")
-    modes.add_argument("--gate", action="store_true", help="Run only the edit-computable gates")
-    modes.add_argument("--proofs", choices=("tests", "analysis"), help="Run one hosted Elixir proof shard")
+    modes.add_argument("--notebooks-only", action="store_true",
+                       help="Run only notebooks; cannot combine with focused check flags")
+    modes.add_argument("--gate", action="store_true",
+                       help="Run only the edit-computable gates; cannot combine with focused check flags")
+    modes.add_argument("--proofs", choices=("tests", "analysis"),
+                       help="Run one hosted Elixir proof shard; cannot combine with focused check flags")
     parser.add_argument("--base", default="origin/main", help="Comparison ref for the default covering run")
     for flag in ("--ci-actions-only", "--corpus-release-only", "--sbom-only"):
         parser.add_argument(flag, dest="focused_checks", action=SelectCheck, nargs=0,
-                            help="Run only this check; can combine with other focused checks, but not with --notebooks-only")
+                            help="Run only this check; can combine with other focused checks, "
+                                 "but not with --notebooks-only, --gate, or --proofs")
     args = parser.parse_args()
     if args.focused_checks and (args.notebooks_only or args.gate or args.proofs):
         mode = "--notebooks-only" if args.notebooks_only else "--gate" if args.gate else "--proofs"

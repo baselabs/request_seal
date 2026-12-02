@@ -626,15 +626,16 @@ class DestinationRegressionTest(unittest.TestCase):
 class ReleaseWorkflowTest(unittest.TestCase):
     def test_each_focused_check_has_its_own_help_option(self):
         result = run([sys.executable, "-B", str(ROOT / "scripts/check.py"), "--help"], capture_output=True, text=True, check=True, timeout=30)
-        for flag in ("--ci-actions-only", "--corpus-release-only", "--sbom-only", "--notebooks-only"):
+        modes = ("--notebooks-only", "--gate", "--proofs")
+        for flag in ("--ci-actions-only", "--corpus-release-only", "--sbom-only", *modes):
             self.assertRegex(result.stdout, r"(?m)^  " + flag + r"\s+")
             option = re.search(r"(?m)^  " + flag + r"\s+([\s\S]*?)(?=\n  --|\Z)", result.stdout)[1]
             help_text = " ".join(option.split())
-            if flag == "--notebooks-only":
+            if flag in modes:
                 self.assertIn("cannot combine with focused check flags", help_text)
             else:
                 self.assertIn("can combine with other focused checks", help_text)
-                self.assertIn("but not with --notebooks-only", help_text)
+                self.assertIn("but not with --notebooks-only, --gate, or --proofs", help_text)
 
     def test_changelog_states_verbatim_release_notes_and_versioned_documentation(self):
         current = (ROOT / "CHANGELOG.md").read_text().split("## Unreleased 2.0.0", 1)[1].split("\n## ", 1)[0]
@@ -911,12 +912,15 @@ class ReleaseWorkflowTest(unittest.TestCase):
         for system, machine, _, _ in platforms:
             self.assertIn(system + " " + machine, str(error.exception))
 
-    def test_notebook_and_focused_modes_are_mutually_exclusive(self):
+    def test_full_modes_and_focused_checks_are_mutually_exclusive(self):
         for flag in ("--ci-actions-only", "--corpus-release-only", "--sbom-only"):
-            for flags in (("--notebooks-only", flag), (flag, "--notebooks-only")):
-                result = run([sys.executable, "-B", str(ROOT / "scripts/check.py"), *flags], capture_output=True, text=True, check=False, timeout=30)
-                self.assertEqual(2, result.returncode)
-                self.assertIn("not allowed with argument", result.stderr)
+            for mode in (("--notebooks-only",), ("--gate",), ("--proofs", "tests"), ("--proofs", "analysis")):
+                for flags in ((*mode, flag), (flag, *mode)):
+                    with self.subTest(flags=flags):
+                        result = run([sys.executable, "-B", str(ROOT / "scripts/check.py"), *flags],
+                                     capture_output=True, text=True, check=False, timeout=30)
+                        self.assertEqual(2, result.returncode)
+                        self.assertIn(f"argument {mode[0]}: not allowed with argument {flag}", result.stderr)
 
     def test_sbom_serial_binds_package_identity_and_bytes_and_sorts_graph(self):
         bom = {"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,

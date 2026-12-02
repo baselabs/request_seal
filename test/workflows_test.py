@@ -224,9 +224,13 @@ class QualificationTest(unittest.TestCase):
         )
 
     def test_inventory_refuses_missing_duplicated_or_unrecognized_lanes(self):
-        for lanes in ([], ["floor", "mid"], ["floor", "floor", "latest"], ["floor", "mid", "extra"]):
-            with self.subTest(lanes=lanes), self.assertRaises(ValueError):
-                qualify.expected_jobs(json.dumps({"include": [{"lane": lane} for lane in lanes]}), *TS_MATRICES)
+        lanes = json.loads(VERIFY_MATRIX)["include"]
+        for broken in ([], lanes[:-1], [*lanes, lanes[0]],
+                       [{**lanes[0], "lane": "extra"}, *lanes[1:]],
+                       [{**lanes[0], "proof": "extra"}, *lanes[1:]],
+                       [{"lane": "floor"}, *lanes[1:]]):
+            with self.subTest(lanes=broken), self.assertRaisesRegex(ValueError, "Qualification requires floor"):
+                qualify.expected_jobs(json.dumps({"include": broken}), *TS_MATRICES)
         source = (ROOT / "scripts/qualify.py").read_text()
         self.assertNotIn(".tool-versions", source)
         self.assertNotIn("import toolchain", source)
@@ -696,7 +700,16 @@ class QualificationTest(unittest.TestCase):
         self.assertEqual(verify_plt["with"], {key: plt["with"][key] for key in ("key", "path")})
         self_check = ci["release-gate-self-check"]
         restored_benchmark, = restores(self_check)
-        self.assertEqual({key: benchmark["with"][key] for key in ("key", "path")}, restored_benchmark["with"])
+        for output in ("elixir", "otp"):
+            self.assertEqual("${{ steps.pins.outputs." + output + " }}", ci["gate"]["outputs"][output])
+            self.assertEqual(ci["gate"]["outputs"][output], warmer["toolchain"]["outputs"][output])
+        self.assertEqual(
+            next(step for step in warmer["toolchain"]["steps"] if step.get("id") == "pins"),
+            next(step for step in ci["gate"]["steps"] if step.get("id") == "pins"),
+        )
+        # Each workflow reads the same pins through its own producer.
+        benchmark_key = benchmark["with"]["key"].replace("needs.toolchain.outputs.", "needs.gate.outputs.")
+        self.assertEqual({"key": benchmark_key, "path": benchmark["with"]["path"]}, restored_benchmark["with"])
         self.assertIn(template("latest", "needs.gate.outputs", "prod"), restored_benchmark["with"]["key"])
         steps = self_check["steps"]
         run = next(step for step in steps if "scripts/jwe_release_gates.py round" in step.get("run", ""))
@@ -755,7 +768,8 @@ class TypeScriptWorkflowTest(unittest.TestCase):
 
     def test_sdk_workflow_preserves_lanes_and_uses_the_warmers_download_cache(self):
         ci = jobs(text("ci.yml"))
-        warmer = jobs(text("cache-warmer.yml"))["npm"]
+        warmer_jobs = jobs(text("cache-warmer.yml"))
+        warmer = warmer_jobs["npm"]
         lookup = next(step for step in warmer["steps"] if step.get("id") == "npm-cache")
         save = next(step for step in warmer["steps"] if step_identity(step) == "actions/cache/save")
         cache = dict(lookup["with"])
@@ -764,6 +778,18 @@ class TypeScriptWorkflowTest(unittest.TestCase):
         self.assertIn("hashFiles('sdks/typescript/**/package-lock.json')", cache["key"])
         self.assertEqual({"path": cache["path"], "key": "${{ steps.npm-cache.outputs.cache-primary-key }}"},
                          save["with"])
+        self.assertEqual("${{ steps.npm-manager.outputs.npm }}", ci["gate"]["outputs"]["npm"])
+        self.assertEqual(ci["gate"]["outputs"]["npm"], warmer_jobs["toolchain"]["outputs"]["npm"])
+        self.assertEqual(
+            next(step for step in warmer_jobs["toolchain"]["steps"] if step.get("id") == "npm-manager"),
+            next(step for step in ci["gate"]["steps"] if step.get("id") == "npm-manager"),
+        )
+        self.assertEqual(
+            [{"path": cache["path"], "key": cache["key"].replace("needs.toolchain.outputs.npm",
+                                                               "steps.npm-manager.outputs.npm")}],
+            [step["with"] for step in ci["gate"]["steps"] if step_identity(step) == "actions/cache/restore"],
+        )
+        cache["key"] = cache["key"].replace("needs.toolchain.outputs.npm", "needs.gate.outputs.npm")
         for name in ("ts-node", "ts-native", "ts-os-trust-denied", "ts-browsers", "ts-reciprocal"):
             with self.subTest(name=name):
                 job = ci[name]
