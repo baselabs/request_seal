@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the checked-in scaffold contract on macOS and Linux; no service startup."""
+"""Run the qualification gate and changed-path proofs with the declared hosted toolchain."""
 import argparse
 import json
 import os
@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 import subprocess
 import sys
+import unittest
 
 # Support the isolated, source-only invocations allowed by the local contract.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -46,9 +47,150 @@ end
 
 
 def check_dialyzer():
-    """Analyze every warning with no source or file suppression path."""
-    run(["mix", "run", "--no-start", "-e", DIALYZER_SUPPRESSION_CHECK])
-    run(["mix", "dialyzer"])
+    run(["mix", "dialyzer"], extra_env={"MIX_ENV": "dev"})
+
+
+def check_dialyzer_source():
+    run(["mix", "run", "--no-start", "--no-compile", "--no-deps-check",
+         "-e", DIALYZER_SUPPRESSION_CHECK], extra_env={"MIX_ENV": "dev"})
+
+
+SDK = ROOT / "sdks/typescript"
+
+
+def check_hex_declaration():
+    from check_docs import public_configuration
+
+    configuration = public_configuration(ROOT)
+    metadata = run(["mix", "run", "--no-start", "--no-compile", "--no-deps-check", "-e", """
+project = Mix.Project.config()
+requirements =
+  for dependency <- project[:deps], into: %{} do
+    {name, requirement, options} = case dependency do
+      {name, requirement} -> {name, requirement, []}
+      {name, requirement, options} -> {name, requirement, options}
+    end
+    if Keyword.has_key?(options, :only) do
+      {name, nil}
+    else
+      {name, %{
+        app: Atom.to_string(Keyword.get(options, :app, name)),
+        optional: Keyword.get(options, :optional, false),
+        requirement: requirement,
+        repository: Keyword.get(options, :repo, "hexpm")
+      }}
+    end
+  end
+IO.puts(["REQUESTSEAL_HEX\t", :json.encode(%{app: project[:app], requirements: requirements})])
+"""], extra_env={"MIX_ENV": "dev"}, capture_output=True, text=True, timeout=120)
+    marker = "REQUESTSEAL_HEX\t"
+    descriptor, = (json.loads(line[len(marker):]) for line in metadata.stdout.splitlines()
+                   if line.startswith(marker))
+    actual = {"directory": ".", "app": descriptor["app"], "files": sorted(configuration["files"]),
+              "requirements": {name: value for name, value in descriptor["requirements"].items() if value}}
+    declarations = json.loads((ROOT / ".github/hex-packages.json").read_text())
+    if declarations != {"request_seal": actual}:
+        raise ValueError(".github/hex-packages.json must match the Mix package application, files and requirements")
+
+
+def check_dependency_locks():
+    names = ("mix.exs", "mix.lock", "package.json", "package-lock.json")
+    listing = run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
+                   *(f":(glob)**/{name}" for name in names)],
+                  capture_output=True, text=True).stdout
+    paths = {ROOT / name for name in listing.split("\0") if name and (ROOT / name).is_file()}
+    # The root project's test environment exposes its conditional dependencies.
+    for directory in sorted({path.parent for path in paths if path.name in names[:2]}):
+        if not all((directory / name).is_file() for name in names[:2]):
+            raise ValueError(f"{directory.relative_to(ROOT)}: mix.exs and mix.lock must be committed together")
+        mix_env = "dev"
+        if directory == ROOT:
+            mix_env = "test"
+        elif directory.is_relative_to(ROOT / "bench/release_gates"):
+            mix_env = "prod"
+        with temporary_directory(prefix="requestseal-lock-") as scratch:
+            environment = {"MIX_ENV": mix_env, "MIX_DEPS_PATH": str(Path(scratch) / "deps"),
+                           "MIX_BUILD_PATH": str(Path(scratch) / "build")}
+            run(["mix", "deps.get", "--check-locked"], directory, extra_env=environment)
+            run(["mix", "deps.unlock", "--check-unused"], directory, extra_env=environment)
+    for directory in sorted({path.parent for path in paths if path.name in names[2:]}):
+        if not all((directory / name).is_file() for name in names[2:]):
+            raise ValueError(f"{directory.relative_to(ROOT)}: package.json and package-lock.json must be committed together")
+        install = directory in (SDK, SDK / "interop/reciprocal")
+        run(["npm", "ci", "--ignore-scripts", "--no-audit", *([] if install else ["--dry-run"])], directory)
+
+
+def check_postgres_declaration():
+    reference = (ROOT / ".github/postgres.ref").read_text().removesuffix("\n")
+    if not re.fullmatch(r"ghcr\.io/baselabs/postgres:\d+\.\d+-inputs-[0-9a-f]{64}@sha256:[0-9a-f]{64}", reference):
+        raise ValueError(".github/postgres.ref must name the platform image by tag and digest")
+
+
+# These tooling tests consume generated docs, released artifacts, or a running BEAM.
+# Everything else in test/*_test.py runs on source or tooling fixtures in the gate.
+PYTHON_PROOFS = (
+    "public_docs_test.NotebookProcessTest.",
+    "process_integration_test.ProcessIntegrationTest.test_beam_death_",
+    "documentation_links_test.DocumentationLinksTest.test_current_and_published_",
+    "documentation_links_test.DocumentationLinksTest.test_failed_published_",
+    "documentation_links_test.DocumentationLinksTest.test_missing_pages_",
+    "documentation_links_test.DocumentationLinksTest.test_current_output_",
+    "documentation_links_test.DocumentationLinksTest.test_check_run_builds_",
+    "documentation_links_test.DocumentationLinksTest.test_every_approved_",
+    "documentation_links_test.DocumentationLinksTest.test_released_hex_",
+    "documentation_links_test.DocumentationLinksTest.test_unavailable_published_",
+)
+
+
+def python_checks(*, proofs):
+    def cases(suite):
+        for item in suite:
+            if isinstance(item, unittest.TestSuite):
+                yield from cases(item)
+            else:
+                yield item
+
+    discovered = unittest.defaultTestLoader.discover(str(ROOT / "test"), pattern="*_test.py")
+    suite = unittest.TestSuite(test for test in cases(discovered) if
+                               test.id().startswith(PYTHON_PROOFS) == proofs)
+    if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
+        raise SystemExit(1)
+
+
+def check_gate():
+    run(["scripts/toolchain.sh", "--self-test"])
+    check_ci_actions()
+    check_dco()
+    check_corpus_release()
+    run(["mix", "format", "--check-formatted"])
+    run(["mix", "format", "--check-formatted"], ROOT / "tools/notebooks")
+    check_hex_declaration()
+    check_postgres_declaration()
+    check_dialyzer_source()
+    run([sys.executable, "-I", "-B", "scripts/check_docs.py", "--source-only"])
+    from verify_corpus import verify
+    if any((ROOT / "corpus").rglob(".DS_Store")):
+        raise ValueError("Refusing to package corpus containing .DS_Store")
+    verify(ROOT / "corpus")
+    check_dependency_locks()
+    python_checks(proofs=False)
+    run([sys.executable, "-I", "-B", "-m", "unittest", "discover", "-v", "-s", "test",
+         "-p", "toolchain_test.py"], SDK)
+    run([sys.executable, "-I", "-B", "-m", "unittest", "discover", "-v", "-s", "test",
+         "-p", "dco_test.py"], SDK)
+    run([sys.executable, "-I", "-B", "scripts/check-dco.py"], SDK)
+    run(["npm", "run", "typecheck"], SDK)
+    run(["npm", "run", "typecheck:web"], SDK)
+    run(["npm", "run", "typecheck"], SDK / "interop/reciprocal")
+    run(["git", "cat-file", "-e", "511fed142044ccea28bdcbb317c091cb2c8a515d^{commit}"])
+    run(["node", "--experimental-strip-types", "--no-warnings", "--test", "--test-reporter=tap",
+         "test/extract-elixir-reasons.ts"], SDK, extra_env={"REQUEST_SEAL_REPO": str(ROOT)})
+    run(["bash", "scripts/red-proof.sh", "npm", "run", "test:red"], SDK)
+    # Deno forbids inherited loader paths when scoped subprocess permissions are used.
+    deno_environment = {name: value for name, value in os.environ.items() if name != "LD_LIBRARY_PATH"}
+    run(["bash", "scripts/red-proof.sh", "deno", "test", "--allow-read", "test/red/planted.test.ts"],
+        SDK, env=deno_environment)
+    run(["bash", "scripts/red-proof.sh", "bun", "test", "test/red/planted.test.ts"], SDK)
 
 
 def check_dco(root=ROOT):
@@ -311,7 +453,6 @@ def notebooks():
     run(["mix", "deps.get", "--check-locked"], tooling)
     run(["mix", "hex.audit"], tooling)
     run(["mix", "deps.audit"], tooling)
-    run(["mix", "format", "--check-formatted"], tooling)
     run(["mix", "run", "--no-start", "check.exs", "--self-test"], tooling)
     _, runtime_path = running_toolchain()
     with packed_source(runtime_path) as source, temporary_directory(prefix="requestseal-notebooks-") as temporary:
@@ -329,6 +470,55 @@ def execute_notebooks(scratch):
         print(f'PASS {entry["notebook"]}: {entry["cells"]} nonempty Elixir cells exported; completion receipt verified')
     print(f"PASS {len(manifest)} notebooks; no external peer or UI acceptance claimed")
 
+
+def test_proofs():
+    run(["mix", "test", "--warnings-as-errors"])
+    run([sys.executable, "scripts/check_optional_clients.py"])
+    run(["mix", "run", "scripts/check_corpus_mutations.exs"], extra_env={"MIX_ENV": "test"})
+
+
+def analysis_proofs():
+    run(["mix", "deps.get", "--check-locked"], extra_env={"MIX_ENV": "dev"})
+    run(["mix", "compile", "--warnings-as-errors"], extra_env={"MIX_ENV": "dev"})
+    check_dialyzer()
+    run([sys.executable, "-B", "scripts/check_jose_libraries.py"])
+    python_checks(proofs=True)
+    check_documentation()
+    run(["mix", "hex.audit"])
+    run(["mix", "deps.audit"], extra_env={"MIX_ENV": "dev"})
+    notebooks()
+
+
+def sdk_proofs():
+    for directory in (SDK / "interop", SDK / "interop/adapters", SDK / "interop/migration"):
+        run(["npm", "ci", "--ignore-scripts"], directory)
+    for task in ("build", "test", "self-checks", "conformance", "pack:check", "docs"):
+        run(["npm", "run", task], SDK)
+    run(["node", "--experimental-strip-types", "--no-warnings", "--test", "--test-reporter=tap",
+         "interop/migration/claims.test.ts"], SDK)
+
+
+def covering_proofs(base):
+    merge_base = run(["git", "merge-base", "HEAD", base], capture_output=True, text=True).stdout.strip()
+    sources = run(["git", "diff", "--name-only", "--no-renames", "-z", merge_base, "--"],
+                  capture_output=True, text=True).stdout
+    untracked = run(["git", "ls-files", "--others", "--exclude-standard", "-z"],
+                    capture_output=True, text=True).stdout
+    paths = set((sources + untracked).split("\0")) - {""}
+    shared = any(path.startswith((".github/", "scripts/", "corpus/")) or path == ".tool-versions"
+                 for path in paths)
+    elixir = any(not path.startswith(("sdks/", "documentation/", "docs/", "livebooks/", "tools/notebooks/"))
+                 and not path.endswith((".md", ".livemd")) for path in paths)
+    if shared or elixir:
+        run(["mix", "deps.get", "--check-locked"], extra_env={"MIX_ENV": "test"})
+        test_proofs()
+    if shared or any(not path.startswith("sdks/") for path in paths):
+        analysis_proofs()
+    if shared or any(path.startswith(("sdks/typescript/", "lib/", "config/")) or path in {"mix.exs", "mix.lock"}
+                     for path in paths):
+        sdk_proofs()
+
+
 if __name__ == "__main__":
     install_signal_handlers()
     class SelectCheck(argparse.Action):
@@ -337,14 +527,18 @@ if __name__ == "__main__":
             setattr(namespace, self.dest, [*selected, option_string])
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--notebooks-only", action="store_true",
-                        help="Run only notebooks; cannot combine with focused check flags")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--notebooks-only", action="store_true", help="Run only notebooks")
+    modes.add_argument("--gate", action="store_true", help="Run only the edit-computable gates")
+    modes.add_argument("--proofs", choices=("tests", "analysis"), help="Run one hosted Elixir proof shard")
+    parser.add_argument("--base", default="origin/main", help="Comparison ref for the default covering run")
     for flag in ("--ci-actions-only", "--corpus-release-only", "--sbom-only"):
         parser.add_argument(flag, dest="focused_checks", action=SelectCheck, nargs=0,
                             help="Run only this check; can combine with other focused checks, but not with --notebooks-only")
     args = parser.parse_args()
-    if args.notebooks_only and args.focused_checks:
-        parser.error("argument --notebooks-only: not allowed with argument " + args.focused_checks[0])
+    if args.focused_checks and (args.notebooks_only or args.gate or args.proofs):
+        mode = "--notebooks-only" if args.notebooks_only else "--gate" if args.gate else "--proofs"
+        parser.error(f"argument {mode}: not allowed with argument {args.focused_checks[0]}")
     try:
         focused = [
             ("--ci-actions-only", check_ci_actions),
@@ -356,26 +550,22 @@ if __name__ == "__main__":
                 if flag in args.focused_checks:
                     operation()
             raise SystemExit(0)
-        check_ci_actions()
-        if not args.notebooks_only:
-            check_dco()
-            check_corpus_release()
-            run(["mix", "format", "--check-formatted"])
-            run(["mix", "compile", "--warnings-as-errors"])
-            check_dialyzer()
-            run(["mix", "test", "--warnings-as-errors"])
-            run([sys.executable, "-B", "scripts/check_jose_libraries.py"])
-            run(["mix", "run", "scripts/check_corpus_mutations.exs"], extra_env={"MIX_ENV": "test"})
-            run([sys.executable, "scripts/check_optional_clients.py"])
-            run([sys.executable, "-m", "unittest", "discover", "-s", "test", "-p", "*_test.py"])
-            check_documentation()
-            run(["mix", "hex.audit"])
-            run(["mix", "deps.audit"])
-        notebooks()
+        if args.notebooks_only:
+            check_ci_actions()
+            run(["mix", "format", "--check-formatted"], ROOT / "tools/notebooks")
+            notebooks()
+        elif args.proofs == "tests":
+            test_proofs()
+        elif args.proofs == "analysis":
+            analysis_proofs()
+        else:
+            check_gate()
+            if not args.gate:
+                covering_proofs(args.base)
     except subprocess.TimeoutExpired as error:
         raise SystemExit(f"Command deadline exceeded after {error.timeout}s: {error.cmd}")
     except subprocess.CalledProcessError as error:
         raise SystemExit(error.returncode)
     except (ValueError, TimeoutError) as error:
         raise SystemExit(str(error))
-    print("PASS: library contract and all shipped notebooks")
+    print("PASS: selected RequestSeal checks")

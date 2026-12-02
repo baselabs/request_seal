@@ -76,6 +76,7 @@ def main():
     green = set()
     failed = False
     for directory, entry in entries:
+        print(f"RUN {entry['patch']}: {entry['test']}", flush=True)
         try:
             evidence = prove(entry, green=green, directory=directory)
         except Exception as error:

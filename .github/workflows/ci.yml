@@ -1,6 +1,21 @@
 name: CI
 # One qualification run per kci/<sha> candidate; `qualified` is its verdict, and only a
 # candidate with a successful verdict moves main.
+# CI-only checks and their inputs:
+# - Actions checkout, setup, installed-version probes, cache restores and matrix outputs use
+#   the runner's installed tools, the Actions output file and the candidate's cache namespace.
+# - The PostgreSQL composite pulls and starts the committed disposable engine for integration tests.
+# - The macOS process-ownership job exercises Darwin process groups and kqueue on macOS.
+# - The floor and mid verification jobs and the Node, Deno and Bun matrices prove compatibility
+#   on each installed runtime. Deno denied-roots proves the sandbox under its restricted permissions.
+# - Mutations require a clean candidate checkout. Browser proofs use the pinned Playwright image.
+# - Reciprocal exchange starts a real Elixir peer and PostgreSQL and retains the cross-runtime evidence.
+# - The Deno/Bun package tests and the npm dry-run listing check the built SDK on their hosted lanes.
+# - Advisory commands read the current Hex, dependency and npm feeds for the installed locks.
+# - The paired release benchmark reads Linux host counters. Its collector needs the uploaded round.
+# - The shared Hex action builds and checks exact archives and installs the unpacked package.
+#   Hex evidence needs those archives for generated-doc checks, the SBOM and signed attestations.
+# - The qualification verdict reads the current workflow run's actual job results from Actions.
 on:
   push:
     branches: ['kci/**']
@@ -21,25 +36,15 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  process-ownership-macos:
-    needs: toolchain
-    runs-on: macos-15
-    timeout-minutes: 5 # run 44281082286: cold 1m11s (<2.5m)
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: ${{ needs.toolchain.outputs.python }}
-      - name: Refuse a differing installed Python
-        env:
-          EXPECTED_PYTHON: ${{ needs.toolchain.outputs.python }}
-        run: scripts/toolchain.sh --installed "python=$EXPECTED_PYTHON"
-      - run: python3 -B -m unittest discover -s test -p processes_test.py
-  toolchain:
+  # Peak stays at 16 hosted jobs: verify 4 + Node 3 + native 2 + Deno roots 1 +
+  # macOS, mutations, release benchmark/evidence, Hex package/evidence, browsers and reciprocal.
+  gate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5 # run 44170631454: cold 10s (<2.5m)
+    # Former toolchain job: run 46674091031, cold 26s plus 274s. Measure the expanded gate on its first green.
+    timeout-minutes: 5
+    env:
+      # This job runs Mix serially. Remove when the Elixir pin includes the Mix lock fixes.
+      MIX_OS_CONCURRENCY_LOCK: 0
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       sdk-nodes: ${{ steps.sdk-matrix.outputs.nodes }}
@@ -54,10 +59,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - id: pins
         run: scripts/toolchain.sh >> "$GITHUB_OUTPUT"
-      - name: Test the shared toolchain reader
-        run: scripts/toolchain.sh --self-test
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: ${{ steps.pins.outputs.python }}
@@ -68,7 +72,7 @@ jobs:
       - id: matrix
         env:
           TOOLCHAIN_OUTPUTS: ${{ toJSON(steps.pins.outputs) }}
-        run: python3 scripts/qualify.py --matrix >> "$GITHUB_OUTPUT"
+        run: python3 scripts/qualify.py --matrix --qualification >> "$GITHUB_OUTPUT"
       - name: Read the declared npm version
         id: npm-manager
         working-directory: sdks/typescript
@@ -93,19 +97,74 @@ jobs:
           for name, value in matrices.items():
               print(f'{name}={json.dumps(value, separators=(",", ":"))}')
           PYTHON
-      - name: Check the SDK toolchain contracts
-        working-directory: sdks/typescript
-        run: python3 -I -B -m unittest discover -s test -p toolchain_test.py
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          elixir-version: ${{ steps.pins.outputs.elixir }}
+          otp-version: ${{ steps.pins.outputs.otp }}
+          version-type: strict
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.pins.outputs.nodejs }}
+          package-manager-cache: false
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: ${{ steps.pins.outputs.deno }}
+          cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ steps.pins.outputs.bun }}
+      - name: Refuse a differing installed runtime
+        env:
+          ELIXIR: ${{ steps.pins.outputs.elixir }}
+          OTP: ${{ steps.pins.outputs.otp }}
+          NODEJS: ${{ steps.pins.outputs.nodejs }}
+        run: scripts/toolchain.sh --installed "elixir=$ELIXIR" "erlang=$OTP" "nodejs=$NODEJS"
+      - name: Refuse differing native runtime versions
+        env:
+          DENO: ${{ steps.pins.outputs.deno }}
+          BUN: ${{ steps.pins.outputs.bun }}
+        run: scripts/toolchain.sh --installed "deno=$DENO" "bun=$BUN"
+      - name: Restore npm download cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm/_cacache
+          key: npm-sdk-${{ runner.os }}-${{ runner.arch }}-${{ steps.npm-manager.outputs.npm }}-${{ hashFiles('sdks/typescript/**/package-lock.json') }}
+      - name: Install the declared package manager
+        env:
+          EXPECTED_NPM: ${{ steps.npm-manager.outputs.npm }}
+        run: |
+          npm install --global "npm@$EXPECTED_NPM" --ignore-scripts
+          test "$(npm --version)" = "$EXPECTED_NPM"
+      - name: Run the edit-computable checks
+        run: python3 -B scripts/check.py --gate
+  process-ownership-macos:
+    needs: gate
+    runs-on: macos-15
+    timeout-minutes: 5 # run 46690776518: cold 112s plus 188s
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ needs.gate.outputs.python }}
+      - name: Refuse a differing installed Python
+        env:
+          EXPECTED_PYTHON: ${{ needs.gate.outputs.python }}
+        run: scripts/toolchain.sh --installed "python=$EXPECTED_PYTHON"
+      - run: python3 -B -m unittest discover -v -s test -p processes_test.py
   verify:
-    name: verify (${{ matrix.lane }})
-    needs: toolchain
+    name: verify (${{ matrix.lane }}${{ matrix.proof == 'analysis' && ' analysis' || '' }})
+    needs: gate
     runs-on: ubuntu-24.04
-    # floor: run 44281082286 cold 14m02s (slower than 44295770186's 11m52s).
-    # mid/latest: run 44295770186 cold 11m02s/25m27s; latest's PLT restore missed.
+    # Latest shards inherit the unsplit ceiling: run 45224811554, 26m15s plus 24m45s.
+    # Floor: run 46091034026, 15m42s plus 13m18s. Mid: run 45224811554, 11m11s plus 11m49s.
+    # Measure the latest shards separately on their first green.
     timeout-minutes: ${{ matrix.lane == 'latest' && 51 || matrix.lane == 'floor' && 29 || 23 }}
     strategy:
+      max-parallel: 4
       fail-fast: false
-      matrix: ${{ fromJSON(needs.toolchain.outputs.matrix) }}
+      matrix: ${{ fromJSON(needs.gate.outputs.matrix) }}
     env:
       REQUESTSEAL_TEST_PG_SERVER: rs-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
       # Job env cannot read the env context; the URL repeats the workflow's fixture values.
@@ -122,22 +181,23 @@ jobs:
           version-type: strict
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: ${{ needs.toolchain.outputs.nodejs }}
+          node-version: ${{ needs.gate.outputs.nodejs }}
           package-manager-cache: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: ${{ needs.toolchain.outputs.python }}
+          python-version: ${{ needs.gate.outputs.python }}
       - name: Refuse a differing installed Python
         env:
-          EXPECTED_PYTHON: ${{ needs.toolchain.outputs.python }}
+          EXPECTED_PYTHON: ${{ needs.gate.outputs.python }}
         run: scripts/toolchain.sh --installed "python=$EXPECTED_PYTHON"
       - name: Refuse a differing installed runtime
         env:
           ELIXIR: ${{ matrix.elixir }}
           OTP: ${{ matrix.otp }}
-          NODEJS: ${{ needs.toolchain.outputs.nodejs }}
+          NODEJS: ${{ needs.gate.outputs.nodejs }}
         run: scripts/toolchain.sh --installed "elixir=$ELIXIR" "erlang=$OTP" "nodejs=$NODEJS"
       - name: Restore Mix test dependencies and build
+        if: matrix.proof == 'tests'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -153,7 +213,7 @@ jobs:
             _build/dev
           key: mix-${{ matrix.lane }}-${{ matrix.elixir }}-${{ matrix.otp }}-dev-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mix.lock') }}-${{ hashFiles('mix.exs', 'config/**/*.exs') }}
       - name: Restore Mix prod dependencies and build
-        if: matrix.lane == 'latest'
+        if: matrix.lane == 'latest' && matrix.proof == 'tests'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -161,7 +221,7 @@ jobs:
             _build/prod
           key: mix-${{ matrix.lane }}-${{ matrix.elixir }}-${{ matrix.otp }}-prod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mix.lock') }}-${{ hashFiles('mix.exs', 'config/**/*.exs') }}
       - name: Restore Dialyzer PLT
-        if: matrix.lane == 'latest'
+        if: matrix.proof == 'analysis'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -170,26 +230,26 @@ jobs:
           key: dialyzer-plt-mix-${{ matrix.lane }}-${{ matrix.elixir }}-${{ matrix.otp }}-dev-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mix.lock') }}-${{ hashFiles('mix.exs', 'config/**/*.exs') }}
       - run: mix local.hex --force
       - run: mix local.rebar --force
-      - run: mix deps.get --check-locked
+      - if: matrix.proof == 'tests'
+        run: mix deps.get --check-locked
       - uses: ./.github/actions/postgres
-      - if: matrix.lane == 'floor'
-        run: mix test --warnings-as-errors
-      - if: matrix.lane == 'mid'
+        if: matrix.proof == 'tests'
+      - if: matrix.lane != 'latest'
         run: mix test --warnings-as-errors
       - if: matrix.lane == 'floor'
         run: python3 scripts/check_optional_clients.py
-      # The latest gate also invokes check_optional_clients.py, including the
-      # ash_onetime and ash_hooks floors available on that toolchain.
-      - if: matrix.lane == 'latest'
-        run: python3 scripts/check.py
+      - if: matrix.lane == 'latest' && matrix.proof == 'tests'
+        run: python3 -B scripts/check.py --proofs tests
+      - if: matrix.proof == 'analysis'
+        run: python3 -B scripts/check.py --proofs analysis
       - uses: ./.github/actions/postgres
-        if: always()
+        if: always() && matrix.proof == 'tests'
         with:
           mode: stop
   mutations:
-    needs: toolchain
+    needs: gate
     runs-on: ubuntu-24.04
-    timeout-minutes: 16 # run 44281082286: cold 7m43s
+    timeout-minutes: 16 # run 46801729357: 683s plus 277s; prior cold run 45224811554: 489s
     env:
       MIX_ENV: test
     steps:
@@ -198,20 +258,20 @@ jobs:
           persist-credentials: false
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
-          elixir-version: ${{ needs.toolchain.outputs.elixir }}
-          otp-version: ${{ needs.toolchain.outputs.otp }}
+          elixir-version: ${{ needs.gate.outputs.elixir }}
+          otp-version: ${{ needs.gate.outputs.otp }}
           version-type: strict
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: ${{ needs.toolchain.outputs.python }}
+          python-version: ${{ needs.gate.outputs.python }}
       - name: Refuse a differing installed Python
         env:
-          EXPECTED_PYTHON: ${{ needs.toolchain.outputs.python }}
+          EXPECTED_PYTHON: ${{ needs.gate.outputs.python }}
         run: scripts/toolchain.sh --installed "python=$EXPECTED_PYTHON"
       - name: Refuse a differing installed runtime
         env:
-          ELIXIR: ${{ needs.toolchain.outputs.elixir }}
-          OTP: ${{ needs.toolchain.outputs.otp }}
+          ELIXIR: ${{ needs.gate.outputs.elixir }}
+          OTP: ${{ needs.gate.outputs.otp }}
         run: scripts/toolchain.sh --installed "elixir=$ELIXIR" "erlang=$OTP"
       - name: Restore Mix test dependencies and build
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -219,36 +279,36 @@ jobs:
           path: |
             deps
             _build/test
-          key: mix-latest-${{ needs.toolchain.outputs.elixir }}-${{ needs.toolchain.outputs.otp }}-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mix.lock') }}-${{ hashFiles('mix.exs', 'config/**/*.exs') }}
+          key: mix-latest-${{ needs.gate.outputs.elixir }}-${{ needs.gate.outputs.otp }}-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mix.lock') }}-${{ hashFiles('mix.exs', 'config/**/*.exs') }}
       - run: mix local.hex --force
       - run: mix local.rebar --force
       - run: mix deps.get --check-locked
       - name: Require every reversing mutation to turn its named test red
         run: python3 scripts/mutations.py
   release-gate-self-check:
-    needs: toolchain
+    needs: gate
     runs-on: ubuntu-24.04
-    timeout-minutes: 5 # run 45224811554: 40s
+    timeout-minutes: 5 # run 46801729357: 55s plus 245s; cold run 45224811554: 40s
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
-          elixir-version: ${{ needs.toolchain.outputs.elixir }}
-          otp-version: ${{ needs.toolchain.outputs.otp }}
+          elixir-version: ${{ needs.gate.outputs.elixir }}
+          otp-version: ${{ needs.gate.outputs.otp }}
           version-type: strict
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: ${{ needs.toolchain.outputs.python }}
+          python-version: ${{ needs.gate.outputs.python }}
       - name: Refuse a differing installed Python
         env:
-          EXPECTED_PYTHON: ${{ needs.toolchain.outputs.python }}
+          EXPECTED_PYTHON: ${{ needs.gate.outputs.python }}
         run: scripts/toolchain.sh --installed "python=$EXPECTED_PYTHON"
       - name: Refuse a differing installed runtime
         env:
-          ELIXIR: ${{ needs.toolchain.outputs.elixir }}
-          OTP: ${{ needs.toolchain.outputs.otp }}
+          ELIXIR: ${{ needs.gate.outputs.elixir }}
+          OTP: ${{ needs.gate.outputs.otp }}
         run: scripts/toolchain.sh --installed "elixir=$ELIXIR" "erlang=$OTP"
       - name: Restore benchmark dependencies and builds
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -258,30 +318,60 @@ jobs:
             ${{ runner.temp }}/release-gate-build/baseline/_build/prod
             ${{ runner.temp }}/release-gate-build/candidate/deps
             ${{ runner.temp }}/release-gate-build/candidate/_build/prod
-          key: release-gate-mix-latest-${{ needs.toolchain.outputs.elixir }}-${{ needs.toolchain.outputs.otp }}-prod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mix.lock') }}-${{ hashFiles('mix.exs', 'config/**/*.exs') }}-${{ hashFiles('bench/release_gates/*/mix.lock', 'bench/release_gates/*/mix.exs') }}
+          key: release-gate-mix-latest-${{ needs.gate.outputs.elixir }}-${{ needs.gate.outputs.otp }}-prod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mix.lock') }}-${{ hashFiles('mix.exs', 'config/**/*.exs') }}-${{ hashFiles('bench/release_gates/*/mix.lock', 'bench/release_gates/*/mix.exs') }}
       - run: mix local.hex --force
       - run: mix local.rebar --force
-      - name: Run both versions and validate the retained evidence
+      - name: Run both versions and retain the samples
         run: |
           python3 scripts/jwe_release_gates.py round --id 1 --self-check --commit "$GITHUB_SHA" \
             --build-directory "$RUNNER_TEMP/release-gate-build" \
             --output "$RUNNER_TEMP/release-gate-self-check/round.json"
-          python3 scripts/jwe_release_gates.py collect --self-check --commit "$GITHUB_SHA" \
-            --rounds "$RUNNER_TEMP/release-gate-self-check" \
-            --output "$RUNNER_TEMP/release-gate-self-check/verdict.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: release-gate-self-check
+          if-no-files-found: error
+          retention-days: 1
+          path: ${{ runner.temp }}/release-gate-self-check/
+  release-gate-evidence:
+    needs: release-gate-self-check
+    runs-on: ubuntu-24.04
+    # First standalone green pending. Run 46801729357: producer and collector together 55s plus 245s.
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: pins
+        run: scripts/toolchain.sh >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ steps.pins.outputs.python }}
+      - name: Refuse a differing installed Python
+        env:
+          EXPECTED_PYTHON: ${{ steps.pins.outputs.python }}
+        run: scripts/toolchain.sh --installed "python=$EXPECTED_PYTHON"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-gate-self-check
+          path: ${{ runner.temp }}/release-gate-self-check
+      - name: Validate the retained benchmark evidence
+        run: |
+          python3 scripts/jwe_release_gates.py collect --self-check --commit "$GITHUB_SHA" \
+            --rounds "$RUNNER_TEMP/release-gate-self-check" \
+            --output "$RUNNER_TEMP/release-gate-self-check/verdict.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-gate-verdict
           if-no-files-found: error
           retention-days: 7
           path: ${{ runner.temp }}/release-gate-self-check/
   hex-package:
     env:
       HEX_PUBLISH_MIRROR_SHA: 654fcd0ef63daf8e3f79dfeb4ca900adffd0d4e2
-    needs: toolchain
+    needs: gate
     runs-on: ubuntu-24.04
-    timeout-minutes: 90 # no green run yet
+    timeout-minutes: 6 # run 46801729357: cold 157s plus 203s
     permissions:
       contents: read
     steps:
@@ -291,22 +381,22 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: ${{ needs.toolchain.outputs.python }}
+          python-version: ${{ needs.gate.outputs.python }}
       - name: Refuse a differing installed Python
         env:
-          EXPECTED_PYTHON: ${{ needs.toolchain.outputs.python }}
+          EXPECTED_PYTHON: ${{ needs.gate.outputs.python }}
         run: scripts/toolchain.sh --installed "python=$EXPECTED_PYTHON"
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
-          elixir-version: ${{ needs.toolchain.outputs.elixir }}
-          otp-version: ${{ needs.toolchain.outputs.otp }}
+          elixir-version: ${{ needs.gate.outputs.elixir }}
+          otp-version: ${{ needs.gate.outputs.otp }}
           version-type: strict
           install-hex: false
           install-rebar: false
       - name: Refuse a differing installed runtime
         env:
-          ELIXIR: ${{ needs.toolchain.outputs.elixir }}
-          OTP: ${{ needs.toolchain.outputs.otp }}
+          ELIXIR: ${{ needs.gate.outputs.elixir }}
+          OTP: ${{ needs.gate.outputs.otp }}
         run: scripts/toolchain.sh --installed "elixir=$ELIXIR" "erlang=$OTP"
       - name: Install the shared action's Hex version
         working-directory: ${{ runner.temp }}
@@ -324,9 +414,9 @@ jobs:
   hex-evidence:
     env:
       HEX_PUBLISH_MIRROR_SHA: 654fcd0ef63daf8e3f79dfeb4ca900adffd0d4e2
-    needs: [toolchain, hex-package]
+    needs: hex-package
     runs-on: ubuntu-24.04
-    timeout-minutes: 90 # no green run yet
+    timeout-minutes: 5 # run 46760558816: cold 138s plus 162s
     permissions:
       contents: read
       id-token: write
@@ -337,24 +427,26 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - id: pins
+        run: scripts/toolchain.sh >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: ${{ needs.toolchain.outputs.python }}
+          python-version: ${{ steps.pins.outputs.python }}
       - name: Refuse a differing installed Python
         env:
-          EXPECTED_PYTHON: ${{ needs.toolchain.outputs.python }}
+          EXPECTED_PYTHON: ${{ steps.pins.outputs.python }}
         run: scripts/toolchain.sh --installed "python=$EXPECTED_PYTHON"
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
-          elixir-version: ${{ needs.toolchain.outputs.elixir }}
-          otp-version: ${{ needs.toolchain.outputs.otp }}
+          elixir-version: ${{ steps.pins.outputs.elixir }}
+          otp-version: ${{ steps.pins.outputs.otp }}
           version-type: strict
           install-hex: false
           install-rebar: false
       - name: Refuse a differing installed runtime
         env:
-          ELIXIR: ${{ needs.toolchain.outputs.elixir }}
-          OTP: ${{ needs.toolchain.outputs.otp }}
+          ELIXIR: ${{ steps.pins.outputs.elixir }}
+          OTP: ${{ steps.pins.outputs.otp }}
         run: scripts/toolchain.sh --installed "elixir=$ELIXIR" "erlang=$OTP"
       - name: Install the shared action's Hex version
         working-directory: ${{ runner.temp }}
@@ -377,14 +469,8 @@ jobs:
           tar -xzf "$RUNNER_TEMP/qualified-hex/docs.tar.gz" -C "$docs"
           python3 scripts/check_docs.py --docs-output "$docs"
           python3 -I -B -c 'import sys; from pathlib import Path; sys.path.insert(0, "scripts"); from check import check_doc_links; check_doc_links(Path(sys.argv[1]))' "$docs"
-      - name: Verify corpus and generate release evidence
+      - name: Archive the checked corpus and generate release evidence
         run: |
-          metadata="$(find corpus -name .DS_Store -print)"
-          if [ -n "$metadata" ]; then
-            echo "Refusing to package corpus containing .DS_Store" >&2
-            exit 1
-          fi
-          python3 scripts/verify_corpus.py
           evidence="$RUNNER_TEMP/request-seal-release-evidence"
           mkdir "$evidence"
           umask 022
@@ -418,8 +504,8 @@ jobs:
       run:
         shell: bash
         working-directory: sdks/typescript
-    needs: toolchain
-    timeout-minutes: 8 # Run 44376795843: slowest cold Node lane 215s; no cache restored.
+    needs: gate
+    timeout-minutes: 8 # Run 46674091031: 230s plus 250s; prior cold run 44376795843: 215s.
     name: TS Node ${{ matrix.node }}
     runs-on: ubuntu-24.04
     env:
@@ -428,9 +514,10 @@ jobs:
       REQUESTSEAL_TEST_PG_SERVER: rs-sdk-${{ github.run_id }}-${{ github.run_attempt }}
       REQUESTSEAL_REPLAY_PG_URL: postgresql://postgres:postgres@127.0.0.1:15432/requestseal_replay
     strategy:
+      max-parallel: 3
       fail-fast: false
       matrix:
-        node: ${{ fromJSON(needs.toolchain.outputs.sdk-nodes) }}
+        node: ${{ fromJSON(needs.gate.outputs.sdk-nodes) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -438,10 +525,10 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: ${{ needs.toolchain.outputs.python }}
+          python-version: ${{ needs.gate.outputs.python }}
       - name: Refuse a differing installed Python
         env:
-          EXPECTED_PYTHON: ${{ needs.toolchain.outputs.python }}
+          EXPECTED_PYTHON: ${{ needs.gate.outputs.python }}
         working-directory: .
         run: scripts/toolchain.sh --installed "python=$EXPECTED_PYTHON"
       - uses: ./.github/actions/postgres
@@ -459,10 +546,10 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.npm/_cacache
-          key: npm-sdk-${{ runner.os }}-${{ runner.arch }}-${{ needs.toolchain.outputs.npm }}-${{ hashFiles('sdks/typescript/**/package-lock.json') }}
+          key: npm-sdk-${{ runner.os }}-${{ runner.arch }}-${{ needs.gate.outputs.npm }}-${{ hashFiles('sdks/typescript/**/package-lock.json') }}
       - name: Install the declared package manager
         env:
-          EXPECTED_NPM: ${{ needs.toolchain.outputs.npm }}
+          EXPECTED_NPM: ${{ needs.gate.outputs.npm }}
         run: |
           npm install --global "npm@$EXPECTED_NPM" --ignore-scripts
           test "$(npm --version)" = "$EXPECTED_NPM"
@@ -473,30 +560,21 @@ jobs:
       - run: npm audit --prefix interop/adapters --audit-level=high
       - run: npm ci --prefix interop/migration --ignore-scripts
       - run: npm audit --prefix interop/migration --audit-level=high
-      - run: node --experimental-strip-types --no-warnings --test interop/migration/claims.test.ts
+      - run: node --experimental-strip-types --no-warnings --test --test-reporter=tap interop/migration/claims.test.ts
       # The ubuntu-24.04 runner image supplies the required OpenSSH client tools.
       - run: command -v ssh-agent ssh-keygen ssh-add && ssh -V
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
-          elixir-version: ${{ needs.toolchain.outputs.elixir }}
-          otp-version: ${{ needs.toolchain.outputs.otp }}
+          elixir-version: ${{ needs.gate.outputs.elixir }}
+          otp-version: ${{ needs.gate.outputs.otp }}
           version-type: strict
       - name: Refuse different Elixir or OTP versions
         env:
-          EXPECTED_ELIXIR: ${{ needs.toolchain.outputs.elixir }}
-          EXPECTED_OTP: ${{ needs.toolchain.outputs.otp }}
+          EXPECTED_ELIXIR: ${{ needs.gate.outputs.elixir }}
+          EXPECTED_OTP: ${{ needs.gate.outputs.otp }}
         working-directory: .
         run: scripts/toolchain.sh --installed "elixir=$EXPECTED_ELIXIR" "erlang=$EXPECTED_OTP"
-      - name: Reextract the pinned Elixir error vocabulary
-        run: |
-          git cat-file -e '511fed142044ccea28bdcbb317c091cb2c8a515d^{commit}'
-          node --experimental-strip-types --no-warnings --test test/extract-elixir-reasons.ts
-        env:
-          REQUEST_SEAL_REPO: ${{ github.workspace }}
-      - name: Prove the test runner rejects a failure
-        run: |
-          bash scripts/red-proof.sh npm run test:red
-      - run: npm run check
+      - run: npm run build && npm test && npm run self-checks && npm run conformance && npm run pack:check
       - run: npm run docs
       # High-severity audit findings block. Adjudicate each finding before changing this gate.
       - run: npm audit --audit-level=high
@@ -510,8 +588,8 @@ jobs:
       run:
         shell: bash
         working-directory: sdks/typescript
-    needs: toolchain
-    timeout-minutes: 9 # Run 44221651870: slowest cold lane, Deno 261s; run 44376795843: cold Bun 236s; no cache restored.
+    needs: gate
+    timeout-minutes: 9 # Run 46674091031: Deno 301s plus 239s, Bun 278s plus 262s; prior cold runs 44221651870 and 44376795843.
     name: TS ${{ matrix.runtime }}
     runs-on: ubuntu-24.04
     env:
@@ -520,29 +598,30 @@ jobs:
       REQUESTSEAL_TEST_PG_SERVER: rs-sdk-${{ github.run_id }}-${{ github.run_attempt }}
       REQUESTSEAL_REPLAY_PG_URL: postgresql://postgres:postgres@127.0.0.1:15432/requestseal_replay
     strategy:
+      max-parallel: 2
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.toolchain.outputs.sdk-native) }}
+        include: ${{ fromJSON(needs.gate.outputs.sdk-native) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: ${{ needs.toolchain.outputs.python }}
+          python-version: ${{ needs.gate.outputs.python }}
       - name: Refuse a differing installed Python
         env:
-          EXPECTED_PYTHON: ${{ needs.toolchain.outputs.python }}
+          EXPECTED_PYTHON: ${{ needs.gate.outputs.python }}
         working-directory: .
         run: scripts/toolchain.sh --installed "python=$EXPECTED_PYTHON"
       - uses: ./.github/actions/postgres
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: ${{ needs.toolchain.outputs.nodejs }}
+          node-version: ${{ needs.gate.outputs.nodejs }}
           package-manager-cache: false
       - name: Refuse a different Node version
         env:
-          EXPECTED_NODE: ${{ needs.toolchain.outputs.nodejs }}
+          EXPECTED_NODE: ${{ needs.gate.outputs.nodejs }}
         working-directory: .
         run: scripts/toolchain.sh --installed "nodejs=$EXPECTED_NODE"
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
@@ -565,10 +644,10 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.npm/_cacache
-          key: npm-sdk-${{ runner.os }}-${{ runner.arch }}-${{ needs.toolchain.outputs.npm }}-${{ hashFiles('sdks/typescript/**/package-lock.json') }}
+          key: npm-sdk-${{ runner.os }}-${{ runner.arch }}-${{ needs.gate.outputs.npm }}-${{ hashFiles('sdks/typescript/**/package-lock.json') }}
       - name: Install the declared package manager
         env:
-          EXPECTED_NPM: ${{ needs.toolchain.outputs.npm }}
+          EXPECTED_NPM: ${{ needs.gate.outputs.npm }}
         run: |
           npm install --global "npm@$EXPECTED_NPM" --ignore-scripts
           test "$(npm --version)" = "$EXPECTED_NPM"
@@ -580,27 +659,15 @@ jobs:
       - run: command -v ssh-agent ssh-keygen ssh-add && ssh -V
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
-          elixir-version: ${{ needs.toolchain.outputs.elixir }}
-          otp-version: ${{ needs.toolchain.outputs.otp }}
+          elixir-version: ${{ needs.gate.outputs.elixir }}
+          otp-version: ${{ needs.gate.outputs.otp }}
           version-type: strict
       - name: Refuse different Elixir or OTP versions
         env:
-          EXPECTED_ELIXIR: ${{ needs.toolchain.outputs.elixir }}
-          EXPECTED_OTP: ${{ needs.toolchain.outputs.otp }}
+          EXPECTED_ELIXIR: ${{ needs.gate.outputs.elixir }}
+          EXPECTED_OTP: ${{ needs.gate.outputs.otp }}
         working-directory: .
         run: scripts/toolchain.sh --installed "elixir=$EXPECTED_ELIXIR" "erlang=$EXPECTED_OTP"
-      - name: Prove Deno rejects a failure
-        if: matrix.runtime == 'deno'
-        run: |
-          # setup-python exports LD_LIBRARY_PATH; Deno refuses subprocesses under a scoped
-          # --allow-run while it is set, and nothing Deno starts here needs it.
-          unset LD_LIBRARY_PATH
-          bash scripts/red-proof.sh deno test --allow-read test/red/planted.test.ts
-      - name: Prove Bun rejects a failure
-        if: matrix.runtime == 'bun'
-        run: |
-          bash scripts/red-proof.sh bun test test/red/planted.test.ts
-      - run: npm run typecheck && npm run typecheck:web
       - run: npm run build
       - name: Deno core tests and conformance
         if: matrix.runtime == 'deno'
@@ -618,7 +685,7 @@ jobs:
           bun test --timeout 30000 test/*.test.ts
           bun run tools/conformance/cli.ts --corpus test/fixtures/corpus-smoke --smoke
           bun run tools/conformance/cli.ts --corpus conformance
-      - run: npm run self-checks && npm run build && npm run pack:check
+      - run: npm run self-checks && npm run pack:check
       # Findings block this lane until individually adjudicated.
       - run: npm audit --audit-level=high
       - run: npm pack --dry-run
@@ -631,14 +698,15 @@ jobs:
       run:
         shell: bash
         working-directory: sdks/typescript
-    needs: toolchain
+    needs: gate
     name: TS Deno ${{ matrix.deno }} denied OS roots
     runs-on: ubuntu-24.04
-    timeout-minutes: 5 # Run 44202576403: cold job 15s; no cache restored.
+    timeout-minutes: 5 # Run 46807110997: cold 15s plus 285s.
     strategy:
+      max-parallel: 1
       fail-fast: false
       matrix:
-        deno: ${{ fromJSON(needs.toolchain.outputs.sdk-deno-os-trust) }}
+        deno: ${{ fromJSON(needs.gate.outputs.sdk-deno-os-trust) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -662,8 +730,8 @@ jobs:
         shell: bash
         working-directory: sdks/typescript
     runs-on: ubuntu-24.04
-    needs: toolchain
-    timeout-minutes: 5 # Run 44212181768: cold job 62s in the pinned Playwright image; no cache restored.
+    needs: gate
+    timeout-minutes: 5 # Run 46807110997: 69s plus 231s in the pinned browser image; prior cold run 44212181768: 62s.
     container:
       image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f
       options: --init --ipc=host
@@ -675,21 +743,21 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: ${{ needs.toolchain.outputs.nodejs }}
+          node-version: ${{ needs.gate.outputs.nodejs }}
           package-manager-cache: false
       - name: Refuse a different Node version
         env:
-          EXPECTED_NODE: ${{ needs.toolchain.outputs.nodejs }}
+          EXPECTED_NODE: ${{ needs.gate.outputs.nodejs }}
         working-directory: .
         run: scripts/toolchain.sh --installed "nodejs=$EXPECTED_NODE"
       - name: Restore npm download cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.npm/_cacache
-          key: npm-sdk-${{ runner.os }}-${{ runner.arch }}-${{ needs.toolchain.outputs.npm }}-${{ hashFiles('sdks/typescript/**/package-lock.json') }}
+          key: npm-sdk-${{ runner.os }}-${{ runner.arch }}-${{ needs.gate.outputs.npm }}-${{ hashFiles('sdks/typescript/**/package-lock.json') }}
       - name: Install the declared package manager
         env:
-          EXPECTED_NPM: ${{ needs.toolchain.outputs.npm }}
+          EXPECTED_NPM: ${{ needs.gate.outputs.npm }}
         run: |
           npm install --global "npm@$EXPECTED_NPM" --ignore-scripts
           test "$(npm --version)" = "$EXPECTED_NPM"
@@ -712,8 +780,8 @@ jobs:
       run:
         shell: bash
         working-directory: sdks/typescript
-    needs: toolchain
-    timeout-minutes: 11 # Run 44215270545: cold job 325s; no cache restored.
+    needs: gate
+    timeout-minutes: 11 # Run 46674091031: 339s plus 321s; prior cold run 44215270545: 325s.
     runs-on: ubuntu-24.04
     env:
       REQUESTSEAL_REPLAY_ELIXIR: '1'
@@ -727,41 +795,41 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: ${{ needs.toolchain.outputs.python }}
+          python-version: ${{ needs.gate.outputs.python }}
       - name: Refuse a differing installed Python
         env:
-          EXPECTED_PYTHON: ${{ needs.toolchain.outputs.python }}
+          EXPECTED_PYTHON: ${{ needs.gate.outputs.python }}
         working-directory: .
         run: scripts/toolchain.sh --installed "python=$EXPECTED_PYTHON"
       - uses: ./.github/actions/postgres
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: ${{ needs.toolchain.outputs.nodejs }}
+          node-version: ${{ needs.gate.outputs.nodejs }}
           package-manager-cache: false
       - name: Refuse a different Node version
         env:
-          EXPECTED_NODE: ${{ needs.toolchain.outputs.nodejs }}
+          EXPECTED_NODE: ${{ needs.gate.outputs.nodejs }}
         working-directory: .
         run: scripts/toolchain.sh --installed "nodejs=$EXPECTED_NODE"
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
-          elixir-version: ${{ needs.toolchain.outputs.elixir }}
-          otp-version: ${{ needs.toolchain.outputs.otp }}
+          elixir-version: ${{ needs.gate.outputs.elixir }}
+          otp-version: ${{ needs.gate.outputs.otp }}
           version-type: strict
       - name: Refuse different Elixir or OTP versions
         env:
-          EXPECTED_ELIXIR: ${{ needs.toolchain.outputs.elixir }}
-          EXPECTED_OTP: ${{ needs.toolchain.outputs.otp }}
+          EXPECTED_ELIXIR: ${{ needs.gate.outputs.elixir }}
+          EXPECTED_OTP: ${{ needs.gate.outputs.otp }}
         working-directory: .
         run: scripts/toolchain.sh --installed "elixir=$EXPECTED_ELIXIR" "erlang=$EXPECTED_OTP"
       - name: Restore npm download cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.npm/_cacache
-          key: npm-sdk-${{ runner.os }}-${{ runner.arch }}-${{ needs.toolchain.outputs.npm }}-${{ hashFiles('sdks/typescript/**/package-lock.json') }}
+          key: npm-sdk-${{ runner.os }}-${{ runner.arch }}-${{ needs.gate.outputs.npm }}-${{ hashFiles('sdks/typescript/**/package-lock.json') }}
       - name: Install the declared package manager
         env:
-          EXPECTED_NPM: ${{ needs.toolchain.outputs.npm }}
+          EXPECTED_NPM: ${{ needs.gate.outputs.npm }}
         run: |
           npm install --global "npm@$EXPECTED_NPM" --ignore-scripts
           test "$(npm --version)" = "$EXPECTED_NPM"
@@ -775,8 +843,7 @@ jobs:
         working-directory: sdks/typescript/interop/elixir
       - run: mix deps.get --check-locked && mix hex.audit && mix deps.audit && mix compile --warnings-as-errors
         working-directory: sdks/typescript/interop/replay
-      - run: npm run typecheck --prefix interop/reciprocal
-      - run: node --experimental-strip-types --no-warnings --test test/peer-process.test.ts test/replay-reciprocal.test.ts test/reciprocal.test.ts test/reciprocal-driver.test.ts test/reciprocal-record.test.ts
+      - run: node --experimental-strip-types --no-warnings --test --test-reporter=tap test/peer-process.test.ts test/replay-reciprocal.test.ts test/reciprocal.test.ts test/reciprocal-driver.test.ts test/reciprocal-record.test.ts
       - run: npm run exchange --prefix interop/reciprocal
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -790,9 +857,9 @@ jobs:
           mode: stop
   qualified:
     if: always()
-    needs: [process-ownership-macos, toolchain, verify, mutations, release-gate-self-check, hex-package, hex-evidence, ts-node, ts-native, ts-os-trust-denied, ts-browsers, ts-reciprocal]
+    needs: [gate, process-ownership-macos, verify, mutations, release-gate-self-check, release-gate-evidence, hex-package, hex-evidence, ts-node, ts-native, ts-os-trust-denied, ts-browsers, ts-reciprocal]
     runs-on: ubuntu-24.04
-    timeout-minutes: 5 # run 44281082286: cold 5s (<2.5m)
+    timeout-minutes: 5 # run 46457518007: cold 22s plus 278s
     permissions:
       actions: read
       contents: read
@@ -802,17 +869,17 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: ${{ needs.toolchain.outputs.python }}
+          python-version: ${{ needs.gate.outputs.python }}
       - name: Refuse a differing installed Python
         env:
-          EXPECTED_PYTHON: ${{ needs.toolchain.outputs.python }}
+          EXPECTED_PYTHON: ${{ needs.gate.outputs.python }}
         run: scripts/toolchain.sh --installed "python=$EXPECTED_PYTHON"
       - name: Require every proof job in this run to have succeeded
         env:
           GH_TOKEN: ${{ github.token }}
           PROOFS_RESULTS: ${{ toJSON(needs) }}
-          VERIFY_MATRIX: ${{ needs.toolchain.outputs.matrix }}
-          TS_NODES: ${{ needs.toolchain.outputs.sdk-nodes }}
-          TS_NATIVE: ${{ needs.toolchain.outputs.sdk-native }}
-          TS_DENO_OS_TRUST: ${{ needs.toolchain.outputs.sdk-deno-os-trust }}
+          VERIFY_MATRIX: ${{ needs.gate.outputs.matrix }}
+          TS_NODES: ${{ needs.gate.outputs.sdk-nodes }}
+          TS_NATIVE: ${{ needs.gate.outputs.sdk-native }}
+          TS_DENO_OS_TRUST: ${{ needs.gate.outputs.sdk-deno-os-trust }}
         run: python3 scripts/qualify.py

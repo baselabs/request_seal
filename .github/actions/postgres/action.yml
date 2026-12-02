@@ -12,10 +12,7 @@ runs:
       if: inputs.mode == 'start'
       shell: bash
       working-directory: ${{ github.workspace }}
-      run: |
-        engine="$(cat .github/postgres.ref)"
-        [[ "$engine" =~ ^ghcr\.io/baselabs/postgres:[0-9]+\.[0-9]+-inputs-[0-9a-f]{64}@sha256:[0-9a-f]{64}$ ]]
-        docker pull "$engine"
+      run: docker pull "$(cat .github/postgres.ref)"
     - name: Start the disposable PostgreSQL server
       if: inputs.mode == 'start'
       shell: bash

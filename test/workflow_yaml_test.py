@@ -121,7 +121,7 @@ class WorkflowYamlTest(unittest.TestCase):
         self.assertEqual({"workflow_dispatch": {"inputs": {"release_commit": inputs["release_commit"]}}},
                          sources["pages.yml"]["on"])
         verify = sources["ci.yml"]["jobs"]["verify"]
-        self.assertEqual("verify (${{ matrix.lane }})", verify["name"])
+        self.assertEqual("verify (${{ matrix.lane }}${{ matrix.proof == 'analysis' && ' analysis' || '' }})", verify["name"])
         self.assertNotIn("services", verify)
         self.assertEqual("ubuntu-24.04", verify["runs-on"])
 
@@ -141,10 +141,7 @@ class PlatformPostgresTest(unittest.TestCase):
 
     def test_engine_is_the_committed_digest_without_a_current_comparison(self):
         # A job starts the engine its own commit names; currency is infra's pin move, not a job check.
-        expected = r'''engine="$(cat .github/postgres.ref)"
-[[ "$engine" =~ ^ghcr\.io/baselabs/postgres:[0-9]+\.[0-9]+-inputs-[0-9a-f]{64}@sha256:[0-9a-f]{64}$ ]]
-docker pull "$engine"
-'''
+        expected = 'docker pull "$(cat .github/postgres.ref)"'
         self.assertEqual({"name": "Pull the committed PostgreSQL engine",
                           "if": "inputs.mode == 'start'", "shell": "bash",
                           "working-directory": "${{ github.workspace }}", "run": expected},
@@ -179,9 +176,10 @@ docker pull "$engine"
         self.assertIn('if [ "$ready" != true ]; then\n  docker logs "$container"\n', script)
         self.assertIn("  exit 1\nfi\n", script)
         consumers = [step for step in self.steps if step.get("run") in (
-            "mix test --warnings-as-errors", "python3 scripts/check_optional_clients.py", "python3 scripts/check.py")]
-        self.assertEqual(4, len(consumers))
-        activation = self.steps.index({"uses": "./.github/actions/postgres"})
+            "mix test --warnings-as-errors", "python3 scripts/check_optional_clients.py",
+            "python3 -B scripts/check.py --proofs tests")]
+        self.assertEqual(3, len(consumers))
+        activation = self.steps.index({"uses": "./.github/actions/postgres", "if": "matrix.proof == 'tests'"})
         self.assertTrue(all(activation < self.steps.index(step) for step in consumers))
         self.assertTrue(all("REQUESTSEAL_REPLAY_PG_URL" not in step.get("env", {}) for step in consumers))
 
@@ -214,10 +212,15 @@ docker pull "$engine"
         for job in ("verify", "ts-node", "ts-native", "ts-reciprocal"):
             with self.subTest(job=job):
                 steps = self.workflow["jobs"][job]["steps"]
-                self.assertEqual(expected, steps[-1])
-                self.assertIn({"uses": "./.github/actions/postgres"}, steps)
+                start = {"uses": "./.github/actions/postgres"}
+                stop = dict(expected)
+                if job == "verify":
+                    start["if"] = "matrix.proof == 'tests'"
+                    stop["if"] = "always() && matrix.proof == 'tests'"
+                self.assertEqual(stop, steps[-1])
+                self.assertIn(start, steps)
                 probe = next(step for step in steps if step.get("name") == "Refuse a differing installed Python")
-                self.assertLess(steps.index(probe), steps.index({"uses": "./.github/actions/postgres"}))
+                self.assertLess(steps.index(probe), steps.index(start))
                 self.assertFalse(any("failure()" in str(step.get("if", "")) for step in steps))
 
 

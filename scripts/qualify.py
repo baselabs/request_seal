@@ -15,7 +15,7 @@ from urllib.request import Request, urlopen
 
 VERDICT = "qualified"
 # Every non-matrix proof job in .github/workflows/ci.yml.
-JOBS = ("process-ownership-macos", "toolchain", "mutations", "release-gate-self-check", "hex-package",
+JOBS = ("process-ownership-macos", "gate", "mutations", "release-gate-self-check", "release-gate-evidence", "hex-package",
         "hex-evidence", "ts-browsers", "ts-reciprocal")
 MATRIX_JOBS = ("verify", "ts-node", "ts-native", "ts-os-trust-denied")
 MIX_ENVIRONMENTS = {"floor": ("test", "dev"), "mid": ("test",), "latest": ("test", "dev", "prod")}
@@ -37,9 +37,9 @@ def verification_matrix(outputs):
 
 def expected_jobs(matrix, ts_nodes, ts_native, ts_deno_os_trust):
     """Check names of the proofs as the candidate run reports them."""
-    lanes = [lane["lane"] for lane in json.loads(matrix)["include"]]
-    if sorted(lanes) != ["floor", "latest", "mid"]:
-        raise ValueError("Qualification requires exactly the floor, mid, and latest proofs")
+    shards = [(lane["lane"], lane["proof"]) for lane in json.loads(matrix)["include"]]
+    if sorted(shards) != [("floor", "tests"), ("latest", "analysis"), ("latest", "tests"), ("mid", "tests")]:
+        raise ValueError("Qualification requires floor, mid, latest tests, and latest analysis")
     nodes, native, denos = map(json.loads, (ts_nodes, ts_native, ts_deno_os_trust))
     for versions in (nodes, denos):
         if (not isinstance(versions, list) or not versions
@@ -53,7 +53,7 @@ def expected_jobs(matrix, ts_nodes, ts_native, ts_deno_os_trust):
                    for lane in native)
             or {lane["runtime"] for lane in native} != {"deno", "bun"}):
         raise ValueError("TypeScript qualification requires one exact Deno and Bun lane")
-    names = [*JOBS, *(f"verify ({lane})" for lane in lanes),
+    names = [*JOBS, *(f"verify ({lane}{' analysis' if proof == 'analysis' else ''})" for lane, proof in shards),
              *(f"TS Node {version}" for version in nodes),
              *(f"TS {lane['runtime']}" for lane in native),
              *(f"TS Deno {version} denied OS roots" for version in denos)]
@@ -64,6 +64,14 @@ def cache_matrix(matrix):
     """Warm the root Mix environments used by each qualification lane."""
     return {"include": [dict(lane, mix_env=mix_env) for lane in matrix["include"]
                         for mix_env in MIX_ENVIRONMENTS[lane["lane"]]]}
+
+
+def qualification_matrix(matrix):
+    latest = next(lane for lane in matrix["include"] if lane["lane"] == "latest")
+    return {"include": [
+        *(dict(lane, proof="tests") for lane in matrix["include"]),
+        dict(latest, proof="analysis"),
+    ]}
 
 
 def refusals(proofs_result, jobs, expected):
@@ -116,16 +124,23 @@ def run_jobs(api, repository, run_id, token):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--matrix", action="store_true", help="Label the shared reader's runtime lanes")
-    parser.add_argument("--cache-environments", action="store_true",
-                        help="Expand --matrix to the Mix environments used by each runtime lane")
+    expansion = parser.add_mutually_exclusive_group()
+    expansion.add_argument("--cache-environments", action="store_true",
+                           help="Expand --matrix to the Mix environments used by each runtime lane")
+    expansion.add_argument("--qualification", action="store_true",
+                           help="Expand --matrix to the verification proof shards")
     args = parser.parse_args()
     if args.cache_environments and not args.matrix:
         parser.error("--cache-environments requires --matrix")
+    if args.qualification and not args.matrix:
+        parser.error("--qualification requires --matrix")
     environment = os.environ
     if args.matrix:
         matrix = verification_matrix(json.loads(environment["TOOLCHAIN_OUTPUTS"]))
         if args.cache_environments:
             matrix = cache_matrix(matrix)
+        if args.qualification:
+            matrix = qualification_matrix(matrix)
         print("matrix=" + json.dumps(matrix, separators=(",", ":")))
         return 0
     expected = expected_jobs(environment["VERIFY_MATRIX"], environment["TS_NODES"],

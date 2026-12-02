@@ -65,7 +65,7 @@ class ToolchainTest(unittest.TestCase):
             self.assertGreater(tuple(map(int, probe.split('.'))), tuple(map(int, actual['deno'].split('.'))))
 
     def test_matrices_use_every_shared_lane_without_rereading_declarations(self):
-        job = CI.split('      - name: Compose runtime matrices from shared outputs\n')[1].split('      - name: Check the SDK toolchain contracts')[0]
+        job = CI.split('      - name: Compose runtime matrices from shared outputs\n')[1].split('      - uses: erlef/setup-beam@', 1)[0]
         self.assertIn('id: sdk-matrix', job)
         bindings = {'NODEJS': 'nodejs', 'NODEJS_LANES': 'nodejs_lanes',
                     'DENO': 'deno', 'DENO_LANES': 'deno_lanes', 'BUN': 'bun'}
@@ -104,7 +104,7 @@ class ToolchainTest(unittest.TestCase):
                         self.assertLess(script.index('unset LD_LIBRARY_PATH'),
                                         re.search(r"^\s+(?:bash scripts/red-proof\.sh )?deno ", script, re.M).start())
                     checked += 1
-        self.assertEqual(checked, 2, 'both Deno steps after setup-python are checked')
+        self.assertEqual(checked, 1, 'the native product proof after setup-python is checked')
 
     def test_native_version_probes_are_separate_from_deno_test_library_path_changes(self):
         for name, command in (

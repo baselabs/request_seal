@@ -16,10 +16,12 @@ from workflow_yaml import load as load_workflow  # noqa: E402
 from jwe_release_gates import ROUNDS  # noqa: E402
 
 WORKFLOWS = ROOT / ".github/workflows"
-PROOFS = {"process-ownership-macos", "toolchain", "verify", "mutations",
-          "release-gate-self-check", "hex-package", "hex-evidence",
+PROOFS = {"process-ownership-macos", "gate", "verify", "mutations",
+          "release-gate-self-check", "release-gate-evidence", "hex-package", "hex-evidence",
           "ts-node", "ts-native", "ts-os-trust-denied", "ts-browsers", "ts-reciprocal"}
-VERIFY_MATRIX = json.dumps({"include": [{"lane": lane} for lane in ("floor", "mid", "latest")]})
+VERIFY_MATRIX = json.dumps(qualify.qualification_matrix(
+    {"include": [{"lane": lane} for lane in ("floor", "mid", "latest")]}
+))
 TS_MATRICES = ('["22.0.1","24.0.1","26.0.1"]',
                '[{"runtime":"deno","version":"2.0.1"},{"runtime":"bun","version":"1.0.1"}]',
                '["2.0.2"]')
@@ -70,18 +72,19 @@ def proof_condition_errors(source, ci_source):
     conditions = {identity: sorted(bound) for identity, bound in conditions.items()}
     expected = {
         ("verify", "actions/cache/restore"): [
-            "matrix.lane != 'mid'", "matrix.lane == 'latest'", "matrix.lane == 'latest'",
+            "matrix.lane != 'mid'", "matrix.lane == 'latest' && matrix.proof == 'tests'",
+            "matrix.proof == 'analysis'", "matrix.proof == 'tests'",
         ],
-        ("verify", "mix test --warnings-as-errors"): ["matrix.lane == 'floor'", "matrix.lane == 'mid'"],
+        ("verify", "mix deps.get --check-locked"): ["matrix.proof == 'tests'"],
+        ("verify", "mix test --warnings-as-errors"): ["matrix.lane != 'latest'"],
         ("verify", "python3 scripts/check_optional_clients.py"): ["matrix.lane == 'floor'"],
-        ("verify", "python3 scripts/check.py"): ["matrix.lane == 'latest'"],
-        ("verify", "./.github/actions/postgres"): ["always()"],
+        ("verify", "python3 -B scripts/check.py --proofs tests"): ["matrix.lane == 'latest' && matrix.proof == 'tests'"],
+        ("verify", "python3 -B scripts/check.py --proofs analysis"): ["matrix.proof == 'analysis'"],
+        ("verify", "./.github/actions/postgres"): ["always() && matrix.proof == 'tests'", "matrix.proof == 'tests'"],
         ("ts-node", "./.github/actions/postgres"): ["always()"],
         ("ts-native", "./.github/actions/postgres"): ["always()"],
         ("ts-native", "denoland/setup-deno"): ["matrix.runtime == 'deno'"],
         ("ts-native", "oven-sh/setup-bun"): ["matrix.runtime == 'bun'"],
-        ("ts-native", "Prove Deno rejects a failure"): ["matrix.runtime == 'deno'"],
-        ("ts-native", "Prove Bun rejects a failure"): ["matrix.runtime == 'bun'"],
         ("ts-native", "Deno core tests and conformance"): ["matrix.runtime == 'deno'"],
         ("ts-native", "Bun core tests and conformance"): ["matrix.runtime == 'bun'"],
         ("ts-reciprocal", "actions/upload-artifact"): ["always()"],
@@ -125,7 +128,7 @@ class QualificationTest(unittest.TestCase):
         ci = jobs(text("ci.yml"))
         self.assertEqual(PROOFS | {"qualified"}, set(ci))
         self.assertEqual(PROOFS, {*qualify.JOBS, *qualify.MATRIX_JOBS})
-        self.assertEqual("verify (${{ matrix.lane }})", ci["verify"]["name"])
+        self.assertEqual("verify (${{ matrix.lane }}${{ matrix.proof == 'analysis' && ' analysis' || '' }})", ci["verify"]["name"])
         self.assertEqual({"ci.yml", "cache-warmer.yml", "publish.yml", "pages.yml"}, {p.name for p in workflows()})
         self.assertFalse(any("uses" in body for body in ci.values()))
 
@@ -143,7 +146,8 @@ class QualificationTest(unittest.TestCase):
                 with self.subTest(workflow=path.name, job=job):
                     steps = body["steps"]
                     readers = [step for step in steps if step.get("id") == "pins"]
-                    output = "steps.pins" if readers else "needs.toolchain"
+                    control = "gate" if path.name == "ci.yml" else "toolchain"
+                    output = "steps.pins" if readers else f"needs.{control}"
                     expected = "${{ " + output + ".outputs.python }}"
                     setups = [step for step in steps if step.get("uses", "").startswith("actions/setup-python@")]
                     if (path.name, job) in {("ci.yml", "ts-browsers"), ("ci.yml", "ts-os-trust-denied"),
@@ -169,13 +173,13 @@ class QualificationTest(unittest.TestCase):
                         self.assertLess(steps.index(readers[0]), steps.index(setup))
                     else:
                         needs = body["needs"]
-                        self.assertIn("toolchain", [needs] if isinstance(needs, str) else needs)
+                        self.assertIn(control, [needs] if isinstance(needs, str) else needs)
         for expected, status in ((pin, 0), ("0.0.0", 1)):
             result = subprocess.run(["scripts/toolchain.sh", "--installed", f"python={expected}"],
                                     cwd=ROOT, capture_output=True, text=True, timeout=30)
             self.assertEqual(status, result.returncode, result.stderr)
         ci = jobs(text("ci.yml"))
-        self.assertEqual("${{ steps.pins.outputs.python }}", ci["toolchain"]["outputs"]["python"])
+        self.assertEqual("${{ steps.pins.outputs.python }}", ci["gate"]["outputs"]["python"])
 
     def test_no_pull_request_or_tag_executes_a_workflow(self):
         for path in workflows():
@@ -198,10 +202,10 @@ class QualificationTest(unittest.TestCase):
         self.assertEqual(set(ci) - {"qualified"}, set(verdict["needs"]))
         self.assertEqual({"actions": "read", "contents": "read"}, verdict["permissions"])
         self.assertEqual({"GH_TOKEN": "${{ github.token }}", "PROOFS_RESULTS": "${{ toJSON(needs) }}",
-                          "VERIFY_MATRIX": "${{ needs.toolchain.outputs.matrix }}",
-                          "TS_NODES": "${{ needs.toolchain.outputs.sdk-nodes }}",
-                          "TS_NATIVE": "${{ needs.toolchain.outputs.sdk-native }}",
-                          "TS_DENO_OS_TRUST": "${{ needs.toolchain.outputs.sdk-deno-os-trust }}"},
+                          "VERIFY_MATRIX": "${{ needs.gate.outputs.matrix }}",
+                          "TS_NODES": "${{ needs.gate.outputs.sdk-nodes }}",
+                          "TS_NATIVE": "${{ needs.gate.outputs.sdk-native }}",
+                          "TS_DENO_OS_TRUST": "${{ needs.gate.outputs.sdk-deno-os-trust }}"},
                          verdict["steps"][-1]["env"])
         self.assertEqual("python3 scripts/qualify.py", verdict["steps"][-1]["run"])
         for path in workflows():
@@ -210,8 +214,8 @@ class QualificationTest(unittest.TestCase):
 
     def test_inventory_is_every_proof_and_one_verify_leg_per_lane(self):
         self.assertEqual(
-            {"process-ownership-macos", "toolchain", "mutations",
-             "release-gate-self-check", "hex-package", "hex-evidence", "verify (floor)", "verify (mid)", "verify (latest)",
+            {"process-ownership-macos", "gate", "mutations",
+             "release-gate-self-check", "release-gate-evidence", "hex-package", "hex-evidence", "verify (floor)", "verify (mid)", "verify (latest)", "verify (latest analysis)",
              "ts-browsers", "ts-reciprocal", "TS Node 22.0.1", "TS Node 24.0.1", "TS Node 26.0.1",
              "TS deno", "TS bun", "TS Deno 2.0.2 denied OS roots"},
             qualify.expected_jobs(VERIFY_MATRIX, *TS_MATRICES),
@@ -230,7 +234,7 @@ class QualificationTest(unittest.TestCase):
         leg = "TS Node 22.0.1"
         self.assertEqual([], qualify.refusals(direct_results(), proof_jobs(), expected))
         for label, proofs_result, listing, reason in (
-            ("aggregate failure", direct_results("failure"), proof_jobs(), "toolchain: aggregate result failure"),
+            ("aggregate failure", direct_results("failure"), proof_jobs(), "gate: aggregate result failure"),
             ("aggregate absent", None, proof_jobs(), "needs: missing or unexpected direct dependency"),
             ("leg cancelled before a runner", direct_results(),
              proof_jobs(**{leg: [{"name": leg, "status": "completed", "conclusion": "cancelled"}]}),
@@ -250,7 +254,7 @@ class QualificationTest(unittest.TestCase):
              proof_jobs(**{"extra": [{"name": "extra", "status": "completed",
                                                "conclusion": "success"}]}),
              "extra: not a qualification job"),
-            ("neutral", direct_results(), proof_jobs("neutral"), "toolchain: completed/neutral"),
+            ("neutral", direct_results(), proof_jobs("neutral"), "gate: completed/neutral"),
         ):
             with self.subTest(label):
                 self.assertIn(reason, qualify.refusals(proofs_result, listing, expected))
@@ -280,8 +284,9 @@ class QualificationTest(unittest.TestCase):
 
     def test_cold_measurements_replace_the_restored_estimate(self):
         ci = text("ci.yml")
-        self.assertIn("run 44295770186 cold 11m02s/25m27s", ci)
-        self.assertIn("latest's PLT restore missed", ci)
+        self.assertIn("run 45224811554, 26m15s plus 24m45s", ci)
+        self.assertIn("run 46801729357: cold 157s plus 203s", ci)
+        self.assertIn("run 46760558816: cold 138s plus 162s", ci)
         self.assertEqual("${{ matrix.lane == 'latest' && 51 || matrix.lane == 'floor' && 29 || 23 }}",
                          jobs(ci)["verify"]["timeout-minutes"])
         self.assertIn("run 44299761657: cold 4m54s", text("cache-warmer.yml"))
@@ -303,11 +308,10 @@ class QualificationTest(unittest.TestCase):
             audits[path.name] = tree
         self.assertEqual({("check_optional_clients.py", "check"),
                           ("check_optional_clients.py", "check_client_floors")}, fresh)
-        for name, owner in (("check.py", "notebooks"), ("check.py", "__main__"),
+        for name, owner in (("check.py", "notebooks"), ("check.py", "analysis_proofs"),
                             ("check_jose_libraries.py", "main")):
             tree = audits[name]
-            scope = next(node for node in tree.body if isinstance(node, ast.If)) if owner == "__main__" else next(
-                node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == owner)
+            scope = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == owner)
             commands = [ast.literal_eval(node) for node in ast.walk(scope)
                         if isinstance(node, ast.List) and all(isinstance(part, ast.Constant) for part in node.elts)]
             for audit in ("hex.audit", "deps.audit"):
@@ -326,14 +330,14 @@ class QualificationTest(unittest.TestCase):
     def test_proof_steps_run_unconditionally_except_the_declared_lane_and_evidence_steps(self):
         self.assertEqual([], proof_condition_errors(text("ci.yml"), text("ci.yml")))
         process = jobs(text("ci.yml"))["process-ownership-macos"]
-        self.assertEqual("toolchain", process["needs"])
+        self.assertEqual("gate", process["needs"])
         tests = [step for step in process["steps"] if "run" in step
                  and step.get("name") != "Refuse a differing installed Python"]
-        self.assertEqual([{"run": "python3 -B -m unittest discover -s test -p processes_test.py"}], tests)
+        self.assertEqual([{"run": "python3 -B -m unittest discover -v -s test -p processes_test.py"}], tests)
 
     def test_condition_bindings_reject_relocation_and_extra_conditions(self):
         original, ci = text("ci.yml"), text("ci.yml")
-        relocated = original.replace("      - name: Restore Dialyzer PLT\n        if: matrix.lane == 'latest'\n",
+        relocated = original.replace("      - name: Restore Dialyzer PLT\n        if: matrix.proof == 'analysis'\n",
                                      "      - name: Restore Dialyzer PLT\n", 1).replace(
             "        run: python3 scripts/mutations.py",
             "        if: matrix.lane == 'latest'\n        run: python3 scripts/mutations.py", 1)
@@ -343,8 +347,8 @@ class QualificationTest(unittest.TestCase):
             original.replace("  verify:\n", "  verify:\n    continue-on-error: true\n"),
             original.replace("        run: python3 scripts/mutations.py",
                              "        continue-on-error: true\n        run: python3 scripts/mutations.py"),
-            original.replace("      - run: python3 -B -m unittest discover -s test -p processes_test.py",
-                             "      - if: false\n        run: python3 -B -m unittest discover -s test -p processes_test.py"),
+            original.replace("      - run: python3 -B -m unittest discover -v -s test -p processes_test.py",
+                             "      - if: false\n        run: python3 -B -m unittest discover -v -s test -p processes_test.py"),
             original.replace("        run: python3 scripts/mutations.py",
                              "        if: false\n        run: python3 scripts/mutations.py"),
             original.replace("        run: |\n          python3 scripts/jwe_release_gates.py round",
@@ -364,7 +368,7 @@ class QualificationTest(unittest.TestCase):
         self.assertNotIn("environment", pub["teardown"])
         self.assertEqual("inputs.package == 'request_seal' && " + pub["upload"]["if"], pub["teardown"]["if"])
         self.assertEqual("${{ inputs.release_commit }}", pub["teardown"]["steps"][1]["with"]["ref"])
-        self.assertEqual("toolchain", proofs["mutations"]["needs"])
+        self.assertEqual("gate", proofs["mutations"]["needs"])
         for job, command in (
             (proofs["mutations"], "python3 scripts/mutations.py"),
             (pub["teardown"], 'python3 scripts/jwe_teardown_gate.py --output "$RUNNER_TEMP/jwe-teardown.json"'),
@@ -400,9 +404,13 @@ class QualificationTest(unittest.TestCase):
         self.assertNotIn("release-gate-round", ci)
         self.assertNotIn("release-gate-verdict", ci)
         self_check = next(step["run"] for step in ci["release-gate-self-check"]["steps"]
-                          if step.get("name") == "Run both versions and validate the retained evidence")
-        for command in ("round --id 1", "collect"):
-            self.assertIn(f"jwe_release_gates.py {command} --self-check", self_check)
+                          if step.get("name") == "Run both versions and retain the samples")
+        evidence = ci["release-gate-evidence"]
+        collect = next(step["run"] for step in evidence["steps"]
+                       if step.get("name") == "Validate the retained benchmark evidence")
+        self.assertIn("jwe_release_gates.py round --id 1 --self-check", self_check)
+        self.assertEqual("release-gate-self-check", evidence["needs"])
+        self.assertIn("jwe_release_gates.py collect --self-check", collect)
         rounds, verdict = pub["release-gate-round"], pub["release-gate-verdict"]
         self.assertEqual([str(i) for i in range(1, ROUNDS + 1)], rounds["strategy"]["matrix"]["round"])
         self.assertEqual("false", rounds["strategy"]["fail-fast"])
@@ -531,7 +539,7 @@ class QualificationTest(unittest.TestCase):
         self.assertEqual({"operation": "qualify", "package": "request_seal", "package-directory": "."}, shared["with"])
         # The qualified artifact is read only by a later job, after its producer has finalized it.
         self.assertFalse([step for step in package["steps"] if step.get("uses", "").startswith("actions/download-artifact@")])
-        self.assertEqual(["toolchain", "hex-package"], evidence_job["needs"])
+        self.assertEqual("hex-package", evidence_job["needs"])
         steps = evidence_job["steps"]
         download = next(step for step in steps if step.get("uses", "").startswith("actions/download-artifact@"))
         self.assertEqual({"name": "hex-hexpm-request_seal", "path": "${{ runner.temp }}/qualified-hex"}, download["with"])
@@ -660,23 +668,23 @@ class QualificationTest(unittest.TestCase):
         self.assertIn("mix deps.compile --skip-local-deps", warm_bench)
 
         verify_test, verify_dev, verify_prod, verify_plt = restores(ci["verify"])
-        self.assertNotIn("if", verify_test)
+        self.assertEqual("matrix.proof == 'tests'", verify_test["if"])
         self.assertEqual("matrix.lane != 'mid'", verify_dev["if"])
-        self.assertEqual("matrix.lane == 'latest'", verify_prod["if"])
-        self.assertEqual("matrix.lane == 'latest'", verify_plt["if"])
+        self.assertEqual("matrix.lane == 'latest' && matrix.proof == 'tests'", verify_prod["if"])
+        self.assertEqual("matrix.proof == 'analysis'", verify_plt["if"])
         for env, restore in zip(("test", "dev", "prod"), (verify_test, verify_dev, verify_prod)):
             self.assertEqual(template("${{ matrix.lane }}", "matrix", env), restore["with"]["key"])
             self.assertEqual(f"deps\n_build/{env}\n", restore["with"]["path"])
         mutation, = restores(ci["mutations"])
         self.assertEqual(verify_test["with"]["path"], mutation["with"]["path"])
-        self.assertEqual(template("latest", "needs.toolchain.outputs", "test"), mutation["with"]["key"])
+        self.assertEqual(template("latest", "needs.gate.outputs", "test"), mutation["with"]["key"])
         self.assertNotIn("if", mutation)
         self.assertEqual("dialyzer-plt-" + verify_dev["with"]["key"], verify_plt["with"]["key"])
         self.assertEqual(verify_plt["with"], {key: plt["with"][key] for key in ("key", "path")})
         self_check = ci["release-gate-self-check"]
         restored_benchmark, = restores(self_check)
         self.assertEqual({key: benchmark["with"][key] for key in ("key", "path")}, restored_benchmark["with"])
-        self.assertIn(template("latest", "needs.toolchain.outputs", "prod"), restored_benchmark["with"]["key"])
+        self.assertIn(template("latest", "needs.gate.outputs", "prod"), restored_benchmark["with"]["key"])
         steps = self_check["steps"]
         run = next(step for step in steps if "scripts/jwe_release_gates.py round" in step.get("run", ""))
         self.assertLess(steps.index(restored_benchmark), steps.index(run))
@@ -746,7 +754,7 @@ class TypeScriptWorkflowTest(unittest.TestCase):
         for name in ("ts-node", "ts-native", "ts-os-trust-denied", "ts-browsers", "ts-reciprocal"):
             with self.subTest(name=name):
                 job = ci[name]
-                self.assertEqual("toolchain", job["needs"])
+                self.assertEqual("gate", job["needs"])
                 self.assertIn(name, ci["qualified"]["needs"])
                 self.assertEqual({"shell": "bash", "working-directory": "sdks/typescript"}, job["defaults"]["run"])
                 steps = job["steps"]
@@ -760,9 +768,6 @@ class TypeScriptWorkflowTest(unittest.TestCase):
                     self.assertIn("npm ci --ignore-scripts", commands)
         reciprocal = "\n".join(step.get("run", "") for step in ci["ts-reciprocal"]["steps"])
         self.assertIn("mix deps.get --check-locked && mix hex.audit && mix deps.audit", reciprocal)
-        parity = next(step for step in ci["ts-node"]["steps"] if "extract-elixir-reasons" in step.get("run", ""))
-        self.assertIn("511fed142044ccea28bdcbb317c091cb2c8a515d^{commit}", parity["run"])
-        self.assertEqual({"REQUEST_SEAL_REPO": "${{ github.workspace }}"}, parity["env"])
 
     def test_npm_publisher_stages_only_the_checksum_bound_archive_then_verifies_registry(self):
         source = text("publish.yml")

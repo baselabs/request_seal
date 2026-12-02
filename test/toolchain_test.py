@@ -86,16 +86,16 @@ class ToolchainTest(unittest.TestCase):
                             continue
                         self.assertRegex(step["with"][field],
                                          r"^\$\{\{ (?:matrix\.(?:elixir|otp|node|version|deno)|"
-                                         r"(?:needs\.toolchain|steps\.pins)\.outputs\.\w+) \}\}$", name)
+                                         r"(?:needs\.(?:toolchain|gate)|steps\.pins)\.outputs\.\w+) \}\}$", name)
         ci = load_workflow(workflow_sources()["ci.yml"])["jobs"]
-        reader = next(step for step in ci["toolchain"]["steps"] if step.get("id") == "pins")
+        reader = next(step for step in ci["gate"]["steps"] if step.get("id") == "pins")
         self.assertEqual('scripts/toolchain.sh >> "$GITHUB_OUTPUT"', reader["run"])
-        self.assertTrue(any(step.get("run") == "scripts/toolchain.sh --self-test"
-                            for step in ci["toolchain"]["steps"]))
-        matrix = next(step for step in ci["toolchain"]["steps"] if step.get("id") == "matrix")
+        self.assertTrue(any(step.get("run") == "python3 -B scripts/check.py --gate"
+                            for step in ci["gate"]["steps"]))
+        matrix = next(step for step in ci["gate"]["steps"] if step.get("id") == "matrix")
         self.assertEqual({"TOOLCHAIN_OUTPUTS": "${{ toJSON(steps.pins.outputs) }}"}, matrix["env"])
-        self.assertEqual('python3 scripts/qualify.py --matrix >> "$GITHUB_OUTPUT"', matrix["run"])
-        self.assertEqual("${{ fromJSON(needs.toolchain.outputs.matrix) }}", ci["verify"]["strategy"]["matrix"])
+        self.assertEqual('python3 scripts/qualify.py --matrix --qualification >> "$GITHUB_OUTPUT"', matrix["run"])
+        self.assertEqual("${{ fromJSON(needs.gate.outputs.matrix) }}", ci["verify"]["strategy"]["matrix"])
 
     def test_every_setup_refuses_different_installed_versions_before_project_code(self):
         for name, source in workflow_sources().items():
