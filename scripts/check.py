@@ -80,23 +80,28 @@ def hex_declaration_differences(declared, prepared, field=""):
 
 
 def check_hex_declaration():
-    # Use the preparation phase of the pinned Hex build task. It reads package
-    # metadata without compiling the application or writing a package archive.
-    metadata = run(["mix", "run", "--no-start", "--no-compile", "--no-deps-check", "-e", """
-%{meta: metadata} = Mix.Tasks.Hex.Build.prepare_package()
-requirements = Map.new(metadata.requirements, &Map.pop!(&1, :name))
-files =
-  Enum.flat_map(metadata.files, fn path ->
-    case File.lstat!(path).type do
-      :regular -> [path]
-      :directory -> []
-      _ -> Mix.raise("Hex package path must be a regular file: #{inspect(path)}")
-    end
-  end)
+    # Start Mix directly to keep its archive paths available for metadata preparation.
+    metadata = run(["elixir", "-e", """
+Mix.start()
 
-descriptor = %{name: metadata.name, app: metadata.app, directory: ".",
-               requirements: requirements, files: files}
-IO.puts(["REQUESTSEAL_HEX\t", :json.encode(descriptor)])
+Mix.Project.in_project(:request_seal, ".", fn _project ->
+  Mix.Hex.start()
+  task = Mix.Task.get!("hex.build")
+  %{meta: metadata} = task.prepare_package()
+  requirements = Map.new(metadata.requirements, &Map.pop!(&1, :name))
+  files =
+    Enum.flat_map(metadata.files, fn path ->
+      case File.lstat!(path).type do
+        :regular -> [path]
+        :directory -> []
+        _ -> Mix.raise("Hex package path must be a regular file: #{inspect(path)}")
+      end
+    end)
+
+  descriptor = %{name: metadata.name, app: metadata.app, directory: ".",
+                 requirements: requirements, files: files}
+  IO.puts(["REQUESTSEAL_HEX\t", :json.encode(descriptor)])
+end)
 """], extra_env={"MIX_ENV": "dev"}, stdout=subprocess.PIPE, text=True, timeout=120)
     marker = "REQUESTSEAL_HEX\t"
     descriptor, = (json.loads(line[len(marker):]) for line in metadata.stdout.splitlines()
