@@ -688,6 +688,7 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
         end)
 
       assert_receive :locked, 5_000
+      assert {:error, :timeout} = AshOnetime.claim(store.ref, c, context(500))
       assert {:error, %Error{reason: :store_timeout}} = Replay.claim(store, c, timeout: 50)
       send(lock.pid, :unlock)
       Task.await(lock)
