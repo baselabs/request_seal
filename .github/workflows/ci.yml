@@ -568,7 +568,7 @@ jobs:
           REQUEST_SEAL_REPO: ${{ github.workspace }}
         run: |
           git cat-file -e '511fed142044ccea28bdcbb317c091cb2c8a515d^{commit}'
-          node --experimental-strip-types --no-warnings --test --test-reporter=tap test/extract-elixir-reasons.ts
+          node --experimental-strip-types --no-warnings --test --test-reporter=spec test/extract-elixir-reasons.ts
       - run: npm ci --prefix interop --ignore-scripts
       - run: npm audit --prefix interop --audit-level=high
       - run: npm ci --prefix interop/adapters --ignore-scripts
@@ -576,7 +576,7 @@ jobs:
       - run: npm ci --prefix interop/migration --ignore-scripts
       - run: npm audit --prefix interop/migration --audit-level=high
       - uses: ./.github/actions/postgres
-      - run: node --experimental-strip-types --no-warnings --test --test-reporter=tap interop/migration/claims.test.ts
+      - run: node --experimental-strip-types --no-warnings --test --test-reporter=spec interop/migration/claims.test.ts
       # The ubuntu-24.04 runner image supplies the required OpenSSH client tools.
       - run: command -v ssh-agent ssh-keygen ssh-add && ssh -V
       - run: npm run build && npm test && npm run self-checks && npm run conformance && npm run pack:check
@@ -859,7 +859,7 @@ jobs:
         working-directory: sdks/typescript/interop/elixir
       - run: mix deps.get --check-locked && mix hex.audit && mix deps.audit && mix compile --warnings-as-errors
         working-directory: sdks/typescript/interop/replay
-      - run: node --experimental-strip-types --no-warnings --test --test-reporter=tap test/peer-process.test.ts test/replay-reciprocal.test.ts test/reciprocal.test.ts test/reciprocal-driver.test.ts test/reciprocal-record.test.ts
+      - run: node --experimental-strip-types --no-warnings --test --test-reporter=spec test/peer-process.test.ts test/replay-reciprocal.test.ts test/reciprocal.test.ts test/reciprocal-driver.test.ts test/reciprocal-record.test.ts
       - run: npm run exchange --prefix interop/reciprocal
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

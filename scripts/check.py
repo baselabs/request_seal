@@ -497,7 +497,7 @@ def sdk_proofs():
         run(["npm", "ci", "--ignore-scripts"], directory)
     for task in ("build", "test", "self-checks", "conformance", "pack:check", "docs"):
         run(["npm", "run", task], SDK)
-    run(["node", "--experimental-strip-types", "--no-warnings", "--test", "--test-reporter=tap",
+    run(["node", "--experimental-strip-types", "--no-warnings", "--test", "--test-reporter=spec",
          "interop/migration/claims.test.ts"], SDK)
 
 
