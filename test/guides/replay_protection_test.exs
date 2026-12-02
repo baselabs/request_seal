@@ -171,7 +171,11 @@ defmodule RequestSeal.GuideReplayProtectionTest do
     :ok = GenServer.stop(Keyword.fetch!(example, :destination))
     :ok = GenServer.stop(Keyword.fetch!(example, :retiring))
 
-    executed = Process.get({RequestSeal.DocsExamples, "documentation/topics/security/replay-protection.md"})
+    executed =
+      Process.get(
+        {RequestSeal.DocsExamples, "documentation/topics/security/replay-protection.md"}
+      )
+
     assert executed == Enum.to_list(1..9)
 
     on_exit(fn ->
@@ -205,7 +209,11 @@ defmodule RequestSeal.GuideReplayProtectionTest do
       prefix = RequestSeal.OwnedDatabase.start()
       on_exit(fn -> RequestSeal.OwnedDatabase.drop(prefix) end)
       binding = common ++ [repo: RequestSeal.OwnedRepo, prefix: prefix]
-      Process.put({RequestSeal.DocsExamples, "documentation/topics/security/replay-protection.md"}, executed)
+
+      Process.put(
+        {RequestSeal.DocsExamples, "documentation/topics/security/replay-protection.md"},
+        executed
+      )
 
       binding =
         E.eval(
