@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run the qualification gate and changed-path proofs with the declared hosted toolchain."""
 import argparse
+from collections import Counter
 import json
 import os
 import math
@@ -58,39 +59,55 @@ def check_dialyzer_source():
 SDK = ROOT / "sdks/typescript"
 
 
-def check_hex_declaration():
-    from check_docs import public_configuration
+def hex_declaration_differences(declared, prepared, field=""):
+    if isinstance(declared, dict) and isinstance(prepared, dict):
+        for key in sorted(declared.keys() | prepared.keys()):
+            path = f"{field}.{key}" if field else key
+            if key not in declared:
+                yield f"{path}: declared <missing>, Hex produced {prepared[key]!r}"
+            elif key not in prepared:
+                yield f"{path}: declared {declared[key]!r}, Hex produced <missing>"
+            else:
+                yield from hex_declaration_differences(declared[key], prepared[key], path)
+    elif field == "request_seal.files" and isinstance(declared, list) and all(isinstance(path, str) for path in declared):
+        declared_counts, prepared_counts = Counter(declared), Counter(prepared)
+        for path in sorted(declared_counts.keys() | prepared_counts.keys()):
+            before, after = declared_counts[path], prepared_counts[path]
+            if before != after:
+                yield f"{field}[{path!r}]: declared count {before}, Hex count {after}"
+    elif type(declared) is not type(prepared) or declared != prepared:
+        yield f"{field or '.github/hex-packages.json'}: declared {declared!r}, Hex produced {prepared!r}"
 
-    configuration = public_configuration(ROOT)
+
+def check_hex_declaration():
+    # Use the preparation phase of the pinned Hex build task. It reads package
+    # metadata without compiling the application or writing a package archive.
     metadata = run(["mix", "run", "--no-start", "--no-compile", "--no-deps-check", "-e", """
-project = Mix.Project.config()
-requirements =
-  for dependency <- project[:deps], into: %{} do
-    {name, requirement, options} = case dependency do
-      {name, requirement} -> {name, requirement, []}
-      {name, requirement, options} -> {name, requirement, options}
+%{meta: metadata} = Mix.Tasks.Hex.Build.prepare_package()
+requirements = Map.new(metadata.requirements, &Map.pop!(&1, :name))
+files =
+  Enum.flat_map(metadata.files, fn path ->
+    case File.lstat!(path).type do
+      :regular -> [path]
+      :directory -> []
+      _ -> Mix.raise("Hex package path must be a regular file: #{inspect(path)}")
     end
-    if Keyword.has_key?(options, :only) do
-      {name, nil}
-    else
-      {name, %{
-        app: Atom.to_string(Keyword.get(options, :app, name)),
-        optional: Keyword.get(options, :optional, false),
-        requirement: requirement,
-        repository: Keyword.get(options, :repo, "hexpm")
-      }}
-    end
-  end
-IO.puts(["REQUESTSEAL_HEX\t", :json.encode(%{app: project[:app], requirements: requirements})])
-"""], extra_env={"MIX_ENV": "dev"}, capture_output=True, text=True, timeout=120)
+  end)
+
+descriptor = %{name: metadata.name, app: metadata.app, directory: ".",
+               requirements: requirements, files: files}
+IO.puts(["REQUESTSEAL_HEX\t", :json.encode(descriptor)])
+"""], extra_env={"MIX_ENV": "dev"}, stdout=subprocess.PIPE, text=True, timeout=120)
     marker = "REQUESTSEAL_HEX\t"
     descriptor, = (json.loads(line[len(marker):]) for line in metadata.stdout.splitlines()
                    if line.startswith(marker))
-    actual = {"directory": ".", "app": descriptor["app"], "files": sorted(configuration["files"]),
-              "requirements": {name: value for name, value in descriptor["requirements"].items() if value}}
+    name = descriptor.pop("name")
     declarations = json.loads((ROOT / ".github/hex-packages.json").read_text())
-    if declarations != {"request_seal": actual}:
-        raise ValueError(".github/hex-packages.json must match the Mix package application, files and requirements")
+    differences = list(hex_declaration_differences(declarations, {"request_seal": descriptor}))
+    if name != "request_seal":
+        differences.append(f"request_seal.name: declared 'request_seal', Hex produced {name!r}")
+    if differences:
+        raise ValueError(".github/hex-packages.json differs from Hex package metadata:\n" + "\n".join(differences))
 
 
 def check_dependency_locks():

@@ -10,7 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import qualify  # noqa: E402
-from check import ci_action_errors  # noqa: E402
+from check import ci_action_errors, hex_declaration_differences  # noqa: E402
 from check_docs import first_party_link_errors, public_paths, source_configuration  # noqa: E402
 from workflow_yaml import load as load_workflow  # noqa: E402
 from jwe_release_gates import ROUNDS  # noqa: E402
@@ -445,21 +445,32 @@ class QualificationTest(unittest.TestCase):
         self.assertEqual(ci["hex-package"]["env"]["HEX_PUBLISH_MIRROR_SHA"],
                          load_workflow(text("publish.yml"))["env"]["HEX_PUBLISH_MIRROR_SHA"])
         self.assertEqual(ci["hex-package"]["env"], ci["hex-evidence"]["env"])
+        self.assertEqual(ci["hex-package"]["env"]["HEX_PUBLISH_MIRROR_SHA"],
+                         ci["gate"]["env"]["HEX_PUBLISH_MIRROR_SHA"])
 
-    def test_hex_declaration_matches_the_public_package(self):
+    def test_hex_declaration_files_match_the_public_package(self):
         declaration = json.loads((ROOT / ".github/hex-packages.json").read_text())
         self.assertEqual({"request_seal"}, set(declaration))
         package = declaration["request_seal"]
         self.assertEqual(".", package["directory"])
         self.assertEqual("request_seal", package["app"])
         self.assertEqual(sorted(source_configuration(ROOT)["files"]), package["files"])
-        requirements = {}
-        source = (ROOT / "mix.exs").read_text()
-        for name, requirement, options in re.findall(r'\{:(\w+), "([^"]+)"([^}]*)\}', source):
-            if "only:" not in options:
-                requirements[name] = {"app": name, "requirement": requirement,
-                                      "optional": "optional: true" in options, "repository": "hexpm"}
-        self.assertEqual(requirements, package["requirements"])
+
+    def test_hex_declaration_reports_changed_fields_and_file_members(self):
+        source = (ROOT / ".github/hex-packages.json").read_text()
+        declared = json.loads(source)
+        prepared = json.loads(source)
+        package = prepared["request_seal"]
+        package["files"].reverse()
+        self.assertEqual([], list(hex_declaration_differences(declared, prepared)))
+        package["files"].remove("README.md")
+        package["requirements"]["ash"]["optional"] = False
+        package["requirements"]["ex_doc"] = "nil"
+        self.assertEqual([
+            "request_seal.files['README.md']: declared count 1, Hex count 0",
+            "request_seal.requirements.ash.optional: declared True, Hex produced False",
+            "request_seal.requirements.ex_doc: declared <missing>, Hex produced 'nil'",
+        ], list(hex_declaration_differences(declared, prepared)))
 
     def test_publication_preflight_requires_a_qualified_untagged_release(self):
         publication = jobs(text("publish.yml"))
