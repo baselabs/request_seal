@@ -36,7 +36,8 @@ call, including the PostgreSQL setup action and final qualification verdict.
 
 ## Node floor and engines
 
-The package floor remains `>=22.12.0`. `npm run check` runs, in order, `typecheck`,
+The [compatibility table](compatibility.md#supported-dependencies-and-runtimes)
+lists the package floor. `npm run check` runs, in order, `typecheck`,
 `typecheck:web`, `build`, `test`, `self-checks`, `conformance`, and `pack:check`. The
 package boundary check runs built-module contracts without changing the source runner.
 

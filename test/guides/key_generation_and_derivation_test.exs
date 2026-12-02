@@ -11,7 +11,7 @@ defmodule RequestSeal.GuideKeyGenerationAndDerivationTest do
         {:request_seal, "~> 2.0"}
         ''',
         binding,
-        "docs/guides/key-generation-and-derivation.md",
+        "documentation/topics/security/key-generation-and-derivation.md",
         1
       )
 
@@ -27,7 +27,7 @@ defmodule RequestSeal.GuideKeyGenerationAndDerivationTest do
         {:error, %{reason: :key_not_found}} = RequestSeal.Custody.sign(signer, "exact bytes")
         ''',
         binding,
-        "docs/guides/key-generation-and-derivation.md",
+        "documentation/topics/security/key-generation-and-derivation.md",
         2
       )
 
@@ -46,7 +46,7 @@ defmodule RequestSeal.GuideKeyGenerationAndDerivationTest do
         {:error, %{reason: :unsupported_algorithm}} = RequestSeal.Custody.Local.generate({:jwe, "dir"}, [])
         ''',
         binding,
-        "docs/guides/key-generation-and-derivation.md",
+        "documentation/topics/security/key-generation-and-derivation.md",
         3
       )
 
@@ -66,7 +66,7 @@ defmodule RequestSeal.GuideKeyGenerationAndDerivationTest do
         :ok = RequestSeal.Custody.release(child)
         ''',
         binding,
-        "docs/guides/key-generation-and-derivation.md",
+        "documentation/topics/security/key-generation-and-derivation.md",
         4
       )
 
@@ -100,11 +100,11 @@ defmodule RequestSeal.GuideKeyGenerationAndDerivationTest do
         :ok = RequestSeal.Custody.release(root)
         ''',
         binding,
-        "docs/guides/key-generation-and-derivation.md",
+        "documentation/topics/security/key-generation-and-derivation.md",
         5
       )
 
     assert is_list(binding)
-    E.assert_fences("docs/guides/key-generation-and-derivation.md", 5)
+    E.assert_fences("documentation/topics/security/key-generation-and-derivation.md", 5)
   end
 end

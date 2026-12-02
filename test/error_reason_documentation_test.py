@@ -73,8 +73,8 @@ class ErrorReasonDocumentationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='.reason-check-', dir=ROOT) as directory:
             root = Path(directory)
             shutil.copytree(ROOT / 'lib', root / 'lib')
-            (root / 'docs/guides').mkdir(parents=True)
-            shutil.copyfile(ROOT / 'docs/guides/errors.md', root / 'docs/guides/errors.md')
+            (root / 'documentation/topics/security').mkdir(parents=True)
+            shutil.copyfile(ROOT / 'documentation/topics/security/errors.md', root / 'documentation/topics/security/errors.md')
             (root / 'test/fixtures').mkdir(parents=True)
             shutil.copyfile(ROOT / 'test/fixtures/error_reason_flows.json',
                             root / 'test/fixtures/error_reason_flows.json')
@@ -94,7 +94,7 @@ class ErrorReasonDocumentationTest(unittest.TestCase):
             type_path = root / 'lib/request_seal/digest/error.ex'
             mutations.append((type_path, type_path.read_text().replace('| :mismatch', '| :mismatch | :mismatch'),
                               'type repeats :mismatch'))
-            guide = root / 'docs/guides/errors.md'
+            guide = root / 'documentation/topics/security/errors.md'
             mutations.append((guide, guide.read_text().replace('### RequestSeal.Digest.Error\n',
                                                                '### RequestSeal.Digest.Error\n\n`:not_emitted`\n'),
                               'guide documents unemitted :not_emitted'))

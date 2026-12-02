@@ -301,7 +301,7 @@ class ReleaseIdentityTest(unittest.TestCase):
         self.assertEqual(body, release.release_notes(source, "1.0.0"))
         self.assertEqual(4, body.count("https://request-seal.hexdocs.pm/1.0.0/"))
         finalized = source.replace("## Unreleased 2.0.0", "## 2.0.0 - 2026-11-17").replace(
-            "https://github.com/baselabs/request_seal/blob/main/docs/guides/verifying-releases.md",
+            "https://github.com/baselabs/request_seal/blob/main/documentation/how-to/verifying-releases.md",
             "https://request-seal.hexdocs.pm/2.0.0/verifying-releases.html")
         expected = finalized.split("## 2.0.0 - 2026-11-17\n", 1)[1].split("\n## ", 1)[0].strip("\n") + "\n"
         self.assertEqual(expected, release.release_notes(finalized, "2.0.0"))
@@ -324,9 +324,9 @@ class ReleaseIdentityTest(unittest.TestCase):
     def test_dynamic_runbook_install_requires_the_shared_derivation(self):
         source = ('export REQUIREMENT=$(python3 scripts/release.py --install-requirement)\n'
                   'Mix.install([{:request_seal, System.fetch_env!("REQUIREMENT")}])')
-        self.assertEqual([], docs.release_errors("docs/operations/releases.md", source, "2.0.0-dev"))
+        self.assertEqual([], docs.release_errors("CONTRIBUTING.md", source, "2.0.0-dev"))
         self.assertTrue(docs.release_errors("README.md", source, "2.0.0-dev"))
-        self.assertTrue(docs.release_errors("docs/operations/releases.md", source.split("\n", 1)[1], "2.0.0-dev"))
+        self.assertTrue(docs.release_errors("CONTRIBUTING.md", source.split("\n", 1)[1], "2.0.0-dev"))
 
     def test_changelog_preserves_released_installs_but_checks_unreleased_installs(self):
         history = '\n## 1.2.3\n{:request_seal, "~> 1.2"}\n'

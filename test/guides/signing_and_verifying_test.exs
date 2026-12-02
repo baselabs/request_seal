@@ -14,7 +14,7 @@ defmodule RequestSeal.GuideSigningAndVerifyingTest do
         signer = handle
         ''',
         binding,
-        "docs/guides/signing-and-verifying.md",
+        "documentation/tutorials/signing-and-verifying.md",
         1
       )
 
@@ -31,7 +31,7 @@ defmodule RequestSeal.GuideSigningAndVerifyingTest do
           )
         ''',
         binding,
-        "docs/guides/signing-and-verifying.md",
+        "documentation/tutorials/signing-and-verifying.md",
         2
       )
 
@@ -45,7 +45,7 @@ defmodule RequestSeal.GuideSigningAndVerifyingTest do
           )
         ''',
         binding,
-        "docs/guides/signing-and-verifying.md",
+        "documentation/tutorials/signing-and-verifying.md",
         3
       )
 
@@ -71,7 +71,7 @@ defmodule RequestSeal.GuideSigningAndVerifyingTest do
           })
         ''',
         binding,
-        "docs/guides/signing-and-verifying.md",
+        "documentation/tutorials/signing-and-verifying.md",
         4
       )
 
@@ -90,7 +90,7 @@ defmodule RequestSeal.GuideSigningAndVerifyingTest do
         {:ok, signed} = RequestSeal.sign(message, signing, handle)
         ''',
         binding,
-        "docs/guides/signing-and-verifying.md",
+        "documentation/tutorials/signing-and-verifying.md",
         5
       )
 
@@ -104,7 +104,7 @@ defmodule RequestSeal.GuideSigningAndVerifyingTest do
         # => :not_evaluated
         ''',
         binding,
-        "docs/guides/signing-and-verifying.md",
+        "documentation/tutorials/signing-and-verifying.md",
         6
       )
 
@@ -125,7 +125,7 @@ defmodule RequestSeal.GuideSigningAndVerifyingTest do
           })
         ''',
         binding,
-        "docs/guides/signing-and-verifying.md",
+        "documentation/tutorials/signing-and-verifying.md",
         7
       )
 
@@ -149,7 +149,7 @@ defmodule RequestSeal.GuideSigningAndVerifyingTest do
           })
         ''',
         binding,
-        "docs/guides/signing-and-verifying.md",
+        "documentation/tutorials/signing-and-verifying.md",
         8
       )
 
@@ -172,7 +172,7 @@ defmodule RequestSeal.GuideSigningAndVerifyingTest do
           )
         ''',
         binding,
-        "docs/guides/signing-and-verifying.md",
+        "documentation/tutorials/signing-and-verifying.md",
         9
       )
 
@@ -190,11 +190,11 @@ defmodule RequestSeal.GuideSigningAndVerifyingTest do
         :ok = RequestSeal.VerificationRecord.reverify(saved_bytes)
         ''',
         binding,
-        "docs/guides/signing-and-verifying.md",
+        "documentation/tutorials/signing-and-verifying.md",
         10
       )
 
     assert is_binary(Keyword.fetch!(binding, :saved_bytes))
-    E.assert_fences("docs/guides/signing-and-verifying.md", 10)
+    E.assert_fences("documentation/tutorials/signing-and-verifying.md", 10)
   end
 end

@@ -13,7 +13,7 @@ defmodule RequestSeal.GuideJoseTest do
         {:ok, token} = RequestSeal.JOSE.JWS.sign([{"alg", "EdDSA"}], "signed payload", jose_handle)
         ''',
         binding,
-        "docs/guides/jose.md",
+        "documentation/tutorials/jose.md",
         1
       )
 
@@ -34,7 +34,7 @@ defmodule RequestSeal.GuideJoseTest do
         # => "signed payload"
         ''',
         binding,
-        "docs/guides/jose.md",
+        "documentation/tutorials/jose.md",
         2
       )
 
@@ -53,7 +53,7 @@ defmodule RequestSeal.GuideJoseTest do
           )
         ''',
         binding,
-        "docs/guides/jose.md",
+        "documentation/tutorials/jose.md",
         3
       )
 
@@ -85,7 +85,7 @@ defmodule RequestSeal.GuideJoseTest do
         :ok = RequestSeal.Custody.release(jose_handle)
         ''',
         binding,
-        "docs/guides/jose.md",
+        "documentation/tutorials/jose.md",
         4
       )
 
@@ -104,6 +104,6 @@ defmodule RequestSeal.GuideJoseTest do
 
     assert is_list(binding)
 
-    E.assert_fences("docs/guides/jose.md", 4)
+    E.assert_fences("documentation/tutorials/jose.md", 4)
   end
 end

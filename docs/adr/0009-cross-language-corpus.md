@@ -31,7 +31,7 @@ Manifests carry source, evidence, inputs, explicit policy/clock, and independent
 Named batch formats cover HTTP WG Structured Fields, Wycheproof, and RFC 9421 bases.
 Numbers are tagged decimal strings; bytes use unpadded base64url objects.
 Verification facts use fixed members, canonical objects, and ordered component/parameter arrays.
-The [format reference](../reference/corpus-format.md) defines schemas and refusal rules.
+The [format reference](../../documentation/topics/conformance/corpus-format.md) defines schemas and refusal rules.
 Qualification builds the deterministic `corpus.tar.gz` and `corpus.sha256` and attests
 the corpus with the package, docs and SBOM. Publication read-back verifies the exact
 commit's evidence and gives the release maintainers one `release-assets` artifact.

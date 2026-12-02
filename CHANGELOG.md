@@ -2,6 +2,8 @@
 
 ## Unreleased 2.0.0
 
+- Organize the guides by reader task, ship usage rules, and generate an ExDoc Markdown index.
+
 - Let callers verify RFC 9421, Web Bot Auth, and quorum signatures before
   atomically spending the derived replay claim with `RequestSeal.Replay.spend/1`.
 - Report a lost durable replay claim result as `{:error, :indeterminate}` from
@@ -366,7 +368,7 @@
   and a CycloneDX 1.6 SBOM, with build provenance and an SBOM attestation.
   Optional integrations and their dependencies carry scope `optional`; required
   dependency paths carry scope `required`.
-  Verify them using the commands in the [release verification guide](https://github.com/baselabs/request_seal/blob/main/docs/guides/verifying-releases.md).
+  Verify them using the commands in the [release verification guide](https://github.com/baselabs/request_seal/blob/main/documentation/how-to/verifying-releases.md).
 - Pre-release tags create GitHub pre-releases. Release documentation links are versioned.
 - SBOM generation verifies upstream binaries on Linux and macOS, on x86-64 and ARM64.
 - The check and SBOM scripts bound each command's run time and remove their child

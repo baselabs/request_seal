@@ -728,7 +728,7 @@ class TypeScriptWorkflowTest(unittest.TestCase):
                 self.assertEqual([], first_party_link_errors(ROOT, "README.md", source + target, None,
                                                               published, references))
         for target, reason in (("sdks/typescript/missing.md", "missing"),
-                               ("docs/operations/releases.md", "repository-only document")):
+                               ("docs/adr/0044-qualify-hex-release-archives.md", "repository-only document")):
             errors = first_party_link_errors(ROOT, "README.md", source + target, None, published, references)
             self.assertTrue(any(reason in error for error in errors), errors)
 

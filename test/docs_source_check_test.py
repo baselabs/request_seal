@@ -33,7 +33,7 @@ class DocsSourceCheckTest(unittest.TestCase):
                     docs.source_configuration(root)
 
     def test_a_new_unexecuted_guide_fence_is_rejected(self):
-        guide = 'docs/guides/web-bot-auth.md'
+        guide = 'documentation/tutorials/web-bot-auth.md'
         original = (ROOT / guide).read_text()
         self.assertEqual([], docs.fence_errors(ROOT, guide, original))
         self.assertTrue(docs.fence_errors(ROOT, guide, original + '\n```elixir\n:unchecked\n```\n'))

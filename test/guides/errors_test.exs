@@ -21,7 +21,7 @@ defmodule RequestSeal.GuideErrorsTest do
         end
         ''',
         binding,
-        "docs/guides/errors.md",
+        "documentation/topics/security/errors.md",
         1
       )
 
@@ -45,7 +45,7 @@ defmodule RequestSeal.GuideErrorsTest do
           )
         ''',
         binding,
-        "docs/guides/errors.md",
+        "documentation/topics/security/errors.md",
         2
       )
 
@@ -94,7 +94,7 @@ defmodule RequestSeal.GuideErrorsTest do
         {:ok, policy} = RequestSeal.Policy.new(policy_fields)
         ''',
         binding,
-        "docs/guides/errors.md",
+        "documentation/topics/security/errors.md",
         3
       )
 
@@ -151,7 +151,7 @@ defmodule RequestSeal.GuideErrorsTest do
         {:error, %{layer: :replay, reason: :replayed}} = RequestSeal.verify(signed, policy, label: "sig")
         ''',
         binding,
-        "docs/guides/errors.md",
+        "documentation/topics/security/errors.md",
         4
       )
 
@@ -176,7 +176,7 @@ defmodule RequestSeal.GuideErrorsTest do
         GenServer.stop(store)
         ''',
         binding,
-        "docs/guides/errors.md",
+        "documentation/topics/security/errors.md",
         5
       )
 
@@ -196,6 +196,6 @@ defmodule RequestSeal.GuideErrorsTest do
            }
 
     assert length(Keyword.fetch!(binding, :cases)) == 11
-    E.assert_fences("docs/guides/errors.md", 5)
+    E.assert_fences("documentation/topics/security/errors.md", 5)
   end
 end

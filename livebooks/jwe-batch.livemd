@@ -151,7 +151,7 @@ false = Map.has_key?(object_error, :object)
 IO.puts("Object batch retained a good neighbor and withheld malformed content")
 ```
 
-[Strict JSON object content](../docs/guides/json-object-content.md) documents
+[Strict JSON object content](../documentation/how-to/json-object-content.md) documents
 all decoder bounds and the standalone `RequestSeal.JOSE.decode_object/2` API.
 
 ## Refuse outer failures before key resolution
@@ -387,4 +387,4 @@ end
 IO.puts("Released handles produce uniform positional crypto failures")
 ```
 
-The API returns one final ordered list, with no partial batch plaintext. Successful decryption establishes recipient integrity, not sender identity or authorization. This local lifecycle exercise does not claim deployed-peer acceptance. See the [JOSE guide](../docs/guides/jose.md), [key custody](../docs/guides/key-custody.md), and [testing and evidence](../docs/guides/testing.md).
+The API returns one final ordered list, with no partial batch plaintext. Successful decryption establishes recipient integrity, not sender identity or authorization. This local lifecycle exercise does not claim deployed-peer acceptance. See the [JOSE guide](../documentation/tutorials/jose.md), [key custody](../documentation/topics/security/key-custody.md), and [testing and evidence](../CONTRIBUTING.md#what-each-kind-of-evidence-establishes).

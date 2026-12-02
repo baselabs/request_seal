@@ -224,7 +224,7 @@ GenServer.stop(replay_store)
 IO.puts("First delivery accepted; the repeat rejected as replayed")
 ```
 
-ETS loses its claims when the owner stops. For several nodes or restarts, use durable storage; see [replay protection](../docs/guides/replay-protection.md).
+ETS loses its claims when the owner stops. For several nodes or restarts, use durable storage; see [replay protection](../documentation/topics/security/replay-protection.md).
 
 ## Derive a child without exporting its key
 
@@ -250,7 +250,7 @@ IO.puts("Committed child signed after parent release; both handles released")
 If a real custodian returns `{:cleanup_required, cleanup, error}`, retain that
 redacted capability and retry `RequestSeal.Custody.cleanup(cleanup, timeout: 5_000)`
 until `:ok`. A timeout does not confirm destruction. See the
-[generation and derivation guide](../docs/guides/key-generation-and-derivation.md)
+[generation and derivation guide](../documentation/topics/security/key-generation-and-derivation.md)
 for every result shape and the callback contract.
 
 ## Release the key
@@ -262,4 +262,4 @@ for every result shape and the callback contract.
 IO.puts("Handle released; signing with a released handle fails")
 ```
 
-In an application, a supervised owner holds keys for the life of the service; see [key custody](../docs/guides/key-custody.md). The [signing and verifying guide](../docs/guides/signing-and-verifying.md) covers hand-built messages, exact signature metadata, and every policy option.
+In an application, a supervised owner holds keys for the life of the service; see [key custody](../documentation/topics/security/key-custody.md). The [signing and verifying guide](../documentation/tutorials/signing-and-verifying.md) covers hand-built messages, exact signature metadata, and every policy option.

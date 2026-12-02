@@ -47,7 +47,7 @@ defmodule RequestSeal.ReleaseSBOMTest do
                    "purl" => "pkg:hex/telemetry@1.4.3",
                    "url" => "https://github.com/beam-telemetry/telemetry",
                    "description" =>
-                     "docs/reference/compatibility.md; tmp/package; runner/work/package; home/account/package; temp/package; _work/package",
+                     "documentation/topics/foundations/compatibility.md; tmp/package; runner/work/package; home/account/package; temp/package; _work/package",
                    "links" => [
                      "ftp://example.com/tmp/package",
                      "ssh://example.com/home/source",

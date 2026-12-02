@@ -13,7 +13,7 @@ defmodule RequestSeal.GuideTestingYourIntegrationTest do
         components = ~s[("@method" "@scheme" "@authority" "@path" "content-digest")]
         ''',
         binding,
-        "docs/guides/testing-your-integration.md",
+        "documentation/how-to/testing-your-integration.md",
         1
       )
 
@@ -43,7 +43,7 @@ defmodule RequestSeal.GuideTestingYourIntegrationTest do
         true = signature_input =~ ";created=1790000000;expires=1790000060;"
         ''',
         binding,
-        "docs/guides/testing-your-integration.md",
+        "documentation/how-to/testing-your-integration.md",
         2
       )
 
@@ -76,7 +76,7 @@ defmodule RequestSeal.GuideTestingYourIntegrationTest do
           RequestSeal.verify(first, policy_at.(created + 60), label: "sig")
         ''',
         binding,
-        "docs/guides/testing-your-integration.md",
+        "documentation/how-to/testing-your-integration.md",
         3
       )
 
@@ -103,7 +103,7 @@ defmodule RequestSeal.GuideTestingYourIntegrationTest do
         {true, 401} = {rejected.halted, rejected.status}
         ''',
         binding,
-        "docs/guides/testing-your-integration.md",
+        "documentation/how-to/testing-your-integration.md",
         4
       )
 
@@ -128,11 +128,11 @@ defmodule RequestSeal.GuideTestingYourIntegrationTest do
         :ok = RequestSeal.Custody.Local.release(handle)
         ''',
         binding,
-        "docs/guides/testing-your-integration.md",
+        "documentation/how-to/testing-your-integration.md",
         5
       )
 
     assert :ok = RequestSeal.Message.validate(Keyword.fetch!(binding, :first))
-    E.assert_fences("docs/guides/testing-your-integration.md", 5)
+    E.assert_fences("documentation/how-to/testing-your-integration.md", 5)
   end
 end

@@ -1,18 +1,24 @@
+<!--
+SPDX-FileCopyrightText: 2026 BaseLabs Holdings LLC
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Compatibility and deprecation
 
-This is the compatibility contract for `@request-seal/core`, following
+This is the compatibility contract for `@request-seal/core` , following
 [Semantic Versioning](https://semver.org/) and the public
-[RequestSeal for Elixir compatibility policy](https://github.com/baselabs/request_seal/blob/main/docs/reference/compatibility.md).
-Security support is described in [SECURITY.md](../../SECURITY.md).
+[RequestSeal for Elixir compatibility policy](https://github.com/baselabs/request_seal/blob/main/documentation/topics/foundations/compatibility.md)
+. Use it to choose a supported SDK and runtime. Report vulnerabilities as described in
+[SECURITY.md](../../SECURITY.md) .
 
 ## Before 1.0
 
-The current package is on a 0.x line. Each 0.x minor line is a compatibility
-boundary: a new minor may introduce documented breaking changes, with migration
-instructions in the changelog. Patch releases preserve that minor line's contract,
-except for the security fixes below. The promises within a major below apply to
-each 0.x minor line until 1.0; they do not imply compatibility across all 0.x minors.
-Starting at 1.0, breaking changes require a new major release.
+The current package is on a 0.x line. Each 0.x minor line is a compatibility boundary: a new minor
+may introduce documented breaking changes, with migration instructions in the
+[changelog](../../CHANGELOG.md) or the linked upgrade guide. Patch releases preserve that minor
+line's contract, except for the security fixes below. The promises within a major below apply to
+each 0.x minor line until 1.0; they do not imply compatibility across all 0.x minors. Starting at
+1.0, breaking changes require a new major release.
 
 ## Stable within a major
 
@@ -45,11 +51,11 @@ defaults, explicitly selected algorithms and revisions, result fields, error rea
 and details, and telemetry events or fields. Existing behavior and defaults remain.
 Before 1.0 a minor may also make the documented breaking changes described above.
 
-A **patch** release fixes defects while preserving the current compatibility line.
-A minor or patch may return a new bounded error reason or detail; callers must
-keep a catch-all. It never turns a refusal into implicit authorization.
-Raising a supported runtime minimum happens only at a minor release, with a
-changelog entry; exact qualified runtimes are in the [runtime matrix](runtime-matrix.md).
+A **patch** release fixes defects while preserving the current compatibility line. A minor or patch
+may return a new bounded error reason or detail; callers must keep a catch-all. It never turns a
+refusal into implicit authorization. Raising a supported runtime minimum happens only at a minor
+release, with a changelog entry; exact qualified runtimes are in the
+[runtime matrix](runtime-matrix.md) .
 
 ## Security fixes
 
@@ -67,3 +73,47 @@ Deprecation begins in a minor release and names the replacement in documentation
 with a warning where the runtime or type system supports one. The deprecated API
 continues working through that compatibility line and is removed only at the next
 major (or, before 1.0, a documented new minor boundary).
+
+
+## Supported dependencies and runtimes
+
+| Dependency | Range | Floor | Reason |
+| --- | --- | --- | --- |
+| Node.js | `>=22.12.0` | 22.12.0 | Provides the WebCrypto and ESM features used by the SDK. |
+| Deno | Tested release only | 2.5.6 | Core and Fetch verification coverage. |
+| Bun | Tested release only | 1.3.14 | Core and Fetch signing coverage. |
+
+See the [runtime matrix](runtime-matrix.md) for the exact releases, browser versions, permissions,
+and adapter limitations. Fetch verification runs only on the measured Deno release. HTTPS discovery
+requires Node. Other runtimes accept caller-owned discovery snapshots. Core `verify` checks a
+caller-built message under an explicit policy independently of the Fetch adapter.
+
+## Integration coverage
+
+| Integration | Entry point | Proved by |
+| --- | --- | --- |
+| Node `http`, `https`, and `http2` | `@request-seal/core/node-http` | Real servers and clients on loopback. |
+| Express 5.2.1 | `captureRequest`, `verifyRequest` | The [Node HTTP guide](../guides/node-http.md) program, and the framework tests. |
+| Fastify 5.12.5 | `capture`, `captureRequest` | The Node HTTP guide program, and the framework tests. |
+| Fetch, signing on Node, Deno, and Bun; verification on Deno 2.5.6 | `@request-seal/core/fetch` | The [Fetch guide](../guides/fetch.md) programs, and wire tests on each runtime. |
+| Hono on Deno | `WebBotAuth.verify` | The [Hono program](../guides/web-bot-auth-http.md#hono-on-deno). |
+| PostgreSQL replay store, with `pg` 8.23.1 | `@request-seal/core/replay-postgres` | A real PostgreSQL 18 server in CI. |
+| OpenSSH agent custody | `@request-seal/core/custody-ssh-agent` | A real `ssh-agent`, with signatures checked by OpenSSL. |
+| RequestSeal for Elixir 1.0.0 | HTTP and JWS algorithms, JWE, Web Bot Auth directories, replay claims | A [two-way exchange](../reference/reciprocity.md) in CI. |
+| `http-message-signatures` 1.0.6 | RFC 9421 wire format | The [migration guide](../guides/migrating-from-http-message-signatures.md) tests. |
+
+## Supported versions
+
+| Version | Security fixes |
+| --- | --- |
+| 0.6.x | Yes; use the latest patch |
+| 0.5.x and earlier | No; upgrade to 0.6.x. Releases affected by a published advisory are deprecated on npm |
+
+Security fixes ship in the current 0.6.x line. See the
+[release verification guide](../guides/verifying-releases.md) to check the published npm archive.
+
+## Published advisories
+
+| Advisory | Affected | Fixed | Summary |
+| --- | --- | --- | --- |
+| [GHSA-wqp2-3rvg-936p](https://github.com/baselabs/request-seal-typescript/security/advisories/GHSA-wqp2-3rvg-936p) | 0.4.0 and earlier | 0.5.0 | Web Bot Auth required replay could accept a captured request again after relabeling, removing or recombining its signatures. Generic `verify` is not affected. Earlier releases are deprecated on npm. |

@@ -4,7 +4,7 @@ Core discovery validates caller-supplied snapshots. It starts no connection or
 background refresh. Callers who retrieve bytes themselves own DNS, address and
 redirect policy. A key ID never supplies a discovery URL.
 
-API sketches below use caller-supplied values; runnable examples are in the [guides](../../README.md#guides).
+API sketches below use caller-supplied values; runnable examples are in the [guides](../../README.md#documentation).
 
 ```text
 import { Discovery, DiscoverySource } from "@request-seal/core";

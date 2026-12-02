@@ -62,7 +62,7 @@ defmodule RequestSeal.GuideDecisionHookTest do
         }
         ''',
         binding,
-        "docs/guides/decision-hook.md",
+        "documentation/how-to/decision-hook.md",
         1
       )
 
@@ -113,7 +113,7 @@ defmodule RequestSeal.GuideDecisionHookTest do
         end
         ''',
         binding,
-        "docs/guides/decision-hook.md",
+        "documentation/how-to/decision-hook.md",
         2
       )
 
@@ -135,7 +135,7 @@ defmodule RequestSeal.GuideDecisionHookTest do
         url = "http://127.0.0.1:#{port}/decision"
         ''',
         binding,
-        "docs/guides/decision-hook.md",
+        "documentation/how-to/decision-hook.md",
         3
       )
 
@@ -170,7 +170,7 @@ defmodule RequestSeal.GuideDecisionHookTest do
           end
         ''',
         binding,
-        "docs/guides/decision-hook.md",
+        "documentation/how-to/decision-hook.md",
         4
       )
 
@@ -222,7 +222,7 @@ defmodule RequestSeal.GuideDecisionHookTest do
           RequestSeal.Finch.verify(unsigned, sent, response_policy, label: "decision")
         ''',
         binding,
-        "docs/guides/decision-hook.md",
+        "documentation/how-to/decision-hook.md",
         5
       )
 
@@ -242,11 +242,11 @@ defmodule RequestSeal.GuideDecisionHookTest do
         :ok = RequestSeal.Custody.release(service_handle)
         ''',
         binding,
-        "docs/guides/decision-hook.md",
+        "documentation/how-to/decision-hook.md",
         6
       )
 
-    E.assert_fences("docs/guides/decision-hook.md", 6)
+    E.assert_fences("documentation/how-to/decision-hook.md", 6)
     assert is_list(binding)
   end
 end

@@ -21,4 +21,4 @@ Each notebook installs the 2.0 line from Hex, uses generated custody handles or 
 
 The gate checks notebook imports, exported code coverage, assertions, and completion
 against a fresh install of the inspected packed archive within time and output limits.
-Local assertions establish neither interactive UI behavior nor deployed-peer acceptance; see [testing and evidence](../docs/guides/testing.md).
+Local assertions establish neither interactive UI behavior nor deployed-peer acceptance; see [testing and evidence](../CONTRIBUTING.md#what-each-kind-of-evidence-establishes).

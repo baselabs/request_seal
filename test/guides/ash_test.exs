@@ -14,7 +14,7 @@ defmodule RequestSeal.GuideAshTest do
         signer = handle
         ''',
         binding,
-        "docs/guides/ash.md",
+        "documentation/how-to/ash.md",
         1
       )
 
@@ -31,7 +31,7 @@ defmodule RequestSeal.GuideAshTest do
           )
         ''',
         binding,
-        "docs/guides/ash.md",
+        "documentation/how-to/ash.md",
         2
       )
 
@@ -56,7 +56,7 @@ defmodule RequestSeal.GuideAshTest do
           )
         ''',
         binding,
-        "docs/guides/ash.md",
+        "documentation/how-to/ash.md",
         3
       )
 
@@ -83,7 +83,7 @@ defmodule RequestSeal.GuideAshTest do
         verification = envelope.signatures["agent"]
         ''',
         binding,
-        "docs/guides/ash.md",
+        "documentation/how-to/ash.md",
         4
       )
 
@@ -127,7 +127,7 @@ defmodule RequestSeal.GuideAshTest do
         end
         ''',
         binding,
-        "docs/guides/ash.md",
+        "documentation/how-to/ash.md",
         5
       )
 
@@ -143,7 +143,7 @@ defmodule RequestSeal.GuideAshTest do
         end
         ''',
         binding,
-        "docs/guides/ash.md",
+        "documentation/how-to/ash.md",
         6
       )
 
@@ -165,7 +165,7 @@ defmodule RequestSeal.GuideAshTest do
         documents = Ash.read!(AshApp.Document, scope: scope, authorize?: true)
         ''',
         binding,
-        "docs/guides/ash.md",
+        "documentation/how-to/ash.md",
         7
       )
 
@@ -180,7 +180,7 @@ defmodule RequestSeal.GuideAshTest do
                Keyword.fetch!(binding, :agent_policy)
              )
 
-    E.assert_fences("docs/guides/ash.md", 7)
+    E.assert_fences("documentation/how-to/ash.md", 7)
     assert is_list(binding)
   end
 end

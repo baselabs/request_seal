@@ -1,6 +1,6 @@
 # Sign and verify a Web Bot Auth agent
 
-This notebook signs a crawler's request under [Web Bot Auth protocol-00](https://www.ietf.org/archive/id/draft-ietf-webbotauth-httpsig-protocol-00.html) and verifies it against a held public key, the mode for an agent whose key you configured directly. It also shows what the verifier rejects. No network access is needed beyond the Hex install. Authenticating an agent's URL through HTTPS key discovery needs a real publisher; the [Web Bot Auth guide](../docs/guides/web-bot-auth.md) covers it.
+This notebook signs a crawler's request under [Web Bot Auth protocol-00](https://www.ietf.org/archive/id/draft-ietf-webbotauth-httpsig-protocol-00.html) and verifies it against a held public key, the mode for an agent whose key you configured directly. It also shows what the verifier rejects. No network access is needed beyond the Hex install. Authenticating an agent's URL through HTTPS key discovery needs a real publisher; the [Web Bot Auth guide](../documentation/tutorials/web-bot-auth.md) covers it.
 
 ```elixir
 Mix.install([{:request_seal, "~> 2.0"}])
@@ -144,4 +144,4 @@ Association failures report `:agent_unresolved` with a bounded `detail`; they ar
 IO.puts("Agent key released")
 ```
 
-Next: [Web Bot Auth guide](../docs/guides/web-bot-auth.md) for agent URL discovery, nested signatures, and replay; [key discovery](../docs/guides/key-discovery.md) for trusted HTTPS sources and caching.
+Next: [Web Bot Auth guide](../documentation/tutorials/web-bot-auth.md) for agent URL discovery, nested signatures, and replay; [key discovery](../documentation/topics/security/key-discovery.md) for trusted HTTPS sources and caching.

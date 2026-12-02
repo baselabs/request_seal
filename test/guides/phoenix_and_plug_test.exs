@@ -69,7 +69,7 @@ defmodule RequestSeal.GuidePhoenixAndPlugTest do
         {:ok, %{tenant: tenant}} = RequestSeal.Plug.scope(conn)
         ''',
         binding,
-        "docs/guides/phoenix-and-plug.md",
+        "documentation/tutorials/phoenix-and-plug.md",
         1
       )
 
@@ -84,7 +84,7 @@ defmodule RequestSeal.GuidePhoenixAndPlugTest do
         {:ok, key} = RequestSeal.Custody.public_key(handle)
         ''',
         binding,
-        "docs/guides/phoenix-and-plug.md",
+        "documentation/tutorials/phoenix-and-plug.md",
         2
       )
 
@@ -110,7 +110,7 @@ defmodule RequestSeal.GuidePhoenixAndPlugTest do
           })
         ''',
         binding,
-        "docs/guides/phoenix-and-plug.md",
+        "documentation/tutorials/phoenix-and-plug.md",
         3
       )
 
@@ -124,7 +124,7 @@ defmodule RequestSeal.GuidePhoenixAndPlugTest do
         Application.put_env(:my_app, :http_signature_policy, policy)
         ''',
         binding,
-        "docs/guides/phoenix-and-plug.md",
+        "documentation/tutorials/phoenix-and-plug.md",
         4
       )
 
@@ -160,7 +160,7 @@ defmodule RequestSeal.GuidePhoenixAndPlugTest do
         end
         ''',
         binding,
-        "docs/guides/phoenix-and-plug.md",
+        "documentation/tutorials/phoenix-and-plug.md",
         5
       )
 
@@ -177,7 +177,7 @@ defmodule RequestSeal.GuidePhoenixAndPlugTest do
         end
         ''',
         binding,
-        "docs/guides/phoenix-and-plug.md",
+        "documentation/tutorials/phoenix-and-plug.md",
         6
       )
 
@@ -201,7 +201,7 @@ defmodule RequestSeal.GuidePhoenixAndPlugTest do
         }
         ''',
         binding,
-        "docs/guides/phoenix-and-plug.md",
+        "documentation/tutorials/phoenix-and-plug.md",
         7
       )
 
@@ -224,7 +224,7 @@ defmodule RequestSeal.GuidePhoenixAndPlugTest do
         end
         ''',
         binding,
-        "docs/guides/phoenix-and-plug.md",
+        "documentation/tutorials/phoenix-and-plug.md",
         8
       )
 
@@ -304,7 +304,7 @@ defmodule RequestSeal.GuidePhoenixAndPlugTest do
     assert verified_response.signature.crypto == :valid
     E.assert_received_request()
     E.assert_rejected_request(binding)
-    E.assert_fences("docs/guides/phoenix-and-plug.md", 8)
+    E.assert_fences("documentation/tutorials/phoenix-and-plug.md", 8)
     assert is_list(binding)
   end
 end

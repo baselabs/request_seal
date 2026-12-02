@@ -20,9 +20,9 @@ test("repository paths named in code spans exist", () => {
   }
 });
 
-test("the README status table maps every reason and agrees with the signing guide", async () => {
-  const readme = read("README.md");
-  const section = /^## Reason to HTTP status \(recommendation\)\n([\s\S]*?)^## /m.exec(readme)![1]!;
+test("the status table maps every reason and agrees with the program in the signing guide", async () => {
+  const guide = read("docs/guides/signing-and-verifying.md");
+  const section = /^## Reason to HTTP status \(recommendation\)\n([\s\S]*?)^## /m.exec(guide)![1]!;
   assert.match(section, /recommendation/);
   const statuses = new Map<number, string>();
   for (const line of section.split("\n")) {
@@ -40,10 +40,10 @@ test("the README status table maps every reason and agrees with the signing guid
     for (const match of cell.matchAll(/`([^`]+)`/g)) patterns.push({pattern: match[1]!, status});
   for (const entry of ERROR_PARITY) {
     const matches = patterns.filter(({pattern}) => pattern.endsWith("*") ? entry.rule_id.startsWith(pattern.slice(0, -1)) : entry.rule_id === pattern);
-    assert.ok(matches.length, `${entry.rule_id} is missing from the README`);
+    assert.ok(matches.length, `${entry.rule_id} is missing from the status table`);
     const exact = matches.filter(({pattern}) => !pattern.endsWith("*"));
     const chosen = exact.length ? exact : matches;
-    assert.equal(chosen.length, 1, `${entry.rule_id} has ambiguous README rows`);
+    assert.equal(chosen.length, 1, `${entry.rule_id} has ambiguous status rows`);
     assert.equal(mapping[entry.rule_id], chosen[0]!.status, entry.rule_id);
   }
   for (const {pattern} of patterns)

@@ -11,7 +11,7 @@ defmodule RequestSeal.GuideJsonObjectContentTest do
         {:request_seal, "~> 2.0"}
         ''',
         binding,
-        "docs/guides/json-object-content.md",
+        "documentation/how-to/json-object-content.md",
         1
       )
 
@@ -30,7 +30,7 @@ defmodule RequestSeal.GuideJsonObjectContentTest do
         {:error, %{reason: :invalid_options, layer: :input}} = RequestSeal.JOSE.decode_object("{}", [])
         ''',
         binding,
-        "docs/guides/json-object-content.md",
+        "documentation/how-to/json-object-content.md",
         2
       )
 
@@ -61,7 +61,7 @@ defmodule RequestSeal.GuideJsonObjectContentTest do
         :not_evaluated = result.authorization
         ''',
         binding,
-        "docs/guides/json-object-content.md",
+        "documentation/how-to/json-object-content.md",
         3
       )
 
@@ -82,7 +82,7 @@ defmodule RequestSeal.GuideJsonObjectContentTest do
         {:error, %{reason: :decryption_failed, layer: :crypto}} = RequestSeal.JOSE.JWE.decrypt(forged, policy)
         ''',
         binding,
-        "docs/guides/json-object-content.md",
+        "documentation/how-to/json-object-content.md",
         4
       )
 
@@ -107,11 +107,11 @@ defmodule RequestSeal.GuideJsonObjectContentTest do
         :ok = RequestSeal.Custody.release(handle)
         ''',
         binding,
-        "docs/guides/json-object-content.md",
+        "documentation/how-to/json-object-content.md",
         5
       )
 
     assert is_list(binding)
-    E.assert_fences("docs/guides/json-object-content.md", 5)
+    E.assert_fences("documentation/how-to/json-object-content.md", 5)
   end
 end

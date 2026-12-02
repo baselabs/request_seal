@@ -8,13 +8,14 @@ import { documentationFences, executeFence, extractFences, runtime } from "./sup
 
 const fences = documentationFences();
 const selected = fences.filter(fence => fence.runtime === runtime);
-test("README verification excerpts match their complete programs", async () => {
-  const readme = await readFile("README.md", "utf8");
-  const snippets = [...readme.matchAll(/<!-- verification-excerpt: (express|hono) -->\n(?:<!-- run: deno -->\n)?```typescript\n([\s\S]*?)\n```/g)];
+test("Web Bot Auth HTTP verification excerpts match their complete programs", async () => {
+  const file = "docs/guides/web-bot-auth-http.md";
+  const guide = await readFile(file, "utf8");
+  const snippets = [...guide.matchAll(/<!-- verification-excerpt: (express|hono) -->\n(?:<!-- run: deno -->\n)?```typescript\n([\s\S]*?)\n```/g)];
   assert.deepEqual(snippets.map(match => match[1]), ["express", "hono"]);
   for (const snippet of snippets) {
     const expectedRuntime = snippet[1] === "hono" ? "deno" : "node";
-    const program = fences.find(fence => fence.file === "README.md" && fence.runtime === expectedRuntime && !fence.excerpt && fence.source.includes("// ---- Your server:"));
+    const program = fences.find(fence => fence.file === file && fence.runtime === expectedRuntime && !fence.excerpt && fence.source.includes("// ---- Your server:"));
     assert.ok(program);
     const excerpt = /\/\/ ---- Your server:[^\n]*\n([\s\S]*?)\n\/\/ ---- End of the verification code ----/.exec(program.source)?.[1];
     assert.ok(excerpt);

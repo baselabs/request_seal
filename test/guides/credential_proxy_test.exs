@@ -33,7 +33,7 @@ defmodule RequestSeal.GuideCredentialProxyTest do
         })
         ''',
         binding,
-        "docs/guides/credential-proxy.md",
+        "documentation/how-to/credential-proxy.md",
         1
       )
 
@@ -123,7 +123,7 @@ defmodule RequestSeal.GuideCredentialProxyTest do
         end
         ''',
         binding,
-        "docs/guides/credential-proxy.md",
+        "documentation/how-to/credential-proxy.md",
         2
       )
 
@@ -148,7 +148,7 @@ defmodule RequestSeal.GuideCredentialProxyTest do
         proxy_url = "http://127.0.0.1:#{proxy_port}"
         ''',
         binding,
-        "docs/guides/credential-proxy.md",
+        "documentation/how-to/credential-proxy.md",
         3
       )
 
@@ -166,7 +166,7 @@ defmodule RequestSeal.GuideCredentialProxyTest do
           end
         ''',
         binding,
-        "docs/guides/credential-proxy.md",
+        "documentation/how-to/credential-proxy.md",
         4
       )
 
@@ -238,7 +238,7 @@ defmodule RequestSeal.GuideCredentialProxyTest do
           end
         ''',
         binding,
-        "docs/guides/credential-proxy.md",
+        "documentation/how-to/credential-proxy.md",
         5
       )
 
@@ -254,13 +254,13 @@ defmodule RequestSeal.GuideCredentialProxyTest do
         :ok = RequestSeal.Custody.release(handle)
         ''',
         binding,
-        "docs/guides/credential-proxy.md",
+        "documentation/how-to/credential-proxy.md",
         6
       )
 
     refute Process.alive?(Keyword.fetch!(binding, :supervisor))
 
-    E.assert_fences("docs/guides/credential-proxy.md", 6)
+    E.assert_fences("documentation/how-to/credential-proxy.md", 6)
     assert is_list(binding)
   end
 end

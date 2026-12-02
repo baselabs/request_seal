@@ -147,7 +147,7 @@ IO.puts("Authenticated object decoded; duplicate members and floats rejected wit
 
 Omitting `content:` or choosing `:binary` leaves `object: nil`. The byte budget
 for object content is `max_plaintext`; strings, nesting, container widths, and
-integer bounds also apply. See [strict object content](../docs/guides/json-object-content.md).
+integer bounds also apply. See [strict object content](../documentation/how-to/json-object-content.md).
 
 ## Decrypt with a recipient key handle
 
@@ -194,7 +194,7 @@ recipient_policy = %{
 IO.puts("Recipient handle decrypted; released handle reported separately")
 ```
 
-Next: the [JOSE guide](../docs/guides/jose.md) for options, bounds, and the full error list; [key custody](../docs/guides/key-custody.md) for supervised key owners.
+Next: the [JOSE guide](../documentation/tutorials/jose.md) for options, bounds, and the full error list; [key custody](../documentation/topics/security/key-custody.md) for supervised key owners.
 
 ECDH-ES, ECDH-ES+A128KW, and ECDH-ES+A256KW also support public P-256, P-384,
 and X25519 recipients with unwrap-only custody handles, as defined by

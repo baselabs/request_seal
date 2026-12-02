@@ -40,4 +40,4 @@ between project code and the registry write identity.
 An approval retry explicitly selects the original qualification so it reuses the
 same archives. A previously published archive or docs record whose bytes or commit
 differ refuses read-back. Historical `v<version>` tags still identify their original
-releases. See the [release runbook](../operations/releases.md).
+releases. See the [release runbook](../../CONTRIBUTING.md#release-conditions).

@@ -12,7 +12,7 @@ defmodule RequestSeal.GuideKeyRotationTest do
         {:ok, next_handle} = RequestSeal.Custody.Local.generate("ed25519", [])
         ''',
         binding,
-        "docs/guides/key-rotation.md",
+        "documentation/how-to/key-rotation.md",
         1
       )
 
@@ -25,7 +25,7 @@ defmodule RequestSeal.GuideKeyRotationTest do
         %{"kty" => "OKP", "crv" => "Ed25519"} = next_jwk
         ''',
         binding,
-        "docs/guides/key-rotation.md",
+        "documentation/how-to/key-rotation.md",
         2
       )
 
@@ -62,7 +62,7 @@ defmodule RequestSeal.GuideKeyRotationTest do
         overlap_policy = policy_for.(%{"build-2" => current_key, "build-3" => next_key})
         ''',
         binding,
-        "docs/guides/key-rotation.md",
+        "documentation/how-to/key-rotation.md",
         3
       )
 
@@ -81,7 +81,7 @@ defmodule RequestSeal.GuideKeyRotationTest do
         {:ok, _} = RequestSeal.verify(after_switch, overlap_policy, label: "sig")
         ''',
         binding,
-        "docs/guides/key-rotation.md",
+        "documentation/how-to/key-rotation.md",
         4
       )
 
@@ -95,7 +95,7 @@ defmodule RequestSeal.GuideKeyRotationTest do
           RequestSeal.verify(before_switch, retired_policy, label: "sig")
         ''',
         binding,
-        "docs/guides/key-rotation.md",
+        "documentation/how-to/key-rotation.md",
         5
       )
 
@@ -109,7 +109,7 @@ defmodule RequestSeal.GuideKeyRotationTest do
         :ok = RequestSeal.Custody.release(next_handle)
         ''',
         binding,
-        "docs/guides/key-rotation.md",
+        "documentation/how-to/key-rotation.md",
         6
       )
 
@@ -118,6 +118,6 @@ defmodule RequestSeal.GuideKeyRotationTest do
     assert {:error, %{reason: :key_not_found}} =
              RequestSeal.Custody.public_key(Keyword.fetch!(binding, :next_handle))
 
-    E.assert_fences("docs/guides/key-rotation.md", 6)
+    E.assert_fences("documentation/how-to/key-rotation.md", 6)
   end
 end

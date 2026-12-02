@@ -8,9 +8,13 @@ You will sign an HTTP request, verify it under an explicit policy, and watch a t
 npm install @request-seal/core
 ```
 
-The package has no runtime dependencies and uses WebCrypto for every cryptographic operation. It targets Node 22.12.0 or newer, plus Deno and Bun for the core API. The ESM package needs the `nodenext` or `bundler` module resolution in TypeScript, because it exposes subpath exports such as `@request-seal/core/fetch`.
+The package has no runtime dependencies and uses WebCrypto for every cryptographic operation. See [compatibility](../reference/compatibility.md#supported-dependencies-and-runtimes) for supported runtimes. The ESM package needs the `nodenext` or `bundler` module resolution in TypeScript, because it exposes subpath exports such as `@request-seal/core/fetch`.
 
 Save a complete program as `example.ts` in a project whose `package.json` has `"type": "module"`. On Node 22, run `node --experimental-strip-types example.ts`; on Node 24 and later, run `node example.ts`. For fences marked Deno, run `deno run --allow-read --allow-net=127.0.0.1,jsr.io example.ts`; for Bun, run `bun run example.ts`.
+
+The complete examples generate keys, assert accepted and rejected outcomes,
+and close any servers they start. A complete program succeeds when its
+assertions finish without an error. Short excerpts need their enclosing setup.
 
 ## Sign and verify in one file
 

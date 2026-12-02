@@ -1,0 +1,449 @@
+<!--
+SPDX-FileCopyrightText: 2026 BaseLabs Holdings LLC
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Integrate HTTP signatures in Elixir
+
+Build and exercise an RFC 9421 webhook receiver and client on loopback. Use the Phoenix, Web Bot
+Auth, Ash, and replay examples when adding signatures to an Elixir application.
+
+## Install the example dependencies
+
+For the webhook and Req scripts, paste this complete list into your `deps/0` function. Jason decodes
+the webhook JSON:
+
+```elixir
+[
+  {:request_seal, "~> 2.0"},
+  {:req, "~> 0.7.4"},
+  {:finch, ">= 0.25.0 and < 0.26.0"},
+  {:plug, ">= 1.20.4 and < 2.0.0"},
+  {:bandit, ">= 1.15.0 and < 2.0.0"},
+  {:jason, "~> 1.4"}
+]
+```
+
+## Send and receive a signed webhook
+
+Save this entire script as `webhook.exs` in a fresh `mix new` project with the dependencies above,
+run `mix deps.get` , then `mix run webhook.exs` . It starts a receiver on an available local port,
+sends a signed request, and checks unsigned rejection.
+
+In a real deployment, the receiver gets the sender's public key out of band or from a trusted JWKS
+(JSON Web Key Set) URL or key directory; see [key discovery](../topics/security/key-discovery.md) .
+
+`origin: :connection` takes the authority from the request's Host line (or HTTP/2 `:authority` ),
+which the sender chooses, so a request signed for another site verifies wherever your server answers
+for any host. That is fine for this local example. In production, declare your own origin, for
+example `origin: {:declared, "https", "api.example.com"}` , or reject requests for authorities you
+don't serve before Capture runs.
+
+```elixir
+defmodule WebhookReceiver do
+  use Plug.Router
+
+  # Capture keeps the signed body bytes before Parsers consumes them.
+  plug(RequestSeal.Plug.Capture,
+    origin: :connection,
+    max_body_bytes: 1_048_576,
+    read_timeout: 5_000
+  )
+
+  plug(Plug.Parsers,
+    parsers: [:json],
+    pass: ["*/*"],
+    json_decoder: Jason,
+    body_reader: {RequestSeal.Plug.Capture, :read_body, []}
+  )
+
+  plug(RequestSeal.Plug.Verify,
+    policy: {Application, :fetch_env!, [:webhook_demo, :signature_policy]},
+    label: "sig",
+    on_reject: {:halt, 401}
+  )
+
+  plug(:match)
+  plug(:dispatch)
+
+  post "/webhooks" do
+    {:ok, verified} = RequestSeal.Plug.verification(conn)
+    send_resp(conn, 200, "#{verified.signature.crypto}: #{conn.body_params["event"]}")
+  end
+
+  match _ do
+    send_resp(conn, 404, "not found")
+  end
+end
+
+# The sender owns the private key; the receiver gets only its public key.
+{:ok, webhook_handle} = RequestSeal.Custody.Local.generate("ed25519", [])
+{:ok, webhook_key} = RequestSeal.Custody.public_key(webhook_handle)
+webhook_components = ~s[("@method" "@scheme" "@authority" "@path" "content-digest")]
+
+{:ok, webhook_policy} =
+  RequestSeal.Policy.new(%{
+    algorithms: ["ed25519"],
+    components: webhook_components,
+    key_resolver: fn
+      %{keyid: "sender-key"} -> {:ok, %{algorithm: "ed25519", key: webhook_key}}
+      _ -> :error
+    end,
+    freshness: %{
+      clock: fn -> System.system_time(:second) end,
+      max_age: 60,
+      skew: 5,
+      require_expires: true
+    },
+    content: %{kind: :content, algorithms: ["sha-256"], section: :headers},
+    replay: :not_required
+  })
+
+webhook_signing = %{
+  label: "sig",
+  algorithm: "ed25519",
+  components: webhook_components,
+  expires_in: 60,
+  keyid: "sender-key",
+  digest: ["sha-256"]
+}
+
+Application.put_env(:webhook_demo, :signature_policy, webhook_policy)
+{:ok, webhook_apps} = Application.ensure_all_started(:req)
+{:ok, webhook_pool} = Finch.start_link(name: WebhookFinch)
+
+{:ok, receiver} =
+  Bandit.start_link(
+    plug: WebhookReceiver,
+    ip: {127, 0, 0, 1},
+    port: 0,
+    http_options: [compress: false]
+  )
+
+{:ok, {_, port}} = ThousandIsland.listener_info(receiver)
+
+try do
+  request =
+    Req.new(
+      url: "http://127.0.0.1:#{port}/webhooks",
+      method: :post,
+      json: %{"event" => "created"},
+      finch: [name: WebhookFinch],
+      retry: false
+    )
+
+  # verify: :none skips response verification; the receiver verifies this request.
+  {:ok, request} =
+    RequestSeal.Req.attach(request, sign: webhook_signing, signer: webhook_handle, verify: :none)
+
+  {:ok, response} = Req.request(request)
+  # {200, "valid: created"}
+  IO.inspect({response.status, response.body})
+
+  unsigned =
+    Req.post!("http://127.0.0.1:#{port}/webhooks", json: %{"event" => "created"}, retry: false)
+
+  # 401
+  IO.inspect(unsigned.status)
+
+  unless response.status == 200 and response.body == "valid: created" and unsigned.status == 401,
+    do: raise("webhook verification failed")
+after
+  Supervisor.stop(receiver)
+  Application.delete_env(:webhook_demo, :signature_policy)
+  Supervisor.stop(webhook_pool)
+  RequestSeal.Custody.Local.release(webhook_handle)
+  Enum.each(Enum.reverse(webhook_apps), &Application.stop/1)
+end
+```
+
+Expected output (Bandit may first log one `[info] Running WebhookReceiver ...` line; when run inside
+an existing VM, cleanup may log `[notice] Application ... exited: :stopped` for each application
+this script started):
+
+```text
+{200, "valid: created"}
+401
+```
+
+`verify: :none` leaves the response unverified; the receiver verifies the request.
+[Req and Finch](req-and-finch.md) covers signed responses and retries. Supervise and reuse keys and
+pools in your application.
+
+## Sign outgoing requests with Req
+
+Save as `req.exs` and run `mix run req.exs` with the dependency list above. The webhook example
+shows how a receiver verifies a signed request.
+
+Configure `:my_app, :outgoing_url` with the URL of a receiver you own. `mix new` does not create a
+config file, so add `config/config.exs` containing `import Config` and
+`config :my_app, :outgoing_url, "https://your-receiver.example/"` . Start that receiver first; the
+expected status below assumes it returns 200. The example sends an actual HTTP request to your
+configured URL.
+
+This snippet signs with a fresh key and covers only method, scheme, authority and path, so it is not
+a sender for the webhook receiver above: that receiver trusts one configured public key and requires
+a signed `content-digest` on a JSON POST, and it answers this request with 401. To sign for a
+receiver like that, use the receiver's trusted key pair, its covered components and digest, and a
+POST with the expected body, as the webhook script does.
+
+```elixir
+{:ok, handle} = RequestSeal.Custody.Local.generate("ed25519", [])
+# Share this public key with the service that verifies your requests.
+{:ok, public_key} = RequestSeal.Custody.public_key(handle)
+{:ok, apps} = Application.ensure_all_started(:req)
+{:ok, pool} = Finch.start_link(name: OutgoingFinch)
+try do
+  request = Req.new(url: Application.fetch_env!(:my_app, :outgoing_url), finch: [name: OutgoingFinch], retry: false)
+  spec = %{label: "sig", algorithm: "ed25519", components: ~s[("@method" "@scheme" "@authority" "@path")], expires_in: 60}
+  # verify: :none skips verification of this unsigned response.
+  {:ok, request} = RequestSeal.Req.attach(request, sign: spec, signer: handle, verify: :none)
+  {:ok, response} = Req.request(request)
+  IO.inspect(response.status)
+after
+  Supervisor.stop(pool)
+  RequestSeal.Custody.Local.release(handle)
+  Enum.each(Enum.reverse(apps), &Application.stop/1)
+end
+```
+
+Expected output (cleanup inside an existing VM may also log application-stop notices):
+
+```text
+200
+```
+
+## In Phoenix
+
+Phoenix uses the same Plug integration. This is a fragment for an existing Phoenix application, not a
+standalone script: in a new project, generate the application with `mix phx.new` first, and run the code
+in the same session that built `webhook_policy` in the webhook example. The code below uses that
+`webhook_policy` to configure the policy at startup. In your app, construct it with your trusted sender's
+public key. The request-time function form reads the current policy on each request.
+
+Add the shown plugs and route to your existing endpoint and router; Capture must precede the endpoint's
+`Plug.Parsers`. The pipeline's `call/2` clauses limit verification to `/webhooks` paths, so the rest of
+the application needs no signature. Replace `origin: :connection` with your declared origin, as described
+above.
+
+```elixir
+Application.put_env(:my_app, :http_signature_policy, webhook_policy)
+
+defmodule MyAppWeb.SignedWebhookPipeline do
+  use Plug.Builder
+
+  # Verify signatures only on webhook paths; every other request passes through.
+  def call(%Plug.Conn{path_info: ["webhooks" | _]} = conn, opts), do: super(conn, opts)
+  def call(conn, _opts), do: conn
+
+  def signature_policy, do: Application.fetch_env!(:my_app, :http_signature_policy)
+
+  plug(RequestSeal.Plug.Capture,
+    origin: :connection,
+    max_body_bytes: 1_048_576,
+    read_timeout: 5_000
+  )
+
+  plug(Plug.Parsers,
+    parsers: [:json],
+    pass: ["*/*"],
+    json_decoder: Jason,
+    body_reader: {RequestSeal.Plug.Capture, :read_body, []}
+  )
+
+  plug(RequestSeal.Plug.Verify,
+    policy: &__MODULE__.signature_policy/0,
+    label: "sig",
+    on_reject: {:halt, 401}
+  )
+end
+
+defmodule MyAppWeb.WebhookController do
+  use Phoenix.Controller, formats: [:json]
+
+  def create(conn, params) do
+    {:ok, verified} = RequestSeal.Plug.verification(conn)
+    json(conn, %{signature_label: verified.label, event: params["event"]})
+  end
+end
+
+defmodule MyAppWeb.Router do
+  use Phoenix.Router
+
+  scope "/", MyAppWeb do
+    post("/webhooks", WebhookController, :create)
+  end
+end
+
+defmodule MyAppWeb.Endpoint do
+  use Phoenix.Endpoint, otp_app: :my_app
+
+  plug(MyAppWeb.SignedWebhookPipeline)
+
+  plug(Plug.Parsers,
+    parsers: [:urlencoded, :multipart, :json],
+    pass: ["*/*"],
+    json_decoder: Jason
+  )
+
+  plug(MyAppWeb.Router)
+end
+```
+
+The module definitions print no output. A valid `POST /webhooks` with `{"event":"created"}` returns
+status 200 and JSON `{"event":"created","signature_label":"sig"}` ; an unsigned request returns 401
+with an empty body.
+
+[Phoenix and Plug](phoenix-and-plug.md) covers trusted proxies and response signing.
+[Signing and verifying](signing-and-verifying.md) explains core results, errors, and exact wire
+control.
+
+## More examples
+
+### Web Bot Auth
+
+Run the [README example](../../README.md#hello-world) in the same IEx session first. Use its
+`message` , `key` , and `handle` . Web Bot Auth identifies signed requests from agents and crawlers.
+Sign with protocol-00:
+
+```elixir
+{:ok, thumbprint} = RequestSeal.PublicKey.thumbprint(key)
+signer = handle
+now = System.system_time(:second)
+
+{:ok, agent_request} =
+  RequestSeal.WebBotAuth.sign(
+    message,
+    %{
+      label: "agent",
+      agent: %{location: "https://agent.example", type: :directory},
+      key: key,
+      algorithm: "ed25519",
+      created: now,
+      expires: now + 60,
+      nonce: Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
+    },
+    signer
+  )
+
+IO.puts("signed agent request")
+```
+
+Expected output:
+
+```text
+signed agent request
+```
+
+Verify against the public key's thumbprint, a hash identifying that key. This held-key policy trusts
+the key without attributing ownership of `agent.example` :
+
+```elixir
+{:ok, agent_policy} =
+  RequestSeal.WebBotAuth.Policy.new(%{
+    algorithms: ["ed25519"],
+    agents: fn _ -> :error end,
+    cache: nil,
+    unresolved:
+      {:held_keys,
+       fn
+         %{keyid: ^thumbprint} -> {:ok, %{algorithm: "ed25519", key: key}}
+         _ -> :error
+       end},
+    freshness: %{clock: fn -> System.system_time(:second) end, max_age: 60, skew: 5},
+    content: :not_required,
+    replay: :not_required
+  })
+
+{:ok, envelope} = RequestSeal.WebBotAuth.verify(agent_request, agent_policy)
+verification = envelope.signatures["agent"]
+IO.inspect(verification.signature.crypto)
+```
+
+Expected output:
+
+```text
+:valid
+```
+
+To authenticate an agent URL, resolve it through a source you trust. [Web Bot Auth](web-bot-auth.md)
+shows discovery, nested signatures, and draft-specific errors.
+
+### Ash
+
+Uses `verification` and `thumbprint` from Web Bot Auth above. That result identifies the held key.
+Map that principal to an actor and tenant, then read your `AshApp.Document` resource. This example
+assumes the resource has attribute-based multitenancy and a read policy for `%{role: :reader}` ; the
+[Ash guide](../how-to/ash.md) includes the resource definition.
+
+```elixir
+{:ok, scope} =
+  RequestSeal.Ash.scope(verification, %{
+    actor: fn
+      %{kind: :key, thumbprint: ^thumbprint} -> {:ok, %{role: :reader}}
+      _ -> :error
+    end,
+    tenant: {:value, "demo"},
+    unattributed: :reject
+  })
+
+documents = Ash.read!(AshApp.Document, scope: scope, authorize?: true)
+IO.inspect(scope.tenant)
+```
+
+Expected output:
+
+```text
+"demo"
+```
+
+Your mapping chooses the actor and tenant; Ash policies decide access. Generic RFC 9421 verification
+does not attribute an identity. Choose `unattributed: :anonymous` explicitly for anonymous access,
+or reject it.
+
+### Replay protection
+
+Use `signed` and `policy` from the README example. Accept that request only once. If its 60-second
+validity window has elapsed, rerun that example's signing step. The Hello world policy checks the
+signature and freshness; it does not require body integrity. This policy also claims its nonce, the
+random value identifying the request:
+
+```elixir
+{:ok, replay_pid} = RequestSeal.Replay.ETS.start_link(max_entries: 10_000)
+
+replay = %{
+  identifier: :nonce,
+  namespace: "demo-api",
+  commitment: fn facts -> {:ok, facts.identifier} end,
+  store: RequestSeal.Replay.ETS.store(replay_pid),
+  timeout: 5_000
+}
+
+{:ok, replay_policy} = RequestSeal.Policy.new(%{Map.from_struct(policy) | replay: replay})
+{:ok, accepted} = RequestSeal.verify(signed, replay_policy, label: "sig")
+IO.inspect(accepted.signature.crypto)
+```
+
+Expected output:
+
+```text
+:valid
+```
+
+A second verification rejects the same nonce:
+
+```elixir
+{:error, replay_error} = RequestSeal.verify(signed, replay_policy, label: "sig")
+IO.inspect(replay_error.reason)
+```
+
+Expected output:
+
+```text
+:replayed
+```
+
+Here one trusted key uses one namespace. Define your own commitment for your trust and tenant
+boundaries. ETS is local and loses claims when its owner stops; supervise the store in your
+application. [Replay protection](../topics/security/replay-protection.md) covers retention,
+sweeping, and durable storage with ash_onetime or PostgreSQL.

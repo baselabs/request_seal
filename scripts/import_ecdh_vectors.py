@@ -33,7 +33,7 @@ def write(path, data):
 
 def case_id(name, surface):
     # A case id is its manifest path under cases/, and that folder is the surface
-    # prefix, as docs/reference/corpus-format.md states.
+    # prefix, as documentation/topics/conformance/corpus-format.md states.
     return surface.split(".", 1)[0] + "/" + name
 
 

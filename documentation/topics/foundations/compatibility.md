@@ -1,0 +1,125 @@
+<!--
+SPDX-FileCopyrightText: 2026 BaseLabs Holdings LLC
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Compatibility and deprecation
+
+RequestSeal follows [Semantic Versioning](https://semver.org/) for every stable major release line.
+This page says what each line keeps stable, what may change in a minor release, and how a public API
+is deprecated. Use it to choose a supported runtime and dependency set or plan an upgrade.
+
+## Move an application to 2.0
+
+The [2.0 upgrade guide](../../how-to/upgrading-to-2.0.md) maps the 1.x call and result changes:
+handle-only private operations, explicit protected maps, phase budgets, indexed unwrap, generation
+and committed derivation, and strict object content. Counterparts adopt the matching major's corpus
+and errors together; the [corpus reference](../conformance/corpus-format.md) defines the pins. The
+source is on the 2.0 development line; stable release guarantees apply to its published major line.
+Proposed contracts alone establish no capability.
+
+## What a major release line keeps stable
+
+Within a major release line, a release never removes or incompatibly changes:
+
+- **Functions:** every documented public function, its arities, and its required and
+  optional option names, defaults and accepted values.
+- **Results and errors:** documented structs and their documented fields, nested result
+  shapes (`RequestSeal.Verification`, the JOSE results, `RequestSeal.WebBotAuth.Verification`), and the meaning of each documented error reason
+  and layer. `authorization: :not_evaluated` stays in every verification result:
+  a valid signature is never an authorization decision.
+- **Wire behavior:** the bytes RequestSeal signs and emits for a given input, algorithm
+  tokens, and which inputs verification accepts or rejects, except for security fixes
+  (below).
+- **Behaviours:** the `RequestSeal.Custody` and `RequestSeal.Replay` callbacks,
+  including their timeout and cancellation context.
+- **Telemetry:** the events in `RequestSeal.Telemetry`, their measurement keys and
+  units, their metadata keys, and the meaning of each value.
+- **Standard revisions:** a supported draft revision (for example Web Bot Auth
+  protocol-00) stays selectable and keeps its result stamp. A newer revision arrives as
+  a separate, explicit selection; the default never changes silently.
+
+`RequestSeal.Profile` , the extension surface for profiles owned by other packages, is covered by
+the same promise. RequestSeal ships only standards-derived profiles; any other named profile lives
+in its own extension package.
+
+## What a minor release may add
+
+- New functions, modules, and optional options whose defaults keep existing behavior.
+- New algorithms, standard revisions, and component support, each selected explicitly.
+- New error reasons and `detail` values. Match the reasons you handle and keep a
+  catch-all clause: a minor or patch release may return a reason your code has not
+  seen, always as an error, never as success.
+- New telemetry events, measurement keys, and metadata keys.
+- New fields in result structs. Pattern-match the fields you use, not whole structs.
+
+## Security fixes
+
+A security fix may reject input that an earlier release in the same major line
+accepted, in a minor or patch release. Its changelog entry says what is rejected
+and why, and names the standard or advisory behind it.
+
+## What is not part of the contract
+
+- Functions and modules marked `@doc false`, and anything named internal.
+- Implementation state inside documented structs: the `ref` field of
+  `RequestSeal.KeyHandle`, the hash contexts inside `RequestSeal.Digest`, and the
+  fields of `RequestSeal.KeyIdentity`. Use the documented functions that operate on
+  them.
+- `Inspect` output and exception message text.
+- Dependency versions inside the published ranges, and the development lock.
+
+## Deprecation
+
+A public API is deprecated in a minor release: its documentation says what replaces
+it, and a compile-time or runtime warning names the replacement where Elixir supports
+one. It keeps working for the rest of that major release line and is removed only
+in a subsequent major release.
+
+## Supported dependencies
+
+| Dependency | Range | Floor | Reason |
+| --- | --- | --- | --- |
+| Elixir | `~> 1.18` | 1.18 | Consumer runtime. The optional ash_onetime and ash_hooks integrations need Elixir 1.20. |
+| Erlang/OTP | 27 or newer | 27 | Supplies the built-in `:json` module. |
+| `:telemetry` | `>= 1.4.2 and < 2.0.0` | 1.4.2 | Supplies the required telemetry API. |
+| `:plug` | `>= 1.20.4 and < 2.0.0` | 1.20.4 | Plug capture and verification. See [CVE-2026-120287](https://cna.erlef.org/cves/CVE-2026-120287.html). |
+| `:bandit` | `>= 1.15.0 and < 2.0.0` | 1.15.0 | Runs the tutorial receiver. See the [Bandit advisory in the 1.15.0 release notes](https://hex.pm/packages/bandit/1.15.0/files/CHANGELOG.md). |
+| `:phoenix` | `>= 1.8.17 and < 2.0.0` | 1.8.17 | Runs the Phoenix controller example. See [CVE-2026-128361](https://cna.erlef.org/cves/CVE-2026-128361.html) and [CVE-2026-129344](https://cna.erlef.org/cves/CVE-2026-129344.html). |
+| `:req` | `~> 0.7.4` | 0.7.4 | Req signing and response verification. Add Finch for transport. |
+| `:finch` | `>= 0.25.0 and < 0.26.0` | 0.25.0 | Finch transport and caller-started pools. |
+| `:ash` | `>= 3.38.1 and < 4.0.0` | 3.38.1 | Ash scope and authorization. See [CVE-2026-124283](https://cna.erlef.org/cves/CVE-2026-124283.html) and [CVE-2026-120299](https://cna.erlef.org/cves/CVE-2026-120299.html). |
+| `:ash_onetime` | `~> 1.9 and >= 1.9.2` | 1.9.2 | Durable atomic replay. Requires Elixir 1.20. |
+| `:ash_hooks` | `>= 3.0.0 and < 4.0.0` | 3.0.0 | Webhook signing and verification. Requires Elixir 1.20. |
+| `:postgrex` | `>= 0.22.4 and < 0.24.0` | 0.22.4 | PostgreSQL replay storage using a caller-owned connection. |
+| `:db_connection` (development lock) | Locked | 2.10.3 | Repository test dependency. See [CVE-2026-133555](https://cna.erlef.org/cves/CVE-2026-133555.html). |
+| `:jason` | `~> 1.4` | 1.4 | Decodes JSON in the webhook examples. |
+
+Raising the Elixir or OTP floor requires a minor release and a changelog entry. Commit your
+application's `mix.lock` for reproducible builds.
+
+## Supported releases
+
+Elixir releases are published on [Hex](https://hex.pm/packages/request_seal) ; the
+[changelog](../../../CHANGELOG.md) records each release.
+
+| Version | Security fixes |
+| --- | --- |
+| Latest minor of the latest stable major | Yes |
+| Latest minor of the previous stable major | Yes, for 6 months after the new major's first stable release |
+| Earlier minors and older majors | No: upgrade to the supported line; see the compatibility policy above |
+| 0.x | No. 0.x releases affected by a published advisory are retired on Hex with reason `security` |
+
+A fix ships in a new patch or minor release of each supported major line, with its advisory
+published on the repository's Security tab and a changelog entry under `Security` . No response-time
+commitment is declared. Moving to a new major requires changing your dependency requirement and
+following that release's changelog migration guidance.
+
+## Published advisories
+
+| Advisory | Affected | Fixed | Summary |
+| --- | --- | --- | --- |
+| [GHSA-vj55-78vg-59wf](https://github.com/baselabs/request_seal/security/advisories/GHSA-vj55-78vg-59wf) | 0.1.0 to 0.5.2 | 1.0.0 | Web Bot Auth required replay could accept a captured request again after relabeling, removing or recombining its signatures. Generic `RequestSeal.verify/3` is not affected. 0.1.0 to 0.5.2 are retired on Hex with reason `security`. |
+
+The changelog's [1.0.0 entry](../../../CHANGELOG.md) says who is affected and what to change when
+upgrading.

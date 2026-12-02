@@ -224,7 +224,7 @@ def check(root=ROOT):
             if path.as_posix().endswith('/error.ex'): continue
             for target, values in source_reasons(path.read_text(), kind, path.relative_to(root).as_posix(), flows).items():
                 emitted[target].update(values)
-    guide = (root / 'docs/guides/errors.md').read_text()
+    guide = (root / 'documentation/topics/security/errors.md').read_text()
     errors = []
     allowlist_path = root / 'test/fixtures/error_reason_flows.json'
     allowed = json.loads(allowlist_path.read_text()) if allowlist_path.is_file() else []

@@ -67,7 +67,7 @@ defmodule RequestSeal.GuideKeyDiscoveryTest do
         {:ok, key_set} = RequestSeal.Discovery.fetch(source)
         ''',
         binding,
-        "docs/guides/key-discovery.md",
+        "documentation/topics/security/key-discovery.md",
         1
       )
 
@@ -94,7 +94,7 @@ defmodule RequestSeal.GuideKeyDiscoveryTest do
           })
         ''',
         binding,
-        "docs/guides/key-discovery.md",
+        "documentation/topics/security/key-discovery.md",
         2
       )
 
@@ -113,14 +113,14 @@ defmodule RequestSeal.GuideKeyDiscoveryTest do
         # => {:error, %RequestSeal.Discovery.Error{reason: :revoked_key, ...}}
         ''',
         binding,
-        "docs/guides/key-discovery.md",
+        "documentation/topics/security/key-discovery.md",
         3
       )
 
     example_result = Keyword.fetch!(binding, :example_result)
     assert {:error, %RequestSeal.Discovery.Error{reason: :revoked_key}} = example_result
     assert Keyword.fetch!(binding, :resolution).thumbprint == Keyword.fetch!(binding, :thumbprint)
-    E.assert_fences("docs/guides/key-discovery.md", 3)
+    E.assert_fences("documentation/topics/security/key-discovery.md", 3)
     assert is_list(binding)
   end
 end

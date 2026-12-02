@@ -11,7 +11,7 @@ defmodule RequestSeal.GuideUpgradingTo20Test do
         {:request_seal, "~> 2.0"}
         ''',
         binding,
-        "docs/guides/upgrading-to-2.0.md",
+        "documentation/how-to/upgrading-to-2.0.md",
         1
       )
 
@@ -38,7 +38,7 @@ defmodule RequestSeal.GuideUpgradingTo20Test do
         :ok = RequestSeal.Custody.release(http_handle)
         ''',
         binding,
-        "docs/guides/upgrading-to-2.0.md",
+        "documentation/how-to/upgrading-to-2.0.md",
         2
       )
 
@@ -60,7 +60,7 @@ defmodule RequestSeal.GuideUpgradingTo20Test do
         :ok = RequestSeal.Custody.release(jws_handle)
         ''',
         binding,
-        "docs/guides/upgrading-to-2.0.md",
+        "documentation/how-to/upgrading-to-2.0.md",
         3
       )
 
@@ -87,7 +87,7 @@ defmodule RequestSeal.GuideUpgradingTo20Test do
           RequestSeal.JOSE.JWE.decrypt_many([%{token: encrypted, expected: %{}}], batch_policy)
         ''',
         binding,
-        "docs/guides/upgrading-to-2.0.md",
+        "documentation/how-to/upgrading-to-2.0.md",
         4
       )
 
@@ -102,7 +102,7 @@ defmodule RequestSeal.GuideUpgradingTo20Test do
         :ok = RequestSeal.Custody.release(wrapping_handle)
         ''',
         binding,
-        "docs/guides/upgrading-to-2.0.md",
+        "documentation/how-to/upgrading-to-2.0.md",
         5
       )
 
@@ -115,11 +115,11 @@ defmodule RequestSeal.GuideUpgradingTo20Test do
           RequestSeal.JOSE.decode_object(~s({"active":true,"active":false}), max_bytes: 1024)
         ''',
         binding,
-        "docs/guides/upgrading-to-2.0.md",
+        "documentation/how-to/upgrading-to-2.0.md",
         6
       )
 
     assert is_list(binding)
-    E.assert_fences("docs/guides/upgrading-to-2.0.md", 6)
+    E.assert_fences("documentation/how-to/upgrading-to-2.0.md", 6)
   end
 end

@@ -205,4 +205,4 @@ end
 IO.puts("All recipient handles released")
 ```
 
-Successful JWE decryption establishes recipient integrity, not sender identity. These local round trips and the published public-key check do not establish deployed-peer acceptance. Continue with the [JOSE guide](../docs/guides/jose.md), [key custody](../docs/guides/key-custody.md), and [testing and evidence](../docs/guides/testing.md).
+Successful JWE decryption establishes recipient integrity, not sender identity. These local round trips and the published public-key check do not establish deployed-peer acceptance. Continue with the [JOSE guide](../documentation/tutorials/jose.md), [key custody](../documentation/topics/security/key-custody.md), and [testing and evidence](../CONTRIBUTING.md#what-each-kind-of-evidence-establishes).

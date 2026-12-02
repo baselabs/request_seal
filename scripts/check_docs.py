@@ -27,7 +27,7 @@ INTERNAL_PROCESS = re.compile(
     r"private (?:review records|planning records)",
     re.IGNORECASE,
 )
-SOURCE_DOCUMENTS = {"AGENTS.md", "docs/operations/releases.md", "test/fixtures/web_bot_auth/PROVENANCE.md"} | {
+SOURCE_DOCUMENTS = {"AGENTS.md", "test/fixtures/web_bot_auth/PROVENANCE.md"} | {
     "corpus/sources/" + origin + "/PROVENANCE.md" for origin in (
         "native-derive", "rfc9180", "cross-jose", "rfc7518", "rfc7748", "rfc3394", "rfc9421", "rfc6979", "rfc8032", "rfc7515", "rfc7516", "rfc7520",
         "rfc7517", "rfc8037", "wycheproof", "httpwg-structured-fields",
@@ -143,8 +143,8 @@ def package_errors(root, configuration):
     errors = []
     for path in sorted(documents):
         if path in SOURCE_DOCUMENTS or not (
-            path in {"README.md", "CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md", "LICENSE", "NOTICE", "IPR.md", "TRADEMARKS.md"}
-            or path.startswith(("docs/", "livebooks/"))
+            path in {"README.md", "CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md", "LICENSE", "NOTICE", "IPR.md", "TRADEMARKS.md", "usage-rules.md"}
+            or path.startswith(("documentation/", "livebooks/"))
         ):
             errors.append(f"{path}: document is outside the package allowlist")
     if set(patterns) != allowed_patterns or len(patterns) != len(set(patterns)):
@@ -177,7 +177,7 @@ def release_errors(relative, source, version=None):
     # Released changelog entries describe the dependency requirements at that time.
     install_source = re.split(r"^## (?!Unreleased\b)", source, maxsplit=1, flags=re.MULTILINE)[0] if relative == "CHANGELOG.md" else source
     for install in INSTALL.finditer(install_source):
-        if (relative == "docs/operations/releases.md"
+        if (relative == "CONTRIBUTING.md"
                 and install[1].strip() == 'System.fetch_env!("REQUIREMENT")'
                 and 'export REQUIREMENT=$(python3 scripts/release.py --install-requirement)' in source):
             continue
@@ -191,10 +191,11 @@ def release_errors(relative, source, version=None):
 
 def dependency_errors(relative, source, requirements):
     """Keep consumer dependency examples byte-identical to Mix's requirements."""
-    if relative == "README.md":
+    if relative in ("README.md", "documentation/topics/foundations/compatibility.md",
+                    "documentation/tutorials/integrating-http-signatures.md"):
         documented = re.findall(r'^\s*\|\s*`:([a-z]\w*)`\s*\|\s*`([^`]*)`\s*\|', source, re.MULTILINE)
         documented.extend(DEPENDENCY_REQUIREMENT.findall(source))
-    elif relative.startswith(("livebooks/", "docs/guides/")):
+    elif relative.startswith(("livebooks/", "documentation/")):
         documented = []
         for install in re.finditer(r'\bMix\.install\s*\(', source):
             # Nested options must not truncate the install; parentheses inside
@@ -243,7 +244,7 @@ def inventory_errors(root, approved, paths):
         p for p in paths
         if not p.startswith(SEPARATE_PACKAGE_PREFIXES)
         and (Path(p).suffix.lower() in (".md", ".livemd")
-             or p.startswith(("docs/", "livebooks/"))
+             or p.startswith(("docs/", "documentation/", "livebooks/"))
              or (p.startswith("lib/") and Path(p).suffix != ".ex"))
     }
     for path in sorted(candidates - approved):
@@ -522,7 +523,7 @@ def elixir_fences(source):
 def paired_test(relative):
     if relative == "README.md":
         return Path("test/readme_test.exs")
-    if Path(relative).parent.as_posix() == "docs/guides":
+    if relative.startswith("documentation/"):
         return Path("test/guides") / (Path(relative).stem.replace("-", "_") + "_test.exs")
     return Path("test/docs") / (relative.removesuffix(".md").replace("/", "_").replace("-", "_") + "_test.exs")
 

@@ -14,7 +14,7 @@ defmodule RequestSeal.GuideReplayProtectionTest do
         signer = handle
         ''',
         binding,
-        "docs/guides/replay-protection.md",
+        "documentation/topics/security/replay-protection.md",
         1
       )
 
@@ -30,7 +30,7 @@ defmodule RequestSeal.GuideReplayProtectionTest do
           )
         ''',
         binding,
-        "docs/guides/replay-protection.md",
+        "documentation/topics/security/replay-protection.md",
         2
       )
 
@@ -56,7 +56,7 @@ defmodule RequestSeal.GuideReplayProtectionTest do
           })
         ''',
         binding,
-        "docs/guides/replay-protection.md",
+        "documentation/topics/security/replay-protection.md",
         3
       )
 
@@ -77,7 +77,7 @@ defmodule RequestSeal.GuideReplayProtectionTest do
         {:ok, signed} = RequestSeal.sign(message, signing, handle)
         ''',
         binding,
-        "docs/guides/replay-protection.md",
+        "documentation/topics/security/replay-protection.md",
         4
       )
 
@@ -98,7 +98,7 @@ defmodule RequestSeal.GuideReplayProtectionTest do
         {:ok, accepted} = RequestSeal.verify(signed, replay_policy, label: "sig")
         ''',
         binding,
-        "docs/guides/replay-protection.md",
+        "documentation/topics/security/replay-protection.md",
         5
       )
 
@@ -111,7 +111,7 @@ defmodule RequestSeal.GuideReplayProtectionTest do
         # => {:error, %RequestSeal.Error{reason: :replayed, ...}}
         ''',
         binding,
-        "docs/guides/replay-protection.md",
+        "documentation/topics/security/replay-protection.md",
         6
       )
 
@@ -130,7 +130,7 @@ defmodule RequestSeal.GuideReplayProtectionTest do
         # => {:ok, 0}
         ''',
         binding,
-        "docs/guides/replay-protection.md",
+        "documentation/topics/security/replay-protection.md",
         7
       )
 
@@ -144,7 +144,7 @@ defmodule RequestSeal.GuideReplayProtectionTest do
         # => {:ok, 1}
         ''',
         binding,
-        "docs/guides/replay-protection.md",
+        "documentation/topics/security/replay-protection.md",
         8
       )
 
@@ -161,7 +161,7 @@ defmodule RequestSeal.GuideReplayProtectionTest do
         {:ok, store} = Pair.store(ETS.store(destination), ETS.store(retiring))
         ''',
         binding,
-        "docs/guides/replay-protection.md",
+        "documentation/topics/security/replay-protection.md",
         9
       )
 
@@ -171,7 +171,7 @@ defmodule RequestSeal.GuideReplayProtectionTest do
     :ok = GenServer.stop(Keyword.fetch!(example, :destination))
     :ok = GenServer.stop(Keyword.fetch!(example, :retiring))
 
-    executed = Process.get({RequestSeal.DocsExamples, "docs/guides/replay-protection.md"})
+    executed = Process.get({RequestSeal.DocsExamples, "documentation/topics/security/replay-protection.md"})
     assert executed == Enum.to_list(1..9)
 
     on_exit(fn ->
@@ -205,7 +205,7 @@ defmodule RequestSeal.GuideReplayProtectionTest do
       prefix = RequestSeal.OwnedDatabase.start()
       on_exit(fn -> RequestSeal.OwnedDatabase.drop(prefix) end)
       binding = common ++ [repo: RequestSeal.OwnedRepo, prefix: prefix]
-      Process.put({RequestSeal.DocsExamples, "docs/guides/replay-protection.md"}, executed)
+      Process.put({RequestSeal.DocsExamples, "documentation/topics/security/replay-protection.md"}, executed)
 
       binding =
         E.eval(
@@ -219,14 +219,14 @@ defmodule RequestSeal.GuideReplayProtectionTest do
             RequestSeal.verify(durable_signed, durable_policy, label: "sig")
           ''',
           binding,
-          "docs/guides/replay-protection.md",
+          "documentation/topics/security/replay-protection.md",
           10
         )
 
       assert %RequestSeal.Replay.Receipt{store: RequestSeal.Replay.AshOnetime} =
                Keyword.fetch!(binding, :durable_accepted).replay
 
-      E.assert_fences("docs/guides/replay-protection.md", 10)
+      E.assert_fences("documentation/topics/security/replay-protection.md", 10)
       assert is_list(binding)
     end
   end

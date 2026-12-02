@@ -82,4 +82,4 @@ Both jobs use environment `github-pages` and the same actor restrictions as
 publication. The workflow builds the [API reference](https://baselabs.github.io/request_seal/)
 from the selected commit with the exact Node and npm versions and a frozen install.
 
-See [release verification](../SECURITY.md#verifying-a-release) for consumer commands.
+See [release verification](guides/verifying-releases.md) for consumer commands.

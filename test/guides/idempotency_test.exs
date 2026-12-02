@@ -72,10 +72,10 @@ defmodule RequestSeal.GuideIdempotencyTest do
       :ok = GenServer.stop(response_pid)
       ''',
       binding,
-      "docs/guides/idempotency.md",
+      "documentation/topics/security/idempotency.md",
       1
     )
 
-    E.assert_fences("docs/guides/idempotency.md", 1)
+    E.assert_fences("documentation/topics/security/idempotency.md", 1)
   end
 end

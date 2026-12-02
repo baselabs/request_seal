@@ -30,4 +30,4 @@ true = is_binary(module_docs)
 IO.puts("RequestSeal module loaded; supported runtime, Ed25519, and six HTTP algorithms available")
 ```
 
-The result proves installation and prerequisites only. The other notebooks exercise signing and verification; see [testing and evidence](../docs/guides/testing.md) for how these checks differ from protocol conformance. No filesystem path, secret, private key, request body, or token is printed.
+The result proves installation and prerequisites only. The other notebooks exercise signing and verification; see [testing and evidence](../CONTRIBUTING.md#what-each-kind-of-evidence-establishes) for how these checks differ from protocol conformance. No filesystem path, secret, private key, request body, or token is printed.

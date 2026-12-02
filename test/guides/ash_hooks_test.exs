@@ -64,7 +64,7 @@ if Code.ensure_loaded?(AshHooks.Provider) do
           })
           ''',
           binding,
-          "docs/guides/ash-hooks.md",
+          "documentation/how-to/ash-hooks.md",
           1
         )
 
@@ -95,7 +95,7 @@ if Code.ensure_loaded?(AshHooks.Provider) do
           end
           ''',
           binding,
-          "docs/guides/ash-hooks.md",
+          "documentation/how-to/ash-hooks.md",
           2
         )
 
@@ -156,7 +156,7 @@ if Code.ensure_loaded?(AshHooks.Provider) do
           ]
           ''',
           binding,
-          "docs/guides/ash-hooks.md",
+          "documentation/how-to/ash-hooks.md",
           3
         )
 
@@ -177,7 +177,7 @@ if Code.ensure_loaded?(AshHooks.Provider) do
           }, config)
           ''',
           binding,
-          "docs/guides/ash-hooks.md",
+          "documentation/how-to/ash-hooks.md",
           4
         )
 
@@ -209,12 +209,12 @@ if Code.ensure_loaded?(AshHooks.Provider) do
             policy: fn nil, "webhook-key" -> policy end, label: "sig")
           ''',
           binding,
-          "docs/guides/ash-hooks.md",
+          "documentation/how-to/ash-hooks.md",
           5
         )
 
       assert Keyword.fetch!(binding, :example_result) == :ok
-      E.assert_fences("docs/guides/ash-hooks.md", 5)
+      E.assert_fences("documentation/how-to/ash-hooks.md", 5)
     end
   end
 end

@@ -13,7 +13,7 @@ defmodule RequestSeal.GuideKeyCustodyTest do
         {:ok, thumbprint} = RequestSeal.PublicKey.thumbprint(key)
         ''',
         binding,
-        "docs/guides/key-custody.md",
+        "documentation/topics/security/key-custody.md",
         1
       )
 
@@ -27,7 +27,7 @@ defmodule RequestSeal.GuideKeyCustodyTest do
         # => {:error, %RequestSeal.Custody.Error{reason: :invalid_signature, ...}}
         ''',
         binding,
-        "docs/guides/key-custody.md",
+        "documentation/topics/security/key-custody.md",
         2
       )
 
@@ -50,7 +50,7 @@ defmodule RequestSeal.GuideKeyCustodyTest do
         # => {:error, %RequestSeal.Custody.Error{reason: :key_not_found, ...}}
         ''',
         binding,
-        "docs/guides/key-custody.md",
+        "documentation/topics/security/key-custody.md",
         3
       )
 
@@ -93,7 +93,7 @@ defmodule RequestSeal.GuideKeyCustodyTest do
         :ok = RequestSeal.Custody.Local.release(recipient_handle)
         ''',
         binding,
-        "docs/guides/key-custody.md",
+        "documentation/topics/security/key-custody.md",
         4
       )
 
@@ -139,7 +139,7 @@ defmodule RequestSeal.GuideKeyCustodyTest do
         # => true
         ''',
         binding,
-        "docs/guides/key-custody.md",
+        "documentation/topics/security/key-custody.md",
         5
       )
 
@@ -161,7 +161,7 @@ defmodule RequestSeal.GuideKeyCustodyTest do
         # => ["Signature-Input", "Signature"]
         ''',
         binding,
-        "docs/guides/key-custody.md",
+        "documentation/topics/security/key-custody.md",
         6
       )
 
@@ -209,11 +209,11 @@ defmodule RequestSeal.GuideKeyCustodyTest do
         :ok = GenServer.stop(store)
         ''',
         binding,
-        "docs/guides/key-custody.md",
+        "documentation/topics/security/key-custody.md",
         7
       )
 
     assert Keyword.fetch!(example, :example_result) == :ok
-    E.assert_fences("docs/guides/key-custody.md", 7)
+    E.assert_fences("documentation/topics/security/key-custody.md", 7)
   end
 end

@@ -182,11 +182,11 @@ Every rejection is a `RequestSeal.Error` with a closed `reason` and the `layer` 
 IO.puts("Stale, unsigned-digest, altered, and unknown-label requests rejected")
 ```
 
-To accept a body only when its digest is signed, the sender must cover `content-digest`; [signing and verifying](../docs/guides/signing-and-verifying.md) shows that flow.
+To accept a body only when its digest is signed, the sender must cover `content-digest`; [signing and verifying](../documentation/tutorials/signing-and-verifying.md) shows that flow.
 
 ## What this proves
 
-The OTP cells prove the published bytes verify with the published key. The RequestSeal cells prove that RequestSeal's message model and signature-base construction reproduce the RFC's bytes from its HTTP request, and that the policy layers accept and reject as described. They do not prove interoperability with a live peer; see [testing and evidence](../docs/guides/testing.md) for those evidence classes.
+The OTP cells prove the published bytes verify with the published key. The RequestSeal cells prove that RequestSeal's message model and signature-base construction reproduce the RFC's bytes from its HTTP request, and that the policy layers accept and reject as described. They do not prove interoperability with a live peer; see [testing and evidence](../CONTRIBUTING.md#what-each-kind-of-evidence-establishes) for those evidence classes.
 
 ## RFC code-component attribution
 

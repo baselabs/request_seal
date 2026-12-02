@@ -77,7 +77,7 @@ defmodule RequestSeal.GuideReqAndFinchTest do
         }
         ''',
         binding,
-        "docs/guides/req-and-finch.md",
+        "documentation/tutorials/req-and-finch.md",
         1
       )
 
@@ -102,7 +102,7 @@ defmodule RequestSeal.GuideReqAndFinchTest do
         {:ok, response} = Req.request(request)
         ''',
         binding,
-        "docs/guides/req-and-finch.md",
+        "documentation/tutorials/req-and-finch.md",
         2
       )
 
@@ -119,7 +119,7 @@ defmodule RequestSeal.GuideReqAndFinchTest do
           })
         ''',
         binding,
-        "docs/guides/req-and-finch.md",
+        "documentation/tutorials/req-and-finch.md",
         3
       )
 
@@ -146,7 +146,7 @@ defmodule RequestSeal.GuideReqAndFinchTest do
         # => :valid
         ''',
         binding,
-        "docs/guides/req-and-finch.md",
+        "documentation/tutorials/req-and-finch.md",
         4
       )
 
@@ -168,7 +168,7 @@ defmodule RequestSeal.GuideReqAndFinchTest do
         # => :valid
         ''',
         binding,
-        "docs/guides/req-and-finch.md",
+        "documentation/tutorials/req-and-finch.md",
         5
       )
 
@@ -184,11 +184,11 @@ defmodule RequestSeal.GuideReqAndFinchTest do
         :unknown = RequestSeal.Req.classify({:error, %Req.TransportError{reason: :timeout}})
         ''',
         binding,
-        "docs/guides/req-and-finch.md",
+        "documentation/tutorials/req-and-finch.md",
         6
       )
 
-    E.assert_fences("docs/guides/req-and-finch.md", 6)
+    E.assert_fences("documentation/tutorials/req-and-finch.md", 6)
     assert is_list(binding)
   end
 end

@@ -16,7 +16,7 @@ defmodule RequestSeal.PublicDocumentationTest do
     extras = public_extras()
 
     refute "lib" in files, "recursive library inclusion can ship non-code planning files"
-    refute "docs" in files, "a directory inclusion can publish unreviewed documents"
+    refute "documentation" in files, "a directory inclusion can publish unreviewed documents"
     refute "livebooks" in files, "each notebook and guide needs an explicit inclusion"
     assert Enum.all?(extras, &(&1 in files)), "every public guide must ship in the package"
     assert Enum.all?(extras, &(Path.type(&1) == :relative and File.regular?(&1)))
@@ -28,13 +28,15 @@ defmodule RequestSeal.PublicDocumentationTest do
 
     assert Enum.uniq(extras) == extras
     assert "README.md" in extras, "the public inventory must include the entry guide"
-    assert "docs/guides/verifying-releases.md" in extras
-    refute "docs/operations/releases.md" in extras
-    refute "docs/operations/releases.md" in files
+    assert "documentation/how-to/verifying-releases.md" in extras
+    assert "usage-rules.md" in extras
+    assert "CONTRIBUTING.md" in extras
+    refute "docs/adr/0044-qualify-hex-release-archives.md" in extras
+    refute "docs/adr/0044-qualify-hex-release-archives.md" in files
 
     assert Regex.match?(
-             project[:docs][:groups_for_extras][:Guides],
-             "docs/guides/verifying-releases.md"
+             project[:docs][:groups_for_extras][:"How-to"],
+             "documentation/how-to/verifying-releases.md"
            )
   end
 

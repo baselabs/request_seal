@@ -154,4 +154,4 @@ Application.delete_env(:webhook_notebook, :signature_policy)
 IO.puts("Sender key released")
 ```
 
-Next: [Phoenix and Plug](../docs/guides/phoenix-and-plug.md) covers trusted proxies, response signing, and the Phoenix endpoint order; the README's webhook example runs the same receiver over real HTTP with Bandit and Req.
+Next: [Phoenix and Plug](../documentation/tutorials/phoenix-and-plug.md) covers trusted proxies, response signing, and the Phoenix endpoint order; the README's webhook example runs the same receiver over real HTTP with Bandit and Req.

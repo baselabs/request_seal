@@ -14,7 +14,7 @@ defmodule RequestSeal.GuideWebBotAuthTest do
         signer = handle
         ''',
         binding,
-        "docs/guides/web-bot-auth.md",
+        "documentation/tutorials/web-bot-auth.md",
         1
       )
 
@@ -31,7 +31,7 @@ defmodule RequestSeal.GuideWebBotAuthTest do
           )
         ''',
         binding,
-        "docs/guides/web-bot-auth.md",
+        "documentation/tutorials/web-bot-auth.md",
         2
       )
 
@@ -56,7 +56,7 @@ defmodule RequestSeal.GuideWebBotAuthTest do
           )
         ''',
         binding,
-        "docs/guides/web-bot-auth.md",
+        "documentation/tutorials/web-bot-auth.md",
         3
       )
 
@@ -83,7 +83,7 @@ defmodule RequestSeal.GuideWebBotAuthTest do
         verification = envelope.signatures["agent"]
         ''',
         binding,
-        "docs/guides/web-bot-auth.md",
+        "documentation/tutorials/web-bot-auth.md",
         4
       )
 
@@ -129,7 +129,7 @@ defmodule RequestSeal.GuideWebBotAuthTest do
         # => {:error, %RequestSeal.Error{reason: :replayed, layer: :replay}}
         ''',
         binding,
-        "docs/guides/web-bot-auth.md",
+        "documentation/tutorials/web-bot-auth.md",
         5
       )
 
@@ -166,7 +166,7 @@ defmodule RequestSeal.GuideWebBotAuthTest do
         {:ok, key_set} = RequestSeal.Discovery.fetch(source)
         ''',
         binding,
-        "docs/guides/web-bot-auth.md",
+        "documentation/tutorials/web-bot-auth.md",
         6
       )
 
@@ -190,7 +190,7 @@ defmodule RequestSeal.GuideWebBotAuthTest do
           })
         ''',
         binding,
-        "docs/guides/web-bot-auth.md",
+        "documentation/tutorials/web-bot-auth.md",
         7
       )
 
@@ -224,7 +224,7 @@ defmodule RequestSeal.GuideWebBotAuthTest do
         # => :agent
         ''',
         binding,
-        "docs/guides/web-bot-auth.md",
+        "documentation/tutorials/web-bot-auth.md",
         8
       )
 
@@ -251,12 +251,12 @@ defmodule RequestSeal.GuideWebBotAuthTest do
         # => {"configured-agent", "held-key"}
         ''',
         binding,
-        "docs/guides/web-bot-auth.md",
+        "documentation/tutorials/web-bot-auth.md",
         9
       )
 
     assert Keyword.fetch!(binding, :example_result) == {"configured-agent", "held-key"}
-    E.assert_fences("docs/guides/web-bot-auth.md", 9)
+    E.assert_fences("documentation/tutorials/web-bot-auth.md", 9)
     assert is_list(binding)
   end
 end

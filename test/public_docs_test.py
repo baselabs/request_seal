@@ -65,15 +65,15 @@ class PublicDocsTest(unittest.TestCase):
         self.assertNotIn("Python", overview)
         self.assertIn("time and output limits", overview)
 
-    def test_consumer_verification_guide_ships_and_maintainer_runbook_stays_source_only(self):
-        guide = "docs/guides/verifying-releases.md"
-        runbook = "docs/operations/releases.md"
+    def test_consumer_verification_guide_and_contributor_instructions_ship_separately(self):
+        guide = "documentation/how-to/verifying-releases.md"
+        runbook = "CONTRIBUTING.md"
         configuration = docs.public_configuration(ROOT)
-        self.assertIn(runbook, docs.SOURCE_DOCUMENTS)
+        self.assertNotIn(runbook, docs.SOURCE_DOCUMENTS)
         self.assertNotIn(guide, docs.SOURCE_DOCUMENTS)
         for inventory in ("documents", "files"):
             self.assertIn(guide, configuration[inventory])
-            self.assertNotIn(runbook, configuration[inventory])
+            self.assertIn(runbook, configuration[inventory])
         source = (ROOT / guide).read_text()
         for command in ("sha256sum --check corpus.sha256", "gh attestation verify",
                         "--predicate-type https://slsa.dev/provenance/v1",
@@ -82,7 +82,7 @@ class PublicDocsTest(unittest.TestCase):
                         'gh release download "$TAG" --repo baselabs/request_seal',
                         'gh api "repos/baselabs/request_seal/commits/$TAG" --jq .sha'):
             self.assertIn(command, source)
-        for consumer_doc in (guide, "README.md", "docs/reference/corpus-format.md", "CHANGELOG.md"):
+        for consumer_doc in (guide, "README.md", "documentation/topics/conformance/corpus-format.md", "CHANGELOG.md"):
             text = (ROOT / consumer_doc).read_text()
             with self.subTest(consumer_doc=consumer_doc):
                 self.assertNotIn("gh run download", text)
@@ -97,8 +97,8 @@ class PublicDocsTest(unittest.TestCase):
                 self.assertIn("--deny-self-hosted-runners", command)
         self.assertNotIn("HEX_API_KEY", source)
         self.assertNotIn("gh attestation verify", (ROOT / runbook).read_text())
-        self.assertIn("../guides/verifying-releases.md", (ROOT / runbook).read_text())
-        self.assertIn("(https://github.com/baselabs/request_seal/blob/main/docs/guides/verifying-releases.md)", (ROOT / "CHANGELOG.md").read_text())
+        self.assertIn(guide, (ROOT / runbook).read_text())
+        self.assertIn("(https://github.com/baselabs/request_seal/blob/main/documentation/how-to/verifying-releases.md)", (ROOT / "CHANGELOG.md").read_text())
 
     def test_first_party_absolute_links_check_current_inventory_and_historical_trees(self):
         configuration = docs.public_configuration(ROOT)
@@ -120,7 +120,7 @@ class PublicDocsTest(unittest.TestCase):
                        "https://request-seal.hexdocs.pm/1.0.0/web-bot-auth.html",
                        "https://request-seal.hexdocs.pm/1.0.0/phoenix-and-plug.html",
                        "https://github.com/baselabs/request_seal/blob/v1.0.0/docs/guides/web-bot-auth.md",
-                       "https://github.com/baselabs/request_seal/blob/main/docs/guides/verifying-releases.md"):
+                       "https://github.com/baselabs/request_seal/blob/main/documentation/how-to/verifying-releases.md"):
             with self.subTest(target=target):
                 self.assertEqual([], errors(target))
         for target, reason in (
@@ -271,7 +271,7 @@ class PublicDocsTest(unittest.TestCase):
             (root / "test/guides").mkdir(parents=True)
             source = '```elixir\nvalue = 1\ntrue = value > 0\n```\n'
             example_code = 'value = 1\ntrue = value > 0\n'
-            for document, test in (("README.md", "test/readme_test.exs"), ("docs/guides/example.md", "test/guides/example_test.exs")):
+            for document, test in (("README.md", "test/readme_test.exs"), ("documentation/tutorials/example.md", "test/guides/example_test.exs")):
                 with self.subTest(document=document):
                     self.assertTrue(docs.fence_errors(root, document, source))
                     example = EvaluatedFenceTest().paired(example_code, document)
@@ -438,7 +438,7 @@ class DependencyRequirementsTest(unittest.TestCase):
     def test_repository_dependency_requirements_match_mix(self):
         paths = {"README.md"} | {
             path.relative_to(ROOT).as_posix()
-            for directory in ("livebooks", "docs/guides")
+            for directory in ("livebooks", "documentation")
             for path in (ROOT / directory).rglob("*")
             if path.suffix in (".md", ".livemd")
         }
@@ -449,25 +449,27 @@ class DependencyRequirementsTest(unittest.TestCase):
                 self.assertEqual([], docs.dependency_errors(
                     relative, (ROOT / relative).read_text(), requirements))
 
-    def test_readme_requirement_row_drift_names_the_dependency(self):
-        source = (ROOT / "README.md").read_text()
+    def test_compatibility_requirement_row_drift_names_the_dependency(self):
+        relative = "documentation/topics/foundations/compatibility.md"
+        source = (ROOT / relative).read_text()
         requirements = self.requirements()
         original = f'| `:plug` | `{requirements["plug"]}` |'
         self.assertIn(original, source)
         changed = source.replace(original, '| `:plug` | `~> 1.20.4` |', 1)
         self.assertEqual([
-            "README.md: dependency :plug requirement must equal mix.exs: >= 1.20.4 and < 2.0.0"
-        ], docs.dependency_errors("README.md", changed, requirements))
+            relative + ": dependency :plug requirement must equal mix.exs: >= 1.20.4 and < 2.0.0"
+        ], docs.dependency_errors(relative, changed, requirements))
 
-    def test_readme_deps_entry_drift_names_the_dependency(self):
-        source = (ROOT / "README.md").read_text()
+    def test_tutorial_deps_entry_drift_names_the_dependency(self):
+        relative = "documentation/tutorials/integrating-http-signatures.md"
+        source = (ROOT / relative).read_text()
         requirements = self.requirements()
         original = '{:bandit, "' + requirements["bandit"] + '"}'
         self.assertIn(original, source)
         changed = source.replace(original, '{:bandit, "~> 1.15"}', 1)
         self.assertEqual([
-            "README.md: dependency :bandit requirement must equal mix.exs: >= 1.15.0 and < 2.0.0"
-        ], docs.dependency_errors("README.md", changed, requirements))
+            relative + ": dependency :bandit requirement must equal mix.exs: >= 1.15.0 and < 2.0.0"
+        ], docs.dependency_errors(relative, changed, requirements))
 
     def test_livebook_install_drift_names_the_dependency(self):
         relative = "livebooks/plug-webhook.livemd"
@@ -486,7 +488,7 @@ class DependencyRequirementsTest(unittest.TestCase):
                   '    {:req, "' + requirements["req"] + '"},\n'
                   '    {:finch, "' + requirements["finch"] + '"}\n'
                   '  ]\n)\n```\n')
-        relative = "docs/guides/req-and-finch.md"
+        relative = "documentation/tutorials/req-and-finch.md"
         self.assertEqual([], docs.dependency_errors(relative, source, requirements))
         for name in ("req", "finch"):
             with self.subTest(name=name):
@@ -509,7 +511,7 @@ class DependencyRequirementsTest(unittest.TestCase):
                   '             {:finch, "' + requirements["finch"] + '"}],\n'
                   '            config: [example: [text: "closing )"]])\n'
                   '{:plug, "an unrelated tuple outside Mix.install"}\n')
-        relative = "docs/guides/req-and-finch.md"
+        relative = "documentation/tutorials/req-and-finch.md"
         self.assertEqual([], docs.dependency_errors(relative, source, requirements))
         changed = source.replace(requirements["finch"], "~> 0.0.0", 1)
         self.assertEqual([
@@ -735,7 +737,7 @@ class EvaluatedFenceTest(unittest.TestCase):
     def check_pair(self, document, source, paired):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            target = root / ('test/readme_test.exs' if document == 'README.md' else 'test/docs/' + document.removesuffix('.md').replace('/', '_').replace('-', '_') + '_test.exs')
+            target = root / docs.paired_test(document)
             target.parent.mkdir(parents=True)
             target.write_text(paired)
             return docs.fence_errors(root, document, source)
@@ -757,8 +759,9 @@ class EvaluatedFenceTest(unittest.TestCase):
             with self.subTest(opening=opening):
                 self.assertTrue(self.check_pair('README.md', opening + '\nx = 1\n' + closing + '\n', ''))
 
-    def test_c_approved_design_reference_and_operations_cannot_escape(self):
-        for document in ['docs/design/example.md', 'docs/reference/example.md', 'docs/operations/example.md']:
+    def test_c_approved_topics_how_tos_and_contributor_docs_cannot_escape(self):
+        for document in ('documentation/topics/security/example.md',
+                         'documentation/how-to/example.md', 'CONTRIBUTING.md'):
             with self.subTest(document=document):
                 source = '```elixir\nx = 1\n```\n'
                 self.assertTrue(self.check_pair(document, source, ''))

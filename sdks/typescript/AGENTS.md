@@ -81,4 +81,4 @@ with provenance; it reuses an identical public version, refuses different, depre
 unpublished, or tagged versions, and never creates a package name. Pending-stage
 retries fail closed because npm OIDC tokens cannot inspect stages. The registry-install
 job depends on upload and read-back, has the same actor gate, no environment, and no key.
-See [the release procedure](docs/releasing.md) and [verification](SECURITY.md#verifying-a-release).
+See [the release procedure](docs/releasing.md) and [verification](docs/guides/verifying-releases.md).

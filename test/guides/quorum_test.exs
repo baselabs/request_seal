@@ -61,10 +61,10 @@ defmodule RequestSeal.GuideQuorumTest do
       :ok = GenServer.stop(store)
       ''',
       binding,
-      "docs/guides/quorum.md",
+      "documentation/topics/security/quorum.md",
       1
     )
 
-    E.assert_fences("docs/guides/quorum.md", 1)
+    E.assert_fences("documentation/topics/security/quorum.md", 1)
   end
 end

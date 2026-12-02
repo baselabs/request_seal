@@ -118,6 +118,28 @@ await server.shutdown();
 
 `verifyResponse(response, policy, { label, request })` (plus optional `context` and `maxBytes`) verifies a response and, with `request` set to the signed request you sent, binds it to that request. `signedFetch` can do this for you: pass `{ verify: { policy, label } }` in the options and it withholds every response until it verifies. Response content checks do not apply on this adapter, because Fetch hides content encodings: a response policy whose `content` is anything but `"not_required"` returns `body_unavailable`. On a runtime outside `FETCH_VERIFICATION_RUNTIMES`, `signedFetch` with `verify` returns `invalid_request` before anything is sent. Verify response digests only when the response arrives through [Node HTTP](node-http.md).
 
+## Inspect the emitted signature
+
+`signedFetch` signs the request before sending it. Redirects and retries are off by default; enabling retries requires an idempotent operation or application deduplication. Retries can repeat application effects even when the receiver enforces nonce replay protection.
+
+This program sends a bodyless GET to a local server that echoes the signature header. It demonstrates signing and delivery; the [getting-started tutorial](getting-started.md) verifies a signature.
+
+```ts
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { Custody } from "@request-seal/core";
+import { signedFetch } from "@request-seal/core/fetch";
+const key = await Custody.local("hmac-sha256", { hmac: crypto.getRandomValues(new Uint8Array(32)) });
+const server = createServer((req, res) => res.end(String(req.headers["signature-input"]))).listen(0, "127.0.0.1");
+await new Promise((ready) => server.once("listening", ready));
+const spec = { label: "sig", components: '("@method" "@scheme" "@authority" "@path")', algorithm: "hmac-sha256", expiresIn: 60 };
+const sent = await signedFetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/reports`, { method: "GET" }, { spec, signer: key.ok ? key.value : assert.fail() });
+assert.ok(sent.ok && (await sent.value.response.text()).startsWith('sig=("@method" "@scheme" "@authority" "@path")')); server.close();
+if (key.ok) await key.value.release();
+```
+
+Next: [getting started](getting-started.md) for a core sign/verify round trip, or [Node HTTP](node-http.md) for server verification. The Fetch adapter cannot verify `@path`; see the [Fetch guide](#verify-incoming-requests).
+
 ## Where to go next
 
 - [Node HTTP](node-http.md) verifies incoming requests on Node, behind Express or Fastify.

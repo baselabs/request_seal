@@ -203,7 +203,7 @@ try {
 
 ### Express, Hono, and the Node adapter
 
-[`verifyWebBotAuth` in the Node adapter](node-http.md) verifies a captured Node request, which is how the Express example in the [README](../../README.md) works. On Deno, build a `Message` from the incoming `Request` with the origin your service owns and call `WebBotAuth.verify`, as the Hono example in the README does. Hono is your dependency, not RequestSeal's: the README example pins `jsr:@hono/hono@4.10.3` so it runs as written, and you install the version you choose. The Fetch adapter's `verifyRequest` takes generic policies only.
+[`verifyWebBotAuth` in the Node adapter](node-http.md) verifies a captured Node request, which is how the [Express example](web-bot-auth-http.md#express) works. On Deno, build a `Message` from the incoming `Request` with the origin your service owns and call `WebBotAuth.verify`, as the [Hono example](web-bot-auth-http.md#hono-on-deno) does. Hono is your dependency, not RequestSeal's: the example pins `jsr:@hono/hono@4.10.3` so it runs as written, and you install the version you choose. The Fetch adapter's `verifyRequest` takes generic policies only.
 
 ## Sign as an agent
 
@@ -225,7 +225,7 @@ Include a fresh `nonce` whenever the site may require replay protection; a `null
 | `test_key_rejected` | The key is a published example key. |
 | `no_web_bot_auth_signature` | No signature carries the `web-bot-auth` tag. |
 
-The [README](../../README.md#reason-to-http-status-recommendation) maps each of these to an HTTP status.
+See the [status mapping](signing-and-verifying.md#reason-to-http-status-recommendation) for HTTP responses.
 
 ## Where to go next
 
