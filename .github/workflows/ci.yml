@@ -32,7 +32,7 @@ env:
   TEST_PG_USER: postgres
   TEST_PG_PASSWORD: postgres
   TEST_PG_DATABASE: requestseal_test
-  TEST_PG_PORT: 18841
+  TEST_PG_PORT: "18841"
 
 permissions:
   contents: read
@@ -50,7 +50,7 @@ jobs:
     env:
       GATE_CLASS: edit-computable
       # This job runs Mix serially. Remove when the Elixir pin includes the Mix lock fixes.
-      MIX_OS_CONCURRENCY_LOCK: 0
+      MIX_OS_CONCURRENCY_LOCK: "0"
       HEX_PUBLISH_MIRROR_SHA: fe2c1212960622307bcd496b89bc9a04f4016867
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
@@ -501,7 +501,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       TEST_PG_DATABASE: requestseal_replay
-      TEST_PG_PORT: 15432
+      TEST_PG_PORT: "15432"
       REQUESTSEAL_TEST_PG_SERVER: rs-sdk-${{ github.run_id }}-${{ github.run_attempt }}
       REQUESTSEAL_REPLAY_PG_URL: postgresql://postgres:postgres@127.0.0.1:15432/requestseal_replay
     strategy:
@@ -594,7 +594,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       TEST_PG_DATABASE: requestseal_replay
-      TEST_PG_PORT: 15432
+      TEST_PG_PORT: "15432"
       REQUESTSEAL_TEST_PG_SERVER: rs-sdk-${{ github.run_id }}-${{ github.run_attempt }}
       REQUESTSEAL_REPLAY_PG_URL: postgresql://postgres:postgres@127.0.0.1:15432/requestseal_replay
     strategy:
@@ -797,7 +797,7 @@ jobs:
     env:
       REQUESTSEAL_REPLAY_ELIXIR: '1'
       TEST_PG_DATABASE: requestseal_replay
-      TEST_PG_PORT: 15432
+      TEST_PG_PORT: "15432"
       REQUESTSEAL_TEST_PG_SERVER: rs-sdk-${{ github.run_id }}-${{ github.run_attempt }}
       REQUESTSEAL_REPLAY_PG_URL: postgresql://postgres:postgres@127.0.0.1:15432/requestseal_replay
     steps:
