@@ -1,6 +1,8 @@
 """The workflow policy's strict YAML subset fails closed before inspecting jobs."""
+import ast
 from pathlib import Path
 import shlex
+import subprocess
 import sys
 import unittest
 
@@ -139,22 +141,43 @@ class PlatformPostgresTest(unittest.TestCase):
         self.assertEqual(1, len(matches), name)
         return matches[0]
 
-    def test_engine_is_the_committed_digest_without_a_current_comparison(self):
-        # A job starts the engine its own commit names; currency is infra's pin move, not a job check.
-        expected = 'docker pull "$(cat .github/postgres.ref)"'
-        self.assertEqual({"name": "Pull the committed PostgreSQL engine",
-                          "if": "inputs.mode == 'start'", "shell": "bash",
-                          "working-directory": "${{ github.workspace }}", "run": expected},
-                         self.step("Pull the committed PostgreSQL engine"))
-        sources = [(ROOT / ".github/actions/postgres/action.yml").read_text(),
-                   *(path.read_text() for path in (ROOT / ".github/workflows").glob("*.yml"))]
-        for source in sources:
-            self.assertNotIn("postgres:current", source)
-            self.assertNotIn("manifests/current", source)
-            self.assertNotIn("/etc/baselabs/postgres.ref", source)
+    def test_platform_engine_checks_the_current_manifest_before_pulling_the_pin(self):
+        pull = self.step("Check the public platform engine and pull its digest")
+        self.assertEqual("inputs.mode == 'start'", pull["if"])
+        self.assertEqual("bash", pull["shell"])
+        self.assertEqual("${{ github.workspace }}", pull["working-directory"])
+        script = pull["run"]
+        guard = 'if [ "${engine##*@}" != "$current_digest" ]; then'
+        lookup, separator, compare_and_pull = script.partition(guard)
+        self.assertEqual(guard, separator)
+        self.assertIn('engine="$(cat .github/postgres.ref)"', lookup)
+        self.assertNotIn("docker pull", lookup)
+        resolver = lookup.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+        ast.parse(resolver)
+        self.assertIn("/token?scope=repository:{path}:pull", resolver)
+        self.assertIn("/manifests/current', method='HEAD'", resolver)
+        self.assertIn("Docker-Content-Digest", resolver)
+        compare, separator, end = compare_and_pull.partition('docker pull "$engine"')
+        self.assertEqual('docker pull "$engine"', separator)
+        self.assertEqual("", end.strip())
+
+        # Exercise the actual comparison with matching and stale digest pairs.
+        engine = (ROOT / ".github/postgres.ref").read_text().strip()
+        digest = engine.rsplit("@", 1)[1]
+        stale = digest[:-1] + ("0" if digest[-1] != "0" else "1")
+        for current, status in ((digest, 0), (stale, 1)):
+            with self.subTest(status=status):
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", 'engine="$1"\ncurrent_digest="$2"\n' + guard + compare,
+                     "postgres-digest", engine, current],
+                    cwd=ROOT, capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(status, result.returncode, result.stderr)
+                if status:
+                    self.assertIn("checked PostgreSQL digest differs", result.stderr)
 
     def test_startup_uses_pulled_engine_disposable_scratch_and_tcp_readiness(self):
-        check = self.step("Pull the committed PostgreSQL engine")
+        check = self.step("Check the public platform engine and pull its digest")
         start = self.step("Start the disposable PostgreSQL server")
         self.assertEqual("inputs.mode == 'start'", start["if"])
         self.assertLess(self.action.index(check), self.action.index(start))

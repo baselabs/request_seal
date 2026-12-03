@@ -150,6 +150,9 @@
   edit checks, and declare the setup steps specific to hosted CI.
   Require each qualification matrix to use the declared runtime pins.
 
+- Refuse a PostgreSQL image pin that differs from the public platform engine
+  digest before pulling the integration fixture.
+
 - Gate publication on near-cap JWE teardown and hosted paired JWE page and
   single-open measurements against RequestSeal 1.0.0.
 
