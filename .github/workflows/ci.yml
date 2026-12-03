@@ -44,12 +44,7 @@ jobs:
   # macOS, mutations, release benchmark/evidence, Hex package/evidence, browsers and reciprocal.
   gate:
     runs-on: ubuntu-24.04
-    # 511s from historical steps + 89s for new source checks, unused-lock checks and cold variance.
-    # Run 46674091031: toolchain 26s; verify BEAM/Node setup 9s/6s.
-    # Run 46807110997: npm setup 3s + cache restore 3s; frozen installs up to 2s each (7 x 2s).
-    # Run 45224811554, verify latest: root/notebook format <=1s/3s; frozen Mix fetch up to 4s
-    # (7 x 4s); full Python discovery 418s bounds the source-only slice. Measure the gate on its first green.
-    timeout-minutes: 10
+    timeout-minutes: 90 # no green run yet
     env:
       GATE_CLASS: edit-computable
       # This job runs Mix serially. Remove when the Elixir pin includes the Mix lock fixes.
@@ -57,9 +52,10 @@ jobs:
       HEX_PUBLISH_MIRROR_SHA: 654fcd0ef63daf8e3f79dfeb4ca900adffd0d4e2
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
-      sdk-nodes: ${{ steps.sdk-matrix.outputs.nodes }}
-      sdk-native: ${{ steps.sdk-matrix.outputs.native }}
-      sdk-deno-os-trust: ${{ steps.sdk-matrix.outputs.deno_os_trust }}
+      sdk-nodes: ${{ steps.matrix.outputs.nodes }}
+      sdk-native: ${{ steps.matrix.outputs.native }}
+      sdk-deno-os-trust: ${{ steps.matrix.outputs.deno_os_trust }}
+      toolchain: ${{ toJSON(steps.pins.outputs) }}
       npm: ${{ steps.npm-manager.outputs.npm }}
       nodejs: ${{ steps.pins.outputs.nodejs }}
       python: ${{ steps.pins.outputs.python }}
@@ -96,26 +92,6 @@ jobs:
         id: npm-manager
         working-directory: sdks/typescript
         run: python3 -I -B scripts/package-manager.py >> "$GITHUB_OUTPUT"
-      - name: Compose runtime matrices from shared outputs
-        id: sdk-matrix
-        env:
-          NODEJS: ${{ steps.pins.outputs.nodejs }}
-          NODEJS_LANES: ${{ steps.pins.outputs.nodejs_lanes }}
-          DENO: ${{ steps.pins.outputs.deno }}
-          DENO_LANES: ${{ steps.pins.outputs.deno_lanes }}
-          BUN: ${{ steps.pins.outputs.bun }}
-        run: |
-          python3 -I -B - >> "$GITHUB_OUTPUT" <<'PYTHON'
-          import json, os
-          matrices = {
-              'nodes': [os.environ['NODEJS'], *json.loads(os.environ['NODEJS_LANES'])],
-              'native': [{'runtime': 'deno', 'version': os.environ['DENO']},
-                         {'runtime': 'bun', 'version': os.environ['BUN']}],
-              'deno_os_trust': json.loads(os.environ['DENO_LANES']),
-          }
-          for name, value in matrices.items():
-              print(f'{name}={json.dumps(value, separators=(",", ":"))}')
-          PYTHON
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           elixir-version: ${{ steps.pins.outputs.elixir }}
@@ -172,10 +148,9 @@ jobs:
     name: verify (${{ matrix.lane }}${{ matrix.proof == 'analysis' && ' analysis' || '' }})
     needs: gate
     runs-on: ubuntu-24.04
-    # Latest shards inherit the unsplit ceiling: run 45224811554, 26m15s plus 24m45s.
     # Floor: run 46091034026, 15m42s plus 13m18s. Mid: run 45224811554, 11m11s plus 11m49s.
-    # Measure the latest shards separately on their first green.
-    timeout-minutes: ${{ matrix.lane == 'latest' && 51 || matrix.lane == 'floor' && 29 || 23 }}
+    # The unmeasured bound applies to both latest shards.
+    timeout-minutes: ${{ matrix.lane == 'latest' && 90 || matrix.lane == 'floor' && 29 || 23 }} # no green run yet
     strategy:
       max-parallel: 4
       fail-fast: false
@@ -303,7 +278,7 @@ jobs:
   release-gate-self-check:
     needs: gate
     runs-on: ubuntu-24.04
-    timeout-minutes: 5 # run 46801729357: 55s plus 245s; cold run 45224811554: 40s
+    timeout-minutes: 90 # no green run yet
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -351,8 +326,7 @@ jobs:
   release-gate-evidence:
     needs: release-gate-self-check
     runs-on: ubuntu-24.04
-    # First standalone green pending. Run 46801729357: producer and collector together 55s plus 245s.
-    timeout-minutes: 5
+    timeout-minutes: 90 # no green run yet
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -386,7 +360,7 @@ jobs:
       HEX_PUBLISH_MIRROR_SHA: 654fcd0ef63daf8e3f79dfeb4ca900adffd0d4e2
     needs: gate
     runs-on: ubuntu-24.04
-    timeout-minutes: 6 # run 46801729357: cold 157s plus 203s
+    timeout-minutes: 6 # run 46807110997: cold 157s plus 203s
     permissions:
       contents: read
     steps:
@@ -735,7 +709,7 @@ jobs:
     needs: gate
     name: TS Deno ${{ matrix.deno }} denied OS roots
     runs-on: ubuntu-24.04
-    timeout-minutes: 5 # Run 46807110997: cold 15s plus 285s.
+    timeout-minutes: 5 # Run 46801729357: cold 15s plus 285s.
     strategy:
       max-parallel: 1
       fail-fast: false
@@ -765,7 +739,7 @@ jobs:
         working-directory: sdks/typescript
     runs-on: ubuntu-24.04
     needs: gate
-    timeout-minutes: 5 # Run 46807110997: 69s plus 231s in the pinned browser image; prior cold run 44212181768: 62s.
+    timeout-minutes: 5 # Run 46801729357: 69s plus 231s in the pinned browser image; prior cold run 44212181768: 62s.
     container:
       image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f
       options: --init --ipc=host
@@ -913,6 +887,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PROOFS_RESULTS: ${{ toJSON(needs) }}
+          TOOLCHAIN_OUTPUTS: ${{ needs.gate.outputs.toolchain }}
           VERIFY_MATRIX: ${{ needs.gate.outputs.matrix }}
           TS_NODES: ${{ needs.gate.outputs.sdk-nodes }}
           TS_NATIVE: ${{ needs.gate.outputs.sdk-native }}

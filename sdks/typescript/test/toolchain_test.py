@@ -6,7 +6,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import textwrap
 import unittest
 from pathlib import Path
 
@@ -65,23 +64,22 @@ class ToolchainTest(unittest.TestCase):
             self.assertGreater(tuple(map(int, probe.split('.'))), tuple(map(int, actual['deno'].split('.'))))
 
     def test_matrices_use_every_shared_lane_without_rereading_declarations(self):
-        job = CI.split('      - name: Compose runtime matrices from shared outputs\n')[1].split('      - uses: erlef/setup-beam@', 1)[0]
-        self.assertIn('id: sdk-matrix', job)
-        bindings = {'NODEJS': 'nodejs', 'NODEJS_LANES': 'nodejs_lanes',
-                    'DENO': 'deno', 'DENO_LANES': 'deno_lanes', 'BUN': 'bun'}
-        for name, output in bindings.items():
-            self.assertIn(f'{name}: ${{{{ steps.pins.outputs.{output} }}}}', job)
-        script = textwrap.dedent(job.split("<<'PYTHON'\n")[1].split('          PYTHON')[0])
+        step = CI.split('      - id: matrix\n', 1)[1].split('      - ', 1)[0]
+        self.assertIn('TOOLCHAIN_OUTPUTS: ${{ toJSON(steps.pins.outputs) }}', step)
+        self.assertIn('run: python3 scripts/qualify.py --matrix --qualification >> "$GITHUB_OUTPUT"', step)
         versions = shared_outputs()
         # A changed default and extra lanes must flow through the actual workflow body.
         variants = [versions, {**versions, 'nodejs': '30.1.2', 'nodejs_lanes': '["28.1.0","26.2.3"]',
                                'deno': '3.1.0', 'deno_lanes': '["3.2.0","3.3.0"]', 'bun': '2.1.0'}]
         for variant in variants:
             with self.subTest(nodejs=variant['nodejs']):
-                child = subprocess.run([sys.executable, '-I', '-B', '-c', script], cwd=ROOT,
-                                       env={name: variant[output] for name, output in bindings.items()},
-                                       text=True, capture_output=True, check=True, timeout=10)
+                child = subprocess.run(
+                    [sys.executable, '-I', '-B', 'scripts/qualify.py', '--matrix', '--qualification'],
+                    cwd=REPOSITORY, env={'TOOLCHAIN_OUTPUTS': json.dumps(variant)},
+                    text=True, capture_output=True, check=True, timeout=10,
+                )
                 actual = {name: json.loads(value) for name, value in read_outputs(child.stdout).items()}
+                del actual['matrix']
                 self.assertEqual(actual, {
                     'nodes': [variant['nodejs'], *json.loads(variant['nodejs_lanes'])],
                     'native': [{'runtime': 'deno', 'version': variant['deno']},

@@ -19,9 +19,16 @@ WORKFLOWS = ROOT / ".github/workflows"
 PROOFS = {"process-ownership-macos", "gate", "verify", "mutations",
           "release-gate-self-check", "release-gate-evidence", "hex-package", "hex-evidence",
           "ts-node", "ts-native", "ts-os-trust-denied", "ts-browsers", "ts-reciprocal"}
-VERIFY_MATRIX = json.dumps(qualify.qualification_matrix(
-    {"include": [{"lane": lane} for lane in ("floor", "mid", "latest")]}
-))
+TOOLCHAIN_OUTPUTS = {
+    "elixir": "9.3.1-otp-93", "otp": "93.2.1",
+    "beam_lanes": json.dumps([
+        {"elixir": "9.2.1-otp-92", "otp": "92.2.1"},
+        {"elixir": "9.1.1-otp-91", "otp": "91.2.1"},
+    ]),
+    "nodejs": "22.0.1", "nodejs_lanes": '["24.0.1","26.0.1"]',
+    "deno": "2.0.1", "deno_lanes": '["2.0.2"]', "bun": "1.0.1",
+}
+VERIFY_MATRIX = json.dumps(qualify.qualification_matrix(qualify.verification_matrix(TOOLCHAIN_OUTPUTS)))
 TS_MATRICES = ('["22.0.1","24.0.1","26.0.1"]',
                '[{"runtime":"deno","version":"2.0.1"},{"runtime":"bun","version":"1.0.1"}]',
                '["2.0.2"]')
@@ -104,7 +111,7 @@ def proof_condition_errors(source, ci_source):
 
 def proof_jobs(conclusion="success", **changes):
     """A run's job listing as the Actions API reports it, every proof succeeding by default."""
-    names = sorted(qualify.expected_jobs(VERIFY_MATRIX, *TS_MATRICES))
+    names = sorted(qualify.expected_jobs(TOOLCHAIN_OUTPUTS, VERIFY_MATRIX, *TS_MATRICES))
     listing = [{"name": name, "status": "completed", "conclusion": conclusion} for name in names]
     listing.append({"name": "qualified", "status": "in_progress", "conclusion": None})
     for name, job in changes.items():
@@ -215,7 +222,13 @@ class QualificationTest(unittest.TestCase):
         self.assertEqual("always()", verdict["if"])
         self.assertEqual(set(ci) - {"qualified"}, set(verdict["needs"]))
         self.assertEqual({"actions": "read", "contents": "read"}, verdict["permissions"])
+        outputs = ci["gate"]["outputs"]
+        self.assertEqual("${{ toJSON(steps.pins.outputs) }}", outputs["toolchain"])
+        for key, output in (("matrix", "matrix"), ("sdk-nodes", "nodes"),
+                            ("sdk-native", "native"), ("sdk-deno-os-trust", "deno_os_trust")):
+            self.assertEqual("${{ steps.matrix.outputs." + output + " }}", outputs[key])
         self.assertEqual({"GH_TOKEN": "${{ github.token }}", "PROOFS_RESULTS": "${{ toJSON(needs) }}",
+                          "TOOLCHAIN_OUTPUTS": "${{ needs.gate.outputs.toolchain }}",
                           "VERIFY_MATRIX": "${{ needs.gate.outputs.matrix }}",
                           "TS_NODES": "${{ needs.gate.outputs.sdk-nodes }}",
                           "TS_NATIVE": "${{ needs.gate.outputs.sdk-native }}",
@@ -232,7 +245,7 @@ class QualificationTest(unittest.TestCase):
              "release-gate-self-check", "release-gate-evidence", "hex-package", "hex-evidence", "verify (floor)", "verify (mid)", "verify (latest)", "verify (latest analysis)",
              "ts-browsers", "ts-reciprocal", "TS Node 22.0.1", "TS Node 24.0.1", "TS Node 26.0.1",
              "TS deno", "TS bun", "TS Deno 2.0.2 denied OS roots"},
-            qualify.expected_jobs(VERIFY_MATRIX, *TS_MATRICES),
+            qualify.expected_jobs(TOOLCHAIN_OUTPUTS, VERIFY_MATRIX, *TS_MATRICES),
         )
 
     def test_inventory_refuses_missing_duplicated_or_unrecognized_lanes(self):
@@ -242,13 +255,56 @@ class QualificationTest(unittest.TestCase):
                        [{**lanes[0], "proof": "extra"}, *lanes[1:]],
                        [{"lane": "floor"}, *lanes[1:]]):
             with self.subTest(lanes=broken), self.assertRaisesRegex(ValueError, "Qualification requires floor"):
-                qualify.expected_jobs(json.dumps({"include": broken}), *TS_MATRICES)
+                qualify.expected_jobs(TOOLCHAIN_OUTPUTS, json.dumps({"include": broken}), *TS_MATRICES)
         source = (ROOT / "scripts/qualify.py").read_text()
         self.assertNotIn(".tool-versions", source)
         self.assertNotIn("import toolchain", source)
 
+    def test_inventory_refuses_wrong_or_missing_elixir_and_otp_pins(self):
+        *lanes, analysis = json.loads(VERIFY_MATRIX)["include"]
+        floor = lanes[0]
+        for broken in (
+            {**analysis, "elixir": floor["elixir"], "otp": floor["otp"]},
+            {**analysis, "elixir": floor["elixir"]},
+            {**analysis, "otp": floor["otp"]},
+            {key: value for key, value in analysis.items() if key != "elixir"},
+            {key: value for key, value in analysis.items() if key != "otp"},
+        ):
+            with self.subTest(shard=broken), self.assertRaisesRegex(ValueError, "pins for latest analysis"):
+                matrix = json.dumps({"include": [*lanes, broken]})
+                qualify.expected_jobs(TOOLCHAIN_OUTPUTS, matrix, *TS_MATRICES)
+
+    def test_inventory_refuses_wrong_missing_or_duplicated_sdk_pins(self):
+        for index, label, alternatives in (
+            (0, "Node", ('["22.0.1","24.0.1","26.0.2"]', '["22.0.1","24.0.1"]',
+                         '["22.0.1","24.0.1","24.0.1"]')),
+            (1, "Deno and Bun", (
+                '[{"runtime":"deno","version":"2.0.2"},{"runtime":"bun","version":"1.0.1"}]',
+                '[{"runtime":"deno","version":"2.0.1"},{"runtime":"bun","version":"1.0.2"}]',
+                '[{"runtime":"deno","version":"2.0.1"},{"runtime":"bun"}]',
+            )),
+            (2, "Deno denied OS roots", ('["2.0.1"]', "[]")),
+        ):
+            for broken in alternatives:
+                with self.subTest(matrix=label, value=broken), self.assertRaisesRegex(ValueError, label):
+                    matrices = list(TS_MATRICES)
+                    matrices[index] = broken
+                    qualify.expected_jobs(TOOLCHAIN_OUTPUTS, VERIFY_MATRIX, *matrices)
+
+    def test_gate_exports_every_matrix_from_the_declared_toolchain(self):
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", "scripts/qualify.py", "--matrix", "--qualification"],
+            cwd=ROOT, env={"TOOLCHAIN_OUTPUTS": json.dumps(TOOLCHAIN_OUTPUTS)},
+            check=True, capture_output=True, text=True, timeout=30,
+        )
+        outputs = dict(line.split("=", 1) for line in result.stdout.splitlines())
+        self.assertEqual(
+            dict(zip(("matrix", "nodes", "native", "deno_os_trust"), map(json.loads, (VERIFY_MATRIX, *TS_MATRICES)))),
+            {name: json.loads(matrix) for name, matrix in outputs.items()},
+        )
+
     def test_verdict_refuses_every_outcome_but_each_proof_succeeding_once(self):
-        expected = qualify.expected_jobs(VERIFY_MATRIX, *TS_MATRICES)
+        expected = qualify.expected_jobs(TOOLCHAIN_OUTPUTS, VERIFY_MATRIX, *TS_MATRICES)
         leg = "TS Node 22.0.1"
         self.assertEqual([], qualify.refusals(direct_results(), proof_jobs(), expected))
         for label, proofs_result, listing, reason in (
@@ -278,7 +334,7 @@ class QualificationTest(unittest.TestCase):
                 self.assertIn(reason, qualify.refusals(proofs_result, listing, expected))
 
     def test_every_direct_dependency_must_exist_and_succeed(self):
-        expected = qualify.expected_jobs(VERIFY_MATRIX, *TS_MATRICES)
+        expected = qualify.expected_jobs(TOOLCHAIN_OUTPUTS, VERIFY_MATRIX, *TS_MATRICES)
         for name in PROOFS:
             for result in ("failure", "cancelled", "skipped", "neutral", None):
                 changed = direct_results()
@@ -302,13 +358,21 @@ class QualificationTest(unittest.TestCase):
 
     def test_cold_measurements_replace_the_restored_estimate(self):
         ci = text("ci.yml")
-        self.assertIn("run 45224811554, 26m15s plus 24m45s", ci)
-        self.assertIn("run 46801729357: cold 157s plus 203s", ci)
+        self.assertIn("run 46091034026, 15m42s plus 13m18s", ci)
+        self.assertIn("run 45224811554, 11m11s plus 11m49s", ci)
+        self.assertIn("run 46807110997: cold 157s plus 203s", ci)
         self.assertIn("run 46760558816: cold 138s plus 162s", ci)
-        self.assertEqual("${{ matrix.lane == 'latest' && 51 || matrix.lane == 'floor' && 29 || 23 }}",
-                         jobs(ci)["verify"]["timeout-minutes"])
         self.assertIn("run 44299761657: cold 4m54s", text("cache-warmer.yml"))
         self.assertIn("run 44295770186: cold 22m51s", text("publish.yml"))
+
+    def test_unmeasured_gate_and_split_jobs_declare_the_first_run_limit(self):
+        ci = text("ci.yml")
+        for job in ("gate", "release-gate-self-check", "release-gate-evidence"):
+            with self.subTest(job=job):
+                body = re.search(rf"(?m)^  {job}:\n((?:    .*\n)+)", ci)[1]
+                self.assertIn("    timeout-minutes: 90 # no green run yet\n", body)
+        self.assertIn("timeout-minutes: ${{ matrix.lane == 'latest' && 90 || matrix.lane == 'floor' && 29 || 23 }} "
+                      "# no green run yet", ci)
 
     def test_only_packed_archive_consumers_resolve_fresh_and_all_projects_audit_both_feeds(self):
         fresh = set()

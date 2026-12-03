@@ -28,17 +28,12 @@ reason = "Checks the hosted Python installation against the toolchain step's out
 [[ci_only]]
 job = "gate"
 step = "matrix"
-reason = "Turns the toolchain step's outputs into the Actions matrix for the Elixir proof jobs."
+reason = "Turns the toolchain step's outputs into the Actions matrices for the Elixir and SDK proof jobs."
 
 [[ci_only]]
 job = "gate"
 step = "Read the declared npm version"
 reason = "Writes the npm version to Actions outputs for runner setup and cache keys."
-
-[[ci_only]]
-job = "gate"
-step = "Compose runtime matrices from shared outputs"
-reason = "Writes the Actions matrices for the SDK proof jobs."
 
 [[ci_only]]
 job = "gate"

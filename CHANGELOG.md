@@ -148,6 +148,7 @@
 
 - Check that qualification and the covering command use the same ordered
   edit checks, and declare the setup steps specific to hosted CI.
+  Require each qualification matrix to use the declared runtime pins.
 
 - Gate publication on near-cap JWE teardown and hosted paired JWE page and
   single-open measurements against RequestSeal 1.0.0.

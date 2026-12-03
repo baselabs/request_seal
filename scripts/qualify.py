@@ -9,7 +9,6 @@ executions. Both direct results and every actual lane conclusion must succeed.""
 import argparse
 import json
 import os
-import re
 import sys
 from urllib.request import Request, urlopen
 
@@ -35,32 +34,49 @@ def verification_matrix(outputs):
     ]}
 
 
-def expected_jobs(matrix, ts_nodes, ts_native, ts_deno_os_trust):
-    """Check names of the proofs as the candidate run reports them."""
-    required = [("floor", "tests"), ("latest", "analysis"), ("latest", "tests"), ("mid", "tests")]
+def sdk_matrices(outputs):
+    deno_os_trust = json.loads(outputs["deno_lanes"])
+    if not isinstance(deno_os_trust, list) or not deno_os_trust:
+        raise ValueError("Qualification requires a Deno denied OS roots lane")
+    return {
+        "nodes": [outputs["nodejs"], *json.loads(outputs["nodejs_lanes"])],
+        "native": [{"runtime": runtime, "version": outputs[runtime]} for runtime in ("deno", "bun")],
+        "deno_os_trust": deno_os_trust,
+    }
+
+
+def expected_jobs(outputs, matrix, ts_nodes, ts_native, ts_deno_os_trust):
+    """Bind the run's proof names and matrix runtimes to the original reader outputs."""
+    required = {
+        (lane["lane"], lane["proof"]): (lane["elixir"], lane["otp"])
+        for lane in qualification_matrix(verification_matrix(outputs))["include"]
+    }
     decoded = json.loads(matrix)
     lanes = decoded.get("include") if isinstance(decoded, dict) else None
+    inventory_error = "Qualification requires floor, mid, latest tests, and latest analysis"
     if not isinstance(lanes, list) or any(
-        not isinstance(lane, dict) or (lane.get("lane"), lane.get("proof")) not in required
+        not isinstance(lane, dict)
+        or not isinstance(lane.get("lane"), str) or not isinstance(lane.get("proof"), str)
         for lane in lanes
     ):
-        raise ValueError("Qualification requires floor, mid, latest tests, and latest analysis")
+        raise ValueError(inventory_error)
     shards = [(lane["lane"], lane["proof"]) for lane in lanes]
-    if sorted(shards) != required:
-        raise ValueError("Qualification requires floor, mid, latest tests, and latest analysis")
+    if len(shards) != len(required) or set(shards) != required.keys():
+        raise ValueError(inventory_error)
+    for lane, shard in zip(lanes, shards):
+        if (lane.get("elixir"), lane.get("otp")) != required[shard]:
+            raise ValueError(f"Qualification requires the declared Elixir and OTP pins for {' '.join(shard)}")
+
     nodes, native, denos = map(json.loads, (ts_nodes, ts_native, ts_deno_os_trust))
-    for versions in (nodes, denos):
-        if (not isinstance(versions, list) or not versions
-                or any(not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version)
-                       for version in versions)
-                or len(versions) != len(set(versions))):
-            raise ValueError("TypeScript qualification requires distinct, exact Node and Deno lanes")
-    if (not isinstance(native, list) or len(native) != 2
-            or any(not isinstance(lane, dict) or lane.get("runtime") not in ("deno", "bun")
-                   or not isinstance(lane.get("version"), str) or not re.fullmatch(r"\d+\.\d+\.\d+", lane["version"])
-                   for lane in native)
-            or {lane["runtime"] for lane in native} != {"deno", "bun"}):
-        raise ValueError("TypeScript qualification requires one exact Deno and Bun lane")
+    sdk = sdk_matrices(outputs)
+    for label, actual, pins in (
+        ("Node", nodes, sdk["nodes"]),
+        ("Deno and Bun", native, sdk["native"]),
+        ("Deno denied OS roots", denos, sdk["deno_os_trust"]),
+    ):
+        if (not isinstance(actual, list) or len(actual) != len(pins)
+                or any(pin not in actual for pin in pins)):
+            raise ValueError(f"TypeScript qualification requires the declared {label} lanes and pins")
     names = [*JOBS, *(f"verify ({lane}{' analysis' if proof == 'analysis' else ''})" for lane, proof in shards),
              *(f"TS Node {version}" for version in nodes),
              *(f"TS {lane['runtime']}" for lane in native),
@@ -144,17 +160,22 @@ def main():
         parser.error("--qualification requires --matrix")
     environment = os.environ
     if args.matrix:
-        matrix = verification_matrix(json.loads(environment["TOOLCHAIN_OUTPUTS"]))
+        outputs = json.loads(environment["TOOLCHAIN_OUTPUTS"])
+        matrix = verification_matrix(outputs)
         if args.cache_environments:
             matrix = cache_matrix(matrix)
         if args.qualification:
             matrix = qualification_matrix(matrix)
         print("matrix=" + json.dumps(matrix, separators=(",", ":")))
+        if args.qualification:
+            for name, lanes in sdk_matrices(outputs).items():
+                print(name + "=" + json.dumps(lanes, separators=(",", ":")))
         return 0
     try:
-        expected = expected_jobs(environment["VERIFY_MATRIX"], environment["TS_NODES"],
+        expected = expected_jobs(json.loads(environment["TOOLCHAIN_OUTPUTS"]),
+                                 environment["VERIFY_MATRIX"], environment["TS_NODES"],
                                  environment["TS_NATIVE"], environment["TS_DENO_OS_TRUST"])
-    except ValueError as error:
+    except (KeyError, TypeError, ValueError) as error:
         print(f"Qualification refused: {error}")
         return 1
     jobs = run_jobs(environment["GITHUB_API_URL"], environment["GITHUB_REPOSITORY"],
