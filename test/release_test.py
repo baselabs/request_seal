@@ -132,7 +132,7 @@ class ReleaseIdentityTest(unittest.TestCase):
             version = case["version"]
             with self.subTest(version=version):
                 self.assertEqual(case["development"], release.development_snapshot(version))
-                self.assertEqual(case["source_ref"], release.source_ref(version))
+                self.assertEqual(case["source_ref"], release.package_tag(version))
                 self.assertEqual(case["install_requirement"], release.install_requirement(version))
                 self.identity(version)
                 if case["development"]:

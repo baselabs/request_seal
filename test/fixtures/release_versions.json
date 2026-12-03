@@ -8,19 +8,19 @@
   {
     "version": "2.0.0-dev",
     "development": true,
-    "source_ref": "main",
+    "source_ref": "baselabs_request_seal-v2.0.0-dev",
     "install_requirement": "~> 2.0"
   },
   {
     "version": "2.0.0-dev1",
     "development": true,
-    "source_ref": "main",
+    "source_ref": "baselabs_request_seal-v2.0.0-dev1",
     "install_requirement": "~> 2.0"
   },
   {
     "version": "2.0.0-dev.2",
     "development": true,
-    "source_ref": "main",
+    "source_ref": "baselabs_request_seal-v2.0.0-dev.2",
     "install_requirement": "~> 2.0"
   },
   {
@@ -50,7 +50,7 @@
   {
     "version": "0.6.0-dev",
     "development": true,
-    "source_ref": "main",
+    "source_ref": "baselabs_request_seal-v0.6.0-dev",
     "install_requirement": "~> 0.6.0"
   },
   {

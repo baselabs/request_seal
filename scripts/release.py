@@ -61,10 +61,6 @@ def package_tag(version):
     return "baselabs_request_seal-v" + version
 
 
-def source_ref(version):
-    return "main" if development_snapshot(version) else package_tag(version)
-
-
 def tag_version(ref):
     version = ref.removeprefix("baselabs_request_seal-").removeprefix("v")
     if ref not in ("v" + version, package_tag(version)) or not SEMVER.fullmatch(version):

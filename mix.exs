@@ -88,7 +88,7 @@ defmodule RequestSeal.MixProject do
         main: "readme",
         formatters: ["html", "markdown"],
         before_closing_footer_tag: %{html: "<p>© 2026 BaseLabs Holdings LLC · Apache-2.0</p>"},
-        source_ref: source_ref(),
+        source_ref: "baselabs_request_seal-v#{@version}",
         # Historical entries retain references to removed APIs.
         skip_undefined_reference_warnings_on: ["CHANGELOG.md"],
         extras:
@@ -147,17 +147,6 @@ defmodule RequestSeal.MixProject do
         ]
       ]
     ]
-  end
-
-  defp source_ref do
-    if development_snapshot?(), do: "main", else: "baselabs_request_seal-v#{@version}"
-  end
-
-  defp development_snapshot? do
-    case Version.parse!(@version).pre do
-      [first | _] when is_binary(first) -> String.starts_with?(first, "dev")
-      _ -> false
-    end
   end
 
   defp dependencies do
