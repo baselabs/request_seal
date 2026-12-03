@@ -44,7 +44,9 @@ jobs:
   # macOS, mutations, release benchmark/evidence, Hex package/evidence, browsers and reciprocal.
   gate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90 # no green run yet
+    # Run 47003798363: 169s with npm cache. Allow 9s for a miss from cold npm setup and installs
+    # in run 46337264633. Remeasure on the first cold green.
+    timeout-minutes: 6
     env:
       GATE_CLASS: edit-computable
       # This job runs Mix serially. Remove when the Elixir pin includes the Mix lock fixes.
@@ -149,8 +151,8 @@ jobs:
     needs: gate
     runs-on: ubuntu-24.04
     # Floor: run 46091034026, 15m42s plus 13m18s. Mid: run 45224811554, 11m11s plus 11m49s.
-    # The unmeasured bound applies to both latest shards.
-    timeout-minutes: ${{ matrix.lane == 'latest' && 90 || matrix.lane == 'floor' && 29 || 23 }} # no green run yet
+    # Run 47003798363: cold latest tests 1010s and cold latest analysis 560s.
+    timeout-minutes: ${{ matrix.lane == 'latest' && (matrix.proof == 'analysis' && 19 || 34) || matrix.lane == 'floor' && 29 || 23 }}
     strategy:
       max-parallel: 4
       fail-fast: false
@@ -278,7 +280,7 @@ jobs:
   release-gate-self-check:
     needs: gate
     runs-on: ubuntu-24.04
-    timeout-minutes: 90 # no green run yet
+    timeout-minutes: 5 # run 47003798363: cold 46s, under 2.5m
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -326,7 +328,7 @@ jobs:
   release-gate-evidence:
     needs: release-gate-self-check
     runs-on: ubuntu-24.04
-    timeout-minutes: 90 # no green run yet
+    timeout-minutes: 5 # run 47003798363: cold 15s, under 2.5m
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -360,7 +362,7 @@ jobs:
       HEX_PUBLISH_MIRROR_SHA: 654fcd0ef63daf8e3f79dfeb4ca900adffd0d4e2
     needs: gate
     runs-on: ubuntu-24.04
-    timeout-minutes: 6 # run 46807110997: cold 157s plus 203s
+    timeout-minutes: 6 # run 46801729357: cold 157s plus 203s
     permissions:
       contents: read
     steps:
@@ -709,7 +711,7 @@ jobs:
     needs: gate
     name: TS Deno ${{ matrix.deno }} denied OS roots
     runs-on: ubuntu-24.04
-    timeout-minutes: 5 # Run 46801729357: cold 15s plus 285s.
+    timeout-minutes: 5 # Run 46807110997: cold 15s plus 285s.
     strategy:
       max-parallel: 1
       fail-fast: false
@@ -739,7 +741,7 @@ jobs:
         working-directory: sdks/typescript
     runs-on: ubuntu-24.04
     needs: gate
-    timeout-minutes: 5 # Run 46801729357: 69s plus 231s in the pinned browser image; prior cold run 44212181768: 62s.
+    timeout-minutes: 5 # Run 46807110997: 69s plus 231s in the pinned browser image.
     container:
       image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f
       options: --init --ipc=host

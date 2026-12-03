@@ -20,10 +20,10 @@ test('the reciprocal peer, corpus and public errors pin the same published relea
 test('the reciprocal job requires the published peer before candidate qualification', () => {
   const ci = readFileSync('../../.github/workflows/ci.yml', 'utf8');
   assert.match(ci, /^  ts-reciprocal:\n/m, 'CI exposes the reciprocal check');
-  const job = ci.slice(ci.indexOf('  ts-reciprocal:'));
+  const job = ci.slice(ci.indexOf('  ts-reciprocal:'), ci.indexOf('  qualified:'));
   assert.match(job, /mix deps.get --check-locked/);
   assert.match(job, /npm run exchange/);
-  assert.match(job, /elixir-version: \$\{\{ needs\.toolchain\.outputs\.elixir \}\}\n\s+otp-version: \$\{\{ needs\.toolchain\.outputs\.otp \}\}\n\s+version-type: strict/);
+  assert.match(job, /elixir-version: \$\{\{ needs\.gate\.outputs\.elixir \}\}\n\s+otp-version: \$\{\{ needs\.gate\.outputs\.otp \}\}\n\s+version-type: strict/);
   assert.match(ci, /needs: \[.*ts-reciprocal\]/);
   assert.match(readFileSync('../../.github/workflows/publish.yml', 'utf8'), /npm stage publish/);
 });
@@ -41,7 +41,7 @@ test('both published peers and every CI setup use the same exact pins', () => {
   }
   const ci = readFileSync('../../.github/workflows/ci.yml', 'utf8');
   const sdkJobs = ci.slice(ci.indexOf('  ts-node:'), ci.indexOf('  qualified:'));
-  const setups = [...sdkJobs.matchAll(/uses: erlef\/setup-beam@[^\n]+\n\s+with:\n\s+elixir-version: \$\{\{ needs\.toolchain\.outputs\.elixir \}\}\n\s+otp-version: \$\{\{ needs\.toolchain\.outputs\.otp \}\}\n\s+version-type: strict/g)];
+  const setups = [...sdkJobs.matchAll(/uses: erlef\/setup-beam@[^\n]+\n\s+with:\n\s+elixir-version: \$\{\{ needs\.gate\.outputs\.elixir \}\}\n\s+otp-version: \$\{\{ needs\.gate\.outputs\.otp \}\}\n\s+version-type: strict/g)];
   assert.equal(setups.length, 3);
   assert.match(versions.get('elixir')!, /^1\.20\.\d+-otp-29$/);
   assert.match(versions.get('otp')!, /^29\.\d+\.\d+$/);

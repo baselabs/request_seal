@@ -360,19 +360,31 @@ class QualificationTest(unittest.TestCase):
         ci = text("ci.yml")
         self.assertIn("run 46091034026, 15m42s plus 13m18s", ci)
         self.assertIn("run 45224811554, 11m11s plus 11m49s", ci)
-        self.assertIn("run 46807110997: cold 157s plus 203s", ci)
+        self.assertIn("run 46801729357: cold 157s plus 203s", ci)
         self.assertIn("run 46760558816: cold 138s plus 162s", ci)
+        self.assertIn("Run 46807110997: cold 15s plus 285s", ci)
+        self.assertIn("Run 46807110997: 69s plus 231s", ci)
         self.assertIn("run 44299761657: cold 4m54s", text("cache-warmer.yml"))
         self.assertIn("run 44295770186: cold 22m51s", text("publish.yml"))
 
-    def test_unmeasured_gate_and_split_jobs_declare_the_first_run_limit(self):
+    def test_gate_and_split_jobs_declare_their_measured_limits(self):
         ci = text("ci.yml")
-        for job in ("gate", "release-gate-self-check", "release-gate-evidence"):
+        ci_jobs = jobs(ci)
+        for job, limit, measurement in (
+            ("gate", "6", "Run 47003798363: 169s with npm cache. Allow 9s"),
+            ("release-gate-self-check", "5", "run 47003798363: cold 46s"),
+            ("release-gate-evidence", "5", "run 47003798363: cold 15s"),
+        ):
             with self.subTest(job=job):
                 body = re.search(rf"(?m)^  {job}:\n((?:    .*\n)+)", ci)[1]
-                self.assertIn("    timeout-minutes: 90 # no green run yet\n", body)
-        self.assertIn("timeout-minutes: ${{ matrix.lane == 'latest' && 90 || matrix.lane == 'floor' && 29 || 23 }} "
-                      "# no green run yet", ci)
+                self.assertIn(measurement, body)
+                self.assertEqual(limit, ci_jobs[job]["timeout-minutes"])
+        self.assertIn("Run 47003798363: cold latest tests 1010s and cold latest analysis 560s", ci)
+        self.assertEqual(
+            "${{ matrix.lane == 'latest' && (matrix.proof == 'analysis' && 19 || 34) "
+            "|| matrix.lane == 'floor' && 29 || 23 }}",
+            ci_jobs["verify"]["timeout-minutes"],
+        )
 
     def test_only_packed_archive_consumers_resolve_fresh_and_all_projects_audit_both_feeds(self):
         fresh = set()

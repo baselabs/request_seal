@@ -10,7 +10,7 @@ test('documented runtime lanes equal the exact CI lanes and the package floor', 
   const ci = read('../../.github/workflows/ci.yml');
   const tools = readToolchain();
   const tokens = [tools.get('nodejs')!, ...JSON.parse(tools.get('nodejs_lanes')!) as string[]].sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
-  assert.match(ci, /node: \$\{\{ fromJSON\(needs\.toolchain\.outputs\.sdk-nodes\) \}\}/);
+  assert.match(ci, /node: \$\{\{ fromJSON\(needs\.gate\.outputs\.sdk-nodes\) \}\}/);
   assert.ok(tokens);
   for (const token of tokens) assert.match(token, /^\d+\.\d+\.\d+$/, 'every Node lane must pin an exact version');
   assert.deepEqual(tokens, ['22.12.0', '22.23.1', '24.21.0', '26.11.1']);
@@ -19,7 +19,7 @@ test('documented runtime lanes equal the exact CI lanes and the package floor', 
   const denos = [tools.get('deno')!, ...JSON.parse(tools.get('deno_lanes')!) as string[]];
   assert.deepEqual(denos, ['2.5.6', '2.9.7'], 'the supported Deno comes first, then the denied-roots Deno');
   const buns = [tools.get('bun')!];
-  assert.match(ci, /include: \$\{\{ fromJSON\(needs\.toolchain\.outputs\.sdk-native\) \}\}/);
+  assert.match(ci, /include: \$\{\{ fromJSON\(needs\.gate\.outputs\.sdk-native\) \}\}/);
   assert.match(ci, /EXPECTED_RUNTIME: \$\{\{ matrix\.runtime \}\}/);
   assert.match(ci, /EXPECTED_VERSION: \$\{\{ matrix\.version \}\}/);
   assert.match(ci, /scripts\/toolchain\.sh --installed "\$EXPECTED_RUNTIME=\$EXPECTED_VERSION"/);
@@ -129,7 +129,7 @@ test('Firefox signing is supported and its body allocation bound is documented',
 
 test('CI exercises denied OS roots on an exact newer Deno without sys permission', () => {
   const ci = read('../../.github/workflows/ci.yml');
-  assert.match(ci, /deno: \$\{\{ fromJSON\(needs\.toolchain\.outputs\.sdk-deno-os-trust\) \}\}/);
+  assert.match(ci, /deno: \$\{\{ fromJSON\(needs\.gate\.outputs\.sdk-deno-os-trust\) \}\}/);
   assert.match(ci, /deno-version: \$\{\{ matrix\.deno \}\}/);
   assert.match(ci, /EXPECTED_DENO: \$\{\{ matrix\.deno \}\}/);
   assert.match(ci, /scripts\/toolchain\.sh --installed "deno=\$EXPECTED_DENO"/);
@@ -145,7 +145,7 @@ test('the WebKit probe includes published RFC 8032 test 1', () => {
 
 test('browser dependency maintenance covers audit, bounded runtime, and the local cache', () => {
   assert.match(read('../../.github/dependabot.yml'), /"\/sdks\/typescript\/interop\/browser"/);
-  const job = read('../../.github/workflows/ci.yml').split('  ts-browsers:\n')[1]!;
-  assert.match(job, /timeout-minutes: 5 # Run 44212181768/);
+  const job = read('../../.github/workflows/ci.yml').split('  ts-browsers:\n')[1]!.split('\n  ts-reciprocal:')[0]!;
+  assert.match(job, /^\s+timeout-minutes: 5 # Run \d+: \d+s plus \d+s/m);
   assert.match(job, /npm audit --prefix interop\/browser --audit-level=high/);
 });
