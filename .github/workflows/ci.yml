@@ -639,15 +639,6 @@ jobs:
           EXPECTED_VERSION: ${{ matrix.version }}
         working-directory: .
         run: scripts/toolchain.sh --installed "$EXPECTED_RUNTIME=$EXPECTED_VERSION"
-      - name: Prove Deno rejects a failure
-        if: matrix.runtime == 'deno'
-        run: |
-          # setup-python exports a loader path that Deno rejects with scoped child permissions.
-          unset LD_LIBRARY_PATH
-          bash scripts/red-proof.sh deno test --allow-read test/red/planted.test.ts
-      - name: Prove Bun rejects a failure
-        if: matrix.runtime == 'bun'
-        run: bash scripts/red-proof.sh bun test test/red/planted.test.ts
       - name: Restore npm download cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -660,6 +651,16 @@ jobs:
           npm install --global "npm@$EXPECTED_NPM" --ignore-scripts
           test "$(npm --version)" = "$EXPECTED_NPM"
       - run: npm ci --ignore-scripts
+      # Deno type-checks the planted test against the installed node_modules types.
+      - name: Prove Deno rejects a failure
+        if: matrix.runtime == 'deno'
+        run: |
+          # setup-python exports a loader path that Deno rejects with scoped child permissions.
+          unset LD_LIBRARY_PATH
+          bash scripts/red-proof.sh deno test --allow-read test/red/planted.test.ts
+      - name: Prove Bun rejects a failure
+        if: matrix.runtime == 'bun'
+        run: bash scripts/red-proof.sh bun test test/red/planted.test.ts
       - run: npm run typecheck && npm run typecheck:web
       - run: npm ci --prefix interop --ignore-scripts
       - run: npm audit --prefix interop --audit-level=high
