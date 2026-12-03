@@ -27,13 +27,6 @@ defaults:
   run:
     shell: bash
 
-# Throwaway fixture values, never credentials for an external service.
-env:
-  TEST_PG_USER: postgres
-  TEST_PG_PASSWORD: postgres
-  TEST_PG_DATABASE: requestseal_test
-  TEST_PG_PORT: "18841"
-
 permissions:
   contents: read
 concurrency:
@@ -49,9 +42,6 @@ jobs:
     timeout-minutes: 6
     env:
       GATE_CLASS: edit-computable
-      # This job runs Mix serially. Remove when the Elixir pin includes the Mix lock fixes.
-      MIX_OS_CONCURRENCY_LOCK: "0"
-      HEX_PUBLISH_MIRROR_SHA: fe2c1212960622307bcd496b89bc9a04f4016867
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       sdk-nodes: ${{ steps.matrix.outputs.nodes }}
@@ -68,13 +58,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      # Use Ubuntu's Python for the apt-provided parser before installing the project pin.
-      - name: Install the workflow parser on hosted runners when needed
-        run: |
-          if ! python3 -c 'import yaml' 2>/dev/null; then
-            sudo apt-get update -q
-            sudo apt-get install -y -q --no-install-recommends python3-yaml
-          fi
+      # Ubuntu's Python runs the standard-library parity reader before the project pin is installed.
       - name: Check covering parity
         run: python3 scripts/covering_parity.py check
       - id: pins
@@ -112,6 +96,10 @@ jobs:
         run: scripts/toolchain.sh --installed "elixir=$ELIXIR" "erlang=$OTP" "nodejs=$NODEJS"
       - name: Install the shared action's Hex version
         working-directory: ${{ runner.temp }}
+        env:
+          HEX_PUBLISH_MIRROR_SHA: fe2c1212960622307bcd496b89bc9a04f4016867
+          # Mix runs serially. Remove when the Elixir pin includes the Mix lock fixes.
+          MIX_OS_CONCURRENCY_LOCK: "0"
         run: |
           hex_version="$(curl --fail --silent --show-error --retry 3 --max-time 30 \
             "https://raw.githubusercontent.com/baselabs/.github/$HEX_PUBLISH_MIRROR_SHA/.github/actions/hex-publish/hex-version")"
@@ -129,6 +117,8 @@ jobs:
           npm install --global "npm@$EXPECTED_NPM" --ignore-scripts
           test "$(npm --version)" = "$EXPECTED_NPM"
       - name: Run the edit-computable checks
+        env:
+          MIX_OS_CONCURRENCY_LOCK: "0"
         run: python3 -B scripts/check.py --gate
   process-ownership-macos:
     needs: gate
@@ -158,8 +148,13 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.gate.outputs.matrix) }}
     env:
+      # Throwaway fixture values, never credentials for an external service.
+      TEST_PG_USER: postgres
+      TEST_PG_PASSWORD: postgres
+      TEST_PG_DATABASE: requestseal_test
+      TEST_PG_PORT: "18841"
       REQUESTSEAL_TEST_PG_SERVER: rs-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
-      # Job env cannot read the env context; the URL repeats the workflow's fixture values.
+      # Job env cannot read the env context; the URL repeats the fixture values above.
       REQUESTSEAL_REPLAY_PG_URL: postgres://postgres:postgres@127.0.0.1:18841/requestseal_test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -500,6 +495,9 @@ jobs:
     name: TS Node ${{ matrix.node }}
     runs-on: ubuntu-24.04
     env:
+      # Throwaway fixture values, never credentials for an external service.
+      TEST_PG_USER: postgres
+      TEST_PG_PASSWORD: postgres
       TEST_PG_DATABASE: requestseal_replay
       TEST_PG_PORT: "15432"
       REQUESTSEAL_TEST_PG_SERVER: rs-sdk-${{ github.run_id }}-${{ github.run_attempt }}
@@ -593,6 +591,9 @@ jobs:
     name: TS ${{ matrix.runtime }}
     runs-on: ubuntu-24.04
     env:
+      # Throwaway fixture values, never credentials for an external service.
+      TEST_PG_USER: postgres
+      TEST_PG_PASSWORD: postgres
       TEST_PG_DATABASE: requestseal_replay
       TEST_PG_PORT: "15432"
       REQUESTSEAL_TEST_PG_SERVER: rs-sdk-${{ github.run_id }}-${{ github.run_attempt }}
@@ -796,6 +797,9 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       REQUESTSEAL_REPLAY_ELIXIR: '1'
+      # Throwaway fixture values, never credentials for an external service.
+      TEST_PG_USER: postgres
+      TEST_PG_PASSWORD: postgres
       TEST_PG_DATABASE: requestseal_replay
       TEST_PG_PORT: "15432"
       REQUESTSEAL_TEST_PG_SERVER: rs-sdk-${{ github.run_id }}-${{ github.run_attempt }}

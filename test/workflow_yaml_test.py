@@ -206,14 +206,24 @@ class PlatformPostgresTest(unittest.TestCase):
         self.assertTrue(all(activation < self.steps.index(step) for step in consumers))
         self.assertTrue(all("REQUESTSEAL_REPLAY_PG_URL" not in step.get("env", {}) for step in consumers))
 
-    def test_fixture_password_and_contributor_url_are_workflow_environment_only(self):
+    def test_fixture_password_and_contributor_url_are_postgres_job_environment_only(self):
         self.assertEqual({"run": {"shell": "bash"}}, self.workflow["defaults"])
+        self.assertNotIn("env", self.workflow)
         self.assertIn("# Throwaway fixture values, never credentials for an external service.", self.source)
-        self.assertEqual({"TEST_PG_USER": "postgres", "TEST_PG_PASSWORD": "postgres",
-                          "TEST_PG_DATABASE": "requestseal_test", "TEST_PG_PORT": "18841"}, self.workflow["env"])
+        fixture = {"TEST_PG_USER": "postgres", "TEST_PG_PASSWORD": "postgres"}
+        databases = {"verify": ("requestseal_test", "18841"), "ts-node": ("requestseal_replay", "15432"),
+                     "ts-native": ("requestseal_replay", "15432"), "ts-reciprocal": ("requestseal_replay", "15432")}
+        for name, job in self.workflow["jobs"].items():
+            env = job.get("env") or {}
+            if name in databases:
+                database, port = databases[name]
+                self.assertEqual({**fixture, "TEST_PG_DATABASE": database, "TEST_PG_PORT": port},
+                                 {key: env[key] for key in (*fixture, "TEST_PG_DATABASE", "TEST_PG_PORT")}, name)
+            else:
+                self.assertFalse({key for key in env if key.startswith("TEST_PG_")}, name)
         self.assertEqual("rs-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}",
                          self.verify["env"]["REQUESTSEAL_TEST_PG_SERVER"])
-        env = self.workflow["env"]
+        env = self.verify["env"]
         self.assertEqual(f"postgres://{env['TEST_PG_USER']}:{env['TEST_PG_PASSWORD']}"
                          f"@127.0.0.1:{env['TEST_PG_PORT']}/{env['TEST_PG_DATABASE']}",
                          self.verify["env"]["REQUESTSEAL_REPLAY_PG_URL"])

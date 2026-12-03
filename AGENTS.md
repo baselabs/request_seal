@@ -30,7 +30,7 @@ This public repository builds and tests only in GitHub-hosted qualification on a
 `kci/` ref, never on a developer's machine or the build box. The covering command
 `python3 scripts/check.py` runs the gate commands declared in `.github/covering.toml`
 before the changed-path proofs. The hosted `gate` job runs the same steps in order
-and checks their parity with PyYAML. A change reaches the default branch only through
+and checks their parity with the standard-library reader. A change reaches the default branch only through
 the landing tool. Pure Python source checks that
 compile nothing may run locally with `python3 -I -B`. Pure Python unit tests whose
 files have been read and do not invoke Mix may run locally with `mix` absent from

@@ -1,6 +1,6 @@
 gate = [
   "python3 scripts/covering_parity.py check",
-  "python3 -B scripts/check.py --gate",
+  { run = "python3 -B scripts/check.py --gate", env = { MIX_OS_CONCURRENCY_LOCK = "0" } },
 ]
 setup = [
   "actions/checkout",
@@ -9,11 +9,6 @@ setup = [
   "actions/setup-node",
   "actions/cache/restore",
 ]
-
-[[ci_only]]
-job = "gate"
-step = "Install the workflow parser on hosted runners when needed"
-reason = "Installs PyYAML for Ubuntu's system Python when absent. The covering environment supplies PyYAML."
 
 [[ci_only]]
 job = "gate"
@@ -49,27 +44,3 @@ reason = "Bootstraps the pinned Hex archive on the disposable runner. The coveri
 job = "gate"
 step = "Install the declared package manager"
 reason = "Installs npm globally on the runner and checks its version against an Actions output. The covering environment supplies npm."
-
-[[ignore_env]]
-name = "TEST_PG_USER"
-reason = "Names the PostgreSQL fixture role for integration jobs. The gate opens no database connection."
-
-[[ignore_env]]
-name = "TEST_PG_PASSWORD"
-reason = "Configures the disposable PostgreSQL fixture for integration jobs. The gate opens no database connection."
-
-[[ignore_env]]
-name = "TEST_PG_DATABASE"
-reason = "Names the PostgreSQL fixture database for integration jobs. The gate opens no database connection."
-
-[[ignore_env]]
-name = "TEST_PG_PORT"
-reason = "Sets the PostgreSQL fixture port for integration jobs. The gate opens no database connection."
-
-[[ignore_env]]
-name = "MIX_OS_CONCURRENCY_LOCK"
-reason = "Disables the Mix build lock on the hosted runner, where the gate runs Mix serially."
-
-[[ignore_env]]
-name = "HEX_PUBLISH_MIRROR_SHA"
-reason = "Pins the public source of the Hex version used by the CI-only Hex setup step."

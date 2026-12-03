@@ -181,11 +181,7 @@ class QualificationTest(unittest.TestCase):
                     if (path.name, job) == ("ci.yml", "gate"):
                         self.assertEqual("ubuntu-24.04", body["runs-on"])
                         self.assertEqual("edit-computable", body["env"]["GATE_CLASS"])
-                        self.assertEqual(2, len(early_python))
-                        bootstrap, parity = early_python
-                        self.assertIn("if ! python3 -c 'import yaml'", bootstrap["run"])
-                        self.assertIn("apt-get install -y -q --no-install-recommends python3-yaml",
-                                      bootstrap["run"])
+                        parity, = early_python
                         self.assertEqual("python3 scripts/covering_parity.py check", parity["run"])
                         self.assertNotIn("if", parity)
                     else:
@@ -537,8 +533,11 @@ class QualificationTest(unittest.TestCase):
         self.assertEqual(ci["hex-package"]["env"]["HEX_PUBLISH_MIRROR_SHA"],
                          load_workflow(text("publish.yml"))["env"]["HEX_PUBLISH_MIRROR_SHA"])
         self.assertEqual(ci["hex-package"]["env"], ci["hex-evidence"]["env"])
-        self.assertEqual(ci["hex-package"]["env"]["HEX_PUBLISH_MIRROR_SHA"],
-                         ci["gate"]["env"]["HEX_PUBLISH_MIRROR_SHA"])
+        self.assertEqual({"GATE_CLASS": "edit-computable"}, ci["gate"]["env"])
+        installer, = [step for step in ci["gate"]["steps"]
+                      if step.get("name") == "Install the shared action's Hex version"]
+        self.assertEqual({"HEX_PUBLISH_MIRROR_SHA": ci["hex-package"]["env"]["HEX_PUBLISH_MIRROR_SHA"],
+                          "MIX_OS_CONCURRENCY_LOCK": "0"}, installer["env"])
 
     def test_hex_declaration_files_match_the_public_package(self):
         declaration = json.loads((ROOT / ".github/hex-packages.json").read_text())
