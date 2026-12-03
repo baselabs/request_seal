@@ -166,7 +166,7 @@
 
 - Admit Postgrex 0.23 for PostgreSQL replay storage; the floor stays at 0.22.4.
 
-- The optional Ash integration requires `ash >= 3.38.1` (EEF-CVE-2026-124283, EEF-CVE-2026-120299).
+- The optional Ash integration requires `ash >= 3.39.0` (EEF-CVE-2026-126333, EEF-CVE-2026-135701, EEF-CVE-2026-137159).
 
 - Require Plug `>= 1.20.4` (EEF-CVE-2026-120287) and lock `db_connection` to `2.10.3` (EEF-CVE-2026-133555).
 
