@@ -61,11 +61,10 @@ Land only through the landing tool;
 the default-branch ruleset requires the exact `qualified` check with no bypass.
 Never use classic branch protection alongside that ruleset.
 
-Sessions never release, publish, tag, dispatch workflows or hold registry keys.
-After a qualified version commit lands, send release maintainers the repository, full commit,
-version, publication contents and green qualification run. They declare the `publish` environment,
-obtain owner approval and dispatch `publish.yml` with `package` and `release_commit`. The owner decides first
-registry publication.
+This repository's owning maintainer session releases its packages. Every public publication needs
+the owner's approval first. After a qualified version commit lands and the owner approves, that
+session dispatches `publish.yml` with `package` and `release_commit`. No other session releases,
+publishes, tags or dispatches workflows, and no session holds registry keys.
 
 CI produces the package and docs under the pinned shared Hex action, using the exact files and
 requirements in `.github/hex-packages.json`. CI attests both archives, the corpus and the SBOM.
@@ -77,7 +76,7 @@ needed. No project code runs in that job and no key appears in process arguments
 
 Read-back uses the same qualification run and manifest digest, requires both served archives to
 match the qualified bytes and verifies the product evidence against the published commit.
-Release maintainers tag that commit as `baselabs_request_seal-v<version>` and create its GitHub
+The publishing session tags that commit as `baselabs_request_seal-v<version>` and creates its GitHub
 release from `release-assets`. Existing `v<version>` tags stay valid. No tag starts a workflow.
 The [TypeScript release procedure](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/releasing.md) covers npm staging and
 read-back, package-prefixed tagging, and the separate owner-approved Pages dispatch for the

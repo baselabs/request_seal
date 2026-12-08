@@ -49,7 +49,7 @@ nothing may run with `python3 -I -B`. Only the landing command watches a run.
 
 ## CI/CD and releases
 
-Releases, deployments, and publications are done by the release maintainers.
+Releases and publications are done by the repository's owning maintainer session after owner approval.
 The project lands on the default branch with the landing tool and stops there.
 The CI maintainers' requirements for every product apply.
 
@@ -73,9 +73,10 @@ locked fetching and both advisory feeds. Keep action SHAs and version comments e
 Measure timeouts on cold green jobs, use the five-minute floor and 90-minute cap,
 and replace `90 # no green run yet` after the first green run.
 
-Publication and Pages are default-branch dispatches only. Agents never dispatch,
-publish, deploy, tag, push mirrors, or handle registry keys. The release maintainers obtain owner
-approval, dispatch the root workflow, perform read-back and tagging, then create
+Publication and Pages are default-branch dispatches only. Only the owning maintainer session
+dispatches, after owner approval; no other agent dispatches, publishes, deploys, tags or pushes
+mirrors, and no agent handles registry keys. That session dispatches the root workflow, performs
+read-back and tagging, then creates
 the GitHub release for `baselabs_request_seal_core-v<version>` from `release-assets`. The workflow stages only the inspected archive
 with provenance; it reuses an identical public version, refuses different, deprecated,
 unpublished, or tagged versions, and never creates a package name. Pending-stage
