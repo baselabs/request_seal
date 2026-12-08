@@ -12,13 +12,13 @@ defmodule RequestSealNotebooks.MixProject do
       # Exact Livebook identity binds the internal importer/exporter we execute.
       deps: [
         {:mix_audit, "~> 2.1.5", only: [:dev, :test], runtime: false},
-        {:livebook, "== 0.19.10", runtime: false},
+        {:livebook, "== 0.19.11", runtime: false},
         {:aws_credentials, "~> 1.1.1", override: true, runtime: false},
         # Override upstream application pins with advisory-fixed releases.
         # This tooling executes importer/exporter only; every override is lockfile-audited.
         {:bandit, "~> 1.15", override: true, runtime: false},
         # Livebook 0.19.10 pins ecto 3.13.6 (EEF-CVE-2026-118391); 3.14.3 is the fixed release.
-        {:ecto, "~> 3.14.3", override: true, runtime: false},
+        {:ecto, "~> 3.15.0", override: true, runtime: false},
         {:phoenix, "~> 1.8.17", override: true, runtime: false},
         {:phoenix_html, "~> 4.4", override: true, runtime: false},
         {:phoenix_live_view, "~> 1.2.14", override: true, runtime: false},
