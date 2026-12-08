@@ -50,6 +50,11 @@ def jobs(source):
     return load_workflow(source)["jobs"]
 
 
+def gate_installer():
+    installer, = [step for step in jobs(text("ci.yml"))["gate"]["steps"] if step.get("id") == "hex"]
+    return installer
+
+
 def fields(value):
     """Walk structural fields without interpreting block scalar contents as YAML."""
     if isinstance(value, dict):
@@ -520,8 +525,8 @@ class QualificationTest(unittest.TestCase):
         for name, operations in (("ci.yml", {"qualify"}), ("publish.yml", {"upload", "read-back"})):
             source = text(name)
             workflow = load_workflow(source)
-            env = workflow["jobs"]["hex-package"]["env"] if name == "ci.yml" else workflow["env"]
-            pin = env["HEX_PUBLISH_MIRROR_SHA"]
+            pin = gate_installer()["env"]["HEX_PUBLISH_MIRROR_SHA"] if name == "ci.yml" \
+                else workflow["env"]["HEX_PUBLISH_MIRROR_SHA"]
             self.assertRegex(pin, r"^[0-9a-f]{40}$")
             self.assertEqual([], ci_action_errors(source, {action}))
             calls = [step for job in workflow["jobs"].values() for step in job["steps"]
@@ -530,14 +535,36 @@ class QualificationTest(unittest.TestCase):
             self.assertEqual(len(operations), len(calls))
             self.assertTrue(all(step["uses"] == action + "@" + pin for step in calls))
         ci = jobs(text("ci.yml"))
-        self.assertEqual(ci["hex-package"]["env"]["HEX_PUBLISH_MIRROR_SHA"],
-                         load_workflow(text("publish.yml"))["env"]["HEX_PUBLISH_MIRROR_SHA"])
-        self.assertEqual(ci["hex-package"]["env"], ci["hex-evidence"]["env"])
+        publish_pin = load_workflow(text("publish.yml"))["env"]["HEX_PUBLISH_MIRROR_SHA"]
         self.assertEqual({"GATE_CLASS": "edit-computable"}, ci["gate"]["env"])
-        installer, = [step for step in ci["gate"]["steps"]
-                      if step.get("name") == "Install the shared action's Hex version"]
-        self.assertEqual({"HEX_PUBLISH_MIRROR_SHA": ci["hex-package"]["env"]["HEX_PUBLISH_MIRROR_SHA"],
-                          "MIX_OS_CONCURRENCY_LOCK": "0"}, installer["env"])
+        self.assertEqual({"HEX_PUBLISH_MIRROR_SHA": publish_pin, "MIX_OS_CONCURRENCY_LOCK": "0"},
+                         gate_installer()["env"])
+        warmer, = [step for step in jobs(text("cache-warmer.yml"))["toolchain"]["steps"]
+                   if step.get("id") == "hex"]
+        self.assertEqual({"HEX_PUBLISH_MIRROR_SHA": publish_pin}, warmer["env"])
+
+    def test_every_hex_install_uses_the_version_its_root_job_resolved(self):
+        roots = {"ci.yml": "gate", "publish.yml": "release-preflight", "cache-warmer.yml": "toolchain"}
+        for name, root in roots.items():
+            workflow_jobs = jobs(text(name))
+            resolver, = [step for step in workflow_jobs[root]["steps"] if step.get("id") == "hex"]
+            self.assertIn('echo "version=$hex_version" >> "$GITHUB_OUTPUT"', resolver["run"])
+            self.assertEqual("${{ steps.hex.outputs.version }}", workflow_jobs[root]["outputs"]["hex"])
+            installs = 0
+            for job_name, job in workflow_jobs.items():
+                for step in job["steps"]:
+                    lines = [line.strip() for line in step.get("run", "").splitlines()
+                             if line.strip().startswith("mix local.hex")]
+                    if not lines or step is resolver:
+                        continue
+                    installs += len(lines)
+                    with self.subTest(workflow=name, job=job_name):
+                        self.assertTrue(all(line.startswith('mix local.hex "$HEX_VERSION" --force')
+                                            for line in lines), lines)
+                        self.assertEqual("${{ needs.%s.outputs.hex }}" % root, step["env"]["HEX_VERSION"])
+                        needs = job["needs"]
+                        self.assertIn(root, [needs] if isinstance(needs, str) else needs)
+            self.assertGreater(installs, 0)
 
     def test_hex_declaration_files_match_the_public_package(self):
         declaration = json.loads((ROOT / ".github/hex-packages.json").read_text())
@@ -625,7 +652,7 @@ class QualificationTest(unittest.TestCase):
         commands = "\n".join(step.get("run", "") for step in upload["steps"])
         self.assertIn('git show "$GITHUB_WORKFLOW_SHA:scripts/toolchain.sh"', commands)
         self.assertIn("git show HEAD:.tool-versions", commands)
-        self.assertEqual(['mix local.hex "$hex_version" --force'],
+        self.assertEqual(['mix local.hex "$HEX_VERSION" --force'],
                          [line.strip() for line in commands.splitlines() if line.strip().startswith("mix ")])
         for absent in ("actions/cache", "contents: write", "gh release", "git tag", "git push", "github.sha"):
             self.assertNotIn(absent, source)

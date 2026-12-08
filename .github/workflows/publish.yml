@@ -34,6 +34,8 @@ jobs:
     permissions:
       contents: read
       checks: read
+    outputs:
+      hex: ${{ steps.hex.outputs.version }}
     steps:
       - name: Refuse a non-default dispatch or invalid release SHA
         env:
@@ -63,6 +65,13 @@ jobs:
         env:
           EXPECTED_PYTHON: ${{ steps.pins.outputs.python }}
         run: scripts/toolchain.sh --installed "python=$EXPECTED_PYTHON"
+      - name: Resolve the shared action's Hex version
+        id: hex
+        run: |
+          hex_version="$(curl --fail --silent --show-error --retry 3 --max-time 30 \
+            "https://raw.githubusercontent.com/baselabs/.github/$HEX_PUBLISH_MIRROR_SHA/.github/actions/hex-publish/hex-version")"
+          [[ "$hex_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$hex_version" >> "$GITHUB_OUTPUT"
       - name: Require a successful qualification on this commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -141,7 +150,10 @@ jobs:
           ELIXIR: ${{ steps.pins.outputs.elixir }}
           OTP: ${{ steps.pins.outputs.otp }}
         run: scripts/toolchain.sh --installed "elixir=$ELIXIR" "erlang=$OTP"
-      - run: mix local.hex --force
+      - name: Install the shared action's Hex version
+        env:
+          HEX_VERSION: ${{ needs.release-preflight.outputs.hex }}
+        run: mix local.hex "$HEX_VERSION" --force
       - run: mix local.rebar --force
       - run: mix deps.get --check-locked
       - name: Measure near-cap teardown against the library bounds
@@ -201,7 +213,10 @@ jobs:
           ELIXIR: ${{ steps.pins.outputs.elixir }}
           OTP: ${{ steps.pins.outputs.otp }}
         run: scripts/toolchain.sh --installed "elixir=$ELIXIR" "erlang=$OTP"
-      - run: mix local.hex --force
+      - name: Install the shared action's Hex version
+        env:
+          HEX_VERSION: ${{ needs.release-preflight.outputs.hex }}
+        run: mix local.hex "$HEX_VERSION" --force
       - run: mix local.rebar --force
       - name: Measure the same-VM baseline and candidate
         env:
@@ -343,11 +358,9 @@ jobs:
         run: scripts/toolchain.sh --installed "elixir=$ELIXIR" "erlang=$OTP"
       - name: Install the shared action's Hex version
         working-directory: ${{ runner.temp }}
-        run: |
-          hex_version="$(curl --fail --silent --show-error --retry 3 --max-time 30 \
-            "https://raw.githubusercontent.com/baselabs/.github/$HEX_PUBLISH_MIRROR_SHA/.github/actions/hex-publish/hex-version")"
-          [[ "$hex_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          mix local.hex "$hex_version" --force
+        env:
+          HEX_VERSION: ${{ needs.release-preflight.outputs.hex }}
+        run: mix local.hex "$HEX_VERSION" --force
       - id: hex
         uses: baselabs/.github/.github/actions/hex-publish@fe2c1212960622307bcd496b89bc9a04f4016867
         with:
@@ -363,7 +376,7 @@ jobs:
 
   read-back:
     if: inputs.package == 'request_seal' && contains(fromJSON('["corepay","palermo-git"]'), github.actor) && contains(fromJSON('["corepay","palermo-git"]'), github.triggering_actor)
-    needs: upload
+    needs: [release-preflight, upload]
     runs-on: ubuntu-24.04
     timeout-minutes: 20 # no green run yet
     permissions:
@@ -413,11 +426,9 @@ jobs:
         run: scripts/toolchain.sh --installed "elixir=$ELIXIR" "erlang=$OTP"
       - name: Install the shared action's Hex version
         working-directory: ${{ runner.temp }}
-        run: |
-          hex_version="$(curl --fail --silent --show-error --retry 3 --max-time 30 \
-            "https://raw.githubusercontent.com/baselabs/.github/$HEX_PUBLISH_MIRROR_SHA/.github/actions/hex-publish/hex-version")"
-          [[ "$hex_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          mix local.hex "$hex_version" --force
+        env:
+          HEX_VERSION: ${{ needs.release-preflight.outputs.hex }}
+        run: mix local.hex "$HEX_VERSION" --force
       - id: hex
         uses: baselabs/.github/.github/actions/hex-publish@fe2c1212960622307bcd496b89bc9a04f4016867
         with:

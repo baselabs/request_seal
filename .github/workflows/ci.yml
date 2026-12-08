@@ -53,6 +53,7 @@ jobs:
       python: ${{ steps.pins.outputs.python }}
       elixir: ${{ steps.pins.outputs.elixir }}
       otp: ${{ steps.pins.outputs.otp }}
+      hex: ${{ steps.hex.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -95,6 +96,7 @@ jobs:
           NODEJS: ${{ steps.pins.outputs.nodejs }}
         run: scripts/toolchain.sh --installed "elixir=$ELIXIR" "erlang=$OTP" "nodejs=$NODEJS"
       - name: Install the shared action's Hex version
+        id: hex
         working-directory: ${{ runner.temp }}
         env:
           HEX_PUBLISH_MIRROR_SHA: fe2c1212960622307bcd496b89bc9a04f4016867
@@ -104,6 +106,7 @@ jobs:
           hex_version="$(curl --fail --silent --show-error --retry 3 --max-time 30 \
             "https://raw.githubusercontent.com/baselabs/.github/$HEX_PUBLISH_MIRROR_SHA/.github/actions/hex-publish/hex-version")"
           [[ "$hex_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$hex_version" >> "$GITHUB_OUTPUT"
           mix local.hex "$hex_version" --force
       - name: Restore npm download cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -215,7 +218,10 @@ jobs:
             _build/dev/dialyxir_*.plt
             _build/dev/dialyxir_*.plt.hash
           key: dialyzer-plt-mix-${{ matrix.lane }}-${{ matrix.elixir }}-${{ matrix.otp }}-dev-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mix.lock') }}-${{ hashFiles('mix.exs', 'config/**/*.exs') }}
-      - run: mix local.hex --force
+      - name: Install the shared action's Hex version
+        env:
+          HEX_VERSION: ${{ needs.gate.outputs.hex }}
+        run: mix local.hex "$HEX_VERSION" --force
       - run: mix local.rebar --force
       - if: matrix.proof == 'tests'
         run: mix deps.get --check-locked
@@ -267,7 +273,10 @@ jobs:
             deps
             _build/test
           key: mix-latest-${{ needs.gate.outputs.elixir }}-${{ needs.gate.outputs.otp }}-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mix.lock') }}-${{ hashFiles('mix.exs', 'config/**/*.exs') }}
-      - run: mix local.hex --force
+      - name: Install the shared action's Hex version
+        env:
+          HEX_VERSION: ${{ needs.gate.outputs.hex }}
+        run: mix local.hex "$HEX_VERSION" --force
       - run: mix local.rebar --force
       - run: mix deps.get --check-locked
       - name: Require every reversing mutation to turn its named test red
@@ -306,7 +315,10 @@ jobs:
             ${{ runner.temp }}/release-gate-build/candidate/deps
             ${{ runner.temp }}/release-gate-build/candidate/_build/prod
           key: release-gate-mix-latest-${{ needs.gate.outputs.elixir }}-${{ needs.gate.outputs.otp }}-prod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mix.lock') }}-${{ hashFiles('mix.exs', 'config/**/*.exs') }}-${{ hashFiles('bench/release_gates/*/mix.lock', 'bench/release_gates/*/mix.exs') }}
-      - run: mix local.hex --force
+      - name: Install the shared action's Hex version
+        env:
+          HEX_VERSION: ${{ needs.gate.outputs.hex }}
+        run: mix local.hex "$HEX_VERSION" --force
       - run: mix local.rebar --force
       - name: Run both versions and retain the samples
         run: |
@@ -353,8 +365,6 @@ jobs:
           retention-days: 7
           path: ${{ runner.temp }}/release-gate-self-check/
   hex-package:
-    env:
-      HEX_PUBLISH_MIRROR_SHA: fe2c1212960622307bcd496b89bc9a04f4016867
     needs: gate
     runs-on: ubuntu-24.04
     timeout-minutes: 6 # run 46801729357: cold 157s plus 203s
@@ -386,11 +396,9 @@ jobs:
         run: scripts/toolchain.sh --installed "elixir=$ELIXIR" "erlang=$OTP"
       - name: Install the shared action's Hex version
         working-directory: ${{ runner.temp }}
-        run: |
-          hex_version="$(curl --fail --silent --show-error --retry 3 --max-time 30 \
-            "https://raw.githubusercontent.com/baselabs/.github/$HEX_PUBLISH_MIRROR_SHA/.github/actions/hex-publish/hex-version")"
-          [[ "$hex_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          mix local.hex "$hex_version" --force
+        env:
+          HEX_VERSION: ${{ needs.gate.outputs.hex }}
+        run: mix local.hex "$HEX_VERSION" --force
       - run: mix local.rebar --force
       - uses: baselabs/.github/.github/actions/hex-publish@fe2c1212960622307bcd496b89bc9a04f4016867
         with:
@@ -398,9 +406,7 @@ jobs:
           package: request_seal
           package-directory: .
   hex-evidence:
-    env:
-      HEX_PUBLISH_MIRROR_SHA: fe2c1212960622307bcd496b89bc9a04f4016867
-    needs: hex-package
+    needs: [gate, hex-package]
     runs-on: ubuntu-24.04
     timeout-minutes: 5 # run 46760558816: cold 138s plus 162s
     permissions:
@@ -436,11 +442,9 @@ jobs:
         run: scripts/toolchain.sh --installed "elixir=$ELIXIR" "erlang=$OTP"
       - name: Install the shared action's Hex version
         working-directory: ${{ runner.temp }}
-        run: |
-          hex_version="$(curl --fail --silent --show-error --retry 3 --max-time 30 \
-            "https://raw.githubusercontent.com/baselabs/.github/$HEX_PUBLISH_MIRROR_SHA/.github/actions/hex-publish/hex-version")"
-          [[ "$hex_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          mix local.hex "$hex_version" --force
+        env:
+          HEX_VERSION: ${{ needs.gate.outputs.hex }}
+        run: mix local.hex "$HEX_VERSION" --force
       - run: mix local.rebar --force
       # A separate job reads the archives only after the qualifying job has finalized them.
       - name: Download the exact qualified archives for product checks
@@ -854,7 +858,10 @@ jobs:
       - run: npm audit --prefix interop/reciprocal --audit-level=high
       - run: npm run typecheck --prefix interop/reciprocal
       - uses: ./.github/actions/postgres
-      - run: mix local.hex --force && mix local.rebar --force
+      - name: Install the shared action's Hex version
+        env:
+          HEX_VERSION: ${{ needs.gate.outputs.hex }}
+        run: mix local.hex "$HEX_VERSION" --force && mix local.rebar --force
       - run: mix deps.get --check-locked && mix hex.audit && mix deps.audit && mix compile --warnings-as-errors
         working-directory: sdks/typescript/interop/elixir
       - run: mix deps.get --check-locked && mix hex.audit && mix deps.audit && mix compile --warnings-as-errors
