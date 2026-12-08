@@ -69,7 +69,7 @@ jobs:
         id: pins
         working-directory: .
         run: scripts/toolchain.sh >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ steps.pins.outputs.python }}
       - name: Refuse a differing installed Python
@@ -80,7 +80,7 @@ jobs:
       - name: Read the declared package manager
         id: manager
         run: python3 -I -B scripts/package-manager.py >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.pins.outputs.nodejs }}
           package-manager-cache: false
