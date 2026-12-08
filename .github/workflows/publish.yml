@@ -635,7 +635,7 @@ jobs:
         shell: bash
         run: |
           python3 -I - artifacts/package.tgz "$VERSION" <<'PY'
-          import io, re, sys, tarfile
+          import datetime, io, re, sys, tarfile
           archive, version = sys.argv[1], sys.argv[2]
           def refuse(message):
               raise SystemExit(f'{archive}: {message}; publication refused')
@@ -664,6 +664,13 @@ jobs:
           if not stamped:
               refuse(f'the packaged CHANGELOG has no section for {version}')
           at, level = stamped[0], headings[stamped[0]][0]
+          dated = re.fullmatch(r'v?' + re.escape(version) + r' - (\d{4}-\d{2}-\d{2})', headings[at][1])
+          if not dated:
+              refuse(f'the packaged CHANGELOG section for {version} must be headed "{version} - YYYY-MM-DD", not "{headings[at][1]}"')
+          try:
+              datetime.date.fromisoformat(dated.group(1))
+          except ValueError:
+              refuse(f'the packaged CHANGELOG section for {version} has an invalid date "{dated.group(1)}"')
           def written(start):
               end = next((index for index, (depth, _) in headings.items() if index > start and depth <= level), len(lines))
               return any(line.strip() for index, line in enumerate(lines[start + 1:end], start + 1) if index not in headings)
