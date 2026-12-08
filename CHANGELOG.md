@@ -2,6 +2,10 @@
 
 ## Unreleased 2.0.0
 
+- The optional Ash integration requires `ash >= 3.39.2` (EEF-CVE-2026-140867,
+  EEF-CVE-2026-137446). Development locks move to Ash 3.40.0, AshSql 0.9.2
+  (EEF-CVE-2026-128360) and YamlElixir 2.13.0 (EEF-CVE-2026-140436).
+
 - Organize the guides by reader task, ship usage rules, and generate an ExDoc Markdown index.
 
 - Let callers verify RFC 9421, Web Bot Auth, and quorum signatures before

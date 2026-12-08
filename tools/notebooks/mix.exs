@@ -26,7 +26,9 @@ defmodule RequestSealNotebooks.MixProject do
         # Phoenix security updates require the matching newer crypto API.
         {:plug_crypto, "~> 2.2.0", override: true, runtime: false},
         {:protobuf, "~> 0.17.0", override: true, runtime: false},
-        {:req, "~> 0.7.5", override: true, runtime: false}
+        {:req, "~> 0.7.5", override: true, runtime: false},
+        # Livebook 0.19.10 pins yaml_elixir 2.11.0 (EEF-CVE-2026-140436); 2.13.0 is the fixed release.
+        {:yaml_elixir, "~> 2.13.0", override: true, runtime: false}
       ]
     ]
   end
