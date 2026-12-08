@@ -145,6 +145,7 @@ jobs:
           elixir-version: ${{ steps.pins.outputs.elixir }}
           otp-version: ${{ steps.pins.outputs.otp }}
           version-type: strict
+          install-hex: false
       - name: Refuse a differing installed runtime
         env:
           ELIXIR: ${{ steps.pins.outputs.elixir }}
@@ -208,6 +209,7 @@ jobs:
           elixir-version: ${{ steps.pins.outputs.elixir }}
           otp-version: ${{ steps.pins.outputs.otp }}
           version-type: strict
+          install-hex: false
       - name: Refuse a differing installed runtime
         env:
           ELIXIR: ${{ steps.pins.outputs.elixir }}

@@ -565,6 +565,11 @@ class QualificationTest(unittest.TestCase):
                         needs = job["needs"]
                         self.assertIn(root, [needs] if isinstance(needs, str) else needs)
             self.assertGreater(installs, 0)
+            for job_name, job in workflow_jobs.items():
+                for step in job["steps"]:
+                    if step.get("uses", "").startswith("erlef/setup-beam@"):
+                        with self.subTest(workflow=name, job=job_name):
+                            self.assertEqual("false", step["with"]["install-hex"])
 
     def test_hex_declaration_files_match_the_public_package(self):
         declaration = json.loads((ROOT / ".github/hex-packages.json").read_text())
