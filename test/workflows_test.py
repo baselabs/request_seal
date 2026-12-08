@@ -675,7 +675,7 @@ class QualificationTest(unittest.TestCase):
         self.assertEqual({"operation": "qualify", "package": "request_seal", "package-directory": "."}, shared["with"])
         # The qualified artifact is read only by a later job, after its producer has finalized it.
         self.assertFalse([step for step in package["steps"] if step.get("uses", "").startswith("actions/download-artifact@")])
-        self.assertEqual("hex-package", evidence_job["needs"])
+        self.assertEqual(["gate", "hex-package"], evidence_job["needs"])
         steps = evidence_job["steps"]
         download = next(step for step in steps if step.get("uses", "").startswith("actions/download-artifact@"))
         self.assertEqual({"name": "hex-hexpm-request_seal", "path": "${{ runner.temp }}/qualified-hex"}, download["with"])
@@ -687,7 +687,7 @@ class QualificationTest(unittest.TestCase):
         self.assertTrue(attestations[1]["subject-path"].endswith("/package.tar"))
 
         readback = jobs(text("publish.yml"))["read-back"]
-        self.assertEqual("upload", readback["needs"])
+        self.assertEqual(["release-preflight", "upload"], readback["needs"])
         self.assertEqual({"contents": "read", "actions": "read", "attestations": "read"}, readback["permissions"])
         steps = readback["steps"]
         shared = next(step for step in steps if step.get("id") == "hex")
