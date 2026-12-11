@@ -89,9 +89,9 @@
     "docs": "node --import ./scripts/typedoc-register.mjs node_modules/typedoc/bin/typedoc --options typedoc.json"
   },
   "devDependencies": {
-    "@types/markdown-it": "14.1.2",
-    "@types/node": "26.6.5",
-    "fast-check": "4.10.2",
+    "@types/markdown-it": "14.2.0",
+    "@types/node": "26.6.11",
+    "fast-check": "4.11.0",
     "github-slugger": "2.0.0",
     "markdown-it": "15.0.3",
     "typedoc": "0.28.20",
