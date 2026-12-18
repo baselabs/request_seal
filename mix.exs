@@ -183,8 +183,8 @@ defmodule RequestSeal.MixProject do
   defp owned_integrations do
     if Version.match?(System.version(), ">= 1.20.0") do
       [
-        {:ash_onetime, "~> 1.9 and >= 1.9.2", optional: true},
-        {:ash_hooks, ">= 3.0.0 and < 4.0.0", optional: true}
+        {:ash_onetime, "~> 2.0", optional: true},
+        {:ash_hooks, ">= 3.0.0 and < 5.0.0", optional: true}
       ]
     else
       []
