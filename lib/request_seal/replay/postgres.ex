@@ -382,6 +382,9 @@ if Code.ensure_loaded?(Postgrex) do
     end
 
     defp transaction(conn, context, operation, remaining, started) do
+      # DBConnection reads checkout_retries per call but omits it from the call option type.
+      options = Keyword.put([timeout: remaining], :checkout_retries, 0)
+
       result =
         Postgrex.transaction(
           conn,
@@ -406,8 +409,7 @@ if Code.ensure_loaded?(Postgrex) do
                   else: result
             end
           end,
-          timeout: remaining,
-          checkout_retries: 0
+          options
         )
 
       case result do
