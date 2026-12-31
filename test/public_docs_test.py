@@ -98,7 +98,7 @@ class PublicDocsTest(unittest.TestCase):
         self.assertNotIn("HEX_API_KEY", source)
         self.assertNotIn("gh attestation verify", (ROOT / runbook).read_text())
         self.assertIn(guide, (ROOT / runbook).read_text())
-        self.assertIn("(https://github.com/baselabs/request_seal/blob/main/documentation/how-to/verifying-releases.md)", (ROOT / "CHANGELOG.md").read_text())
+        self.assertIn("(https://request-seal.hexdocs.pm/2.0.0/verifying-releases.html)", (ROOT / "CHANGELOG.md").read_text())
 
     def test_first_party_absolute_links_check_current_inventory_and_historical_trees(self):
         configuration = docs.public_configuration(ROOT)
