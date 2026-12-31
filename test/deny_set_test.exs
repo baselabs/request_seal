@@ -314,6 +314,7 @@ defmodule RequestSeal.DenySetTest do
     handle = local({:jwe, "A128KW"})
     signer = observed(handle, nil, ObservedCustodian)
     header = [{"alg", "A128KW"}, {"enc", "A128GCM"}]
+
     assert {:error, %{reason: :key_fingerprint_unknown}} =
              JWE.encrypt(header, "payload", signer, deny: empty)
 

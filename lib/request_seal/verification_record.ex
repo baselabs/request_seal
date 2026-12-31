@@ -425,7 +425,7 @@ defmodule RequestSeal.VerificationRecord do
   defp json(true, _), do: "true"
   defp json(false, _), do: "false"
 
-  defp json(n, _) when is_integer(n) and n in -@safe_integer..@safe_integer,
+  defp json(n, _) when is_integer(n) and abs(n) <= @safe_integer,
     do: Integer.to_string(n)
 
   defp json(s, _) when is_binary(s) do
@@ -461,7 +461,7 @@ defmodule RequestSeal.VerificationRecord do
 
   defp decimal(bytes) when byte_size(bytes) <= 17 do
     value = String.to_integer(bytes)
-    if value in -@safe_integer..@safe_integer, do: value, else: throw(:invalid_record)
+    if abs(value) <= @safe_integer, do: value, else: throw(:invalid_record)
   end
 
   defp decimal(_), do: throw(:invalid_record)

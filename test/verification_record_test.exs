@@ -96,6 +96,7 @@ defmodule RequestSeal.VerificationRecordTest do
 
       for i <- 0..(byte_size(bytes) - 1) do
         <<prefix::binary-size(i), byte, rest::binary>> = bytes
+
         assert {:error, :invalid_record} =
                  VerificationRecord.decode(prefix <> <<Bitwise.bxor(byte, 1)>> <> rest)
       end
@@ -231,7 +232,7 @@ defmodule RequestSeal.VerificationRecordTest do
   end
 
   test "record validation rejects changed crypto and key identity even with recomputed digest" do
-    for name <- ~w(bad-signature bad-base bad-thumbprint noncanonical legacy-key-wrapper) do
+    for name <- ~w(bad-signature bad-base bad-thumbprint noncanonical nested-key-wrapper) do
       c = manifest("verification_record", name)
       bytes = Conformance.bytes(c["inputs"]["record"])
       assert {:error, :invalid_record} = VerificationRecord.decode(bytes)
