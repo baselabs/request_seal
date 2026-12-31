@@ -60,6 +60,19 @@ in its own extension package.
 - New telemetry events, measurement keys, and metadata keys.
 - New fields in result structs. Pattern-match the fields you use, not whole structs.
 
+## Req and Finch changes since 1.0.0
+
+- Both adapters accept one caller Host equal to the signed authority byte
+  for byte. Version 1.0.0 refused all caller Host headers. When the value
+  matches, the wire authority is the same as when the transport supplies Host.
+- Req accepts IPv6 configuration and sends the signed authority, including
+  a non-default port, to an IPv6 literal. Both Req transports pass an unretained
+  enumerable through once. Verification settings are checked again after
+  Req request steps and before response verification.
+- `RequestSeal.Req.classify/2`, `RequestSeal.Finch.classify/3`, `on_signed:`
+  and `single_attempt:` add delivery evidence and a pre-send journal hook.
+  See [the Req and Finch tutorial](../../tutorials/req-and-finch.md).
+
 ## Security fixes
 
 A security fix may reject input that an earlier release in the same major line

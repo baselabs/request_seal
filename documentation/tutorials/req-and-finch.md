@@ -142,7 +142,11 @@ succeeds.
 - Cover `@authority` instead of `host`. Request `req`/`tr` components and unretained body coverage reject.
 - Choose `request_body: {:retain, max}` in Req or `body: {:retain, max}` in Finch to retain a request stream under a byte bound; the resulting bytes can be sent again on retry.
 - `RequestSeal.Req.attach/2` defaults to `redirect: :same_origin` (origin is scheme, host, and port). Explicit `redirect: {:allow, [origin]}` permits other origins and strips authorization, cookies, proxy authorization, and your `credential_headers`.
-- `RequestSeal.Finch` rejects a caller-supplied `Host` header with `:invalid_options`, as Req does; Mint derives Host from the URL, so the signed `@authority` matches what is sent.
+- Omit `Host` or supply one header whose value equals the signed authority byte for byte.
+  For an IPv6 literal, use a bracketed URL such as `http://[::1]:8080/webhooks`. The wire Host is
+  `[::1]:8080`. For a named Finch pool, set `conn_opts: [transport_opts: [inet6: true]]` when
+  starting the pool. Req can select IPv6 automatically for an IPv6 literal when using its
+  default pool. `inet6: false` with an IPv6 literal gives `:invalid_options`.
 - Retaining a request body stops with `:limit` at 16,384 chunks (empty chunks count) or after 5,000 ms, whichever comes first; Req's response collection stops with `:limit` at 16,384 chunks or at `:max_stream_bytes`.
 - A signed `@target-uri` keeps the URL's host case and omits only the scheme's default port, matching the Host or `:authority` Mint sends.
 - `signing_timeout` bounds custody signing. Direct Req verification refuses `into: :self`, caller response steps before verification, caches, raising HTTP errors, and other delivery paths that could expose unverified content.
@@ -160,73 +164,41 @@ the signing or verification contract; consult the supported options before chang
 components. `:body_unavailable` means covered content was not retained; choose `{:retain, max}`.
 `:digest_conflict` means a caller-supplied digest disagrees with the bytes.
 
-`:signing_failed` carries a bounded custody error in `source`.
-
-On Req attempt two or later, a final `Req.TransportError` or `Req.HTTPError` becomes `{:error,
-%RequestSeal.Adapter.Error{reason: :transport_failed, stage: :transport, attempt: n, source: nil}}`. An
-HTTP/2 stream or pool refusal with a non-nil sent Finch body produces the same error on any attempt,
-including attempt one. The bounded error retains the signing attempt number and discards the framework
-exception and its transport details. Other first-attempt transport errors retain Req's own shape.
-
-RequestSeal appends an error step after Req's retry handling, so Req still sees its original transport
-errors when deciding whether to retry. Keep this step last; removing or moving it causes a signing
-refusal before transport. Sign and verification refusals halt directly, preserving their original reason,
-stage, and attempt.
-
-Module docs: `RequestSeal.Req`, `RequestSeal.Finch`, `RequestSeal.Adapter.Error`,
-`RequestSeal.Digest`.
+`:signing_failed` carries a bounded custody error when available. An `on_signed:` callback
+that fails gives the same reason with `source: nil`.
 
 ## Classify delivery before retrying
 
-`RequestSeal.Req.classify/1` accepts the result of an attached Req call. `RequestSeal.Finch.classify/2`
-accepts the result and the exact signed `Finch.Request` passed to transport; any other second argument
-returns `:unknown`. Both return `:answered`, `:refused`, or `:unknown`. Only `:refused` is safe to retry
-automatically: its evidence proves no request processing occurred. Disable Req's automatic retries when
-applying this decision yourself, as in the examples above.
+Pass the result of `Req.request/1` to `RequestSeal.Req.classify/2`. For
+`RequestSeal.Finch.classify/3`, also pass the exact signed `Finch.Request` you
+sent. Both accept `unknown_statuses:` to add distinct status codes in 100..599 to
+the default set of 502 and 504. Invalid options return `:unknown`.
 
-Classification covers the whole Req call, including every redirect and retry attempt. An attach refusal
-(attempt zero) or a signing refusal on attempt one is `:refused`. A signing refusal on attempt two or
-later is `:unknown`, as is a later `:transport_failed` error: an earlier attempt may already have
-delivered the operation.
+- `:answered` means the client returned a response outside that status set.
+- `:refused` means the available evidence establishes that the peer did not process the request.
+- `:unknown` means the result leaves processing uncertain. Use the receiver's idempotency
+  contract before repeating the operation.
 
-For example, a POST answered with a 303 to a different origin has unknown delivery when the second
-attempt rejects with `:cross_origin_redirect`; allowing that redirect and then failing name resolution
-also leaves delivery unknown. The final error cannot establish the earlier outcome. Finch does not follow
-redirects or retry HTTP statuses. `:answered` includes error statuses such as 503 and does not make
-repeating the operation safe.
+Ordinary Req errors, including DNS failures and HTTP/2 stream refusals, classify as `:unknown`.
+For example, when a POST gets a 303 to an allowed destination that fails DNS resolution, the
+error says nothing about processing at the first destination. Attach and first-attempt signing
+refusals classify as `:refused`.
 
-Status 502 or 504 is `:unknown`, since a gateway cannot establish whether the origin processed the
-request ([RFC 9110 Sections 15.6.3 and
-15.6.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.3)).
+Set `single_attempt: true` on attachment with Req's `retry: false` and `redirect: false`.
+Omit the legacy `follow_redirects` option. This preserves Finch's evidence as
+`:request_not_sent` when the peer did not process the request. A failed HTTP/1 DNS, TCP, or
+TLS setup with Finch's `:connect` phase supplies this evidence.
 
-Finch 0.25 [reports `%Finch.TransportError{phase:
-:connect}`](https://github.com/sneako/finch/blob/v0.25.0/lib/finch/transport_error.ex#L5-L8) when opening
-an HTTP/1 connection fails during DNS, TCP, or TLS setup. Finch's classifier returns `:refused` for that
-phase regardless of the request body: no request byte was sent. Without `phase: :connect`, socket reasons
-alone cannot prove delivery.
-
-Req 0.7.x discards Finch's phase when constructing `Req.TransportError`, so its refused connections,
-unreachable hosts or networks, socket timeouts, and TLS alerts remain `:unknown` ([Req 0.7.5
-`normalize_error/1`](https://github.com/wojtekmach/req/blob/v0.7.5/lib/req/finch.ex#L370-L372)). Receive
-timeouts, mid-exchange closes, failed response verification, and unknown errors require the application's
-own idempotency protection.
-
-A name-resolution failure (`:nxdomain`) on the first attempt happens before any connection exists and is
-`:refused` for either client. First-attempt HTTP/2 REFUSED_STREAM and GOAWAY's per-stream unprocessed
-indication supply explicit refusal evidence only when the sent Finch request body is nil ([RFC 9113
-Section 8.7](https://www.rfc-editor.org/rfc/rfc9113.html#section-8.7)).
-
-Finch 0.25 can still restart a partially sent HTTP/2 request after a `:read_only` pool error. Both
-classifiers therefore return `:unknown` for HTTP/2 stream or pool refusals when the sent Finch body was
-non-nil, including `""`. A nil body cannot take that partial-upload rerun path. Req records this fact
-from the finalized Finch body; Finch's classifier reads it from the supplied request.
-
-Raw DNS and ALPN failures stay pre-send refusals: HTTP/2 connection failures happen in the background
-pool and surface as pool errors, which follow the body rule. The pool's `:disconnected` and
-`:connection_not_ready` reject before sending the current request, but may follow that hidden rerun.
-HTTP/2 receive timeouts measure idle time in Finch 0.25; they still leave delivery `:unknown`.
+HTTP/2 stream and Finch pool refusals require a nil Finch body. Finch can rerun a partial
+HTTP/2 upload internally within one Req signing attempt. A non-nil body, including `""`, leaves
+that earlier delivery unknown. A nil-body HTTP/2 stream refusal may follow sent headers.
+See [RFC 9113 Section 8.7](https://www.rfc-editor.org/rfc/rfc9113.html#section-8.7).
 
 ```elixir
 :answered = RequestSeal.Finch.classify({:ok, response}, request)
 :unknown = RequestSeal.Req.classify({:error, %Req.TransportError{reason: :timeout}})
+:unknown = RequestSeal.Req.classify({:ok, %Req.Response{status: 503}}, unknown_statuses: [503])
 ```
+
+Use [the request journal](../how-to/journaled-requests.md#record-a-req-attempt-before-transport)
+with `on_signed:` to record the attempt before transport.

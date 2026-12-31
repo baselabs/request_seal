@@ -24,7 +24,8 @@
 - Bind Plug tenant context to a signed path and pass it into Ash scope mapping.
 - Integrate RequestSeal key handles with AshOnetime token custody.
 - Support ash_hooks 4.x alongside 3.x.
-- Return answered, refused, or unknown delivery from `RequestSeal.Req.classify/1` and `RequestSeal.Finch.classify/2`.
+- Classify Req and Finch delivery as answered, refused, or unknown, with caller-selected additional unknown statuses.
+- Record a signed Req attempt before transport with `on_signed:` and preserve refusal evidence with `single_attempt:`.
 - Parse canonical HTTP signature bases and inspect the ordered components.
 - Generate RSA, ECDSA, Ed25519, HMAC, AES-KW, and ECDH keys inside local custody.
 - Derive keys inside custody and expose a redacted cleanup capability when a failed commit cannot confirm destruction.
@@ -51,6 +52,7 @@
 - **Breaking:** ETS replay stores require a local owner PID.
 - **Breaking:** Require a 400 to 599 status when Plug verification or response signing sends an error response.
 - **Breaking:** Require Finch `>= 0.25.0 and < 0.26.0`. An HTTP/1 connection failure with `phase: :connect` is refused. A failed HTTP/2 upload with a non-nil body remains unknown.
+- Accept one caller Host that equals the signed authority in Req and Finch. Req sends the authority including the port for IPv6 literals.
 - Accept trusted clock intervals for HTTP freshness. Check future creation, expiration and maximum age against the upper bound as applicable.
 - Report `:unbounded` in Ash scope when verification accepts a signature without a checked freshness bound.
 - Prove SSH key possession with a fresh challenge at construction. Retire SSH custody handles when their creator exits or releases them.
@@ -62,6 +64,7 @@
 
 ### Fixed
 
+- Send unretained Req enumerable bodies once and revalidate response verification options after request steps.
 - Require repeated Plug verification to match the previous policy source, label, and name before reusing the result.
 - Verify the digest of bytes handed to Plug body readers, including when a reader later restores the replay buffer.
 - Enforce monotonic replay cleanup cutoffs and refuse claims whose retention already ended at the cutoff.

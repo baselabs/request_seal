@@ -182,6 +182,7 @@ defmodule RequestSeal.GuideReqAndFinchTest do
         ~S'''
         :answered = RequestSeal.Finch.classify({:ok, response}, request)
         :unknown = RequestSeal.Req.classify({:error, %Req.TransportError{reason: :timeout}})
+        :unknown = RequestSeal.Req.classify({:ok, %Req.Response{status: 503}}, unknown_statuses: [503])
         ''',
         binding,
         "documentation/tutorials/req-and-finch.md",

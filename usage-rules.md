@@ -60,6 +60,11 @@ dependencies.
 12. Use a caller-fixed `:at` for pinned key history and `fetch: false` on
     cache-backed resolvers that must avoid network I/O. See
     [key discovery](documentation/topics/security/key-discovery.md).
+13. Record a journal attempt in Req's `on_signed:` callback and return `:ok`
+    only after `RequestSeal.Journal.sent/4` succeeds. Disable Req retries and
+    redirects. Use `RequestSeal.Req.classify/2` or pass the exact sent request
+    to `RequestSeal.Finch.classify/3`. Treat `:unknown` as a possible effect.
+    See [journaled requests](documentation/how-to/journaled-requests.md).
 
 See the [generated API documentation](https://request-seal.hexdocs.pm) for function signatures,
 options, and error types.

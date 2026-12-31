@@ -62,6 +62,7 @@ SOURCE_DOCUMENTS = {"AGENTS.md", "test/fixtures/web_bot_auth/PROVENANCE.md"} | {
         "0045-pinned-certificate-paths",
         "0046-compact-jws-inputs-and-quorum",
         "0047-historical-and-offline-discovery",
+        "0048-outbound-delivery-evidence",
     )
 }
 GIT_INSTALL = re.compile(

@@ -72,6 +72,70 @@ The key must equal the retained operation key and the digest must match
 the body. Pass credentials through `:attach` and list any additional
 credential names in `:credential_fields`.
 
+## Record a Req attempt before transport
+
+Build Req from the recorded method, target, fields, and body. Call
+`Journal.sent/4` inside `on_signed:` and keep its attempt number. The hook
+runs in the request process, returns `:ok` only after the write succeeds,
+and stops dispatch on any other return. This example takes an existing
+entry, signing spec, key handle, and started Finch pool.
+
+```elixir
+send_recorded = fn journal, entry, spec, signer, pool ->
+  ref = make_ref()
+  opts = [timeout: 1_000]
+
+  request =
+    Req.new(
+      method: entry.method,
+      url: entry.target,
+      headers: entry.fields,
+      body: entry.body,
+      finch: [name: pool],
+      retry: false,
+      redirect: false
+    )
+
+  with {:ok, request} <-
+         RequestSeal.Req.attach(request,
+           sign: spec,
+           signer: signer,
+           verify: :none,
+           single_attempt: true,
+           on_signed: fn signed ->
+             with {:ok, attempt} <- RequestSeal.Journal.sent(journal, entry, signed, opts) do
+               send(self(), {ref, attempt})
+               :ok
+             end
+           end
+         ) do
+    result = Req.request(request)
+
+    receive do
+      {^ref, attempt} ->
+        verdict = RequestSeal.Req.classify(result)
+        {result, RequestSeal.Journal.outcome(journal, entry, attempt, verdict, opts)}
+    after
+      0 -> {result, :no_attempt_number}
+    end
+  end
+end
+```
+
+A callback failure before the journal write leaves no attempt to classify.
+If the write succeeds and the callback then fails, the attempt remains.
+Settle that attempt as `:refused` when you have its number and the returned
+first-attempt callback refusal. If a process or store failure leaves the
+result uncertain, reload the entry to find any unsettled attempt and
+reconcile it as `:unknown` unless you have evidence of refusal. Use the
+receiver's idempotency contract when reissuing it.
+
+With direct Finch, call `Journal.sent/4` before sending the signed request
+and pass the exact sent request to `RequestSeal.Finch.classify/3`. The
+classifier options and retry rules are described in the
+[Req and Finch tutorial](../tutorials/req-and-finch.md#classify-delivery-before-retrying).
+Signer pins apply when you sign through `Journal.reissue/4`.
+
 Choose `Journal.Postgres.store/2` over a caller-owned Postgrex pool when
 entries must survive process or node restarts. The adapter supplies
 `ddl/1` and `ddl_index/1`. Schedule `Journal.sweep/3` for expired entries

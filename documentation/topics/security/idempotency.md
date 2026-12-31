@@ -119,4 +119,7 @@ For durable storage, start a Postgrex pool and use
 for a new table. Completed rows retain their response bytes. Schedule `Idempotency.sweep/3` with a trusted cutoff.
 
 Use [the request journal](../../how-to/journaled-requests.md) on the sending
-side to retain intent and recover an ambiguous send.
+side to retain intent and recover an ambiguous send. A transport result
+classified as `:unknown` can follow a processed request. Reissue with the
+same idempotency key and request bytes so the receiver can retrieve the
+original outcome.
