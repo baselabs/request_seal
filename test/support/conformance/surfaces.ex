@@ -156,7 +156,7 @@ defmodule RequestSeal.Conformance.Surfaces do
           retain_until: admission.not_after + 1
         }
 
-        :claimed = Replay.claim(ETS.store(store), claim, [])
+        :claimed = Replay.claim(ETS.store(store), claim, timeout: 5_000)
       end
 
       config = %{
