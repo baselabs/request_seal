@@ -88,7 +88,7 @@ assert.match(schema.value, /^CREATE TABLE "replay_claims" \(namespace bytea NOT 
 assert.equal(ddl('replay"; DROP TABLE users; --').ok, false);
 ```
 
-`ddlIndex(table)` returns the retention-sweep index. Without it, the periodic `DELETE ... WHERE retain_until <= now` sweeps a growing full table; with it, the sweep walks the index. The table name carries the same safe pattern, additionally bounded to 46 characters so the derived index identifier (`table_retain_until_idx`) fits PostgreSQL's 63-byte identifier limit.
+`ddlIndex(table)` returns the retention-sweep index. Without it, the periodic `DELETE ... WHERE retain_until <= now` scans the whole table. The table name follows the same pattern and is limited to 46 characters so the derived index identifier (`table_retain_until_idx`) fits PostgreSQL's 63-byte identifier limit.
 
 ```ts
 import assert from "node:assert/strict";
@@ -122,13 +122,13 @@ The [replay reference](../reference/replay.md#postgresql) shows the same functio
 
 ### Failure behavior
 
-A store failure never lets a request through. During verification it becomes the `core` replay error `store_unavailable`, `store_indeterminate`, `store_timeout`, or `store_failed` (a full store and any other store error report `store_failed`), and none is marked retryable. Retrying inside the library could hide a claim that did commit: an indeterminate or timed-out claim may have landed. The right response is to answer with a transient error (see the status table in the [the status mapping](../guides/signing-and-verifying.md#reason-to-http-status-recommendation)) and have the client sign again.
+A store failure never lets a request through. During verification it becomes the `core` replay error `store_unavailable`, `store_indeterminate`, `store_timeout`, or `store_failed` (a full store and any other store error report `store_failed`), and none is marked retryable. Retrying inside the library could hide a claim that did commit: an indeterminate or timed-out claim may have landed. The right response is to answer with a transient error (see [the status mapping](../guides/signing-and-verifying.md#reason-to-http-status-recommendation)) and have the client sign again.
 
 The replay deadline is capped by the caller's `Context`. If the caller aborts during the replay stage, the error is the nonretryable `store_timeout`, because the claim may already have committed; an abort earlier in verification is the retryable `custody/deadline_exceeded`.
 
 ## Several nodes
 
-Sweep with a trusted clock that agrees with your verifiers. With more than one node, sweep at `now - maxInternodeSkew` (never below zero) so a claim is not removed while another node would still accept the signature. For a large table, add an index on `retain_until` yourself; otherwise a sweep scans the table.
+Sweep with a trusted clock that agrees with your verifiers. With more than one node, sweep at `now - maxInternodeSkew` (never below zero) so a claim is not removed while another node would still accept the signature. Create the `ddlIndex(table)` index so a sweep does not scan the whole table.
 
 ## Web Bot Auth
 

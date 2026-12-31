@@ -233,9 +233,8 @@ policy update and verification.
 Bun 1.3.14 has one entry for
 `crypto/ecdsa_secp256r1_sha256_p1363_test`, items 261 and 262, observed as
 `crypto/invalid_signature`: its WebCrypto rejects published valid signatures
-with `s = 2^128` and `s = n - 2^128` on `darwin-arm64`. The October 10, 2026
-ubuntu-24.04 CI failure log reports that both items verify on `linux-x64`, so
-this entry applies only to `darwin-arm64`.
+with `s = 2^128` and `s = n - 2^128` on `darwin-arm64`. Both items verify on
+`linux-x64`, so this entry applies only to `darwin-arm64`.
 
 The browser suite reads the same file. All three browser engines declare
 `fetch/manual_redirect`, observed as `fetch/opaqueredirect`: manual redirects

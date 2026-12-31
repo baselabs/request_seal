@@ -52,5 +52,5 @@ test('retryable documentation renders each constant and status-derived rule from
     for (const [reason, rule] of Object.entries(rules)) if (rule.kind === 'constant' && rule.value) assert.ok(doc.includes(`${kind}/${reason}`));
   }
   const status = ERROR_RETRYABLE.discovery.unexpected_status;
-  assert.ok(doc.includes(`discovery/unexpected_status: ${status.minimum}–${status.maximum}`));
+  assert.ok(doc.includes(`discovery/unexpected_status: ${status.minimum} to ${status.maximum}`));
 });

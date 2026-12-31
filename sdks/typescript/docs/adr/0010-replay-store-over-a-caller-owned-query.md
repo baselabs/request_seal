@@ -1,4 +1,6 @@
-# 0010 — Run the PostgreSQL replay store over a caller-provided query
+# 0010: Run the PostgreSQL replay store over a caller-provided query
+
+Status: Accepted
 
 ## Context
 

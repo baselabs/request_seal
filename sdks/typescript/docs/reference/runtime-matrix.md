@@ -1,23 +1,9 @@
 # Runtime matrix
 
-CI runs on Linux (`ubuntu-24.04`). Development supports macOS and Linux;
-Windows developers use WSL2. The table below equals the CI runtime lanes: Node 22.12.0, 22.23.1, 24.21.0, and 26.11.1; Deno 2.5.6;
-Bun 1.3.14; the denied-roots-only check on Deno 2.9.7; Chromium 156.0.8078.80, Firefox 157.0, and WebKit 27.2 from
-Playwright 1.64.1. The separate `ts-reciprocal` job uses the repository default Node, Elixir, and OTP.
-The complete matrix, including `ts-browsers`, qualifies
-a release commit before it lands; `publish.yml` stages the archive from the default branch.
-Node job names and installed-version assertions use the exact patch versions
-from the shared `scripts/toolchain.sh` reader's default and JSON lane outputs.
-
-The browser job uses the official Playwright 1.64.1 Noble container pinned by
-digest, with all three engines and their OS packages already installed. It
-refuses an installed Playwright version that differs from the image. The job
-sets `HOME=/root` for Firefox and uses `--init --ipc=host` for browser processes.
-Node, Elixir, OTP, Deno, Bun and CI Python are installed from the shared reader's
-`.tool-versions` outputs and checked for exact matches with
-`scripts/toolchain.sh --installed`.
-Every job that invokes Python installs the reader-selected version before its first
-call, including the PostgreSQL setup action and final qualification verdict.
+Use this matrix to choose a runtime and adapter. It lists exercised runtime
+versions, where key discovery can read OS trust roots, and where Fetch
+verification is available. See
+[compatibility](compatibility.md) for the package's supported ranges.
 
 ## Tested runtime lanes
 
@@ -49,12 +35,9 @@ in all three engines.
 ## Native versions and permissions
 
 Support statements identify exact CI releases: Deno 2.5.6 and Bun 1.3.14.
-They do not imply every patch of either major passes. Additional versions
-probed on October 10, 2026 were Deno 2.9.7 and Bun 1.4.3. Those probes do not
-establish full-version support. Deno 2.9.7
-has a dedicated CI check without system permission for the denied-roots branch.
-Installed binaries
-can be selected per command without upgrading the developer's existing runtime.
+They do not imply every patch of either major passes. Deno 2.9.7 has a dedicated
+CI check without system permission for the denied-roots branch, which does not
+establish full-version support. Installed binaries can be selected per command without upgrading the developer's existing runtime.
 Run the native test and corpus commands exactly as declared in
 [ci.yml](../../../../.github/workflows/ci.yml).
 

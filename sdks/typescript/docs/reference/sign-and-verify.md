@@ -113,7 +113,7 @@ work budget. `createNodeHasher()` from `@request-seal/core/node-hasher` supplies
 Node-compatible SHA-2 port.
 
 Replay is `"not_required"` or `{identifier: "nonce", namespace, commitment,
-store, timeoutMs}`, with a 1–256-byte namespace and `timeoutMs` from 1 through
+store, timeoutMs}`, with a namespace of 1 to 256 bytes and `timeoutMs` from 1 through
 300,000. It needs bounded freshness: `requireExpires: true` or a non-null `maxAge`.
 A signature without a nonce returns `missing_replay_identifier` at `replay`. The caller-owned ReplayStore port
 reads `claim`, `sweep`, and optional `identity` by own property; prototype

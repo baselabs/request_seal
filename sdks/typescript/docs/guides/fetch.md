@@ -73,7 +73,7 @@ A runtime sets some fields itself, so a signature that covers them could never v
 Two rules keep Fetch verification honest.
 
 1. **You supply `scheme` and `authority`.** A `Request` seen by a server often carries a rewritten URL. Give the adapter the origin your service owns, from configuration, and never copy it from the request.
-2. **Verification runs only on measured runtimes.** The `FETCH_VERIFICATION_RUNTIMES` export lists them; today it is `deno:2.5.6`. On any other runtime or version both verify functions return `invalid_request` before they read the body, call a clock, or resolve a key. Fetch implementations differ in how they treat header whitespace, duplicate fields, cookies, and unusual methods, and RequestSeal verifies only where the tests recorded the behavior. Use [Node HTTP](node-http.md) on Node.
+2. **Verification runs only on measured runtimes.** The `FETCH_VERIFICATION_RUNTIMES` export lists them; it contains `deno:2.5.6`. On any other runtime or version both verify functions return `invalid_request` before they read the body, call a clock, or resolve a key. Fetch implementations differ in how they treat header whitespace, duplicate fields, cookies, and unusual methods, and RequestSeal verifies only where the tests recorded the behavior. Use [Node HTTP](node-http.md) on Node.
 
 The adapter also refuses components that Fetch cannot reproduce exactly. A policy that requires `@request-target`, `@target-uri`, `@path`, `@query`, `cookie`, or a `bs` or `tr` parameter makes verification return `unsupported_component` before key resolution. Cover `@method`, `@scheme`, `@authority`, `@query-param`, header fields, and `content-digest` instead.
 
@@ -140,11 +140,7 @@ if (key.ok) await key.value.release();
 
 Next: [getting started](getting-started.md) for a core sign/verify round trip, or [Node HTTP](node-http.md) for server verification. The Fetch adapter cannot verify `@path`; see the [Fetch guide](#verify-incoming-requests).
 
-## Where to go next
-
-- [Node HTTP](node-http.md) verifies incoming requests on Node, behind Express or Fastify.
-- [Replay protection](replay-protection.md) rejects a verified request that is sent a second time.
-- [Testing](testing.md) explains the runtime lanes and what each measured runtime proves.
+## Body reader limits
 
 Retained body readers accept fewer than 16,384 producer chunks, including empty
 chunks, as well as enforcing the byte bound and Context deadline. Empty chunks
@@ -177,3 +173,9 @@ Fetch transport failures on Deno, Bun and browsers are always `"unknown"`, becau
 these runtimes provide no portable Fetch phase evidence. The Node HTTP client
 sends HTTP/1.1 only; its HTTP/2 server support supplies no client REFUSED_STREAM
 or GOAWAY evidence.
+
+## Where to go next
+
+- [Node HTTP](node-http.md) verifies incoming requests on Node, behind Express or Fastify.
+- [Replay protection](replay-protection.md) rejects a verified request that is sent a second time.
+- [Testing](testing.md) explains the runtime lanes and what each measured runtime proves.

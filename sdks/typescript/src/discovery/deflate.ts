@@ -1,7 +1,7 @@
 import { ensure } from "./support.ts";
 import { remainingMs, type Context } from "../context.ts";
 
-// RFC 1951 Sections 3.2.5–3.2.7. This walks framing and counts output; the
+// RFC 1951 Sections 3.2.5 to 3.2.7. This walks framing and counts output; the
 // runtime remains the inflater. https://www.rfc-editor.org/rfc/rfc1951
 type Tree = { codes: Map<number, number>; max: number };
 function tree(lengths: readonly number[]): Tree {

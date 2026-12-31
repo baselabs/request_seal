@@ -17,8 +17,8 @@ your decision.
 
 `content: "not_required"` skips body digest checks; `replay: "not_required"` allows repeated
 signatures within their freshness window. These local test programs use unsigned snapshots with
-`requireSignedDirectory: false` ; production directories should keep the signed-directory default.
-See the [signed directory program](web-bot-auth.md) .
+`requireSignedDirectory: false`; production directories should keep the signed-directory default.
+See the [signed directory program](web-bot-auth.md).
 
 Expand either verification excerpt for a complete program with key generation, a caller-owned
 directory snapshot, and assertions for signed and unsigned requests.
@@ -29,7 +29,7 @@ This GET route accepts bodyless requests. `captureRequest` runs first so the exa
 headers, and body are kept before any parser touches them. See [Node HTTP](node-http.md) for
 Fastify, proxies, and body parsers.
 
-Install Express with `npm install express` . It is your application's dependency.
+Install Express with `npm install express`. It is your application's dependency.
 
 Verification excerpt (14 lines):
 
@@ -111,11 +111,11 @@ server.closeAllConnections();
 
 ## Hono on Deno
 
-The example runs under Deno and pins Hono from JSR at `jsr:@hono/hono@4.10.3` . Hono is your
+The example runs under Deno and pins Hono from JSR at `jsr:@hono/hono@4.10.3`. Hono is your
 dependency, not RequestSeal's. Fetch Headers merges duplicate field occurrences; this excerpt cannot
 recover them. Use the Node adapter when separate occurrences matter. The program builds a `Message`
-from the incoming request using the origin your service owns, never the request's own `Host` , and
-passes it to `WebBotAuth.verify` .
+from the incoming request using the origin your service owns, never the request's own `Host`, and
+passes it to `WebBotAuth.verify`.
 
 Verification excerpt (15 lines):
 

@@ -1,4 +1,6 @@
-# 0007 — Discovery trusts the operating system store, and fails closed when it is unavailable
+# 0007: Discovery trusts the operating system store, and fails closed when it is unavailable
+
+Status: Accepted
 
 ## Context
 
@@ -7,9 +9,9 @@ HTTPS key discovery fetches a publisher's keys, so the certificate chain it acce
 ## Decision
 
 `cacerts: "os"` uses only `tls.getCACertificates("system")`. A missing, empty, or denied system store returns `discovery/transport_unavailable` from Node source creation and fetch, with no bundled-root fallback.
-Explicit `cacerts` accepts 1–256 DER roots and replaces the system store. Portable core source creation accepts `"os"` without reading it.
+Explicit `cacerts` accepts 1 to 256 DER roots and replaces the system store. Portable core source creation accepts `"os"` without reading it.
 Each connection uses a vetted numeric address, TLS 1.2 or newer, hostname and chain validation with `rejectUnauthorized: true`, and a peer check before any HTTP bytes.
 
 ## Consequences
 
-On Node 22.12.0 and any Node with no usable system store, `cacerts: "os"` refuses, so deployments there use DER roots. The behavior depends on the host's trust store, which an operator already owns. Hosts with a private CA need no code change. A change to the trust default is a security change and needs a new decision.
+On Node 22.12.0 and any Node with no usable system store, `cacerts: "os"` refuses, so deployments there use DER roots. The behavior depends on the host's trust store, which an operator already owns. Hosts with a private CA need no code change.

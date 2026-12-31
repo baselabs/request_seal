@@ -9,7 +9,7 @@ This guide covers the core of RequestSeal: building messages, signing them, and 
 
 ## Messages are lossless models
 
-`sign` and `verify` work on a `Message` , not on a framework object. A message keeps the method,
+`sign` and `verify` work on a `Message`, not on a framework object. A message keeps the method,
 target, header occurrences in order, trailers, and body bytes exactly as given, because a signature
 covers those bytes.
 
@@ -104,9 +104,9 @@ to 64, default 16), and `fieldSchemas` for Structured Fields you cover.
 ### Stream large bodies
 
 A receiver does not have to hold a body in memory. Hash the chunks as they arrive with a
-`DigestState` , then pass the state to `verify` instead of a retained body. `createNodeHasher` from
+`DigestState`, then pass the state to `verify` instead of a retained body. `createNodeHasher` from
 `@request-seal/core/node-hasher` supplies the SHA-2 hashing on Node-compatible runtimes. A different
-body than the one signed produces `digest_mismatch` .
+body than the one signed produces `digest_mismatch`.
 
 ```ts
 import assert from "node:assert/strict";
@@ -144,22 +144,22 @@ assert.ok(!rejected.ok && rejected.error.kind === "core" && rejected.error.reaso
 ```
 
 A representation digest (`kind: "representation"`) needs the complete representation, passed as
-`representation` to `verify` . A content body does not stand in for it.
+`representation` to `verify`. A content body does not stand in for it.
 
 ### Per-label verification
 
-Verify each label you accept with `verify(message, policy, { label })` . Each signature must satisfy
+Verify each label you accept with `verify(message, policy, { label })`. Each signature must satisfy
 its complete policy; coverage is never pooled. Mapping the verified key to application identity or
 authority is the application's job.
 
 ## Respond to a rejection
 
-Every failure is a `Result` with a bounded `error` . Branch on `error.kind` and `error.reason` ;
-never on message text. The adapters wrap the underlying reason in `error.source` .
+Every failure is a `Result` with a bounded `error`. Branch on `error.kind` and `error.reason`;
+never on message text. The adapters wrap the underlying reason in `error.source`.
 
 The function below maps any error to an HTTP status. It is a recommendation, not a requirement;
-change a status if your service has a reason to. For `adapter/limit` , 413 is an optional
-alternative to 400. The reasoning, stated once:
+change a status if your service has a reason to. For `adapter/limit`, 413 is an optional
+alternative to 400. Each status means:
 
 - **400** when the message cannot be read: malformed signature fields, a covered component the message lacks, an unreadable body, or input over a limit. Retrying the same bytes cannot succeed.
 - **401** when the sender did not prove what your policy requires: no signature, a bad signature, a stale or replayed one, an unknown key, or coverage your policy refuses. A fresh, correct signature can succeed.
@@ -227,14 +227,13 @@ assert.equal(statusFor({ kind: "core", layer: "replay", reason: "store_indetermi
 assert.equal(statusFor({ kind: "core", layer: "replay", reason: "replayed" }), 401);
 ```
 
-Use the status inside your handler, for example `res.status(statusFor(result.error)).end()` . Send
+Use the status inside your handler, for example `res.status(statusFor(result.error)).end()`. Send
 the status and a short fixed body. Do not echo `error.reason` to untrusted callers if you want a
 quiet failure mode; reasons are stable, bounded, and safe to log.
 
 ## Reason to HTTP status (recommendation)
 
-Every failure is a `Result` with a bounded `error`. Branch on `error.kind` and `error.reason`. This table
-is a recommendation, not a requirement. It is derived from the error vocabulary in [error
+This table is a recommendation. It is derived from the error vocabulary in [error
 parity](../reference/error-parity.md); [error reasons](../reference/errors.md) explains each reason and
 what to do about it, and the [rejection example above](#respond-to-a-rejection) holds the same mapping as
 a program that checks it covers every reason.
@@ -244,11 +243,6 @@ family row. The guide program is authoritative. Adapters wrap the underlying rea
 map that. Any `retryable: true` error overrides the table with 503. For `adapter/limit`, 413 is an
 optional alternative to 400.
 
-The reasoning, stated once: 400 means the message cannot be read, so resending the same bytes cannot
-help. 401 means the sender did not prove what your policy requires, and a fresh correct signature
-can. 403 means your configuration refuses a sender it understood. 500 means your own code or
-configuration is wrong. 503 means the failure is transient or the replay store is in trouble.
-
 | Status | Reasons |
 | --- | --- |
 | 400 | `core/fields.*`, `core/negotiation.*`, `message/*`, `structured_fields/*`, `signature_base/*`, `digest/*`, `jose/input.*`, `jose/nesting.*`, `core/content.body_unavailable`, `core/content.digest_unsupported`, `core/crypto.signature_base_failed`, `core/input.invalid_message`, `core/input.invalid_request`, `core/input.limit`, `core/input.unsupported_component`, `crypto/invalid_data`, `adapter/invalid_request`, `adapter/limit`, `adapter/body_unavailable`, `adapter/digest_conflict`, `adapter/untrusted_proxy` |
@@ -257,7 +251,7 @@ configuration is wrong. 503 means the failure is transient or the replay store i
 | 500 | `core/crypto.*`, `core/input.*`, `crypto/*`, `custody/*`, `adapter/*`, `core/binding.invalid_binding`, `core/binding.invalid_verification`, `core/fields.label_in_use`, `core/freshness.invalid_clock`, `core/key.key_resolver_failed`, `core/internal.internal`, `core/replay.commitment_failed`, `discovery/invalid_options`, `discovery/invalid_source`, `discovery/domain_not_found`, `discovery/ambiguous_key_source`, `discovery/transport_unavailable`, `jose/crypto.entropy_failure`, `jose/crypto.signer_failed`, `jose/input.invalid_options`, `jose/input.invalid_policy`, `jose/key.key_resolver_failed`, `replay/invalid_claim`, `replay/invalid_options`, `replay/invalid_store` |
 | 503 | `replay/*`, `core/replay.store_failed`, `core/replay.store_indeterminate`, `core/replay.store_timeout`, `core/replay.store_unavailable` |
 
-For core `agent_unresolved` , `timeout` and `source_unavailable` map to 503; `untrusted_agent` and
+For core `agent_unresolved`, `timeout` and `source_unavailable` map to 503; `untrusted_agent` and
 `revoked_key` map to 403; other details map to 401.
 
 ## Where to go next

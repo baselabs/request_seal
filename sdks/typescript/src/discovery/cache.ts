@@ -212,8 +212,8 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
         const generation = e.generation;
         // A stored validator makes the revalidation conditional: an unchanged
         // source answers 304 and its key set stays put. A CIMD document is not
-        // the key set itself — its 304 says nothing about the nested JWKS it
-        // names — so CIMD sources always revalidate unconditionally.
+        // the key set itself. A 304 on a CIMD document leaves the nested JWKS
+        // unchecked, so CIMD sources always revalidate unconditionally.
         let validators: Readonly<{etag: string; lifetime: number}> | undefined;
         const stored = e.set;
         if (stored && stored.etag !== null && e.source.type !== "cimd") {

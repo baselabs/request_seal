@@ -1,4 +1,6 @@
-# 0008 — Prove interoperability by a reciprocal exchange with the published Elixir package
+# 0008: Prove interoperability by a reciprocal exchange with the published Elixir package
+
+Status: Accepted
 
 ## Context
 
@@ -22,6 +24,5 @@ CI retains sanitized exchange records for verification replay; see [reciprocity]
 
 ## Consequences
 
-The exchange proves agreement between two released versions on generated inputs; it is not a
-substitute for the corpus, which remains a separate byte-preserved check. It covers only
-released Elixir behavior, so a new Elixir line enters it only through a repin of the peer. The exchange covers the published Elixir peer and requires PostgreSQL plus its pinned Elixir/OTP toolchain. PostgreSQL also backs the Node, Deno and Bun replay lanes, and the Node lanes install Elixir/OTP to re-extract the pinned error vocabulary.
+The exchange establishes agreement on its generated inputs with the pinned
+published peer. Published vectors remain a separate byte-preserved check.

@@ -1,4 +1,6 @@
-# 0006 — Declare runtime limitations instead of weakening assertions
+# 0006: Declare runtime limitations instead of weakening assertions
+
+Status: Accepted
 
 ## Context
 
@@ -15,4 +17,4 @@ Exact runtime and platform limitations record divergences from published vectors
 
 ## Consequences
 
-Every runtime upgrade must re-check the table, because stale entries fail. Platform-scoped entries need a CI or local observation on each platform they name; the Bun entry records that the Linux CI run did not reproduce the macOS rejection. The documentation of compatibility lists proven lanes only. Users of a runtime outside the recorded versions get a refusal for verification or an unproven result, never a quiet assumption.
+Every runtime upgrade must re-check the table, because stale entries fail. The documentation of compatibility lists proven lanes only. Users of a runtime outside the recorded versions get a refusal for verification or an unproven result, never a quiet assumption.

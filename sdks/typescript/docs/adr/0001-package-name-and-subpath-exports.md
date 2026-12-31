@@ -1,4 +1,11 @@
-# 0001 — Publish one package named @request-seal/core with subpath exports
+# 0001: Publish one package named @request-seal/core with subpath exports
+
+Status: Accepted
+
+## Context
+
+Users need one install command and a portable root import. Node-specific
+capabilities need separate entry points so portable consumers do not load them.
 
 ## Decision
 
@@ -13,7 +20,8 @@ Publish one package, `@request-seal/core`. The package root holds the portable c
 | `@request-seal/core/custody-ssh-agent` | OpenSSH agent custody |
 | `@request-seal/core/replay-postgres` | Replay store over a caller-owned query function |
 
-The root’s import graph excludes the Node-only subpaths, which are exposed through separate package exports. The package also declares sideEffects: false for bundlers. Release commits pass the full CI battery before landing. The root `publish.yml` stages the inspected archive through the trusted publisher with provenance in environment `publish`. A subsequent dispatch of the same commit skips upload only when the public archive digests match the newly inspected archive, then reads back the actual bytes. Deprecated, unpublished, mismatched, or tagged versions refuse. Pending stages reserve the version and cannot be inspected with trusted-publisher tokens, so duplicate staging fails closed until approval. A keyless dependent job verifies the public install and provenance. The release maintainer attaches the verified release files to the GitHub release for `baselabs_request_seal_core-v<version>`. See [the release procedure](../releasing.md).
+The root import graph excludes the Node-only subpaths. The package declares
+`sideEffects: false` for bundlers.
 
 ## Consequences
 

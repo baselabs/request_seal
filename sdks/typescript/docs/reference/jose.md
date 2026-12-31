@@ -10,7 +10,7 @@ bound to that algorithm or signing returns `algorithm_mismatch`. Function signer
 the operation deadline and failures become `signer_failed`. Payloads must be nonempty; an empty payload returns
 `detached_payload`.
 `JWS.verify(compact, policy, options)` requires exactly `algorithms`, `timeout`
-(milliseconds, 1–300,000), and `key_resolver`. Supported names are RS256, PS256,
+(milliseconds, 1 to 300,000), and `key_resolver`. Supported names are RS256, PS256,
 PS384, PS512, HS256, ES256, ES384, and EdDSA.
 
 The resolver receives `{algorithm, header}` and a Context. `header` is an ordered
@@ -41,7 +41,7 @@ stages, including OAEP messages that are not content keys. `release` drops its
 key reference. Every operation returns a Result.
 
 `JWE.decrypt(compact, policy, options)` requires exactly `algorithms`, `encryption`,
-`max_plaintext` (1–1,048,576), `timeout`, and `key_resolver`. Resolution receives
+`max_plaintext` (1 to 1,048,576), `timeout`, and `key_resolver`. Resolution receives
 `{algorithm, encryption, header}` and Context, and returns
 `ok({algorithm, key: rsaHandle})` or `ok({algorithm, unwrap})`. An unwrapper accepts
 `(encryptedKeyBytes, header, context)` and returns a Result containing an
@@ -55,9 +55,9 @@ complete `jose/crypto.decryption_failed` error. Deadlines remain distinct.
 
 `Nested.decrypt(compact, {jwe: outerPolicy, jws: innerPolicy}, options)` verifies
 one JWS inside one authenticated JWE. Options require a unique nonempty
-`content_types` array. The outer `cty` must match your `content_types` exactly. An inner JWS `cty` that names a JOSE media type rejects as `nesting_depth` — `application/jose`, `application/jose+json`, `application/jws`, `application/jwe`, and `application/jwt`, case-insensitively, with parameters stripped before the RFC 7515 Section 4.1.10 abbreviation rule (a value with no `/` prepends `application/`, so `JWT`, `jose`, and `JWT;x="a/b"` all classify) — because it declares another envelope level. Any other inner `cty` (`application/json`, `json`, `application/example+jws`) names ordinary typed payload content and verifies. Each stage retains its own policy timeout. All APIs accept an
+`content_types` array. The outer `cty` must match your `content_types` exactly. An inner JWS `cty` that names a JOSE media type rejects as `nesting_depth`, because it declares another envelope level. These types are `application/jose`, `application/jose+json`, `application/jws`, `application/jwe`, and `application/jwt`. The comparison ignores case, with parameters stripped before the RFC 7515 Section 4.1.10 abbreviation rule (a value with no `/` prepends `application/`, so `JWT`, `jose`, and `JWT;x="a/b"` all classify). Any other inner `cty` (`application/json`, `json`, `application/example+jws`) names ordinary typed payload content and verifies. Each stage retains its own policy timeout. All APIs accept an
 optional branded `context` to share a parent deadline. Signing and encryption
-also accept `timeout` (1–300,000 ms, default 5,000); all other option keys reject
+also accept `timeout` (1 to 300,000 ms, default 5,000); all other option keys reject
 with `invalid_options`.
 
 Successful results are frozen and independently branded. `JWS.isResult`,
@@ -78,7 +78,7 @@ headers, IVs, and tags retain their specific input errors; uniform failure cover
 unwrap and authentication. Cryptography establishes envelope integrity;
 callers supply trust, identity, claims, replay, and authorization policy.
 
-# Declared reference differences
+## Declared reference differences
 
 For JWS signing, the reference requires a two-argument function, while this package accepts any callable or a KeyHandle without changing wire bytes.
 
@@ -95,7 +95,7 @@ so fallback key bytes never enter library memory.
 
 For objects with 32 members or fewer, header validation walks UTF-8 member-name
 order, and nested objects serialize in that order, matching reference small maps.
-For 33–64 members, TypeScript uses deterministic UTF-8 name order for both walks
+For 33 to 64 members, TypeScript uses deterministic UTF-8 name order for both walks
 and emitted nested bytes. The reference uses runtime-specific hash-map order,
 which is not portable across runtimes. Consequently, two invalid members in a
 larger object can produce a different first reason, and nested serialized bytes

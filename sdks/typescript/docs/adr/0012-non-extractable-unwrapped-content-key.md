@@ -1,4 +1,6 @@
-# 0012 — Confine unwrapped content keys to a non-extractable capability
+# 0012: Confine unwrapped content keys to a non-extractable capability
+
+Status: Accepted
 
 ## Context
 
@@ -21,5 +23,5 @@ caller code copy the key out of custody.
 
 Content decryption runs through the capability, which accepts caller-selected IV and AAD under fixed AES-GCM width, size, tag and deadline rules. A custody
 implementation must return a key that the library can confine, so a third-party custodian
-cannot hand back bytes. Indexed unwrap for many tokens is part of the 0.6 parity work
-([0013](0013-native-parity-on-the-2-0-corpus.md)).
+cannot hand back bytes. See the [JOSE reference](../reference/jose.md)
+for the current compact decryption API.

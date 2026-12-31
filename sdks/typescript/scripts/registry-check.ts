@@ -12,10 +12,10 @@ const record = (value: unknown): value is Document => value !== null && typeof v
 
 /** Package absence is a different refusal from a version that has not been staged yet. */
 export function existingPackage(name: string, status: number, document: unknown): Document {
-  assert.notEqual(status, 404, `${name} has never been published to npm or is unpublished: this workflow publishes new versions of existing packages only. A first publication is the owner's decision.`);
+  assert.notEqual(status, 404, `${name} has never been published to npm or is unpublished: this workflow publishes new versions of existing packages only. A first publication is a maintainer decision.`);
   assert.equal(status, 200, `npm registry could not be read for ${name} (HTTP ${status})`);
   assert.ok(record(document) && document.name === name && record(document.versions), `Invalid npm package metadata for ${name}`);
-  assert.ok(Object.keys(document.versions).length > 0, `${name} has no published versions: a first publication is the owner's decision.`);
+  assert.ok(Object.keys(document.versions).length > 0, `${name} has no published versions: a first publication is a maintainer decision.`);
   assert.ok(!record(document.time) || !Object.hasOwn(document.time, 'unpublished'), `${name} is unpublished`);
   return document;
 }

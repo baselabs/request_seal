@@ -237,12 +237,6 @@ Fastify is your application's dependency. Close the capture registration and ser
 
 `verifyRequest` and `verifyWebBotAuth` share the one-verification-per-request rule.
 
-## Where to go next
-
-- [Replay protection](replay-protection.md) rejects a verified request that is sent again.
-- [Signing and verifying](signing-and-verifying.md) lists the status codes to send when verification fails.
-- [Testing](testing.md) shows how the framework tests run against real Express and Fastify.
-
 Retained body readers accept fewer than 16,384 producer chunks, including empty
 chunks, as well as enforcing the byte bound and Context deadline. Empty chunks
 are discarded. Reaching the work ceiling returns `limit` before another pull;
@@ -274,3 +268,9 @@ Fetch transport failures on Deno, Bun and browsers are always `"unknown"`, becau
 these runtimes provide no portable Fetch phase evidence. The Node HTTP client
 sends HTTP/1.1 only; its HTTP/2 server support supplies no client REFUSED_STREAM
 or GOAWAY evidence.
+
+## Where to go next
+
+- [Replay protection](replay-protection.md) rejects a verified request that is sent again.
+- [Signing and verifying](signing-and-verifying.md) lists the status codes to send when verification fails.
+- [Testing](testing.md) shows how the framework tests run against real Express and Fastify.

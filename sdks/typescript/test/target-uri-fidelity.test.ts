@@ -21,7 +21,7 @@ function policy(key: Seal.PublicKey) {
     keyResolver: () => Seal.ok({ algorithm: "ed25519", key }),
     freshness: "not_evaluated", content: "not_required", replay: "not_required" }));
 }
-// Exact values from Elixir f27282a and RFC 9421 Sections 2.2.2–2.2.4.
+// Exact values from Elixir and RFC 9421 Sections 2.2.2 to 2.2.4.
 for (const [url, authority, scheme] of [
   ["https://EXAMPLE.COM:443/", "example.com", "https"],
   ["http://Example.Org:80/x?y=1", "example.org", "http"],

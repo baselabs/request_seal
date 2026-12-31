@@ -4,8 +4,8 @@ Required replay is an explicit Policy choice: `{identifier: "nonce", namespace,
 commitment, store, timeoutMs}` with bounded freshness. Verification authenticates
 all required layers before calling commitment once and claiming once by default.
 Commitment receives frozen `{identifier, algorithm, keyid, tag, created, expires,
-profile}` without the signature label. Return `Result<Uint8Array>` with 1–256
-bytes. Namespace also contains 1–256 bytes. A namespace must use one freshness
+profile}` without the signature label. Return `Result<Uint8Array>` with 1 to 256
+bytes. Namespace also contains 1 to 256 bytes. A namespace must use one freshness
 bound; duplicate claims never extend retention. The caller defines security scope
 and uniqueness. For interoperability, independently encode the same exact UTF-8
 identifier and SHA-256 it in both languages, with identical namespace bytes. This
@@ -32,7 +32,7 @@ retention; `Replay.retainUntil`, `Replay.sweep`, and `createMemoryStore` return
 when the end is past 253,402,300,799; `createReplayStore`, the PostgreSQL `createStore`, and `ddl` return
 `replay/invalid_store` for a malformed port or table name; stores return `store_unavailable`, `store_indeterminate`, `store_timeout`,
 `store_failed`, or `store_full`. During verification, a commitment that throws or
-returns anything but 1–256 bytes is `core/replay.commitment_failed`, a repeat is
+returns anything but 1 to 256 bytes is `core/replay.commitment_failed`, a repeat is
 `core/replay.replayed`, and store errors become `core/replay.store_unavailable`,
 `store_indeterminate`, `store_timeout`, or `store_failed`. The [error vocabulary](error-parity.md) lists all of them.
 
@@ -89,7 +89,7 @@ with `core/replay.retention_exceeded` before commitment or storage.
 `Replay.claim(store, claim, context)` returns `Result<"claimed" | "already_claimed">`.
 `Replay.sweep(store, now, context)` returns the removed count; `now` is an integer
 from 0 through 253,402,300,799. Caller ports must have exactly the own keys
-`claim`, `sweep`, and optional visible ASCII `identity` (1–256 bytes); extra own keys
+`claim`, `sweep`, and optional visible ASCII `identity` (1 to 256 bytes); extra own keys
 reject with `invalid_store`. Prototype methods must be bound explicitly into an
 object with those own keys. `Replay.store(port)` snapshots these choices into a
 branded store. Claims produced by `verify` carry safe-integer numbers. A
@@ -109,7 +109,7 @@ Verification normalizes only the serialized store label to `"store"`.
 The replay deadline is capped by the caller's Context, stricter than the
 reference's independent timeout.
 
-`createMemoryStore({maxEntries})` accepts 1–10,000,000 entries. It protects one
+`createMemoryStore({maxEntries})` accepts 1 to 10,000,000 entries. It protects one
 isolate, uses byte identity rather than array identity, and starts no timers.
 Claims never evict. Explicit sweep deletes only ends at or before `now`; loss
 of the isolate loses its claims. Coordinate trusted verification and sweep clocks;
@@ -120,7 +120,7 @@ with multiple nodes, sweep at `now - maxInternodeSkew` without making `now` nega
 Import `{createStore, ddl, ddlIndex}` from `@request-seal/core/replay-postgres`.
 `ddl(table)` returns a Result containing SQL for the caller to execute. Table names
 start with a lowercase ASCII letter, contain lowercase letters, digits, or
-underscores, and occupy 1–63 bytes. The caller owns the database and connections.
+underscores, and occupy 1 to 63 bytes. The caller owns the database and connections.
 `createStore({table, query})` snapshots an autocommit query function:
 `query(sql, params: readonly string[], {signal, remainingMs}) => Promise<number>`.
 Return the affected-row count. Claims accept 1 as claimed and 0 as already claimed;

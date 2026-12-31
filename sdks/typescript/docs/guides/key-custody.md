@@ -54,6 +54,11 @@ const afterRelease = await handle.sign("ed25519", data, context);
 assert.ok(!afterRelease.ok && afterRelease.error.kind === "custody" && afterRelease.error.reason === "key_not_found");
 ```
 
+Every Ed25519 import validates RFC 8032 Section 5.1.3 point decompression,
+canonical encoding, and the small-order blocklist before creating a key handle
+or public key. An encoding that does not represent a curve point returns
+`invalid_key`, consistently across JWK, PEM, and SPKI imports.
+
 ### What import cannot erase
 
 The library overwrites the byte buffers it copies while importing. It cannot overwrite JavaScript strings, so the PEM text you passed, the Base64 body, and private JWK strings stay in memory until garbage collection. If that matters, import from a source that gives you bytes, keep the lifetime short, and prefer an external custodian.
@@ -132,8 +137,3 @@ try {
 - [JOSE](jose.md) uses handles bound to JOSE algorithms.
 - [Rotating keys](key-rotation.md) replaces a signing key without failed requests.
 - The [threat model](../design/threat-model.md) explains what custody does not defend against: holders who misuse their handle, memory disclosure, debugger access, malicious custodian code, and code that patches globals before RequestSeal loads.
-
-Every Ed25519 import validates RFC 8032 Section 5.1.3 point decompression,
-canonical encoding, and the small-order blocklist before creating a key handle
-or public key. An encoding that does not represent a curve point returns
-`invalid_key`, consistently across JWK, PEM, and SPKI imports.

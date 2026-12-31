@@ -1,4 +1,10 @@
-# 0009 — Prove every test lane rejects a planted failure
+# 0009: Prove every test lane rejects a planted failure
+
+Status: Accepted
+
+## Context
+
+A test lane can appear green if its runner skips tests or loses their exit status.
 
 ## Decision
 

@@ -10,7 +10,7 @@ RequestSeal processes attacker-controlled wire data at an authentication boundar
 This package and the RequestSeal library for Elixir are two native implementations of one contract.
 They share an independently sourced conformance corpus and an error vocabulary, and they share these
 invariants. The first part of this document restates the invariants and the threat table that both
-implementations answer to. The second part, [TypeScript boundaries](#typescript-boundaries) ,
+implementations answer to. The second part, [TypeScript boundaries](#typescript-boundaries),
 records what is specific to this package. The rest of the file details custody, JOSE, and timing
 boundaries.
 
@@ -78,13 +78,14 @@ Custody, discovery, JOSE callbacks, Web Bot Auth trust callbacks, and required r
 
 RequestSeal cannot establish that a caller's trust anchors, proxy configuration, authorization policy, or external key-custody service are correct. It makes their inputs, provenance, and unevaluated state explicit so the caller cannot receive an accidental success signal. Assurance for a configured adapter comes from the real-substrate tests listed above, not from the existence of an interface.
 
-# TypeScript boundaries
+## Implementation boundaries
 
-The invariants above hold in this package through the mechanisms below. Each is a decision a maintainer must not undo by accident, so each names the code that enforces it and the tests that fail without it. The explanations and test references below describe the public implementation boundaries.
+These controls implement the security properties described above.
 
 ## The WebCrypto boundary
 
-All cryptography runs on WebCrypto. The core imports no Node module, which `npm run typecheck:web`
+The portable core uses WebCrypto. The Node hasher subpath uses Node crypto
+for streaming SHA-2. The core imports no Node module, which `npm run typecheck:web`
 enforces by compiling it against browser-style globals with no Node types; only the four locations that
 need Node (`src/node_hasher.ts`, `src/discovery/node.ts`, `src/adapters/node-http/`,
 `src/custody/ssh-agent/`) are excluded, and each ships as its own subpath.
@@ -175,7 +176,7 @@ See `test/adapters-node-http.test.ts`, `test/adapters-express.test.ts`, and
 `test/adapters-fastify.test.ts`, which run against real servers and the pinned Express and Fastify
 versions.
 
-# Custody and cryptographic boundaries
+## Custody and cryptographic boundaries
 
 The boundary confines references within one JavaScript realm. Local handles retain CryptoKey
 references only in private fields, behind a frozen, independently branded handle. Public resolution
@@ -184,15 +185,15 @@ returns a separately branded AES operation capability with a private, non-extrac
 authenticate and decrypt content without exporting the content key. Both 128-bit and 256-bit content
 keys are supported; callers select the expected length explicitly.
 
-OBSERVED: `test/custody.test.ts` imports a real HMAC CryptoKey as a positive control. On Node,
+`test/custody.test.ts` imports a real HMAC CryptoKey as a positive control. On Node,
 `KeyObject.from(key).export()` returns the secret even when `extractable: false`; that flag constrains
-WebCrypto export only. Deno 2.5.6 rejects that Node compatibility conversion. OBSERVED:
+WebCrypto export only. Deno 2.5.6 rejects that Node compatibility conversion.
 `test/crypto-fixes.test.ts` confirms that structuredClone and postMessage of a CryptoKey yield a
 usable copy on Node 22.12.0 and 24.21.0, Deno 2.7.13, and Bun 1.3.14.
 
 On Deno 2.5.6, both copies lose the CryptoKey brand and signing rejects with TypeError. This version
 difference does not establish reference confinement: handles therefore never let a CryptoKey escape their
-private fields. A CryptoKey reference is still a cryptographic capability. OBSERVED: boundary tests
+private fields. A CryptoKey reference is still a cryptographic capability. boundary tests
 traverse results, JSON, inspection output, and structured clones with a visited set and an actual
 CryptoKey positive control. Cloning a handle or an unwrapped capability yields no reachable CryptoKey.
 
@@ -210,7 +211,7 @@ OIDs; CRT checks consume INTEGER content bytes directly. Owned DER copies, parse
 (including rejected trees), and the final PKCS #8 import buffer are overwritten after import. The wrapper
 copies private octets directly into one preallocated final buffer.
 
-OBSERVED: the allocation tracker with positive controls in `test/support/zeroing.ts` checks RSA d, a
+the allocation tracker with positive controls in `test/support/zeroing.ts` checks RSA d, a
 P-256 scalar, and an Ed25519 seed on PEM, PKCS #8 DER, and JWK imports and rejections. It also checks
 that DER decoder results and imported public JWKs contain no private component members. Caller PEM text
 and Base64 body strings, caller JWK private component strings, and private strings from a temporary
@@ -234,13 +235,13 @@ identity. Identity inspection omits the equivalence value.
 
 Every operational handle call shares a branded absolute deadline. Late signature results are
 discarded, and late AES capabilities are released. Releasing a handle drops its operational
-references and subsequent operations return `key_not_found` . Cancellation cannot interrupt a native
+references and subsequent operations return `key_not_found`. Cancellation cannot interrupt a native
 operation already submitted to WebCrypto. Trusted custom custodians must propagate the context and
 avoid logging secrets; the handle wrapper bounds exceptions and validates successful result types.
 
 Subtle methods are captured at module load. The library uses exact HTTP and JWS registries, fixed
 PSS salt lengths, raw ECDSA widths and scalar bounds, canonical Ed25519 S, and `subtle.verify` for
-HMAC. Verification accepts only literal `true` . The codec accepts definite, canonical DER lengths
+HMAC. Verification accepts only literal `true`. The codec accepts definite, canonical DER lengths
 under byte, depth, and node ceilings. It never implements cryptographic primitives.
 
 Handle, PublicKey, KeyIdentity, and content-key prototypes and constructors are
@@ -255,11 +256,11 @@ Object.prototype (such as a `then` getter) or Promise.prototype. Callers own
 authorization,
 trust, replay policy, and the decision to expose authenticated plaintext.
 
-# Observed runtime conformance
+## Observed runtime conformance
 
-OBSERVED: published vectors and reciprocal OpenSSL commands execute in `test/crypto.test.ts` ,
-`test/crypto-corpus.test.ts` , and `test/openssl.test.ts` . The pinned Wycheproof source is commit
-`12fd3aa` . Node 24.21.0, Node 22.12.0, and Deno 2.5.6 assert all 151 Ed25519 and all 262 ECDSA
+published vectors and reciprocal OpenSSL commands execute in `test/crypto.test.ts`,
+`test/crypto-corpus.test.ts`, and `test/openssl.test.ts`. The pinned Wycheproof source is commit
+`12fd3aa`. Node 24.21.0, Node 22.12.0, and Deno 2.5.6 assert all 151 Ed25519 and all 262 ECDSA
 P-256 P1363 items.
 
 Bun 1.3.14 on `darwin-arm64` rejects valid ECDSA items 261 (`s = 2^128`) and 262 (`s = n - 2^128`).
@@ -272,18 +273,18 @@ The CLI and crypto tests share the exact-version consumer policy in
 Bun 1.3.14 on `darwin-arm64`; Linux is outside this exception. Stale entries and other divergences fail.
 Corpus semantics stay unchanged; the core adds no cryptographic fallback or acceptance override.
 
-The Linux Bun CI lane runs without `--isolate` : Bun 1.3.14 per-file isolation intermittently
+The Linux Bun CI lane runs without `--isolate`: Bun 1.3.14 per-file isolation intermittently
 recreates process stdio and returns `EEXIST` from `epoll_ctl` ([upstream
 issue](https://github.com/oven-sh/bun/issues/37968)). The lane still runs every test file and its
 declared documentation fences. See the [runtime matrix](../reference/runtime-matrix.md) for the
 runtime and platform boundaries.
 
-The complete boundary has distinguishable distributions because valid and invalid
-results take different error-handling paths. Callers receive that validity bit
-explicitly. The measurement does not establish resistance to all timing attacks
+HMAC verification timing distinguishes valid from invalid tags at the complete
+boundary, because the two results take different error-handling paths. Callers receive that validity bit
+explicitly. The `bench/ceilings.ts` measurement does not establish resistance to all timing attacks
 or attribute every timing difference to a cryptographic comparison.
 
-# JOSE key custody and uniform failure
+## JOSE key custody and uniform failure
 
 JWE encryption imports its operational content key non-extractably. RSA public wrapping encrypts
 operation-local CEK bytes. GCMKW uses WebCrypto wrapKey, which requires a temporary extractable content
@@ -305,7 +306,7 @@ authentication failures. Cancellation cannot interrupt an already submitted nati
 
 Late operation results are withheld and owned temporary plaintext buffers are overwritten.
 
-OBSERVED: `test/jose-uniform.test.ts` uses OpenSSL raw RSA operations to change the OAEP leading zero,
+`test/jose-uniform.test.ts` uses OpenSSL raw RSA operations to change the OAEP leading zero,
 masked seed, and masked data block independently. Both RSA-OAEP hash selections and a changed GCM tag
 return the complete object `{kind: "jose", reason: "decryption_failed", layer: "crypto", correlation:
 null, retryable: false}`.

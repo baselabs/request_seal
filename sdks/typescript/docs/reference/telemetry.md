@@ -1,8 +1,11 @@
 # Telemetry
 
-Stability and additive changes follow the [compatibility contract](compatibility.md).
+Use `Telemetry.attach(subscriber)` to observe verification, replay, and
+custody operations. Events carry bounded, low-cardinality data. Handlers
+own storage and aggregation. An operation still returns its result if
+a subscriber throws.
 
-`Telemetry.attach(subscriber)` observes verification, replay, and custody operations with bounded, low-cardinality events. Handlers own storage and aggregation; the library keeps no history. The surface is opt-in, has zero dependencies, and never changes what an operation returns — a subscriber that throws is silently skipped, and the operation it observes still completes.
+Stability and additive changes follow the [compatibility contract](compatibility.md).
 
 ```ts
 import assert from "node:assert/strict";

@@ -1,4 +1,6 @@
-# 0005 — The shared corpus is the only oracle, with separate corpus and error-vocabulary pins
+# 0005: The shared corpus is the only oracle, with separate corpus and error-vocabulary pins
+
+Status: Accepted
 
 ## Context
 
@@ -12,4 +14,6 @@ The vocabulary is extracted from pinned public source by `scripts/extract-elixir
 
 ## Consequences
 
-A corpus update is a reviewed data change with provenance, never a quiet edit in one codebase. A re-pinned corpus that is self-consistent passes the runner by design, so the cross-language seal is the pin itself plus review of pin changes. The error vocabulary can lead or lag the corpus, and the documentation says which.
+A self-consistent replacement corpus cannot establish that another consumer
+adopted the same pin. The [error parity reference](../reference/error-parity.md)
+describes vocabulary differences independently of the corpus selection.

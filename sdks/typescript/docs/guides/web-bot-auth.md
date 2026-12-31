@@ -227,12 +227,6 @@ Include a fresh `nonce` whenever the site may require replay protection; a `null
 
 See the [status mapping](signing-and-verifying.md#reason-to-http-status-recommendation) for HTTP responses.
 
-## Where to go next
-
-- [Key discovery](key-discovery.md) shows how to fetch and cache an agent's directory over HTTPS.
-- [Replay protection](replay-protection.md) adds one-time use of each nonce.
-- [Node HTTP](node-http.md) verifies live Node requests.
-
 ## Match verified identities to application records
 
 An agent identity belongs to the selected, verified signature label and the key
@@ -246,3 +240,9 @@ verified agent principal's `identifier` to your configured agent records, or a
 held-key principal's `thumbprint` to your registered key records. A missing record
 is an application rejection. Neither lookup grants authorization; the verification
 still says `authorization: "not_evaluated"`.
+
+## Where to go next
+
+- [Key discovery](key-discovery.md) shows how to fetch and cache an agent's directory over HTTPS.
+- [Replay protection](replay-protection.md) adds one-time use of each nonce.
+- [Node HTTP](node-http.md) verifies live Node requests.

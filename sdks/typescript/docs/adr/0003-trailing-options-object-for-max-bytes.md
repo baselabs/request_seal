@@ -1,4 +1,6 @@
-# 0003 — A trailing options object carries the per-call byte bound
+# 0003: A trailing options object carries the per-call byte bound
+
+Status: Accepted
 
 ## Context
 
@@ -20,4 +22,4 @@ publicKey.verify(algorithm, signature, data, options?)
 
 ## Consequences
 
-Existing callers keep the 1 MiB default with no change. Custodian authors must handle sign’s fourth argument and verify’s fifth argument. Any future per-call option joins this object and is read through the same snapshot, so a second options mechanism is a design change. The Elixir keyword option and the TypeScript object stay equivalent.
+Existing callers keep the 1 MiB default with no change. Custodian authors must handle sign’s fourth argument and verify’s fifth argument. The Elixir keyword option and the TypeScript object stay equivalent.

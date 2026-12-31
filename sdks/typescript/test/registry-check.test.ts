@@ -24,7 +24,7 @@ test('an existing name and new version can stage; an identical published archive
 });
 
 test('missing package names, unreadable metadata, and unpublished packages refuse before a version decision', () => {
-  assert.throws(() => existingPackage(identity.name, 404, null), /@request-seal\/core.*first publication is the owner's decision/);
+  assert.throws(() => existingPackage(identity.name, 404, null), /@request-seal\/core.*first publication is a maintainer decision/);
   for (const status of [401, 403, 429, 500, 503]) assert.throws(() => publicationPlan(identity, status, pkg, archive), /could not be read/);
   for (const document of [null, [], {}, {...pkg, name: 'other'}, {...pkg, versions: null}]) {
     assert.throws(() => publicationPlan(identity, 200, document, archive), /Invalid npm package metadata/);

@@ -53,7 +53,7 @@ Empty coverage is allowed; policy chooses the required components.
 `Profile.dictionaries(message, max)` returns a Result containing ordered
 `[label, input]` pairs and a frozen null-prototype signature lookup. It checks paired
 labels and preserves encounter order. A non-Message or a max outside the integer
-range 1–1,024 returns `invalid_policy` at `input`. `Profile.preflight(input, components, extra,
+range 1 to 1,024 returns `invalid_policy` at `input`. `Profile.preflight(input, components, extra,
 freshness)` asynchronously checks coverage and freshness before discovery or key
 resolution. Components use the signature-input inner-list form; extra is `"allow"`
 or `"reject"`; freshness is `"not_evaluated"` or the four explicit clock, maxAge,

@@ -187,8 +187,8 @@ test('out-of-registry alg and unsupported kty or curve skip the key, keeping the
   const empty=value(await snapshotKeys(source(),[encryption,unsupported]));
   assert.deepEqual(Object.keys(empty.keys),[]);
   reason(await empty.lookup(kid,['ed25519'],100),'unknown_key');
-  // An import failure this verifier classifies as an invalid key — here an
-  // oversized component — skips like an unsupported kty, not a set rejection.
+  // An oversized key component causes the importer to skip that key.
+  // The rest of the set is still usable.
   const oversized=value(await snapshotKeys(source(),[{...jwk,x:'x'.repeat(22000)},jwk]));
   assert.deepEqual(Object.keys(oversized.keys),[kid]);
   // Skipped keys still count toward the source's maxKeys bound.

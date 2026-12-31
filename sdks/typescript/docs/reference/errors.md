@@ -1,8 +1,12 @@
 # Error reasons
 
-Stability and additive changes follow the [compatibility contract](compatibility.md).
+Use this reference to handle a failed `Result`. Every result error has a
+`kind` and `reason`. Core and JOSE errors also have a `layer`. Branch on
+those fields. See the [generated error vocabulary](error-parity.md) for the
+source pin and the [HTTP status mapping](../guides/signing-and-verifying.md#reason-to-http-status-recommendation)
+for use in an HTTP handler.
 
-Every failure is a `Result` whose `error` has a stable `kind` and `reason`, and for `core` and `jose` a `layer`. This page says what each reason means and what to do about it. Branch on these values, never on message text. The [error vocabulary](error-parity.md) is the generated list with its pin, and the [status mapping](../guides/signing-and-verifying.md#reason-to-http-status-recommendation) recommends an HTTP status for each. A test checks that this page lists every reason in the vocabulary.
+Stability and additive changes follow the [compatibility contract](compatibility.md).
 
 Adapter errors can carry the underlying error in `error.source`; the [adapter section](#adapter) says when. A few reasons are part of the vocabulary shared with RequestSeal for Elixir and are never returned by this package; they are marked "Not returned here."
 
@@ -113,14 +117,7 @@ Returned by Structured Fields parsing and serialization.
 Returned by `SignatureBase.build`, `SignatureBase.components` and `SignatureBase.parse`,
 and as `detail` of core errors from signing and verification.
 
-`SignatureBase.parse` returns `signature_base/limit` for input above 1,048,576
-bytes. Every other parse refusal, including Structured Fields work limits within
-that byte ceiling, returns the v1.0.0-tied `signature_base/invalid_signature_parameters`.
-Public Elixir 2.0 returns `signature_base/malformed` for those parse refusals.
-Under [ADR 0005](../adr/0005-shared-corpus-and-separate-pins.md), the vocabulary can
-lead or lag the corpus. This package will switch to `malformed` when the whole
-error vocabulary re-pins to the Elixir 2.0.0 release with the corpus under
-[RSC-corpus-repin-2.0](../ROADMAP.md). See [error parity](error-parity.md).
+See [error parity](error-parity.md) for signature-base parse refusals.
 `SignatureBase.components` retains build's errors.
 
 | Reason | Meaning | What to do |

@@ -39,7 +39,7 @@ const now = performance.now.bind(performance);
 /**
  * Emit one event to every attached subscriber. Telemetry is an optional path:
  * a throwing subscriber degrades silently and never fails the operation it
- * observes. Payloads carry closed vocabulary only — never labels, key IDs,
+ * observes. Payloads carry closed vocabulary and omit labels, key IDs,
  * URLs, principals, nonces, bytes, or exception text.
  */
 export function emit(

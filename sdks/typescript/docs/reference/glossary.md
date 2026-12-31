@@ -1,6 +1,6 @@
 # Glossary
 
-One term per concept, as the code and the other pages use it.
+Look up the HTTP, custody, verification and replay terms used in the SDK.
 
 | Term | Meaning | Where it is described |
 | --- | --- | --- |

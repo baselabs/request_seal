@@ -14,10 +14,7 @@ correlation, retryable: false}`.
 `stage` is `attach`, `capture`, `sign`, or `verify`; `attempt` counts client attempts (0 before the
 first); `source` carries the underlying core, custody, or message error. A signing `digest_mismatch` is
 reported as `digest_conflict`. An expired or canceled Context is not wrapped: it returns
-`custody/deadline_exceeded` directly. Native test lanes run Node HTTP and framework adapter contracts in
-real Node subprocesses; Fetch contracts execute on the native runtime.
-
-SSH agent/OpenSSL checks run natively; socket fault and close-event tests use real Node peers.
+`custody/deadline_exceeded` directly.
 
 ## Node HTTP
 
@@ -90,7 +87,7 @@ before reservation; `timeoutMs` defaults to 5,000 and accepts integers from 1 th
 policy and content-option validation occurs after reservation, as with `verifyRequest`. Configure agent
 trust, signed directories, cache, freshness, content, and replay explicitly in `WebBotAuth.Policy`.
 
-OBSERVED: `test/adapters-node-web-bot-auth.test.ts` verifies signed captured HTTP bytes through a
+`test/adapters-node-web-bot-auth.test.ts` verifies signed captured HTTP bytes through a
 caller-configured, signed local TLS directory. The Express program in [the Express
 guide](../guides/web-bot-auth-http.md#express) runs the same `verifyWebBotAuth` call over a directory
 snapshot. Unsigned requests return adapter `request_rejected` with the bounded core source
@@ -122,11 +119,11 @@ token grammar, which permits underscore. Without this option forwarded fields ha
 
 ### Express
 
-OBSERVED: `test/adapters-express.test.ts` , Express 5.2.1, exercises this body-parser hook before
+`test/adapters-express.test.ts`, Express 5.2.1, exercises this body-parser hook before
 URL rewriting and checks parsed JSON against authenticated bytes:
 
 API sketches below use caller-supplied values; runnable examples are in the
-[guides](../../README.md#documentation) .
+[guides](../../README.md#documentation).
 
 ```text
 import {captureBody, verifyRequest} from '@request-seal/core/node-http';
@@ -146,13 +143,13 @@ app.use(async (req, res) => {
 
 This JSON hook needs body framing and a matching JSON content type. Requests without framing and
 non-JSON requests skip it; use `captureRequest` first and parse verified bytes as shown in the
-[Node HTTP guide](../guides/node-http.md#express) . Capture must precede rewriting; `originalUrl`
-supplies the original target when middleware already rewrote `url` . Only identity body-parser input
+[Node HTTP guide](../guides/node-http.md#express). Capture must precede rewriting; `originalUrl`
+supplies the original target when middleware already rewrote `url`. Only identity body-parser input
 belongs in this recipe: set `inflate: false` to prevent decoding before capture.
 
 ### Fastify
 
-OBSERVED: `test/adapters-fastify.test.ts` , Fastify 5.12.5, exercises capture at the request event
+`test/adapters-fastify.test.ts`, Fastify 5.12.5, exercises capture at the request event
 and returns the replay from preParsing. UTF-8 string consumption retains the original bytes;
 decoding that replaces malformed bytes rejects before key resolution.
 
@@ -236,7 +233,7 @@ runtime list beside the verification allowlist is authoritative. Bun string-body
 does not add content-type in the measured lane. Set that header explicitly before signing if coverage
 requires it. Node majors below 24 refuse signing URLs with an empty query delimiter.
 
-OBSERVED in `test/fixtures/adapters-fetch-wire.json` by the wire tests: Node 22.12.0, 22.23.1, and
+The wire tests record in `test/fixtures/adapters-fetch-wire.json` that Node 22.12.0, 22.23.1, and
 23.11.0 drop that delimiter; Node 24.21.0 and 26.11.1 preserve it. Bun signing refuses unusual methods
 and repeated leading slashes whose wire representation was not preserved.
 
@@ -267,8 +264,9 @@ it does not reset per attempt. The default Context deadline is five seconds.
 An explicit init signal replaces the input Request signal; `signal: null` follows the new native
 Request's signal state (Node and Deno reset it; the measured Bun version preserves the aborted state).
 
-Verification is restricted to `FETCH_VERIFICATION_RUNTIMES` , currently `deno:2.5.6` . OBSERVED by
-`test/adapters-fetch-wire.test.ts` and recorded in `test/fixtures/adapters-fetch-wire.json` :
+Verification is restricted to `FETCH_VERIFICATION_RUNTIMES`, currently `deno:2.5.6`. The
+table shows what `test/adapters-fetch-wire.test.ts` records in
+`test/fixtures/adapters-fetch-wire.json`:
 
 | Runtime | Duplicate response field with OWS | Cookie | Set-Cookie | Unusual method |
 | --- | --- | --- | --- | --- |
@@ -296,7 +294,7 @@ a rebuilt Request/Response containing those exact bytes.
 Exact measured versions stay recorded; an unrecorded patch or runtime is not eligible for verification.
 The wire tests assert its refusal while recording its observations. On all other runtime versions both
 verification functions return adapter/invalid_request before option access, body reads, clocks, or key
-work. OBSERVED by `test/adapters-fetch.test.ts`: Deno's gzip fetch strips Content-Encoding and
+work. In `test/adapters-fetch.test.ts`, Deno's gzip fetch strips Content-Encoding and
 Content-Length after decoding.
 
 Therefore required response content checks return body_unavailable even with an absent encoding header.
@@ -308,8 +306,8 @@ decoded body as the wire content.
 The following adapter choices differ from, or are not decided by, the Elixir
 v1.0.0 framework boundaries:
 
-The references below are source observations at tag `v1.0.0` ; line numbers refer to files under
-`lib/request_seal/` .
+The references below are source observations at tag `v1.0.0`; line numbers refer to files under
+`lib/request_seal/`.
 
 - GET or HEAD body signing is refused here. The Finch and Req translations pass
   retained bodies through. Fetch ingress that hides a declared nonempty body is
@@ -324,23 +322,23 @@ The references below are source observations at tag `v1.0.0` ; line numbers refe
   exempt request-related components from response-side lists, subject to core
   signing restrictions.
 - Node capture refuses CONNECT with `invalid_request`, matching
-  `plug/capture.ex:197 to 200`; no CONNECT handling difference remains.
+  `plug/capture.ex:197-200`; no CONNECT handling difference remains.
 - Node `signResponse` can sign without a captured request when no request-related
   components are selected. Plug requires capture even for status-only signing
-  and returns `not_captured` (`plug/sign_response.ex:232 to 235`).
+  and returns `not_captured` (`plug/sign_response.ex:232-235`).
 - Node response signing always sets Date from the sampled clock, replacing an
   existing Date even when it is not covered. Plug adds Date only when covered
-  and absent (`plug/sign_response.ex:244 to 254`).
+  and absent (`plug/sign_response.ex:244-254`).
 - On response-signing failure before headers are sent, Node restores the
   caller's header snapshot, including Date and Content-Length, and leaves
   delivery to the caller. Plug replaces delivery with its `on_failure` status
   and an empty unsigned body, removing delivery and signature fields
-  (`plug/sign_response.ex:288 to 317`).
+  (`plug/sign_response.ex:288-317`).
 - Node and Fetch clients retry only 5xx responses, subject to `maxRetries`;
   transport errors, 408, and 429 do not retry. A 3xx without Location returns
   `invalid_request` while redirects remain. The reference defers whether another
-  attempt runs to Req's retry and redirect steps (`req.ex:25 to 43`), with adapter
-  verification ahead of those steps when selected (`req.ex:301 to 312`).
+  attempt runs to Req's retry and redirect steps (`req.ex:25-43`), with adapter
+  verification ahead of those steps when selected (`req.ex:301-312`).
 
 ## SSH-agent custody
 
@@ -381,7 +379,7 @@ failed connection establishment returns custodian_unavailable; malformed or inco
 custodian_protocol. Verification uses local trusted public material and does not assert continued agent
 possession.
 
-OBSERVED by `test/custody-ssh-agent.test.ts`: generated real OpenSSH keys exercise all eight selectors,
+In `test/custody-ssh-agent.test.ts`, generated real OpenSSH keys exercise all eight selectors,
 removed/absent keys, a faulty protocol peer, deadlines, and OpenSSL verification of every algorithm's
 returned signature.
 
@@ -396,11 +394,11 @@ a stalled producer is canceled through the operation's Context.
 ## Delivery classification
 
 `classify(result)` inspects the actual Result returned by this adapter's `signedFetch` or
-`signedRequest` operation. A successful send with a received status is `"answered"` , except for 502
-and 504, which are `"unknown"` . Failed response verification and every verify-stage failure are
-`"unknown"` : an unverified response does not prove that the origin answered. Other post-send
+`signedRequest` operation. A successful send with a received status is `"answered"`, except for 502
+and 504, which are `"unknown"`. Failed response verification and every verify-stage failure are
+`"unknown"`: an unverified response does not prove that the origin answered. Other post-send
 failures, open-connection resets, socket timeouts, TLS alerts without phase evidence, and
-unrecognized values are also `"unknown"` .
+unrecognized values are also `"unknown"`.
 
 `"refused"` means no attempt of the entire call sent an HTTP request byte. It covers a first pre-send
 attach/sign refusal or a first transport failure with proof that no bytes were sent. After a redirect or
@@ -413,8 +411,8 @@ caller choices.
 
 Only the three-value classification is retained privately. Runtime error codes, messages, stack
 traces and addresses are absent from public Results. Node system errors must identify `getaddrinfo`
-or `connect` in `syscall` ; an undici connect timeout also proves that phase. An error code without
-phase evidence does not. Fetch transport failures on Deno, Bun and browsers are always `"unknown"` ,
+or `connect` in `syscall`; an undici connect timeout also proves that phase. An error code without
+phase evidence does not. Fetch transport failures on Deno, Bun and browsers are always `"unknown"`,
 because these runtimes provide no portable Fetch phase evidence. The Node HTTP client sends HTTP/1.1
 only; its HTTP/2 server support supplies no client REFUSED_STREAM or GOAWAY evidence.
 

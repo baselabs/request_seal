@@ -125,7 +125,7 @@ test('numeric and codec bounds enforce strict rejections', () => {
     assert.equal(huge.ok, false); if (!huge.ok) assert.equal(huge.error.reason, 'limit');
   }
   assert.match(JSON.parse(read('../package.json')).scripts.test, /--unhandled-rejections=strict/);
-  assert.match(read('../docs/reference/error-parity.md'), /unexpected_status: 500–599 \(status-derived\)/);
+  assert.match(read('../docs/reference/error-parity.md'), /unexpected_status: 500 to 599 \(status-derived\)/);
   assert.doesNotMatch(read('../src/context.ts'), /cancelled/);
 });
 test('tamper tests assert exact failure reasons', () => {

@@ -234,8 +234,7 @@ export async function bodyKeys(
       ),
       "invalid_key_set",
     );
-    // A key whose alg names an algorithm this verifier does not use — an
-    // encryption key, or a signing name outside both registries — cannot
+    // A key for encryption or an unrecognized signing algorithm cannot
     // satisfy any signature policy: skip it and keep the rest of the set.
     if (typeof asserted === "string" && assertedJose(asserted) === undefined)
       continue;

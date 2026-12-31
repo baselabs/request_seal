@@ -1,4 +1,6 @@
-# 0004 — A referenced timer exists only while a run is active
+# 0004: A referenced timer exists only while a run is active
+
+Status: Accepted
 
 ## Context
 
@@ -16,4 +18,4 @@ A hung callback must reach its deadline while idle contexts let the process exit
 
 ## Consequences
 
-Callers can create many `Context` values cheaply. Code that wraps a callback must pass `context.signal` to its own I/O to stop real work; the deadline only stops the wait. Timers are the one global resource this module touches, so a change to timer handling needs the child-process tests on all three runtimes. The one test that makes timer reference methods throw skips Deno, whose timer functions the library captures at load, and it prints the reason.
+Callers can create many `Context` values cheaply. Code that wraps a callback must pass `context.signal` to its own I/O to stop real work; the deadline only stops the wait.

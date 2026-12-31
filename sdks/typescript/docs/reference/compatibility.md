@@ -5,11 +5,11 @@ SPDX-License-Identifier: Apache-2.0
 
 # Compatibility and deprecation
 
-This is the compatibility contract for `@request-seal/core` , following
+This is the compatibility contract for `@request-seal/core`, following
 [Semantic Versioning](https://semver.org/) and the public
-[RequestSeal for Elixir compatibility policy](https://github.com/baselabs/request_seal/blob/main/documentation/topics/foundations/compatibility.md)
-. Use it to choose a supported SDK and runtime. Report vulnerabilities as described in
-[SECURITY.md](../../SECURITY.md) .
+[RequestSeal for Elixir compatibility policy](https://github.com/baselabs/request_seal/blob/main/documentation/topics/foundations/compatibility.md).
+Use it to choose a supported SDK and runtime. Report vulnerabilities as described in
+[SECURITY.md](../../SECURITY.md).
 
 ## Before 1.0
 
@@ -55,7 +55,7 @@ A **patch** release fixes defects while preserving the current compatibility lin
 may return a new bounded error reason or detail; callers must keep a catch-all. It never turns a
 refusal into implicit authorization. Raising a supported runtime minimum happens only at a minor
 release, with a changelog entry; exact qualified runtimes are in the
-[runtime matrix](runtime-matrix.md) .
+[runtime matrix](runtime-matrix.md).
 
 ## Security fixes
 

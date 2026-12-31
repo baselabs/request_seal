@@ -11,9 +11,9 @@ callback, `cache` (a caller-owned DiscoveryCache or null), `freshness`
 (`clock`, `maxAge`, `skew`), `content`, and `replay`. These use the generic
 [policy contracts](sign-and-verify.md); expiration is always required and HMAC
 is forbidden. Optional choices are `components` (default `"()"`),
-`maxLifetime` (1–604,800 seconds, default 86,400), `testKeys` (`"reject"` by
+`maxLifetime` (1 to 604,800 seconds, default 86,400), `testKeys` (`"reject"` by
 default or explicit `"allow"` for published test material), `untagged`
-(`"ignore"` by default or `"reject"`), `maxSignatures` (1–64, default 16),
+(`"ignore"` by default or `"reject"`), `maxSignatures` (1 to 64, default 16),
 `fieldSchemas`, and `unresolved` (`"reject"` or `{heldKeys: resolver}`). A held-key
 resolver receives `({label, keyid, tag}, context)` and returns a Result containing
 `{algorithm, key}` or null; the algorithm must equal one of the policy's algorithms,
@@ -49,7 +49,7 @@ caller-owned unsigned snapshots. See [discovery](discovery.md).
 
 `WebBotAuth.verify(message, policy, options)` validates every selected label
 independently. Options are `representation`, `digestState`, `context`, and
-`timeoutMs` (1–300,000, default 5,000). Trust, discovery, verification, content,
+`timeoutMs` (1 to 300,000, default 5,000). Trust, discovery, verification, content,
 and replay share the caller's absolute Context deadline. Agent resolution
 failures carry bounded details; URLs, key IDs, nonces, and callback diagnostics
 never enter errors. Held-key fallback returns only a thumbprint principal and
@@ -110,7 +110,7 @@ caller namespaces or the [profile-aware commitment recipe](replay.md).
 The uncovered label is never included (RFC 9421 Section 7.2.5), so relabeling a
 capture cannot change its claim. Refusing multiple selected signatures prevents
 stripped or recombined captures from producing new set commitments. Hash the
-encoded facts and return a Result containing 1–256 commitment bytes. Retention
+encoded facts and return a Result containing 1 to 256 commitment bytes. Retention
 is the signature's acceptance end, bounded by the clock ceiling. See [replay](replay.md).
 
 Matching the reference, verification reads the freshness clock separately for

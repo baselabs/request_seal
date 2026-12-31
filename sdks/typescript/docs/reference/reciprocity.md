@@ -66,11 +66,9 @@ The full exchange requires the database URL; it never skips a surface. Each peer
 readiness or response wait has a parent-owned deadline. Timeout or caller
 cancellation kills its process group and rejects with the last 8 KiB of each
 output stream. Captures retain at most the last 1 MiB per stream. Mix setup
-failures use the same 8 KiB diagnostic tails. An independent watchdog also ends
-the group when the harness dies, including during Mix startup. Tests SIGKILL the
-harness during delayed startup and after readiness with a peer that ignores
-stdin EOF. The watchdog also detects when its parent no longer matches the
-recorded owner, including when the owner becomes a zombie or is reparented.
+failures use the same 8 KiB diagnostic tails. A separate watchdog ends the process group if the exchange runner exits or
+is killed, including during startup. It also detects a dead or replaced
+parent.
 Closed children are never signaled again. Hex availability is checked with
 closed stdin before Mix starts the driver. Elixir drivers read stdin as raw
 bytes and write encoded JSON as UTF-8 bytes. Locale tests round-trip a non-ASCII
@@ -127,5 +125,4 @@ The corpus and public error vocabulary pin release commit
 `7be50afc500fad4148cbb8368181796858396cd40bb44dd5ad3575bf95c26ea0`;
 its index SHA-256 is `34dcdcae8af03d45d7bf222d46cd368a683b365ae2f470756dd1d461c9ecd798`.
 CI runs the full exchange with locked peers and PostgreSQL and retains its sanitized JSONL artifact.
-Peer or registry failures fail qualification before the release commit lands. The owner then
-dispatches `publish.yml` from the default branch; it stages the inspected archive without rerunning CI.
+Peer or registry failures fail qualification.

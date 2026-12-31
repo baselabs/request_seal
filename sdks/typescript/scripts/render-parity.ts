@@ -4,18 +4,23 @@ import { ERROR_PARITY, ELIXIR_ERROR_PIN, ERROR_RETRYABLE } from '../src/errors/p
 export function renderParity(): string {
   const retryable = Object.entries(ERROR_RETRYABLE).flatMap(([kind, rules]) => {
     const constants = Object.entries(rules).filter(([, rule]) => rule.kind === 'constant' && rule.value).map(([reason]) => `\`${kind}/${reason}\``);
-    const statuses = Object.entries(rules).flatMap(([reason, rule]) => rule.kind === 'constant' ? [] : [`${kind}/${reason}: ${rule.minimum}–${rule.maximum} (status-derived)`]);
+    const statuses = Object.entries(rules).flatMap(([reason, rule]) => rule.kind === 'constant' ? [] : [`${kind}/${reason}: ${rule.minimum} to ${rule.maximum} (status-derived)`]);
     return [...(constants.length ? [`${kind}: ${constants.join(', ')}.`] : []), ...statuses];
   }).join(' · ');
   return `# Error parity
 
-OBSERVED: extraction with \`REQUEST_SEAL_REPO=<reference-repo> node --experimental-strip-types --no-warnings scripts/extract-elixir-reasons.ts ${ELIXIR_ERROR_PIN} <output.json>\` reads pinned constructors and call sites through Git. Core and JOSE pairs follow helper arguments, defaults, guards, and variable bindings. Parameterized helper layers resolve only from bindings at actual call sites. The internal JOSE worker is called with the crypto layer, so JOSE deadline errors exist only on that layer. Structured Fields and Digest have open Elixir reason types: their reasons come from call sites; moduledoc lists only cross-check the extraction.
+Use this reference to compare the TypeScript error vocabulary with the
+pinned Elixir release. The baseline is Elixir \`v1.0.0\` (commit ${ELIXIR_ERROR_PIN}). The
+corpus has its own pin to the same release. This table also includes
+nonretryable \`store_indeterminate\` reasons shared with current Elixir.
 
-The baseline error vocabulary is pinned to v1.0.0 (release commit ${ELIXIR_ERROR_PIN}); the shared corpus is vendored from the same release's verified assets. The table also includes the nonretryable \`store_indeterminate\` replay reasons shared with the current Elixir library.
+The pins are independent ([ADR 0005](../adr/0005-shared-corpus-and-separate-pins.md)).
+Signature-base parsing returns \`signature_base/limit\` above 1,048,576 bytes.
+For all other parse refusals, this package returns
+\`signature_base/invalid_signature_parameters\` and Elixir 2.0 returns
+\`signature_base/malformed\`.
 
-Under [ADR 0005](../adr/0005-shared-corpus-and-separate-pins.md), the error vocabulary can lead or lag the corpus. Signature-base parsing follows public Elixir 2.0's validation, but this package returns the v1.0.0-tied \`signature_base/invalid_signature_parameters\` for every parse refusal except input above 1,048,576 bytes (\`signature_base/limit\`). Public Elixir 2.0 returns \`signature_base/malformed\` for those parse refusals. This package will switch to \`malformed\` when the whole error vocabulary re-pins to the Elixir 2.0.0 release with the corpus under [RSC-corpus-repin-2.0](../ROADMAP.md).
-
-Extension-profile reasons are defined by extension packages and arrive with the profile row. The core layer union does not include \`profile\`.
+Extension-profile reasons are defined by extension packages. The core layer union does not include \`profile\`.
 
 Errors are frozen plain objects, branded by a private WeakSet for their type. Fields mirror the corresponding Elixir struct, with \`kind\` as the discriminant. Core and Adapter generate a 16-character lowercase hex correlation; JOSE correlation is null. Other kinds carry no correlation. Core \`message\` is null except for \`signer_algorithm_mismatch\`, which uses \"signer algorithm does not match signature specification\". Core \`source\` is null except for handle \`signing_failed\`, where it carries a branded, bounded custody error; the outer retryable value remains false. Constructors are internal. Every constructor takes a per-kind reason literal union. An unknown runtime reason or an invalid core or JOSE (layer, reason) pair throws \`TypeError\`, a programmer error equivalent to Elixir's \`FunctionClauseError\`; it never silently substitutes another reason. This TypeScript vocabulary bounds even Elixir's open reason types to the pinned call sites.
 

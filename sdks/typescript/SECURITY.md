@@ -5,7 +5,11 @@ SPDX-License-Identifier: Apache-2.0
 
 # Security
 
-Report vulnerabilities privately with GitHub private vulnerability reporting: open the repository's **Security** tab and choose **Report a vulnerability**, or go straight to the [private report form](https://github.com/baselabs/request_seal/security/advisories/new). Only you and the repository maintainers can see the report. Do not open a public issue for a vulnerability.
+Use the [private vulnerability form](https://github.com/baselabs/request_seal/security/advisories/new)
+to report a security issue in the TypeScript package. GitHub also exposes
+the form under **Security** and **Report a vulnerability**. Reports are
+visible to the reporter and the maintainers. Do not report a vulnerability
+in a public issue.
 
 Include the affected versions and a reproduction. Avoid private keys or live credentials.
 

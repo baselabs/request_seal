@@ -31,14 +31,14 @@ exact configured spelling and require a non-root document path; `/` rejects
 even with a query (CIMD-03 Section 3). URLs require HTTPS and reject
 userinfo, fragments, malformed escapes, dot segments, and escaped line breaks.
 `DiscoverySource.directoryId()` returns a Result containing whether a directory
-ID has 1–256 printable ASCII bytes.
+ID has 1 to 256 printable ASCII bytes.
 
 Sources accept `keyId`, `cacerts`, `permittedAddresses`, `revoked`,
 `requireSignedDirectory`, `redirectScope`, and the numeric settings below.
 Numeric settings may instead appear together in `limits`; supplying a setting
 in both places rejects. Unknown keys reject. Options are owned snapshots.
 DER CA certificates and body buffers are copied on entry. `cacerts` defaults to
-`"os"` or holds 1–256 DER certificates; `revoked` holds at most 256 thumbprints;
+`"os"` or holds 1 to 256 DER certificates; `revoked` holds at most 256 thumbprints;
 `permittedAddresses` holds at most 16 entries; `minTtl` must not exceed `maxTtl`.
 
 | Setting | Default | Ceiling |

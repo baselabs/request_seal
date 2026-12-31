@@ -48,7 +48,7 @@ export function bounded(
     : coreError(reason, layer);
 }
 /** The entry-point fault envelope: verify and sign are total, and an
- * unexpected fault is a bounded internal error — never an escaping throw —
+ * unexpected fault returns a bounded internal error
  * with the exception class observable in detail. */
 export function envelope(e: unknown) {
   return isRequestSealError(e)
