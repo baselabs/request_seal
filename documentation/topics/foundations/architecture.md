@@ -379,7 +379,7 @@ Each adapter must refuse when its framework cannot supply a required component f
 | Finch | `:finch` | `RequestSeal.Finch` | Sign requests and verify responses against the exact sent request |
 | Ash | `:ash` | `RequestSeal.Ash` | Map verified facts to actors, tenants, and scopes with authorization enabled |
 | ash_onetime | `:ash_onetime` | `RequestSeal.Replay.AshOnetime` | Recommended durable atomic replay with caller-owned Postgres |
-| ash_hooks | `:ash_hooks` | `RequestSeal.AshHooks.Http`, `RequestSeal.AshHooks` | Sign deliveries and verify ingress; ash_hooks owns transport and ledger |
+| ash_hooks | `:ash_hooks` | `RequestSeal.AshHooks.Http`, `RequestSeal.AshHooks`, `RequestSeal.AshHooks.Custody` | Sign deliveries, verify ingress, and seal webhook keys in a host-owned Ash store. ash_hooks owns transport and ledger. |
 | PostgreSQL replay | `:postgrex` | `RequestSeal.Replay.Postgres` | Atomically claim nonces using your connection and table |
 
 ## TypeScript counterpart and conformance

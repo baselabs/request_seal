@@ -32,6 +32,11 @@ FLOOR_COVERAGE = {
     ),
     "ash_hooks": (
         "test/ash_hooks_test.exs", "test/support/owned_database.ex", "test/support/owned_hooks.ex",
+        "test/ash_hooks_custody_test.exs", "test/ash_hooks_custody_tenant_test.exs",
+        "test/ash_hooks_custody_directory_test.exs", "test/ash_hooks_custody_lifecycle_test.exs",
+        "test/ash_hooks_custody_verifier_test.exs", "test/guides/webhook_key_custody_test.exs",
+        "test/support/owned_hooks_custody.ex", "test/support/owned_hooks_custody_lifecycle.ex",
+        "test/support/docs_examples.ex", "test/support/postgres_fault_proxy.ex",
     ),
 }
 
@@ -115,7 +120,20 @@ def floor_files(dependencies):
     return sorted({relative for name in dependencies for relative in FLOOR_COVERAGE[name]})
 
 
-def check(elixir, runtime_path, source):
+def check(elixir, runtime_path, source, ash_hooks_floor=None):
+    custody_modules = (
+        "RequestSeal.AshHooks.Custody",
+        "RequestSeal.AshHooks.Custody.Schema",
+        "RequestSeal.AshHooks.Custody.VerifyStore",
+        "RequestSeal.AshHooks.Custody.Custodian",
+        "RequestSeal.AshHooks.Custody.Keyring",
+        "RequestSeal.AshHooks.Custody.Keyring.Directory",
+    )
+    ash_hooks = ash_hooks_floor is not None
+    optional_dependency = f", {{:ash_hooks, {json.dumps(ash_hooks_floor)}}}" if ash_hooks else ""
+    expected = "true" if ash_hooks else "false"
+    custody_checks = "\n".join(f"{expected} = Code.ensure_loaded?({module})" for module in custody_modules)
+
     with temporary_directory(prefix="requestseal-consumer-") as name:
         project = Path(name)
         (project / "config").mkdir()
@@ -124,7 +142,8 @@ def check(elixir, runtime_path, source):
             "defmodule CoreConsumer.MixProject do\n"
             "  use Mix.Project\n"
             f"  def project, do: [app: :core_consumer, version: \"0.0.0\", elixir: {json.dumps(elixir)}, "
-            "deps: [{:request_seal, path: System.fetch_env!(\"REQUESTSEAL_CONSUMER_PATH\")}]]\n"
+            "deps: [{:request_seal, path: System.fetch_env!(\"REQUESTSEAL_CONSUMER_PATH\")}"
+            f"{optional_dependency}]]\n"
             "  def application, do: [extra_applications: [:request_seal]]\n"
             "end\n"
         )
@@ -138,7 +157,12 @@ def check(elixir, runtime_path, source):
         commands = [
             ["mix", "deps.get"],
             ["mix", "compile", "--warnings-as-errors"],
-            ["mix", "run", "--no-compile", "-e", """
+            ["mix", "run", "--no-compile", "-e", custody_checks + ("""
+false = Code.ensure_loaded?(AshOnetime.Transaction)
+false = Code.ensure_loaded?(AshPostgres.DataLayer)
+true = Code.ensure_loaded?(AshHooks.Custody)
+IO.puts("PASS: fresh ash_hooks consumer compiles custody without AshOnetime or AshPostgres")
+""" if ash_hooks else """
 false = Code.ensure_loaded?(Req)
 false = Code.ensure_loaded?(Finch)
 false = Code.ensure_loaded?(Plug.Conn)
@@ -183,15 +207,17 @@ spec = %{label: "sig", algorithm: "ed25519", components: components,
 true = response.related_request == request
 :ok = RequestSeal.Custody.Local.release(handle)
 IO.puts("PASS: fresh consumer builds, signs, and verifies core without Req/Finch/Plug/Bandit/Phoenix")
-"""],
+""")],
         ]
         for command in commands:
-            run(command, cwd=project, env=env, check=True, timeout=180)
+            run(command, cwd=project, env=env, check=True, timeout=1200 if ash_hooks else 180)
 
 
 def check_client_floors(elixir, runtime_path, source):
     metadata = dependency_metadata(runtime_path)
     published = {name: dependency for name, dependency in metadata.items() if dependency["published"]}
+    if "ash_hooks" in published:
+        check(elixir, runtime_path, source, published["ash_hooks"]["floor"])
     files = floor_files(published)
     test_tools = sorted({tool for name in published for tool in FLOOR_TEST_TOOLS.get(name, ())})
     dependencies = []

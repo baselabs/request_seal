@@ -101,11 +101,15 @@ claim the same required nonce again in the provider helper after Plug has spent 
 
 ## Sign deliveries
 
-Supply your existing `deliveries` and `endpoints` resource modules and a
-`secret_resolver` implementing ash_hooks' public contract. The endpoint still
-needs its Standard Webhooks secret reference; ash_hooks adds those headers first,
-then this adapter appends RFC 9421 fields over the final method, URL, headers,
-and exact body. Neither the payload nor covered headers may change afterward.
+Supply your `deliveries` and `endpoints` resource modules. For legacy secret
+references, pass a `secret_resolver` implementing ash_hooks' public contract as
+shown below. For custody-backed Standard Webhooks slots, configure the endpoint's
+custodian and key registry instead. See [webhook key custody](webhook-key-custody.md).
+
+ash_hooks adds the Standard Webhooks headers first. This adapter then appends
+RFC 9421 fields over the final method, URL, headers, and exact body using the
+separate RFC 9421 signing handle. Keep the payload and covered headers intact
+after signing.
 
 ```elixir
 config = [
@@ -119,7 +123,7 @@ config = [
 
 With an existing pending `delivery` row, run the delivery driver. When you move the host's outbound
 resources to ash_hooks 4, follow its [upgrade
-guide](https://hexdocs.pm/ash_hooks/4.0.0/upgrading.html#typed-outbound-cutover) for typed events and
+guide](https://hexdocs.pm/ash_hooks/upgrading.html#typed-outbound-cutover) for typed events and
 delivery storage. The adapter signs the bytes saved by ash_hooks.
 
 ```elixir

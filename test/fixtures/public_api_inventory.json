@@ -29,6 +29,19 @@
   "RequestSeal.AshHooks": [
     "function verify_signature/4"
   ],
+  "RequestSeal.AshHooks.Custody": [],
+  "RequestSeal.AshHooks.Custody.Custodian": [],
+  "RequestSeal.AshHooks.Custody.Keyring": [
+    "callback current_key/0",
+    "callback fetch_key/1",
+    "type error/0",
+    "type id/0",
+    "type key/0"
+  ],
+  "RequestSeal.AshHooks.Custody.Keyring.Directory": [
+    "function current_key/1",
+    "function fetch_key/2"
+  ],
   "RequestSeal.AshHooks.Http": [
     "function request/5"
   ],

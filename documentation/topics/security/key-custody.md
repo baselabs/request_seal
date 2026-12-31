@@ -15,6 +15,8 @@ then run these examples in `iex -S mix`. Ed25519 follows
 [RFC 7638](https://www.rfc-editor.org/rfc/rfc7638.html) and
 [RFC 8037](https://www.rfc-editor.org/rfc/rfc8037.html).
 
+For Standard Webhooks signing slots and inbound sender keys managed by ash_hooks,
+use [webhook key custody](../../how-to/webhook-key-custody.md).
 
 `RequestSeal.Custody.Local.generate/2` creates fresh keys inside a sensitive holder; the caller
 receives a handle. RSA requires `bits: 2048 | 3072 | 4096`; ECDH-ES requires

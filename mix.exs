@@ -23,6 +23,7 @@ defmodule RequestSeal.MixProject do
     "documentation/tutorials/req-and-finch.md",
     "documentation/how-to/ash.md",
     "documentation/how-to/ash-hooks.md",
+    "documentation/how-to/webhook-key-custody.md",
     "documentation/how-to/decision-hook.md",
     "documentation/how-to/credential-proxy.md",
     "documentation/tutorials/web-bot-auth.md",
@@ -137,13 +138,18 @@ defmodule RequestSeal.MixProject do
             RequestSeal.KeyHandle,
             RequestSeal.KeyIdentity,
             RequestSeal.DenySet,
-            ~r/^RequestSeal\.Custody(\.|$)/
+            ~r/^RequestSeal\.Custody(\.|$)/,
+            ~r/^RequestSeal\.AshHooks\.Custody(\.|$)/
           ],
           Discovery: ~r/^RequestSeal\.Discovery(\.|$)/,
           Replay: ~r/^RequestSeal\.(Replay|Idempotency|Journal)(\.|$)/,
           JOSE: ~r/^RequestSeal\.JOSE(\.|$)/,
           "Web Bot Auth": ~r/^RequestSeal\.WebBotAuth(\.|$)/,
-          Integrations: ~r/^RequestSeal\.(Req|Finch|Plug|Ash|AshHooks|AshOnetime|Adapter)(\.|$)/,
+          Integrations: [
+            ~r/^RequestSeal\.(Req|Finch|Plug|Ash|AshOnetime|Adapter)(\.|$)/,
+            RequestSeal.AshHooks,
+            RequestSeal.AshHooks.Http
+          ],
           Profiles: [RequestSeal.Profile]
         ]
       ]

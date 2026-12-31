@@ -63,6 +63,7 @@ SOURCE_DOCUMENTS = {"AGENTS.md", "test/fixtures/web_bot_auth/PROVENANCE.md"} | {
         "0046-compact-jws-inputs-and-quorum",
         "0047-historical-and-offline-discovery",
         "0048-outbound-delivery-evidence",
+        "0049-webhook-key-custody",
     )
 }
 GIT_INSTALL = re.compile(

@@ -45,6 +45,8 @@ dependencies.
    give callers only the wrapper. Anyone with the inner handle bypasses the gate.
    Keep MAC use on dedicated `[:mac]` handles and pass their assigned purpose to
    `RequestSeal.Custody.mac/4`. See [key custody](documentation/topics/security/key-custody.md).
+   For ash_hooks slots, use a host-owned store and keyring as described in
+   [webhook key custody](documentation/how-to/webhook-key-custody.md).
 9. Retire public keys with a caller-owned `RequestSeal.DenySet` on signing,
    verification, and encryption. When a leaf key arrives in a certificate,
    validate its path with `RequestSeal.PublicKey.from_certificate_chain/3`
