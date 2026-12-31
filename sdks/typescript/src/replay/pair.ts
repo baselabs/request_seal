@@ -21,7 +21,8 @@ async function invoke<T>(operation: 'claim' | 'sweep', position: 'destination' |
       result = err(replayError('store_failed'));
     }
   }
-  const outcome = result.ok ? (result.value === 'claimed' || result.value === 'already_claimed' ? result.value : 'ok') : 'error';
+  const value: unknown = result.ok ? result.value : undefined;
+  const outcome = !result.ok ? 'error' : value === 'claimed' || value === 'already_claimed' ? value : 'ok';
   emitReplayPair(operation, position, monotonicMs() - started, outcome, result.ok ? undefined : result.error);
   return result;
 }

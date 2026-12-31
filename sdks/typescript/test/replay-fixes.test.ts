@@ -7,7 +7,7 @@ import {delimiter, join} from 'node:path';
 import * as api from '../src/index.ts';
 import {createNodeHasher} from '../src/node_hasher.ts';
 import {replayError} from '../src/errors/types.ts';
-function value<T>(r: api.ReplayStoreResult<T>): T {if (!r.ok) throw r.error; return r.value;}
+function value<T>(r: Readonly<{ok: true; value: T}> | Readonly<{ok: false; error: unknown}>): T {if (!r.ok) throw r.error; return r.value;}
 const context = () => value(api.withDeadline({timeoutMs: 10000}));
 async function setup() {
   const handle = value(await api.Custody.local('ed25519', await readFile('test/fixtures/upstream/crypto/ed25519_private.pem', 'utf8')));

@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import * as api from '../src/index.ts';
 import {coreError} from '../src/errors/types.ts';
 const A = api as any;
-function value<T>(r: api.ReplayStoreResult<T>): T { assert.equal(r.ok, true, JSON.stringify(r)); if (!r.ok) throw new Error('Rejected result'); return r.value; }
+function value<T>(r: Readonly<{ok: true; value: T}> | Readonly<{ok: false; error: unknown}>): T { assert.equal(r.ok, true, JSON.stringify(r)); if (!r.ok) throw new Error('Rejected result'); return r.value; }
 
 function expectCoreError(result: api.Result<unknown>, reason: api.CoreError['reason'], layer: api.CoreError['layer']): void {
   assert.ok(!result.ok && result.error.kind === 'core');
