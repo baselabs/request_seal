@@ -1,8 +1,8 @@
 defmodule RequestSeal.Custody.Error do
   @moduledoc """
   Bounded custody failures. No exception, reference, key, socket path, peer text,
-  or input bytes are retained. Only `:deadline_exceeded` and
-  `:custodian_unavailable` are retryable; callers decide whether replay is safe.
+  or input bytes are retained. `:deadline_exceeded`, `:custodian_unavailable`,
+  and `:gate_unavailable` are retryable. Callers decide whether replay is safe.
 
   Reasons:
 
@@ -12,6 +12,7 @@ defmodule RequestSeal.Custody.Error do
     explicitly unimplemented selection; no fallback.
   * `:invalid_key`, `:key_mismatch`: invalid material or incompatible binding.
   * `:issued_for_mismatch`: the requested purpose differs from the handle.
+  * `:digest_mismatch`: the declared SHA-256 differs from the signing input.
   * `:gate_malformed_base`, `:gate_coverage`, `:gate_window`: malformed
     canonical base, missing configured metadata or coverage, or invalid time.
   * `:gate_denied`, `:gate_unavailable`, `:gate_mismatch`: port refusal, invalid
@@ -36,13 +37,18 @@ defmodule RequestSeal.Custody.Error do
               invalid_key key_mismatch key_denied key_fingerprint_unknown invalid_data invalid_signature unsupported_format invalid_signing_output
               no_public_key key_not_found unavailable deadline_exceeded custodian_unavailable
               custodian_rejected custodian_protocol custodian_failure decryption_failed limit
-              issued_for_mismatch gate_malformed_base gate_coverage gate_window gate_denied
+              issued_for_mismatch digest_mismatch gate_malformed_base gate_coverage gate_window
+              gate_denied
               gate_unavailable gate_mismatch gate_spent gate_store_failed gate_unrecorded)a
   @type reason :: unquote(Enum.reduce(@reasons, &{:|, [], [&1, &2]}))
   @type t :: %__MODULE__{reason: reason(), retryable: boolean()}
   @doc false
   def new(reason) do
     reason = if reason in @reasons, do: reason, else: :custodian_failure
-    %__MODULE__{reason: reason, retryable: reason in [:deadline_exceeded, :custodian_unavailable]}
+
+    %__MODULE__{
+      reason: reason,
+      retryable: reason in [:deadline_exceeded, :custodian_unavailable, :gate_unavailable]
+    }
   end
 end

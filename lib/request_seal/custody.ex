@@ -36,9 +36,11 @@ defmodule RequestSeal.Custody do
   """
   alias RequestSeal.{Fingerprint, KeyHandle, KeyIdentity, PublicKey}
   alias RequestSeal.Custody.{Cleanup, Context, Derivation, DeriveRequest, Error, Sink, Support}
+  alias RequestSeal.Custody.Gate
   import Support, only: [fail: 1, ensure: 2]
 
   @capabilities [:sign, :verify, :wrap, :unwrap, :derive, :mac]
+  @signing_holders [RequestSeal.Custody.Local, RequestSeal.Custody.SSHAgent, Gate]
 
   @type capability :: :sign | :verify | :wrap | :unwrap | :derive | :mac
   @type key_algorithm :: {:jwe, binary()}
@@ -499,6 +501,8 @@ defmodule RequestSeal.Custody do
       unassigned custody.
     * `:operation` - `:http` for canonical HTTP bases, `:jws` for compact JWS
       signing input, or `:raw` (the default) for unassigned, ungated custody.
+    * `:declared_digest` - the exact 32-byte SHA-256 of `bytes`. A different
+      digest returns `:digest_mismatch` before key use or admission.
 
   Unknown, duplicate, out-of-range, or non-integer options return
   `:invalid_options` before the handle is checked.
@@ -513,8 +517,8 @@ defmodule RequestSeal.Custody do
       not fit the key's family), `:issued_for_mismatch` (the requested purpose
       differs from the handle), `:invalid_data` (malformed protocol input,
       nonbinary bytes, or bytes beyond `:max_bytes`),
-      `:deadline_exceeded`, `:key_not_found` (local holder released or stopped, or
-      agent key removed), `:invalid_signing_output` (the custodian returned a
+      `:deadline_exceeded`, `:digest_mismatch`, `:key_not_found` (a stopped holder
+      or removed agent key), `:invalid_signing_output` (the custodian returned a
       non-binary, empty, or over-16,384-byte signature), and `:custodian_failure`.
       Custodian reasons pass through: both built-in custodians return
       `:key_mismatch` when the handle's algorithm or purpose differs from
@@ -554,8 +558,38 @@ defmodule RequestSeal.Custody do
         data!(bytes, max)
         [bytes]
       end,
-      [:timeout, :max_bytes, :issued_for, :operation]
+      [:timeout, :max_bytes, :issued_for, :operation, :declared_digest]
     )
+  end
+
+  @doc """
+  Prove that a live signing handle holds the expected public key.
+
+  Compares public-key thumbprints, then signs and verifies a fresh challenge
+  under one deadline. The challenge is the ASCII string
+  `request-seal custody confirmation v1`, a zero byte, and 32 random bytes.
+  The proof uses public material alone. JWK restrictions still apply to
+  ordinary signing and verification.
+
+  Pass the expected `t:RequestSeal.PublicKey.t/0`, the handle's `:issued_for`
+  purpose if assigned, and optionally `:timeout` (1 to 300,000 ms, default
+  5,000). Returns `:ok` or a `RequestSeal.Custody.Error`, including
+  `:key_mismatch` for a different key, `:issued_for_mismatch` for a different
+  purpose, `:unsupported_operation` for a gated or nonsigning handle, and
+  `:no_public_key` for a symmetric signing handle.
+  An unassigned custodian without an assignment callback receives the
+  challenge as ordinary raw signing input.
+
+      iex> {:ok, handle} = RequestSeal.Custody.Local.generate("ed25519", [])
+      iex> {:ok, key} = RequestSeal.Custody.public_key(handle)
+      iex> RequestSeal.Custody.confirm(handle, key)
+      :ok
+      iex> RequestSeal.Custody.release(handle)
+      :ok
+  """
+  @spec confirm(KeyHandle.t(), PublicKey.t(), keyword()) :: :ok | {:error, Error.t()}
+  def confirm(handle, expected, opts \\ []) do
+    operation(handle, :confirm, opts, fn _ -> [expected] end, [:timeout, :issued_for])
   end
 
   @doc """
@@ -833,6 +867,9 @@ defmodule RequestSeal.Custody do
   four-byte big-endian byte count and exact bytes.
 
   The optional `:timeout` bounds custody work (1 to 300,000 ms, default 5,000).
+  The requested `:issued_for` must match the retained purpose, including nil.
+  A mismatch returns `:issued_for_mismatch`. Edited handle metadata returns
+  `:key_mismatch` when it differs from the retained binding.
   Returns a 32-byte tag. Unsupported capability or a missing callback yields
   `:unsupported_operation`. Invalid labels or options yield `:invalid_options`.
   Invalid fields yield `:invalid_data`. The operation emits no telemetry.
@@ -847,11 +884,17 @@ defmodule RequestSeal.Custody do
   @spec mac(KeyHandle.t(), binary(), [binary()], keyword()) ::
           {:ok, <<_::256>>} | {:error, Error.t()}
   def mac(handle, label, fields, opts \\ []) do
-    operation(handle, :mac, opts, fn _ ->
-      ensure(Fingerprint.mac_label?(label), :invalid_options)
-      ensure(match?({:ok, _}, Fingerprint.frame(fields, 1_048_576)), :invalid_data)
-      [label, fields]
-    end)
+    operation(
+      handle,
+      :mac,
+      opts,
+      fn _ ->
+        ensure(Fingerprint.mac_label?(label), :invalid_options)
+        ensure(match?({:ok, _}, Fingerprint.frame(fields, 1_048_576)), :invalid_data)
+        [label, fields]
+      end,
+      [:timeout, :issued_for]
+    )
   end
 
   defp operation(handle, op, opts, args, allowed \\ [:timeout]) do
@@ -859,22 +902,31 @@ defmodule RequestSeal.Custody do
       fn ->
         timeout = Support.timeout(opts, allowed)
         max = Support.max_bytes(Keyword.take(opts, [:max_bytes]))
+        digest = Keyword.get(opts, :declared_digest)
+
+        ensure(
+          not Keyword.has_key?(opts, :declared_digest) or match?(<<_::256>>, digest),
+          :invalid_options
+        )
+
         handle!(handle)
         purpose = Keyword.get(opts, :issued_for)
         ensure(KeyHandle.purpose?(purpose), :invalid_options)
         protocol = Keyword.get(opts, :operation, :raw)
         ensure(protocol in [:raw, :http, :jws], :invalid_options)
 
-        if op in [:sign, :verify] do
+        if op in [:sign, :verify, :confirm] do
           ensure(purpose == handle.issued_for, :issued_for_mismatch)
 
-          if purpose != nil do
+          if purpose != nil and op != :confirm do
             ensure(protocol == KeyHandle.family(handle.algorithm), :unsupported_operation)
           end
         end
 
+        capability = if(op == :confirm, do: :sign, else: op)
+
         ensure(
-          op not in [:sign, :verify, :wrap, :mac] or op in handle.capabilities,
+          op not in [:sign, :verify, :wrap, :mac, :confirm] or capability in handle.capabilities,
           :unsupported_operation
         )
 
@@ -896,11 +948,11 @@ defmodule RequestSeal.Custody do
             handle
           )
 
-        protocol = if(op == :binding, do: :binding, else: protocol)
-        context = %{context | issued_for: purpose, operation: protocol}
+        protocol = if(op in [:binding, :confirm], do: op, else: protocol)
+        context = %{context | issued_for: purpose, operation: protocol, declared_digest: digest}
 
         case run(context, fn -> invoke(handle, op, args, context) end) do
-          {:ok, :ok} when op in [:verify, :release] -> :ok
+          {:ok, :ok} when op in [:verify, :release, :confirm] -> :ok
           result -> result
         end
       end,
@@ -996,7 +1048,7 @@ defmodule RequestSeal.Custody do
 
   # These holders check the retained assignment in the same call that uses the key.
   defp check_signing_assignment!(%KeyHandle{custodian: custodian}, _)
-       when custodian in [RequestSeal.Custody.Local, RequestSeal.Custody.SSHAgent],
+       when custodian in @signing_holders,
        do: :ok
 
   defp check_signing_assignment!(handle, context) do
@@ -1020,6 +1072,40 @@ defmodule RequestSeal.Custody do
   defp check_retained!(handle, algorithm, purpose) do
     ensure(KeyHandle.purpose?(purpose), :custodian_failure)
     ensure(algorithm == handle.algorithm and purpose == handle.issued_for, :key_mismatch)
+  end
+
+  @doc false
+  def gate_assignment!(handle, context) do
+    handle!(handle)
+    ensure(:sign in handle.capabilities, :unsupported_operation)
+    context = %{bind_context(context, handle) | operation: :binding}
+
+    case assignment_interface(handle.custodian) do
+      :binding when handle.custodian != Gate ->
+        binding_metadata!(handle, context)
+
+      interface when interface in [:assignment, :binding] ->
+        check_assignment!(handle, context)
+        nil
+
+      :legacy ->
+        ensure(handle.issued_for == nil, :unsupported_operation)
+        nil
+    end
+  end
+
+  @doc false
+  def gate_binding!(handle, context) do
+    ensure(function_exported?(handle.custodian, :binding, 2), :unsupported_operation)
+    binding_metadata!(handle, %{bind_context(context, handle) | operation: :binding})
+  end
+
+  @doc false
+  def gate_sign(handle, bytes, context) do
+    # The wrapper's worker is the immediate caller of the inner operation.
+    # Its death cancels inner work while the original deadline still applies.
+    inner = bind_context(%{context | owner: self()}, handle)
+    invoke(handle, :sign, [bytes], inner)
   end
 
   defp invoke(handle, :verify, [bytes, signature, :custodian], context) do
@@ -1052,8 +1138,43 @@ defmodule RequestSeal.Custody do
   end
 
   defp invoke(handle, :sign, [bytes], context) do
+    unless handle.custodian in @signing_holders do
+      Support.declared_digest!(bytes, context.declared_digest)
+    end
+
     check_signing_assignment!(handle, context)
     normalize(:sign, handle.custodian.sign(handle.ref, handle.algorithm, bytes, context))
+  end
+
+  defp invoke(%KeyHandle{custodian: Gate}, :confirm, [_], _), do: fail(:unsupported_operation)
+
+  defp invoke(handle, :confirm, [expected], context) do
+    expected_id = Support.unwrap(PublicKey.thumbprint(expected))
+
+    public =
+      cond do
+        handle.custodian == RequestSeal.Custody.Local ->
+          read_binding!(handle, context) || fail(:no_public_key)
+
+        handle.algorithm in ["hmac-sha256", {:jws, "HS256"}] ->
+          fail(:no_public_key)
+
+        true ->
+          Support.unwrap(invoke(handle, :public_key, [], context))
+      end
+
+    held_id = Support.unwrap(PublicKey.thumbprint(public))
+    ensure(:crypto.hash_equals(expected_id, held_id), :key_mismatch)
+
+    context =
+      if assignment_interface(handle.custodian) == :legacy,
+        do: %{context | operation: :raw},
+        else: context
+
+    bytes = Support.confirmation_challenge()
+    signature = Support.unwrap(invoke(handle, :sign, [bytes], context))
+    verification_key = Support.unwrap(PublicKey.import(public.material, :raw))
+    verify_public(handle.algorithm, bytes, signature, verification_key) |> Support.unwrap()
   end
 
   defp invoke(handle, :wrap, args, context),
@@ -1084,8 +1205,13 @@ defmodule RequestSeal.Custody do
      }}
   end
 
-  defp invoke(handle, :mac, [label, fields], context),
-    do: normalize(:mac, handle.custodian.mac(handle.ref, label, fields, context))
+  defp invoke(handle, :mac, [label, fields], context) do
+    if handle.custodian != RequestSeal.Custody.Local do
+      ensure(context.issued_for == handle.issued_for, :issued_for_mismatch)
+    end
+
+    normalize(:mac, handle.custodian.mac(handle.ref, label, fields, context))
+  end
 
   defp invoke(handle, :release, [], context),
     do: normalize(:release, handle.custodian.release(handle.ref, context))
@@ -1093,11 +1219,17 @@ defmodule RequestSeal.Custody do
   defp invoke(handle, op, [], _), do: normalize(op, apply(handle.custodian, op, [handle.ref]))
 
   defp read_binding!(handle, context) do
+    binding_metadata!(handle, context).public_key
+  end
+
+  defp binding_metadata!(handle, context) do
     case handle.custodian.binding(handle.ref, context) do
       {:ok, %{algorithm: algorithm, issued_for: issued_for, public_key: public} = binding}
       when map_size(binding) == 3 ->
         check_retained!(handle, algorithm, issued_for)
-        if public != nil, do: Support.unwrap(normalize(:public_key, {:ok, public}))
+
+        if public != nil, do: PublicKey.validate!(public)
+        binding
 
       result ->
         Support.unwrap(normalize(:binding, result))

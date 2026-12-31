@@ -25,6 +25,8 @@ defmodule RequestSeal.Custody.Local.Owner do
   During restart, `:owner_unavailable` means wait for the supervised owner to
   become available before fetching again. A file that disappears or changes
   identity after its initial checks reports `:insecure_file`.
+  Enable `reserve/3` to bind a generated signing key to an operation ID and
+  digest for the lifetime of the owner.
   Abnormal exits retain a bounded atom reason; private reason terms are discarded.
   Loading the library starts nothing.
   """
@@ -46,8 +48,13 @@ defmodule RequestSeal.Custody.Local.Owner do
             {atom(),
              {binary(), source()}
              | {binary(), source(),
-                [deny: RequestSeal.DenySet.t() | nil, expected_thumbprint: binary()]}}
-          ]
+                [
+                  deny: RequestSeal.DenySet.t() | nil,
+                  expected_thumbprint: binary(),
+                  issued_for: atom()
+                ]}}
+          ],
+          reservation_capacity: 0..1024
         ]
   @max_source_bytes 4_096
 
@@ -56,7 +63,7 @@ defmodule RequestSeal.Custody.Local.Owner do
 
   ## Parameters
 
-    * `opts` - the same `:name` and `:keys` options as `start_link/1`.
+    * `opts` - the options of `start_link/1`.
 
   ## Returns
 
@@ -87,8 +94,9 @@ defmodule RequestSeal.Custody.Local.Owner do
   @spec child_spec(options()) :: Supervisor.child_spec()
   def child_spec(opts) do
     case options(opts) do
-      {:ok, name, keys} ->
-        %{id: name || __MODULE__, start: {__MODULE__, :start_link, [[name: name, keys: keys]]}}
+      {:ok, name, keys, _capacity} ->
+        config = [name: name, keys: keys] ++ Keyword.take(opts, [:reservation_capacity])
+        %{id: name || __MODULE__, start: {__MODULE__, :start_link, [config]}}
 
       :error ->
         raise ArgumentError, "invalid custody owner options"
@@ -124,8 +132,11 @@ defmodule RequestSeal.Custody.Local.Owner do
       stop startup; its status is `{:error, :invalid_seed}`.
 
       An entry may also be `{"ed25519", source, opts}` with the Local
-      `:deny` and `:expected_thumbprint` options. A denied or mismatched
-      seed yields `{:error, :key_denied}` or `{:error, :thumbprint_mismatch}`.
+      `:deny`, `:expected_thumbprint`, and `:issued_for` options. A denied or
+      mismatched seed yields `{:error, :key_denied}` or
+      `{:error, :thumbprint_mismatch}`.
+    * `:reservation_capacity` - number of operation IDs retained for the
+      lifetime of the owner, from 0 to 1,024 (default 0).
 
   ## Returns
 
@@ -162,8 +173,8 @@ defmodule RequestSeal.Custody.Local.Owner do
   @spec start_link(options()) :: GenServer.on_start()
   def start_link(opts) do
     case options(opts) do
-      {:ok, name, keys} ->
-        GenServer.start_link(__MODULE__, keys, if(name, do: [name: name], else: []))
+      {:ok, name, keys, capacity} ->
+        GenServer.start_link(__MODULE__, {keys, capacity}, if(name, do: [name: name], else: []))
 
       :error ->
         {:error, :invalid_options}
@@ -215,6 +226,46 @@ defmodule RequestSeal.Custody.Local.Owner do
   catch
     :exit, _ -> {:error, :owner_unavailable}
   end
+
+  @doc """
+  Reserve a generated Ed25519 signing key for an operation.
+
+  Supply an ID of 1 to 256 bytes and a 32-byte digest. Calls for the same
+  ID and digest return the same live handle. A different digest returns
+  `:reservation_conflict`. Releasing a handle keeps its ID occupied and
+  subsequent calls for the same pair return `:key_not_found`. The table
+  empties when the owner restarts and old handles expire with that owner.
+
+  A full table returns `:reservation_capacity`. Invalid inputs return
+  `:invalid_options`, key generation failure returns `:custodian_failure`,
+  and a stopped or timed-out owner returns `:owner_unavailable`. Retry a timed-out
+  reservation with the same ID and digest while the owner is running.
+
+      iex> alias RequestSeal.Custody.Local.Owner
+      iex> {:ok, owner} = Owner.start_link(keys: [], reservation_capacity: 1)
+      iex> digest = :crypto.hash(:sha256, "operation data")
+      iex> {:ok, handle} = Owner.reserve(owner, "operation", digest)
+      iex> Owner.reserve(owner, "operation", digest) == {:ok, handle}
+      true
+      iex> GenServer.stop(owner)
+      :ok
+  """
+  @spec reserve(GenServer.server(), binary(), <<_::256>>) ::
+          {:ok, KeyHandle.t()}
+          | {:error,
+             :invalid_options
+             | :reservation_conflict
+             | :reservation_capacity
+             | :key_not_found
+             | :owner_unavailable
+             | :custodian_failure}
+  def reserve(owner, id, <<_::256>> = digest) when is_binary(id) and byte_size(id) in 1..256 do
+    GenServer.call(owner, {:reserve, id, digest})
+  catch
+    :exit, _ -> {:error, :owner_unavailable}
+  end
+
+  def reserve(_, _, _), do: {:error, :invalid_options}
 
   @doc ~S"""
   Return each configured key's bounded status.
@@ -291,10 +342,11 @@ defmodule RequestSeal.Custody.Local.Owner do
   def ready?(owner, name), do: match?({:ok, _}, fetch(owner, name))
 
   @impl true
-  def init(keys) do
+  def init({keys, capacity}) do
     Process.flag(:sensitive, true)
     :proc_lib.set_label({__MODULE__, Keyword.keys(keys)})
-    state = Map.new(keys, fn {name, source} -> {name, load_key(source)} end)
+    handles = Map.new(keys, fn {name, source} -> {name, load_key(source)} end)
+    state = %{keys: handles, reservations: %{}, capacity: capacity}
     {:ok, state, {:continue, :discard_sources}}
   end
 
@@ -307,7 +359,7 @@ defmodule RequestSeal.Custody.Local.Owner do
   @impl true
   def handle_call({:fetch, name}, _from, state) do
     reply =
-      case Map.get(state, name) do
+      case Map.get(state.keys, name) do
         {:ok, handle} ->
           if holder_alive?(handle), do: {:ok, handle}, else: {:error, :unconfigured}
 
@@ -316,6 +368,24 @@ defmodule RequestSeal.Custody.Local.Owner do
       end
 
     {:reply, reply, state}
+  end
+
+  def handle_call({:reserve, id, <<_::256>> = digest}, _from, state)
+      when is_binary(id) and byte_size(id) in 1..256 do
+    case Map.fetch(state.reservations, id) do
+      {:ok, {^digest, handle}} ->
+        result = if holder_alive?(handle), do: {:ok, handle}, else: {:error, :key_not_found}
+        {:reply, result, state}
+
+      {:ok, _} ->
+        {:reply, {:error, :reservation_conflict}, state}
+
+      :error when map_size(state.reservations) >= state.capacity ->
+        {:reply, {:error, :reservation_capacity}, state}
+
+      :error ->
+        create_reservation(id, digest, state)
+    end
   end
 
   def handle_call(:status, _from, state), do: {:reply, statuses(state), state}
@@ -349,8 +419,21 @@ defmodule RequestSeal.Custody.Local.Owner do
     end)
   end
 
-  defp statuses(state) do
-    Map.new(state, fn
+  defp create_reservation(id, digest, state) do
+    case Local.generate("ed25519", []) do
+      {:ok, handle} = result ->
+        reservations =
+          Map.put(state.reservations, :binary.copy(id), {:binary.copy(digest), handle})
+
+        {:reply, result, %{state | reservations: reservations}}
+
+      {:error, _} ->
+        {:reply, {:error, :custodian_failure}, state}
+    end
+  end
+
+  defp statuses(%{keys: keys}) do
+    Map.new(keys, fn
       {name, {:ok, handle}} -> {name, if(holder_alive?(handle), do: :ready, else: :unconfigured)}
       pair -> pair
     end)
@@ -365,14 +448,16 @@ defmodule RequestSeal.Custody.Local.Owner do
 
   defp options(opts) do
     with true <- is_list(opts) and Keyword.keyword?(opts),
-         true <- Enum.all?(Keyword.keys(opts), &(&1 in [:name, :keys])),
+         true <- Enum.all?(Keyword.keys(opts), &(&1 in [:name, :keys, :reservation_capacity])),
          true <- length(opts) == length(Keyword.keys(opts) |> Enum.uniq()),
          name = Keyword.get(opts, :name),
          true <- is_atom(name) and name not in [true, false],
+         capacity = Keyword.get(opts, :reservation_capacity, 0),
+         true <- is_integer(capacity) and capacity in 0..1024,
          keys = Keyword.get(opts, :keys),
          true <- is_list(keys) and Keyword.keyword?(keys),
          true <- length(keys) == length(Keyword.keys(keys) |> Enum.uniq()) do
-      {:ok, name, Enum.map(keys, fn {key, spec} -> {key, descriptor(spec)} end)}
+      {:ok, name, Enum.map(keys, fn {key, spec} -> {key, descriptor(spec)} end), capacity}
     else
       _ -> :error
     end
@@ -389,7 +474,9 @@ defmodule RequestSeal.Custody.Local.Owner do
          true <- Keyword.keyword?(opts),
          keys = Keyword.keys(opts),
          true <- Enum.uniq(keys) == keys,
-         true <- Enum.all?(keys, &(&1 in [:deny, :expected_thumbprint])),
+         true <- Enum.all?(keys, &(&1 in [:deny, :expected_thumbprint, :issued_for])),
+         purpose = opts[:issued_for],
+         true <- :issued_for not in keys or (purpose != nil and KeyHandle.purpose?(purpose)),
          true <- RequestSeal.DenySet.valid_admission_options?(opts) do
       spec
     else

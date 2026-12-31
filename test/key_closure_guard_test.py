@@ -17,8 +17,8 @@ ALLOWED = {
     'lib/request_seal/ash.ex': {'actor1': 1, 'tenant1': 1},
     'lib/request_seal/ash_hooks.ex': {'fun2': 1, 'signing[:clock]0': 1},
     'lib/request_seal/custody/gate.ex': {'config.port2': 1, 'config.clock0': 1, 'config.record2': 1},
+    'lib/request_seal/custody/holder.ex': {'ref0': 1},
     'lib/request_seal/custody/local.ex': {'handle.ref0': 1},
-    'lib/request_seal/custody/ssh_agent.ex': {'ref0': 1},
     'lib/request_seal/custody.ex': {'ref0': 1, 'handle.ref0': 1, 'callback0': 1},
     'lib/request_seal/discovery/support.ex': {'clock0': 1},
     'lib/request_seal/idempotency/ets.ex': {'clock0': 1},  # Store clock under the operation deadline.

@@ -9,7 +9,9 @@ defmodule RequestSeal.Custody.Context do
   The library stamps the requested purpose and operation independently of
   the handle's metadata. Built-in custodians compare both with retained state.
   A standalone binding inspection sets `:operation` to `:binding`.
-  Local custody records the key creator in `:key_owner` for gated signing.
+  `RequestSeal.Custody.confirm/3` sets it to `:confirm` for its fresh challenge.
+  Signing can carry an exact SHA-256 digest in `:declared_digest`.
+  Gated custody records the creator in `:key_owner`.
   """
   defstruct [
     :deadline,
@@ -18,6 +20,7 @@ defmodule RequestSeal.Custody.Context do
     :issued_for,
     :handle_purpose,
     :operation_family,
+    :declared_digest,
     operation: :raw
   ]
 
@@ -27,8 +30,9 @@ defmodule RequestSeal.Custody.Context do
           key_owner: pid() | nil,
           issued_for: atom() | nil,
           handle_purpose: atom() | nil,
-          operation: :raw | :http | :jws | :binding,
-          operation_family: RequestSeal.KeyHandle.family() | nil
+          operation: :raw | :http | :jws | :binding | :confirm,
+          operation_family: RequestSeal.KeyHandle.family() | nil,
+          declared_digest: <<_::256>> | nil
         }
   @doc """
   Remaining operation milliseconds; zero means the deadline has expired.

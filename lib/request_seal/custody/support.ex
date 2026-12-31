@@ -1,6 +1,20 @@
 defmodule RequestSeal.Custody.Support do
   @moduledoc false
   alias RequestSeal.Custody.Error
+  @confirmation_prefix "request-seal custody confirmation v1" <> <<0>>
+
+  def confirmation_challenge, do: @confirmation_prefix <> :crypto.strong_rand_bytes(32)
+
+  def confirmation_bytes!(<<@confirmation_prefix, _::binary-size(32)>>), do: :ok
+  def confirmation_bytes!(_), do: fail(:invalid_data)
+
+  def declared_digest!(_, nil), do: :ok
+
+  def declared_digest!(bytes, <<_::256>> = expected),
+    do: ensure(:crypto.hash_equals(:crypto.hash(:sha256, bytes), expected), :digest_mismatch)
+
+  def declared_digest!(_, _), do: fail(:invalid_options)
+
   def ensure(true, _), do: :ok
   def ensure(_, reason), do: fail(reason)
 
@@ -103,11 +117,24 @@ defmodule RequestSeal.Custody.Support do
     held_binding!(algorithm, purpose, context)
     ensure(context.issued_for == purpose, :issued_for_mismatch)
 
-    if purpose != nil or gated? do
-      family = RequestSeal.KeyHandle.family(algorithm)
-      ensure(context.operation == family and family in [:http, :jws], :unsupported_operation)
+    cond do
+      context.operation == :confirm ->
+        ensure(not gated?, :unsupported_operation)
+
+      purpose != nil or gated? ->
+        family = RequestSeal.KeyHandle.family(algorithm)
+        ensure(context.operation == family and family in [:http, :jws], :unsupported_operation)
+
+      true ->
+        :ok
     end
   end
+
+  def signing_input!(bytes, _, _, %{operation: :confirm}), do: confirmation_bytes!(bytes)
+  def signing_input!(bytes, algorithm, purpose, _) when purpose != nil,
+    do: signing_bytes!(bytes, algorithm)
+
+  def signing_input!(_, _, _, _), do: :ok
 
   def signing_bytes!(bytes, algorithm) when is_binary(algorithm) do
     case RequestSeal.SignatureBase.parse(bytes) do

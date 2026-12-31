@@ -133,7 +133,8 @@ defmodule RequestSeal.Conformance.Surfaces do
 
   def admission_commitment(_root, %{"inputs" => inputs}) do
     alias RequestSeal.Custody.{Context, Gate}
-    alias RequestSeal.Replay.ETS
+    alias RequestSeal.Replay
+    alias RequestSeal.Replay.{Claim, ETS}
 
     now = C.int(inputs["now"])
     identifiers = inputs["identifiers"]
@@ -148,6 +149,16 @@ defmodule RequestSeal.Conformance.Surfaces do
     {:ok, store} = ETS.start_link(max_entries: 16)
 
     try do
+      if encoded = inputs["spent_key"] do
+        claim = %Claim{
+          namespace: "corpus",
+          key: C.bytes(encoded),
+          retain_until: admission.not_after + 1
+        }
+
+        :claimed = Replay.claim(ETS.store(store), claim, [])
+      end
+
       config = %{
         algorithm: "ed25519",
         port: fn _, _ -> {:allow, admission} end,

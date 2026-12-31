@@ -78,6 +78,11 @@ defmodule RequestSeal.CustodyPurposeTest do
       def sign(ref, algorithm, bytes, context) do
         {key, observer} = ref.()
         send(observer, :provider_sign)
+
+        if match?(<<"request-seal custody confirmation v1", 0, _::256>>, bytes) do
+          send(observer, {:challenge, context.operation, bytes})
+        end
+
         Local.sign(key.ref, algorithm, bytes, context)
       end
 
@@ -121,6 +126,147 @@ defmodule RequestSeal.CustodyPurposeTest do
     {:ok, handle} = Local.new("ed25519", {:ed25519, seed}, issued_for: :build)
     {:ok, message} = Message.request("GET", "https://example.test/builds", [], "")
     %{seed: seed, handle: handle, message: message}
+  end
+
+  test "confirmation proves possession for assigned HTTP and JWS handles", ctx do
+    {:ok, public} = Custody.public_key(ctx.handle)
+    {:ok, jws} = Local.new({:jws, "EdDSA"}, {:ed25519, ctx.seed}, issued_for: :build)
+    {:ok, other} = Local.generate("ed25519", [])
+    {:ok, other_public} = Custody.public_key(other)
+
+    for handle <- [ctx.handle, jws] do
+      assert :ok = Custody.confirm(handle, public, issued_for: :build)
+
+      assert {:error, %{reason: :key_mismatch}} =
+               Custody.confirm(handle, other_public, issued_for: :build)
+
+      assert {:error, %{reason: :issued_for_mismatch}} = Custody.confirm(handle, public)
+
+      assert {:error, %{reason: :invalid_options}} =
+               Custody.sign(handle, "bytes", issued_for: :build, operation: :confirm)
+
+      assert :ok = Custody.release(handle)
+
+      assert {:error, %{reason: :key_not_found}} =
+               Custody.confirm(handle, public, issued_for: :build)
+    end
+  end
+
+  test "confirmation uses public material from a signing-only JWK", ctx do
+    {:ok, public} = Custody.public_key(ctx.handle)
+    {:ok, jwk} = PublicKey.export(public, :jwk)
+
+    jwk =
+      Map.merge(jwk, %{"d" => Base.url_encode64(ctx.seed, padding: false), "key_ops" => ["sign"]})
+
+    {:ok, handle} = Local.import("ed25519", jwk, :jwk)
+    assert handle.capabilities == [:sign]
+    assert :ok = Custody.confirm(handle, public)
+    assert {:ok, signature} = Custody.sign(handle, "manifest")
+    assert {:error, %{reason: :unsupported_operation}} =
+             Custody.verify(handle, "manifest", signature)
+
+    {:ok, hmac} = Local.generate("hmac-sha256", [])
+    assert {:error, %{reason: :no_public_key}} = Custody.confirm(hmac, public)
+
+    {:ok, mac} = Local.generate("hmac-sha256", capabilities: [:mac])
+    assert {:error, %{reason: :unsupported_operation}} = Custody.confirm(mac, public)
+  end
+
+  test "legacy confirmation uses fresh challenges and honors the caller deadline", ctx do
+    {:ok, inner} = Local.new("ed25519", {:ed25519, ctx.seed})
+    {:ok, public} = Custody.public_key(inner)
+    observer = self()
+
+    legacy = %{
+      inner
+      | custodian: __MODULE__.Legacy,
+        ref: fn -> {inner, observer} end
+    }
+
+    challenges =
+      for _ <- 1..2 do
+        assert :ok = Custody.confirm(legacy, public)
+        assert_receive :provider_sign
+        assert_receive {:challenge, :raw, <<"request-seal custody confirmation v1", 0, nonce::256>>}
+        nonce
+      end
+
+    assert Enum.uniq(challenges) == challenges
+
+    blocking = %{
+      legacy
+      | ref: fn ->
+          send(observer, {:confirm_worker, self()})
+          Process.sleep(:infinity)
+        end
+    }
+
+    assert {:error, %{reason: :deadline_exceeded}} =
+             Custody.confirm(blocking, public, timeout: 100)
+    assert_receive {:confirm_worker, _}, 1_000
+    refute_received :provider_sign
+  end
+
+  test "signing refuses a declared digest mismatch before calling a custom signer", ctx do
+    observer = self()
+
+    custom = %{
+      ctx.handle
+      | custodian: __MODULE__.AssignmentOnly,
+        ref: fn -> {ctx.handle, observer} end
+    }
+
+    bytes = base(ctx.message)
+    opts = [issued_for: :build, operation: :http]
+
+    assert {:error, %{reason: :invalid_options}} =
+             Custody.sign(custom, bytes, opts ++ [declared_digest: nil])
+
+    assert {:error, %{reason: :digest_mismatch}} =
+             Custody.sign(custom, bytes, opts ++ [declared_digest: <<0::256>>])
+
+    refute_received :provider_assignment
+    refute_received :provider_sign
+
+    digest = :crypto.hash(:sha256, bytes)
+    assert {:ok, signature} = Custody.sign(custom, bytes, opts ++ [declared_digest: digest])
+    assert :ok = Custody.verify(ctx.handle, bytes, signature, opts)
+  end
+
+  test "MAC-only keys enforce purpose on construction, import and generation" do
+    seed = :crypto.strong_rand_bytes(32)
+    opts = [capabilities: [:mac], issued_for: :ledger]
+    {:ok, raw} = Local.new("hmac-sha256", {:hmac, seed}, opts)
+    jwk = %{"kty" => "oct", "k" => Base.url_encode64(seed, padding: false)}
+    {:ok, imported} = Local.import("hmac-sha256", jwk, :jwk, opts)
+    {:ok, generated} = Local.generate("hmac-sha256", opts)
+    {:ok, unassigned} = Local.new("hmac-sha256", {:hmac, seed}, capabilities: [:mac])
+    {:ok, default} = Local.new("hmac-sha256", {:hmac, seed}, issued_for: :ledger)
+    label = "ledger operation v1"
+    fields = ["POST", "/items"]
+    expected = :crypto.mac(:hmac, :sha256, seed, [label, <<4::32>>, "POST", <<6::32>>, "/items"])
+
+    assert {:ok, ^expected} = Custody.mac(raw, label, fields, issued_for: :ledger)
+    assert {:ok, ^expected} = Custody.mac(imported, label, fields, issued_for: :ledger)
+    assert {:ok, ^expected} = Custody.mac(unassigned, label, fields, issued_for: nil)
+
+    for handle <- [raw, imported, generated] do
+      assert handle.capabilities == [:mac]
+      assert {:ok, <<_::256>>} = Custody.mac(handle, label, fields, issued_for: :ledger)
+      assert {:error, %{reason: :issued_for_mismatch}} = Custody.mac(handle, label, fields)
+
+      edited = %{handle | issued_for: :audit}
+
+      assert {:error, %{reason: :key_mismatch}} =
+               Custody.mac(edited, label, fields, issued_for: :audit)
+    end
+
+    assert {:error, %{reason: :issued_for_mismatch}} =
+             Custody.mac(unassigned, label, fields, issued_for: :ledger)
+
+    assert {:error, %{reason: :unsupported_operation}} =
+             Custody.mac(default, label, fields, issued_for: :ledger)
   end
 
   test "a Local holder attests its own purpose and exact operation family", ctx do

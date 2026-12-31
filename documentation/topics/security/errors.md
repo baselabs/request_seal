@@ -19,7 +19,7 @@ Every failure is a bounded struct with a closed `reason` atom. No error carries 
 | --- | --- | --- | --- |
 | `RequestSeal.Error` | `sign/4`, `verify/3`, `Policy.new/1`, Web Bot Auth, Ash scope, negotiation | `reason`, `layer`, `detail`, `correlation`, `source` | No |
 | `RequestSeal.Adapter.Error` | Req, Finch, Plug | `reason`, `adapter`, `stage`, `attempt`, `correlation`, `source` | Never |
-| `RequestSeal.Custody.Error` | `RequestSeal.Custody`, key handles | `reason`, `retryable` | `:deadline_exceeded`, `:custodian_unavailable` |
+| `RequestSeal.Custody.Error` | `RequestSeal.Custody`, key handles | `reason`, `retryable` | `:deadline_exceeded`, `:custodian_unavailable`, `:gate_unavailable` |
 | `RequestSeal.JOSE.Error` | JWS, JWE, nested JOSE, key management | `reason`, `layer` | `:deadline_exceeded` |
 | `RequestSeal.Discovery.Error` | Discovery fetch and cache | `reason`, `retryable` | `:connect_failed`, `:deadline_exceeded`, `:resolution_failed`, `:source_unavailable`, `:cache_overloaded`, and `:unexpected_status` for a 5xx response |
 | `RequestSeal.Replay.Error` | `RequestSeal.Replay.claim/3` | `reason` | Never; an indeterminate or timed-out claim may have committed |
@@ -217,8 +217,10 @@ reason listed in `RequestSeal.Error`.
 
 ## Retry rules
 
-Retry only an error whose struct says `retryable: true`: custody `:deadline_exceeded` or
-`:custodian_unavailable`, JOSE `:deadline_exceeded`, and the discovery reasons in the table above.
+Retry only an error whose struct says `retryable: true`. For custody those
+reasons are `:deadline_exceeded`, `:custodian_unavailable`, and
+`:gate_unavailable`. `:gate_store_failed` and `:gate_unrecorded` are nonretryable.
+For JOSE and discovery, use the retryable reasons in the table above.
 Retrying never authorizes repeating an application operation; decide that separately.
 
 Never retry a `RequestSeal.Error` by resending the same signed bytes: the verifier rejects them for
@@ -239,6 +241,9 @@ refusal or a failed derive returns an ordinary error.
 
 Custody `:unavailable` is nonretryable and marks uncommitted or refused commit state; it differs from
 transport `:custodian_unavailable`.
+
+Custody `:digest_mismatch` means `declared_digest:` differs from the SHA-256 of
+the exact bytes to sign. The operation stops before key use or spending an approval.
 
 `JOSE.decode_object/2` requires exactly `max_bytes:` (1 through 1,048,576). Invalid options return
 `:invalid_options`; malformed JSON, a non-object root, invalid UTF-8 and floats return `:invalid_header`;
@@ -270,7 +275,7 @@ module's `reason` type. Each module documents their meanings.
 
 ### RequestSeal.Custody.Error
 
-`:invalid_handle`, `:invalid_options`, `:unsupported_algorithm`, `:unsupported_operation`, `:invalid_key`, `:key_mismatch`, `:invalid_data`, `:invalid_signature`, `:unsupported_format`, `:invalid_signing_output`, `:no_public_key`, `:key_not_found`, `:unavailable`, `:deadline_exceeded`, `:custodian_unavailable`, `:custodian_rejected`, `:custodian_protocol`, `:custodian_failure`, `:decryption_failed`, `:limit`, `:gate_coverage`, `:gate_denied`, `:gate_malformed_base`, `:gate_mismatch`, `:gate_spent`, `:gate_store_failed`, `:gate_unavailable`, `:gate_unrecorded`, `:gate_window`, `:issued_for_mismatch`, `:key_denied`, `:key_fingerprint_unknown`.
+`:invalid_handle`, `:invalid_options`, `:unsupported_algorithm`, `:unsupported_operation`, `:invalid_key`, `:key_mismatch`, `:invalid_data`, `:digest_mismatch`, `:invalid_signature`, `:unsupported_format`, `:invalid_signing_output`, `:no_public_key`, `:key_not_found`, `:unavailable`, `:deadline_exceeded`, `:custodian_unavailable`, `:custodian_rejected`, `:custodian_protocol`, `:custodian_failure`, `:decryption_failed`, `:limit`, `:gate_coverage`, `:gate_denied`, `:gate_malformed_base`, `:gate_mismatch`, `:gate_spent`, `:gate_store_failed`, `:gate_unavailable`, `:gate_unrecorded`, `:gate_window`, `:issued_for_mismatch`, `:key_denied`, `:key_fingerprint_unknown`.
 
 ### RequestSeal.Replay.Error
 

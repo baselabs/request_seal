@@ -69,6 +69,7 @@
     "callback wrap/4",
     "function binding/2",
     "function cleanup/2",
+    "function confirm/3",
     "function derive/4",
     "function identity/1",
     "function identity/2",
@@ -104,6 +105,7 @@
     "function check/3",
     "function commitment/3",
     "function new/4",
+    "function wrap/2",
     "type config/0"
   ],
   "RequestSeal.Custody.Gate.Admission": [
@@ -128,6 +130,7 @@
     "function child_spec/1",
     "function fetch/2",
     "function ready?/2",
+    "function reserve/3",
     "function start_link/1",
     "function status/1",
     "type encoding/0",
@@ -137,6 +140,13 @@
   ],
   "RequestSeal.Custody.SSHAgent": [
     "function new/4"
+  ],
+  "RequestSeal.Custody.SSHAgent.Owner": [
+    "function child_spec/1",
+    "function fetch/2",
+    "function start_link/1",
+    "type descriptor/0",
+    "type options/0"
   ],
   "RequestSeal.Custody.Sink": [
     "function deliver/3",

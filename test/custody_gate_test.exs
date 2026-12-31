@@ -37,6 +37,35 @@ defmodule RequestSeal.CustodyGateTest do
     end
   end
 
+  for {name, assigned?} <- [{"LegacySigner", false}, {"AssignmentSigner", true}] do
+    defmodule Module.concat(__MODULE__, name) do
+      @moduledoc false
+      @behaviour Custody
+
+      @impl true
+      def sign(ref, algorithm, bytes, context) do
+        {key, before_sign} = ref.()
+        before_sign.()
+        Local.sign(key.ref, algorithm, bytes, context)
+      end
+
+      @impl true
+      def public_key(ref), do: Custody.public_key(elem(ref.(), 0))
+
+      @impl true
+      def identity(ref) do
+        {:ok, identity} = Custody.identity(elem(ref.(), 0))
+        identity
+      end
+
+      if assigned? do
+        @impl true
+        def signing_assignment(ref, context),
+          do: Local.signing_assignment(elem(ref.(), 0).ref, context)
+      end
+    end
+  end
+
   setup do
     {:ok, store} = ETS.start_link(max_entries: 10)
     {:ok, message} = Message.request("GET", "https://example.test/items", [], "")
@@ -237,13 +266,17 @@ defmodule RequestSeal.CustodyGateTest do
   test "port refusals, invalid replies, mismatches and time bounds are closed", ctx do
     for {response, reason} <- [
           {:deny, :gate_denied},
+          {{:error, :unavailable}, :gate_unavailable},
           {{:allow, %{ctx.admission | decision: ""}}, :gate_unavailable},
           {{:allow, %{ctx.admission | commitment: <<0::256>>}}, :gate_mismatch},
           {{:allow, %{ctx.admission | nonce: "two"}}, :gate_mismatch},
           {{:allow, %{ctx.admission | not_after: @now + 29}}, :gate_window}
         ] do
       {:ok, handle} = gated(%{ctx.config | port: fn _, _ -> response end})
-      assert_error(sign(handle, ctx.base), reason)
+      retryable = reason == :gate_unavailable
+
+      assert {:error, %Custody.Error{reason: ^reason, retryable: ^retryable}} =
+               sign(handle, ctx.base)
       assert :ok = Local.release(handle)
     end
 
@@ -258,12 +291,154 @@ defmodule RequestSeal.CustodyGateTest do
   end
 
   test "record failure keeps the claim spent and store failures refuse signing", ctx do
-    {:ok, handle} = gated(Map.put(ctx.config, :record, fn _, _ -> :error end))
-    assert_error(sign(handle, ctx.base), :gate_unrecorded)
+    {:ok, handle} = gated(Map.put(ctx.config, :record, fn _, _ -> {:error, :unavailable} end))
+    assert {:error, %{reason: :gate_unrecorded, retryable: false}} = sign(handle, ctx.base)
     assert_error(sign(handle, ctx.base), :gate_spent)
 
     GenServer.stop(ctx.store)
-    assert_error(sign(handle, ctx.base), :gate_store_failed)
+    assert {:error, %{reason: :gate_store_failed, retryable: false}} = sign(handle, ctx.base)
+  end
+
+  test "a digest mismatch and confirmation leave the decision available", ctx do
+    observer = self()
+
+    config = %{
+      ctx.config
+      | port: fn request, _ ->
+          send(observer, {:port_called, request.lines})
+          {:allow, ctx.admission}
+        end
+    }
+
+    {:ok, handle} = gated(config)
+    {:ok, public} = Custody.public_key(handle)
+    assert_error(Custody.confirm(handle, public, issued_for: :release), :unsupported_operation)
+    opts = [operation: :http, issued_for: :release]
+
+    assert_error(
+      Custody.sign(handle, ctx.base, opts ++ [declared_digest: <<0::256>>]),
+      :digest_mismatch
+    )
+
+    refute_received {:port_called, _}
+    {:ok, wrapped} = Gate.wrap(handle, %{config | once: :port_owned, port: fn _, _ -> :deny end})
+    assert_error(Custody.confirm(wrapped, public, issued_for: :release), :unsupported_operation)
+    refute_received {:port_called, _}
+
+    digest = :crypto.hash(:sha256, ctx.base)
+    assert {:ok, signature} = Custody.sign(handle, ctx.base, opts ++ [declared_digest: digest])
+    assert :ok = Crypto.verify("ed25519", ctx.base, signature, public)
+    assert_receive {:port_called, [{~s["@method"], "GET"}, {~s["@path"], "/items"}]}
+    assert_error(sign(handle, ctx.base), :gate_spent)
+  end
+
+  test "wrapped assignment-only and legacy signers use their retained key", ctx do
+    {:ok, inner} = Local.generate("ed25519", issued_for: :release)
+    assigned = delegated(inner, __MODULE__.AssignmentSigner, fn -> :ok end)
+    legacy = %{assigned | custodian: __MODULE__.LegacySigner}
+    config = ctx.config
+
+    assert_error(Gate.wrap(legacy, config), :unsupported_operation)
+    assert {:ok, wrapped} = Gate.wrap(assigned, config)
+    assert wrapped.capabilities == [:sign]
+    assert wrapped.algorithm == inner.algorithm
+    assert wrapped.issued_for == :release
+    assert_error(Custody.binding(wrapped), :unsupported_operation)
+    assert {:ok, public} = Custody.public_key(wrapped)
+    assert Custody.identity(wrapped) == Custody.identity(inner)
+    assert {:ok, signature} = sign(wrapped, ctx.base)
+    assert :ok = Crypto.verify("ed25519", ctx.base, signature, public)
+    assert :ok = Custody.release(wrapped)
+    assert_error(sign(wrapped, ctx.base), :key_not_found)
+    assert {:ok, ^signature} = sign(inner, ctx.base)
+
+    {:ok, unassigned} = Local.generate("ed25519", [])
+    legacy = delegated(unassigned, __MODULE__.LegacySigner, fn -> :ok end)
+    config = %{config | once: {:store, ETS.store(ctx.store), "legacy"}}
+    assert {:ok, wrapped} = Gate.wrap(legacy, config)
+    assert {:ok, signature} = Custody.sign(wrapped, ctx.base, operation: :http)
+    assert :ok = Custody.verify(unassigned, ctx.base, signature)
+  end
+
+  test "expiry during signing or recording preserves the claim and withholds output", ctx do
+    observer = self()
+
+    for phase <- [:sign, :record] do
+      {:ok, store} = ETS.start_link(max_entries: 10)
+      time = :atomics.new(1, [])
+      :ok = :atomics.put(time, 1, @now)
+      advance = fn -> :atomics.put(time, 1, @now + 30) end
+      {:ok, inner} = Local.generate("ed25519", issued_for: :release)
+      before_sign = fn -> if phase == :sign, do: advance.() end
+      assigned = delegated(inner, __MODULE__.AssignmentSigner, before_sign)
+
+      config =
+        %{ctx.config | clock: fn -> :atomics.get(time, 1) end}
+        |> Map.put(:once, {:store, ETS.store(store), "release"})
+        |> Map.put(:record, fn _, _ ->
+          send(observer, {:recorded, phase})
+          if phase == :record, do: advance.()
+          :ok
+        end)
+
+      assert {:ok, wrapper} = Gate.wrap(assigned, config)
+      assert_error(sign(wrapper, ctx.base), :gate_window)
+
+      case phase do
+        :sign -> refute_received {:recorded, :sign}
+        :record -> assert_received {:recorded, :record}
+      end
+
+      :ok = :atomics.put(time, 1, @now)
+      assert_error(sign(wrapper, ctx.base), :gate_spent)
+      assert :ok = Custody.release(wrapper)
+      assert :ok = Custody.release(inner)
+      assert :ok = GenServer.stop(store)
+    end
+  end
+
+  test "releasing a wrapper cancels the pending admission and preserves the inner key", ctx do
+    observer = self()
+    {:ok, inner} = Local.generate("ed25519", issued_for: :release)
+
+    config = %{
+      ctx.config
+      | port: fn _, _ ->
+          send(observer, {:admitting, self()})
+          Process.sleep(:infinity)
+        end
+    }
+
+    {:ok, wrapper} = Gate.wrap(inner, config)
+    caller = Task.async(fn -> sign(wrapper, ctx.base) end)
+    assert_receive {:admitting, worker}, 1_000
+    monitor = Process.monitor(worker)
+    assert :ok = Custody.release(wrapper)
+    assert_error(Task.await(caller), :key_not_found)
+    assert_receive {:DOWN, ^monitor, :process, ^worker, :killed}, 1_000
+    assert {:ok, 0} = ETS.sweep(ctx.store, @now + 31)
+    assert {:ok, _} = sign(inner, ctx.base)
+  end
+
+  test "releasing a wrapper cancels inner signing and preserves a spent decision", ctx do
+    observer = self()
+    {:ok, inner} = Local.generate("ed25519", issued_for: :release)
+
+    assigned =
+      delegated(inner, __MODULE__.AssignmentSigner, fn ->
+        send(observer, {:signing, self()})
+        Process.sleep(:infinity)
+      end)
+
+    {:ok, wrapper} = Gate.wrap(assigned, ctx.config)
+    caller = Task.async(fn -> sign(wrapper, ctx.base) end)
+    assert_receive {:signing, worker}, 1_000
+    monitor = Process.monitor(worker)
+    assert :ok = Custody.release(wrapper)
+    assert_error(Task.await(caller), :key_not_found)
+    assert_receive {:DOWN, ^monitor, :process, ^worker, :killed}, 1_000
+    assert {:ok, 1} = ETS.sweep(ctx.store, @now + 31)
+    assert {:ok, _} = sign(inner, ctx.base)
   end
 
   test "caller death cancels a pending spend and preserves a committed spend", ctx do
@@ -324,12 +499,20 @@ defmodule RequestSeal.CustodyGateTest do
   end
 
   test "externally checked admission returns the exact base digest and spends atomically", ctx do
-    config = Map.put(ctx.config, :algorithm, "ed25519")
+    admission = %{ctx.admission | not_after: @now + 45}
+
+    config =
+      ctx.config
+      |> Map.put(:algorithm, "ed25519")
+      |> Map.put(:port, fn _, _ -> {:allow, admission} end)
+
     context = %Context{owner: self(), deadline: System.monotonic_time(:millisecond) + 5_000}
     assert {:ok, admitted} = Gate.check(ctx.base, config, context)
     assert admitted.base_sha256 == :crypto.hash(:sha256, ctx.base)
     assert admitted.not_after == @now + 30
     assert_error(Gate.check(ctx.base, config, context), :gate_spent)
+    assert {:ok, 0} = ETS.sweep(ctx.store, @now + 31)
+    assert {:ok, 1} = ETS.sweep(ctx.store, @now + 46)
 
     expired = %{context | deadline: System.monotonic_time(:millisecond) - 1}
     assert_error(Gate.check(ctx.base, config, expired), :deadline_exceeded)
@@ -360,6 +543,10 @@ defmodule RequestSeal.CustodyGateTest do
   defp gated(config) do
     {_, seed} = :crypto.generate_key(:eddsa, :ed25519)
     Gate.new("ed25519", {:ed25519, seed}, config, issued_for: :release)
+  end
+
+  defp delegated(inner, custodian, before_sign) do
+    %{inner | custodian: custodian, ref: fn -> {inner, before_sign} end}
   end
 
   defp assert_error(result, reason) do

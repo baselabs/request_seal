@@ -44,7 +44,7 @@ defmodule RequestSeal.Custody.SSHAgent do
   @behaviour RequestSeal.Custody
   alias RequestSeal.{Crypto, Custody, KeyHandle, KeyIdentity, PublicKey}
   alias RequestSeal.Crypto.Algorithm
-  alias RequestSeal.Custody.{Context, Support}
+  alias RequestSeal.Custody.{Context, Holder, Support}
   alias RequestSeal.Custody.SSHAgent.Wire
   import Support, only: [fail: 1, ensure: 2, unwrap: 1]
   @max_bytes_ceiling Crypto.max_bytes_ceiling()
@@ -52,8 +52,9 @@ defmodule RequestSeal.Custody.SSHAgent do
   @doc """
   Bind a supported algorithm, explicit socket, and trusted public key after a real possession check.
 
-  Construction proves possession by asking the agent to sign empty bytes and
-  checking the returned signature against `public`. The returned handle has
+  Construction proves possession by asking the agent to sign a fresh challenge
+  in the form used by `RequestSeal.Custody.confirm/3` and checking the resulting
+  signature against `public`. The returned handle has
   capabilities `[:sign, :verify]`; each later signature first confirms the key is
   still listed by the agent.
 
@@ -115,6 +116,15 @@ defmodule RequestSeal.Custody.SSHAgent do
   def new(algorithm, socket_path, public, opts \\ []) do
     Support.safe(fn ->
       timeout = Support.timeout(opts, [:timeout, :issued_for, :deny, :expected_thumbprint])
+      context = %Context{owner: self(), deadline: System.monotonic_time(:millisecond) + timeout}
+      open(algorithm, socket_path, public, Keyword.delete(opts, :timeout), context)
+    end)
+  end
+
+  @doc false
+  def open(algorithm, socket_path, public, opts, context) do
+    Support.safe(fn ->
+      Support.options(opts, [:issued_for, :deny, :expected_thumbprint])
       issued_for = Keyword.get(opts, :issued_for)
       ensure(KeyHandle.purpose?(issued_for), :invalid_options)
       {jose, _} = resolved = Algorithm.resolve(algorithm)
@@ -128,10 +138,13 @@ defmodule RequestSeal.Custody.SSHAgent do
 
       PublicKey.bind!(public, resolved)
       Support.check_public_key(public, opts)
-      context = %Context{owner: self(), deadline: System.monotonic_time(:millisecond) + timeout}
 
-      Custody.run(context, fn -> sign_at(socket_path, public, algorithm, "", false, context) end)
+      Custody.run(context, fn ->
+        sign_at(socket_path, public, algorithm, Support.confirmation_challenge(), false, context)
+      end)
       |> unwrap()
+
+      state = {algorithm, socket_path, public, issued_for}
 
       {:ok,
        %KeyHandle{
@@ -140,166 +153,18 @@ defmodule RequestSeal.Custody.SSHAgent do
          capabilities: [:sign, :verify],
          issued_for: issued_for,
          operation_family: KeyHandle.family(algorithm),
-         ref: retain({algorithm, socket_path, public, issued_for})
+         ref: Holder.start(state, &operate/3, context)
        }}
     end)
   end
 
-  defp retain(state) do
-    owner = self()
-    token = make_ref()
-
-    pid =
-      spawn(fn ->
-        Process.flag(:sensitive, true)
-        Process.flag(:trap_exit, true)
-        loop(Process.monitor(owner), token, state)
-      end)
-
-    address({pid, token})
-  end
-
-  defp loop(owner, token, state) do
-    receive do
-      {:DOWN, ^owner, :process, _, _} ->
-        :ok
-
-      {:release, ^token} ->
-        :ok
-
-      {:request, ^token, requester, %Context{deadline: deadline, owner: caller} = context,
-       operation, reply}
-      when is_pid(requester) and node(requester) == node() and is_pid(caller) and
-             is_integer(deadline) and is_reference(reply) ->
-        if not Process.alive?(requester) or
-             perform(owner, token, requester, context, operation, reply, state) == :continue,
-           do: loop(owner, token, state)
-
-      _ ->
-        loop(owner, token, state)
-    end
-  end
-
-  defp perform(owner, token, requester, context, operation, reply, state) do
-    requester_ref = Process.monitor(requester)
-    caller_ref = Process.monitor(context.owner)
-    holder = self()
-    completed = make_ref()
-
-    {worker, worker_ref} =
-      :erlang.spawn_opt(
-        fn ->
-          Process.flag(:sensitive, true)
-          result = Support.safe(fn -> retained_operation(operation, state, context) end)
-          send(holder, {completed, result})
-        end,
-        [:link, :monitor]
-      )
-
-    try do
-      receive do
-        {^completed, result} ->
-          send(reply, {reply, result})
-          :continue
-
-        {:EXIT, ^worker, _} ->
-          send(reply, {reply, {:error, :custodian_failure}})
-          :continue
-
-        {:DOWN, ^requester_ref, :process, _, _} ->
-          :continue
-
-        {:DOWN, ^caller_ref, :process, _, _} ->
-          :continue
-
-        {:DOWN, ^owner, :process, _, _} ->
-          :stop
-
-        {:release, ^token} ->
-          :stop
-      after
-        Context.remaining(context) -> :continue
-      end
-    after
-      Process.unlink(worker)
-      Process.exit(worker, :kill)
-
-      receive do
-        {:DOWN, ^worker_ref, :process, ^worker, _} -> :ok
-      end
-
-      Process.demonitor(requester_ref, [:flush])
-      Process.demonitor(caller_ref, [:flush])
-    end
-  end
-
-  # Compare the constructor's closure identity without calling a replacement.
-  # Its environment contains only the address of the custodian's retained state.
-  defp address(value), do: fn -> value end
-
-  defp address!(ref) when is_function(ref, 0) do
-    case :erlang.fun_info(ref, :env) do
-      {:env, [{pid, token} = value]} when is_pid(pid) and is_reference(token) ->
-        ensure(ref === address(value), :invalid_handle)
-        value
-
-      _ ->
-        fail(:invalid_handle)
-    end
-  end
-
-  defp address!(_), do: fail(:invalid_handle)
-
-  defp request(ref, context, operation) do
-    {pid, token} = address!(ref)
-    monitor = Process.monitor(pid)
-    reply = :erlang.alias()
-
-    try do
-      send(pid, {:request, token, self(), context, operation, reply})
-
-      receive do
-        {^reply, result} ->
-          ensure(Context.remaining(context) > 0, :deadline_exceeded)
-          result
-
-        {:DOWN, ^monitor, :process, ^pid, _} ->
-          fail(:key_not_found)
-      after
-        Context.remaining(context) -> fail(:deadline_exceeded)
-      end
-    after
-      :erlang.unalias(reply)
-      Process.demonitor(monitor, [:flush])
-    end
-  end
-
-  defp lookup_context do
-    %Context{owner: self(), deadline: System.monotonic_time(:millisecond) + 5_000}
-  end
-
   @impl true
-  def release(ref, context) do
-    {pid, token} = address!(ref)
-    monitor = Process.monitor(pid)
-
-    try do
-      send(pid, {:release, token})
-
-      receive do
-        {:DOWN, ^monitor, :process, ^pid, _} -> :ok
-      after
-        Context.remaining(context) -> {:error, :deadline_exceeded}
-      end
-    after
-      Process.demonitor(monitor, [:flush])
-    end
-  end
+  def release(ref, context), do: Holder.release(ref, context)
 
   @impl true
   def sign(ref, algorithm, bytes, context)
       when is_binary(bytes) and byte_size(bytes) <= @max_bytes_ceiling,
-      do: request(ref, context, {:sign, algorithm, bytes})
+      do: Holder.request(ref, context, {:sign, algorithm, bytes})
 
   def sign(_, _, _, _), do: {:error, :invalid_data}
 
@@ -332,27 +197,21 @@ defmodule RequestSeal.Custody.SSHAgent do
   @impl true
   def verify(ref, algorithm, bytes, signature, context)
       when is_binary(bytes) and byte_size(bytes) <= @max_bytes_ceiling,
-      do: request(ref, context, {:verify, algorithm, bytes, signature})
+      do: Holder.request(ref, context, {:verify, algorithm, bytes, signature})
 
   def verify(_, _, _, _, _), do: {:error, :invalid_data}
 
   @impl true
-  def public_key(ref), do: request(ref, lookup_context(), :public_key)
+  def public_key(ref), do: Holder.request(ref, Holder.lookup_context(), :public_key)
 
   @impl true
-  def identity(ref), do: request(ref, lookup_context(), :identity)
+  def identity(ref), do: Holder.request(ref, Holder.lookup_context(), :identity)
 
   @impl true
-  def signing_assignment(ref, context), do: request(ref, context, :signing_assignment)
+  def signing_assignment(ref, context), do: Holder.request(ref, context, :signing_assignment)
 
   @impl true
-  def binding(ref, context), do: request(ref, context, :binding)
-
-  defp retained_operation(operation, state, context) do
-    remaining!(context)
-    ensure(Process.alive?(context.owner), :custodian_failure)
-    operate(operation, state, context)
-  end
+  def binding(ref, context), do: Holder.request(ref, context, :binding)
 
   defp operate(:public_key, {_, _, public, _}, _context), do: {:ok, public}
 
@@ -365,6 +224,7 @@ defmodule RequestSeal.Custody.SSHAgent do
   defp operate({:sign, requested, bytes}, {algorithm, socket_path, public, issued_for}, context)
        when is_binary(bytes) and byte_size(bytes) <= @max_bytes_ceiling do
     check_signing!(requested, algorithm, issued_for, bytes, context)
+    Support.declared_digest!(bytes, context.declared_digest)
     sign_at(socket_path, public, algorithm, bytes, true, context)
   end
 
@@ -401,7 +261,7 @@ defmodule RequestSeal.Custody.SSHAgent do
   defp check_signing!(requested, algorithm, issued_for, bytes, context) do
     ensure(requested == algorithm, :key_mismatch)
     Support.signing_binding!(algorithm, issued_for, context, false)
-    if issued_for != nil, do: Support.signing_bytes!(bytes, algorithm)
+    Support.signing_input!(bytes, algorithm, issued_for, context)
   end
 
   defp connect(path, context) do

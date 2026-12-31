@@ -67,6 +67,52 @@ defmodule RequestSeal.CustodyLocalOwnerTest do
     assert {:error, :unconfigured} = Owner.fetch(owner, :unknown)
   end
 
+  test "the same operation reuses its key through concurrent calls and release" do
+    owner = start_supervised!({Owner, keys: [], reservation_capacity: 1})
+    digest = :crypto.hash(:sha256, "one operation")
+    other = :crypto.hash(:sha256, "different operation")
+
+    callers =
+      for _ <- 1..2 do
+        Task.async(fn ->
+          receive do
+            :reserve -> Owner.reserve(owner, "slot", digest)
+          end
+        end)
+      end
+
+    Enum.each(callers, &send(&1.pid, :reserve))
+    assert [{:ok, handle}, {:ok, same}] = Enum.map(callers, &Task.await/1)
+    assert same == handle
+    assert_signs(handle)
+    assert {:error, :reservation_conflict} = Owner.reserve(owner, "slot", other)
+    assert {:error, :reservation_capacity} = Owner.reserve(owner, "second", digest)
+    assert {:error, :invalid_options} = Owner.reserve(owner, "", digest)
+    assert {:error, :invalid_options} = Owner.reserve(owner, "slot", <<0>>)
+    assert :ok = Custody.release(handle)
+    assert {:error, :key_not_found} = Owner.reserve(owner, "slot", digest)
+    assert {:error, :reservation_conflict} = Owner.reserve(owner, "slot", other)
+    assert {:error, :reservation_capacity} = Owner.reserve(owner, "second", digest)
+
+    assert :ok = stop_supervised!(Owner)
+    fresh = start_supervised!({Owner, keys: [], reservation_capacity: 1})
+    assert {:ok, replacement} = Owner.reserve(fresh, "slot", digest)
+    assert replacement != handle
+    assert_signs(replacement)
+  end
+
+  test "a descriptor binds the fetched handle to its signing purpose", c do
+    path = seed_file(c.dir, "assigned", @seed)
+    opts = [issued_for: :build]
+    owner = start_supervised!({Owner, keys: [build: {"ed25519", {:file, path, :raw}, opts}]})
+    assert {:ok, handle} = Owner.fetch(owner, :build)
+    assert {:ok, key} = Custody.public_key(handle)
+    assert :ok = Custody.confirm(handle, key, opts)
+    assert {:error, %{reason: :issued_for_mismatch}} = Custody.sign(handle, "bytes")
+    assert {:error, :reservation_capacity} = Owner.reserve(owner, "slot", <<0::256>>)
+    assert {:error, :invalid_options} = Owner.start_link(keys: [], reservation_capacity: 1_025)
+  end
+
   test "released holders are unavailable through every Owner query", c do
     path = seed_file(c.dir, "released", @seed)
     owner = start_supervised!({Owner, keys: [signing: {"ed25519", {:file, path, :raw}}]})

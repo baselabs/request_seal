@@ -170,7 +170,7 @@
   },
   {
     "file": "lib/request_seal/custody.ex",
-    "line": 1142,
+    "line": 1274,
     "expression": "reason",
     "kind": "custody",
     "allows": [
@@ -195,11 +195,11 @@
       "limit",
       "unavailable"
     ],
-    "comment": "lib/request_seal/custody.ex:1142: Provider reason is normalized through Custody.Error.new/1 and its closed @reasons allowlist."
+    "comment": "lib/request_seal/custody.ex:1274: Provider reason is normalized through Custody.Error.new/1 and its closed @reasons allowlist."
   },
   {
     "file": "lib/request_seal/custody.ex",
-    "line": 1143,
+    "line": 1275,
     "expression": "reason",
     "kind": "custody",
     "allows": [
@@ -224,87 +224,87 @@
       "limit",
       "unavailable"
     ],
-    "comment": "lib/request_seal/custody.ex:1143: Provider reason is normalized through Custody.Error.new/1 and its closed @reasons allowlist."
+    "comment": "lib/request_seal/custody.ex:1275: Provider reason is normalized through Custody.Error.new/1 and its closed @reasons allowlist."
   },
   {
     "file": "lib/request_seal/custody/gate.ex",
-    "line": 336,
+    "line": 427,
     "expression": "reason",
     "kind": "custody",
     "allows": [],
-    "comment": "lib/request_seal/custody/gate.ex:336: Selects the bounded failure reason supplied by an admission, clock or recorder call site."
+    "comment": "lib/request_seal/custody/gate.ex:427: Selects the bounded failure reason supplied by an admission, clock or recorder call site."
   },
   {
     "file": "lib/request_seal/custody/ssh_agent.ex",
-    "line": 424,
+    "line": 284,
     "expression": "socket_error ( reason )",
     "kind": "custody",
     "allows": [],
-    "comment": "lib/request_seal/custody/ssh_agent.ex:424: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/custody/ssh_agent.ex:284: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/custody/ssh_agent.ex",
-    "line": 434,
+    "line": 294,
     "expression": "reply_error ( reason )",
     "kind": "custody",
     "allows": [],
-    "comment": "lib/request_seal/custody/ssh_agent.ex:434: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/custody/ssh_agent.ex:294: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/custody/ssh_agent.ex",
-    "line": 444,
+    "line": 304,
     "expression": "socket_error ( reason )",
     "kind": "custody",
     "allows": [],
-    "comment": "lib/request_seal/custody/ssh_agent.ex:444: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/custody/ssh_agent.ex:304: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/custody/support.ex",
-    "line": 5,
+    "line": 19,
     "expression": "reason",
     "kind": "custody",
     "allows": [],
-    "comment": "lib/request_seal/custody/support.ex:5: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/custody/support.ex:19: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/custody/support.ex",
-    "line": 13,
+    "line": 27,
     "expression": "fallback",
     "kind": "custody",
     "allows": [],
-    "comment": "lib/request_seal/custody/support.ex:13: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/custody/support.ex:27: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/custody/support.ex",
-    "line": 15,
+    "line": 29,
     "expression": "reason",
     "kind": "custody",
     "allows": [],
-    "comment": "lib/request_seal/custody/support.ex:15: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/custody/support.ex:29: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/custody/support.ex",
-    "line": 16,
+    "line": 30,
     "expression": "fallback",
     "kind": "custody",
     "allows": [],
-    "comment": "lib/request_seal/custody/support.ex:16: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/custody/support.ex:30: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/custody/support.ex",
-    "line": 21,
+    "line": 35,
     "expression": "reason",
     "kind": "custody",
     "allows": [],
-    "comment": "lib/request_seal/custody/support.ex:21: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/custody/support.ex:35: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/custody/support.ex",
-    "line": 22,
+    "line": 36,
     "expression": "reason",
     "kind": "custody",
     "allows": [],
-    "comment": "lib/request_seal/custody/support.ex:22: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/custody/support.ex:36: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/digest.ex",

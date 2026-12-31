@@ -409,9 +409,11 @@ defmodule RequestSeal.Custody.Local do
     capabilities = if mac_only?, do: [:mac], else: capabilities
 
     allowed =
-      if capabilities == [:mac] or match?({:jwe, _}, algorithm) or match?({:derive, _}, algorithm),
-        do: [:equivalence, :capabilities],
-        else: [:equivalence, :issued_for, :admission]
+      cond do
+        capabilities == [:mac] -> [:equivalence, :capabilities, :issued_for]
+        KeyHandle.family(algorithm) in [:jwe, :derive] -> [:equivalence, :capabilities]
+        true -> [:equivalence, :issued_for, :admission]
+      end
 
     Support.options(opts, allowed ++ [:deny, :expected_thumbprint])
     binding_options(algorithm, opts)
@@ -1021,9 +1023,10 @@ defmodule RequestSeal.Custody.Local do
     ensure(algorithm == bound, :key_mismatch)
     ensure(:sign in capabilities, :unsupported_operation)
     Support.signing_binding!(bound, purpose, context, admission != nil)
+    Support.declared_digest!(bytes, context.declared_digest)
 
     if admission == nil do
-      if purpose != nil, do: Support.signing_bytes!(bytes, bound)
+      Support.signing_input!(bytes, bound, purpose, context)
       Crypto.sign(algorithm, bytes, material, max_bytes: Crypto.max_bytes_ceiling())
     else
       admitted = Gate.admit(bytes, admission, context, algorithm)
@@ -1052,6 +1055,26 @@ defmodule RequestSeal.Custody.Local do
     )
   end
 
+  defp holder_operation(
+         {:mac, label, fields},
+         {_, {:hmac, key}, _, _, [:mac], purpose, nil},
+         context
+       ) do
+    ensure(context.issued_for == purpose, :issued_for_mismatch)
+    ensure(RequestSeal.Fingerprint.mac_label?(label), :invalid_options)
+
+    case RequestSeal.Fingerprint.frame(fields, 1_048_576) do
+      {:ok, data} -> {:ok, :crypto.mac(:hmac, :sha256, key, [label | data])}
+      :error -> {:error, :invalid_data}
+    end
+  end
+
+  defp holder_operation({:mac, _, _}, _, _), do: {:error, :unsupported_operation}
+
+  defp holder_operation(:binding, {_, _, _, _, _, _, admission}, %{operation: :confirm})
+       when admission != nil,
+       do: {:error, :unsupported_operation}
+
   defp holder_operation(operation, state, _context), do: holder_operation(operation, state)
 
   defp owner_cancelled?(monitor) do
@@ -1061,17 +1084,6 @@ defmodule RequestSeal.Custody.Local do
       0 -> false
     end
   end
-
-  defp holder_operation({:mac, label, fields}, {_, {:hmac, key}, _, _, [:mac], nil, nil}) do
-    ensure(RequestSeal.Fingerprint.mac_label?(label), :invalid_options)
-
-    case RequestSeal.Fingerprint.frame(fields, 1_048_576) do
-      {:ok, data} -> {:ok, :crypto.mac(:hmac, :sha256, key, [label | data])}
-      :error -> {:error, :invalid_data}
-    end
-  end
-
-  defp holder_operation({:mac, _, _}, _), do: {:error, :unsupported_operation}
 
   defp holder_operation(:public_key, {_, _, nil, _, _, _, _}), do: {:error, :no_public_key}
   defp holder_operation(:public_key, {_, _, public, _, _, _, _}), do: {:ok, public}

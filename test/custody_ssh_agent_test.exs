@@ -4,8 +4,9 @@ defmodule RequestSeal.CustodySSHAgentTest do
   # Split so secret scanners do not read a header literal as key material; the key
   # bytes are generated at runtime from the RFC 9421 published Ed25519 seed.
   @openssh_private_begin "-----BEGIN OPENSSH " <> "PRIVATE KEY-----\n"
-  alias RequestSeal.{Crypto, Custody, PublicKey}
-  alias RequestSeal.Custody.{SSHAgent, SSHAgent.Wire}
+  alias RequestSeal.{Crypto, Custody, Message, PublicKey, SignatureBase}
+  alias RequestSeal.Custody.{Gate, SSHAgent, SSHAgent.Owner, SSHAgent.Wire}
+  alias RequestSeal.Replay.ETS
   @root Path.join(__DIR__, "fixtures/crypto")
   @vector :json.decode(File.read!(Path.join(@root, "rfc9421.json")))
           |> Enum.find(&(&1["section"] == "B.2.6"))
@@ -104,12 +105,16 @@ defmodule RequestSeal.CustodySSHAgentTest do
 
     for alg <- ["ed25519", {:jws, "EdDSA"}] do
       assert {:ok, handle} = SSHAgent.new(alg, ctx.socket, key)
+      assert :ok = Custody.confirm(handle, key)
       assert {:ok, signature} = Custody.sign(handle, @vector["base"])
       assert signature == Base.decode64!(@vector["signature"])
       assert :ok = Crypto.verify(alg, @vector["base"], signature, key)
       assert :ok = Custody.verify(handle, @vector["base"], signature)
       assert_error(Custody.verify(handle, @vector["base"] <> "\n", signature), :invalid_signature)
       assert Custody.public_key(handle) == {:ok, key}
+
+      assert {:ok, assigned} = SSHAgent.new(alg, ctx.socket, key, issued_for: :build)
+      assert :ok = Custody.confirm(assigned, key, issued_for: :build)
     end
 
     assert {:ok, bound} = SSHAgent.new("ed25519", ctx.socket, key, issued_for: :build)
@@ -310,6 +315,181 @@ defmodule RequestSeal.CustodySSHAgentTest do
              )
 
     assert_error(Custody.sign(handle, @vector["base"]), :key_not_found)
+  end
+
+  test "supervised restart retires old handles and proves possession again", ctx do
+    file = write_rfc_key(ctx.dir)
+    add_key(ctx.env, file)
+    key = public_file(file)
+    name = __MODULE__.RestartOwner
+    keys = [build: {"ed25519", {ctx.socket, key}, [issued_for: :build]}]
+
+    {:ok, supervisor} =
+      Supervisor.start_link([{Owner, name: name, keys: keys}], strategy: :one_for_one)
+
+    assert {:ok, handle} = Owner.fetch(name, :build)
+    assert handle.custodian == SSHAgent
+    assert :ok = Custody.confirm(handle, key, issued_for: :build)
+    refute inspect(:sys.get_status(Process.whereis(name))) =~ ctx.socket
+
+    assert :ok = Supervisor.terminate_child(supervisor, name)
+    assert {:error, :owner_unavailable} = Owner.fetch(name, :build)
+    assert_error(Custody.confirm(handle, key, issued_for: :build), :key_not_found)
+    assert {:ok, _} = Supervisor.restart_child(supervisor, name)
+    assert {:ok, fresh} = Owner.fetch(name, :build)
+    assert fresh != handle
+    assert :ok = Custody.confirm(fresh, key, issued_for: :build)
+    assert :ok = Custody.release(fresh)
+    assert {:error, :unconfigured} = Owner.fetch(name, :build)
+    assert {:error, :unconfigured} = Owner.fetch(name, :unknown)
+    assert :ok = Supervisor.stop(supervisor)
+  end
+
+  test "a slow socket leaves another supervised key available", ctx do
+    file = write_rfc_key(ctx.dir)
+    add_key(ctx.env, file)
+    key = public_file(file)
+    next_socket = Path.join(ctx.dir, "second")
+    {next_agent, next_pid} = RequestSeal.SystemCommand.agent(next_socket)
+    on_exit(fn -> :ok = RequestSeal.SystemCommand.stop_agent(next_agent) end)
+    add_key([{"SSH_AUTH_SOCK", next_socket}, {"SSH_AGENT_PID", next_pid}], file)
+
+    owner =
+      start_supervised!(
+        {Owner,
+         keys: [slow: {"ed25519", {ctx.socket, key}}, fast: {"ed25519", {next_socket, key}}]}
+      )
+
+    assert {:ok, slow} = Owner.fetch(owner, :slow)
+    assert {:ok, fast} = Owner.fetch(owner, :fast)
+    baseline = socket_ports()
+    :ok = RequestSeal.SystemCommand.signal_agent(ctx.agent_owner, :stop)
+
+    try do
+      pending = Task.async(fn -> Custody.confirm(slow, key) end)
+      assert eventually(fn -> length(socket_ports()) > length(baseline) end)
+      assert {:ok, ^slow} = Owner.fetch(owner, :slow)
+      assert {:ok, ^fast} = Owner.fetch(owner, :fast)
+      assert :ok = Custody.confirm(fast, key, timeout: 1_000)
+      assert :ok = stop_supervised!(Owner)
+      assert_error(Task.await(pending), :key_not_found)
+      assert eventually(fn -> socket_ports() == baseline end)
+    after
+      :ok = RequestSeal.SystemCommand.signal_agent(ctx.agent_owner, :continue)
+    end
+  end
+
+  test "supervised startup fails within its shared deadline when the agent cannot answer", ctx do
+    file = write_rfc_key(ctx.dir)
+    add_key(ctx.env, file)
+    key = public_file(file)
+    keys = [build: {"ed25519", {ctx.socket, key}}]
+    assert {:error, :invalid_options} = Owner.start_link(keys: keys ++ keys)
+
+    assert {:error, :invalid_options} =
+             Owner.start_link(keys: [build: {"ed25519", {ctx.socket, key}, [timeout: 100]}])
+
+    :ok = RequestSeal.SystemCommand.signal_agent(ctx.agent_owner, :stop)
+
+    try do
+      assert_error(Owner.start_link(keys: keys, timeout: 60), :deadline_exceeded)
+    after
+      :ok = RequestSeal.SystemCommand.signal_agent(ctx.agent_owner, :continue)
+    end
+
+    owner = start_supervised!({Owner, keys: keys})
+    assert {:ok, handle} = Owner.fetch(owner, :build)
+    assert :ok = Custody.confirm(handle, key)
+  end
+
+  test "wrapped SSH signing spends once after purpose and live membership checks", ctx do
+    file = write_rfc_key(ctx.dir)
+    add_key(ctx.env, file)
+    key = public_file(file)
+    {:ok, inner} = SSHAgent.new("ed25519", ctx.socket, key, issued_for: :build)
+    {base, config} = gate_config()
+    {:ok, wrapper} = Gate.wrap(inner, config)
+    opts = [operation: :http, issued_for: :build]
+
+    audit = Keyword.put(opts, :issued_for, :audit)
+    assert_error(Custody.sign(wrapper, base, audit), :issued_for_mismatch)
+    forged = %{wrapper | issued_for: :audit}
+    assert_error(Custody.sign(forged, base, audit), :key_mismatch)
+    remove_key(ctx.env, file)
+    assert_error(Custody.confirm(inner, key, issued_for: :build), :key_not_found)
+    assert_error(Custody.sign(wrapper, base, opts), :key_not_found)
+    assert_error(Gate.wrap(inner, config), :key_not_found)
+    add_key(ctx.env, file)
+
+    results =
+      1..2
+      |> Task.async_stream(fn _ -> Custody.sign(wrapper, base, opts) end)
+      |> Enum.map(fn {:ok, result} -> result end)
+
+    assert [{:ok, signature}] = Enum.filter(results, &match?({:ok, _}, &1))
+    failures = for {:error, error} <- results, do: error
+    assert [%Custody.Error{reason: :gate_spent}] = failures
+    assert :ok = Crypto.verify("ed25519", base, signature, key)
+    assert :ok = Custody.release(wrapper)
+    assert {:ok, ^signature} = Custody.sign(inner, base, opts)
+  end
+
+  test "losing a key after admission permanently spends the decision", ctx do
+    file = write_rfc_key(ctx.dir)
+    add_key(ctx.env, file)
+    key = public_file(file)
+    {:ok, inner} = SSHAgent.new("ed25519", ctx.socket, key, issued_for: :build)
+    {base, config} = gate_config()
+    opts = [operation: :http, issued_for: :build]
+    port = config.port
+
+    config = %{
+      config
+      | port: fn request, context ->
+          remove_key(ctx.env, file)
+          port.(request, context)
+        end
+    }
+
+    {:ok, wrapper} = Gate.wrap(inner, config)
+    assert_error(Custody.sign(wrapper, base, opts), :key_not_found)
+    assert :ok = Custody.release(wrapper)
+    add_key(ctx.env, file)
+    assert {:ok, wrapper} = Gate.wrap(inner, %{config | port: port})
+    assert_error(Custody.sign(wrapper, base, opts), :gate_spent)
+  end
+
+  defp add_key(env, file) do
+    assert {_, 0} =
+             RequestSeal.SystemCommand.run("ssh-add", [file], env: env, stderr_to_stdout: true)
+  end
+
+  defp remove_key(env, file) do
+    args = ["-d", file]
+
+    assert {_, 0} =
+             RequestSeal.SystemCommand.run("ssh-add", args, env: env, stderr_to_stdout: true)
+  end
+
+  defp gate_config do
+    {:ok, store} = ETS.start_link(max_entries: 10)
+    {:ok, message} = Message.request("GET", "https://example.test/items", [], "")
+    {:ok, commitment} = Gate.commitment(message, ~s[("@method" "@path")])
+    input = ~s[("@method" "@path");created=100;expires=130;nonce="one";tag="build"]
+    {:ok, base} = SignatureBase.build(message, input)
+    admission = %Gate.Admission{decision: "build", commitment: commitment, not_after: 130}
+
+    config = %{
+      port: fn _, _ -> {:allow, admission} end,
+      once: {:store, ETS.store(store), "builds"},
+      required_components: [~s["@method"], ~s["@path"]],
+      max_lifetime: 30,
+      clock: fn -> 100 end,
+      skew: 0,
+      tag: "build"
+    }
+
+    {base, config}
   end
 
   test "stopped agent deadlines late replies caller cancellation and killed agent", ctx do

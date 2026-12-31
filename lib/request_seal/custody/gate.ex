@@ -2,20 +2,24 @@ defmodule RequestSeal.Custody.Gate do
   @moduledoc """
   Single-use admission for signing an exact HTTP signature base.
 
-  Set `:admission` when constructing a Local HTTP key. The same sensitive
-  holder must admit the request before invoking cryptography. Applications
+  Set `:admission` when constructing a Local HTTP key, or use `wrap/2` with
+  an existing HTTP signing handle. Custody admits the request before invoking
+  cryptography. Applications
   provide a decision function, a clock, and the atomic single-use boundary.
   Admission digests and decisions are absent from telemetry and inspection.
   """
 
-  alias RequestSeal.{Custody, KeyHandle, Message, Policy, Replay, SignatureBase, SignatureFields}
-  alias RequestSeal.Custody.{Context, Error, Support}
+  @behaviour RequestSeal.Custody
+  alias RequestSeal.{Crypto, Custody, Fingerprint, KeyHandle, Message, Policy, Replay}
+  alias RequestSeal.{SignatureBase, SignatureFields}
+  alias RequestSeal.Custody.{Context, Error, Holder, Support}
   alias RequestSeal.Replay.{Claim, Store}
-  import Support, only: [ensure: 2, fail: 1]
+  import Support, only: [ensure: 2, fail: 1, unwrap: 1]
 
   @max_clock 253_402_300_799
   @required [:port, :once, :required_components, :max_lifetime, :clock, :skew, :tag]
   @optional [:algorithm, :keyid, :record]
+  @max_bytes_ceiling Crypto.max_bytes_ceiling()
 
   defmodule Request do
     @moduledoc "Bounded facts about the canonical bytes awaiting admission."
@@ -24,7 +28,7 @@ defmodule RequestSeal.Custody.Gate do
       :algorithm,
       :base_sha256,
       :commitment,
-      :components,
+      :lines,
       :created,
       :expires,
       :nonce,
@@ -36,7 +40,7 @@ defmodule RequestSeal.Custody.Gate do
             algorithm: binary(),
             base_sha256: <<_::256>>,
             commitment: <<_::256>>,
-            components: [{binary(), binary()}],
+            lines: [{binary(), binary()}],
             created: non_neg_integer(),
             expires: non_neg_integer(),
             nonce: binary(),
@@ -83,7 +87,9 @@ defmodule RequestSeal.Custody.Gate do
   end
 
   @type config :: %{
-          required(:port) => (Request.t(), Context.t() -> {:allow, Admission.t()} | :deny),
+          required(:port) =>
+            (Request.t(), Context.t() ->
+               {:allow, Admission.t()} | :deny | {:error, :unavailable}),
           required(:once) => {:store, Store.t(), binary()} | :port_owned,
           required(:required_components) => [binary()],
           required(:max_lifetime) => 1..86_400,
@@ -92,7 +98,7 @@ defmodule RequestSeal.Custody.Gate do
           required(:tag) => binary(),
           optional(:keyid) => binary(),
           optional(:algorithm) => binary(),
-          optional(:record) => (Signed.t(), Context.t() -> :ok | :error)
+          optional(:record) => (Signed.t(), Context.t() -> :ok | {:error, term()})
         }
 
   @doc """
@@ -110,11 +116,94 @@ defmodule RequestSeal.Custody.Gate do
   end
 
   @doc """
+  Put a one-time approval in front of an existing HTTP signing handle.
+
+  The new handle grants only `:sign` and retains the inner algorithm and
+  purpose. The wrapper reads the inner assignment before each admission,
+  including live membership for SSH keys. A custodian without an assignment
+  callback can be wrapped only when its handle has no purpose.
+
+  Whoever keeps the inner handle can bypass the gate. Release the wrapper
+  through `RequestSeal.Custody.release/1`. This leaves the inner handle alive.
+  Releasing the wrapper or losing its creator or caller cancels in-flight work.
+  A decision already spent stays spent.
+  """
+  @spec wrap(KeyHandle.t(), config()) :: {:ok, KeyHandle.t()} | {:error, Error.t()}
+  def wrap(handle, config) do
+    Support.safe(
+      fn ->
+        ensure(is_struct(handle, KeyHandle), :invalid_handle)
+        validate!(config, handle.algorithm)
+        context = Holder.lookup_context()
+
+        Custody.run(context, fn -> {:ok, Custody.gate_assignment!(handle, context)} end)
+        |> unwrap()
+
+        KeyHandle.new(
+          __MODULE__,
+          handle.algorithm,
+          [:sign],
+          Holder.start({handle, config}, &operate/3, context),
+          handle.issued_for
+        )
+      end,
+      :custodian_failure
+    )
+  end
+
+  @impl true
+  def sign(ref, algorithm, bytes, context)
+      when is_binary(bytes) and byte_size(bytes) <= @max_bytes_ceiling,
+      do: Holder.request(ref, context, {:sign, algorithm, bytes})
+
+  def sign(_, _, _, _), do: {:error, :invalid_data}
+
+  @impl true
+  def binding(ref, context), do: Holder.request(ref, context, :binding)
+
+  @impl true
+  def signing_assignment(ref, context), do: Holder.request(ref, context, :signing_assignment)
+
+  @impl true
+  def public_key(ref), do: Holder.request(ref, Holder.lookup_context(), :public_key)
+
+  @impl true
+  def identity(ref), do: Holder.request(ref, Holder.lookup_context(), :identity)
+
+  @impl true
+  def release(ref, context), do: Holder.release(ref, context)
+
+  defp operate({:sign, algorithm, bytes}, {inner, config}, context) do
+    ensure(algorithm == inner.algorithm, :key_mismatch)
+    Support.signing_binding!(algorithm, inner.issued_for, context, true)
+    Support.declared_digest!(bytes, context.declared_digest)
+    Custody.gate_assignment!(inner, context)
+    admitted = admit(bytes, config, context, algorithm)
+    live!(context)
+    signature = unwrap(Custody.gate_sign(inner, bytes, context))
+    finish(config, admitted, signature, context)
+    {:ok, signature}
+  end
+
+  defp operate(:binding, {inner, _}, context),
+    do: {:ok, Custody.gate_binding!(inner, context)}
+
+  defp operate(:signing_assignment, {inner, _}, context) do
+    Custody.gate_assignment!(inner, context)
+    {:ok, {inner.algorithm, inner.issued_for}}
+  end
+
+  defp operate(:public_key, {inner, _}, _), do: Custody.public_key(inner)
+  defp operate(:identity, {inner, _}, _), do: unwrap(Custody.identity(inner))
+  defp operate(_, _, _), do: {:error, :unsupported_operation}
+
+  @doc """
   Computes the SHA-256 commitment to ordered covered identifiers and values in
   an RFC 9421 message. Supply a serialized parameterless Inner List of components
-  and optional `:field_schemas`. The framing starts with the ASCII domain
-  `request-seal signing-commitment` followed by a zero byte. Each identifier
-  and value is preceded by its byte length as an unsigned 32-bit big-endian integer.
+  and optional `:field_schemas`. The hash uses the ASCII domain
+  `request-seal signing-commitment`. Each covered line is a length-prefixed
+  field containing its length-prefixed identifier and length-prefixed value.
+  Every prefix is an unsigned 32-bit big-endian byte count.
   """
   @spec commitment(Message.t(), binary(), keyword()) :: {:ok, <<_::256>>} | {:error, Error.t()}
   def commitment(message, components, opts \\ []) do
@@ -208,6 +297,8 @@ defmodule RequestSeal.Custody.Gate do
   @doc false
   def finish(config, admitted, signature, context) do
     live!(context)
+    ensure(admitted.not_after > clock(config, context), :gate_window)
+    live!(context)
     record(config, admitted, signature, context)
     ensure(admitted.not_after > clock(config, context), :gate_window)
     live!(context)
@@ -242,7 +333,7 @@ defmodule RequestSeal.Custody.Gate do
       algorithm: algorithm,
       base_sha256: :crypto.hash(:sha256, bytes),
       commitment: hash_components(parts.components),
-      components: parts.components,
+      lines: parts.components,
       created: created,
       expires: expires,
       nonce: nonce,
@@ -303,7 +394,7 @@ defmodule RequestSeal.Custody.Gate do
 
     claim = %Claim{
       namespace: namespace,
-      key: :crypto.hash(:sha256, ["request-seal signing-gate", <<0>>, admission.decision]),
+      key: unwrap(Fingerprint.digest("request-seal signing-gate", [admission.decision])),
       retain_until: retain_until
     }
 
@@ -372,11 +463,11 @@ defmodule RequestSeal.Custody.Gate do
   defp bounded?(value, max), do: is_binary(value) and byte_size(value) in 1..max
 
   defp hash_components(components) do
-    fields =
+    lines =
       Enum.map(components, fn {identifier, value} ->
-        [<<byte_size(identifier)::32>>, identifier, <<byte_size(value)::32>>, value]
+        Fingerprint.prefixed(identifier) <> Fingerprint.prefixed(value)
       end)
 
-    :crypto.hash(:sha256, ["request-seal signing-commitment", <<0>>, fields])
+    unwrap(Fingerprint.digest("request-seal signing-commitment", lines))
   end
 end
