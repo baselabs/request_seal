@@ -768,13 +768,28 @@ defmodule RequestSeal.QuorumTest do
     assert {:error, %{reason: :quorum_not_met}} =
              RequestSeal.verify_quorum(missing_digest, policy, [])
 
-    # Verification runs in a sensitive process, which emits no trace messages.
+    # OTP skips call counters in sensitive processes. The resolver runs in the verifier.
+    counted = %{
+      policy
+      | slots:
+          Enum.map(policy.slots, fn slot ->
+            resolve = slot.policy.key_resolver
+
+            visible = fn facts ->
+              Process.flag(:sensitive, false)
+              resolve.(facts)
+            end
+
+            put_in(slot.policy.key_resolver, visible)
+          end)
+    }
+
     session = :trace.session_create(:quorum_digest, self(), [])
     mfa = {RequestSeal.Digest, :check_validated, 3}
 
     try do
       assert :trace.function(session, mfa, true, [:call_count]) == 1
-      assert {:ok, %{count: 2}} = RequestSeal.verify_quorum(valid, policy, [])
+      assert {:ok, %{count: 2}} = RequestSeal.verify_quorum(valid, counted, [])
       assert :trace.info(session, mfa, :call_count) == {:call_count, 1}
     after
       :trace.session_destroy(session)
