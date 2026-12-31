@@ -87,7 +87,7 @@ def imports():
             rows.append({"item":file.name,"case":id})
             write(case_path(id), {"format":"request-seal-conformance-batch/1", "id":id, "surface":"jwe.decrypt", "class":"mixed", "evidence_class":"published_vector", "source":src, "batch":{"file":src["file"], "item_format":"rfc7520-gcmkw/1", "count":{"int":"1"}, "not_applicable":{"int":"0"}}})
         else:
-            rows.append({"item":file.name,"excluded":"Outside this slice's ECDH vector set; existing corpus retains its prior coverage."})
+            rows.append({"item":file.name,"excluded":"This importer does not generate a conformance case for this example."})
         if prefix in ("5-4", "5-5", "5-7"):
             p=case_path(case("rfc7520-"+prefix+"-envelope", "jwe.decrypt", {"compact":b64(v["output"]["compact"].encode()), "key":ref(src["file"], "/input/key")}, {"valid":True,"payload":b64(v["input"]["plaintext"].encode())} if prefix=="5-4" else {"rule_id":"jose/input.algorithm_not_permitted"}, src, prefix!="5-4"))
             c=json.loads(p.read_text());c["policy"]={"algorithms":[v["input"]["alg"]],"encryption":["A128GCM"]};write(p,c)
