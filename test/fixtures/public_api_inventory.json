@@ -485,7 +485,6 @@
   ],
   "RequestSeal.Replay.AshOnetime": [
     "function claim/3",
-    "function cleanup_handover_ddl/2",
     "function store/2",
     "function sweep/3",
     "type ref/0"

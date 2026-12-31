@@ -27,8 +27,7 @@ FLOOR_COVERAGE = {
     "postgrex": ("test/replay_postgres_test.exs", "test/support/postgres_fault_proxy.ex"),
     "ash_onetime": (
         "test/replay_ash_onetime_test.exs", "test/ash_onetime_custody_test.exs",
-        "test/support/owned_database.ex", "test/fixtures/ash_onetime_v1_1_install.exs.eex",
-        "test/support/postgres_fault_proxy.ex",
+        "test/support/owned_database.ex", "test/support/postgres_fault_proxy.ex",
     ),
     "ash_hooks": (
         "test/ash_hooks_test.exs", "test/support/owned_database.ex", "test/support/owned_hooks.ex",

@@ -6,7 +6,6 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
     alias RequestSeal.{StoppedOwnedInstall, StoppedOwnedRepo}
     alias RequestSeal.Replay.{AshOnetime, Claim, Error, ETS, Pair}
     alias RequestSeal.Custody.Context
-    alias Mix.Tasks.AshOnetime.Gen.Migrations, as: Generator
 
     setup_all do
       prefix = OwnedDatabase.start()
@@ -531,125 +530,6 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
                 retryable: false
               }} =
                RequestSeal.WebBotAuth.verify(signed, policy)
-    end
-
-    test "handover preserves a future legacy cutoff across both ash_onetime migrations" do
-      prefix = OwnedDatabase.create_schema()
-      cutoff = database_now() + 120
-      role = {:config, :request_seal, :owned_replay_role}
-      month = Date.beginning_of_month(Date.utc_today())
-
-      partitions =
-        for offset <- 0..12 do
-          from = Date.shift(month, month: offset)
-          name = "ash_onetime_response_payloads_" <> Calendar.strftime(from, "%Y_%m")
-          %{name: name, from: from, to: Date.shift(from, month: 1)}
-        end
-
-      source =
-        EEx.eval_file("test/fixtures/ash_onetime_v1_1_install.exs.eex",
-          module: __MODULE__.LegacyInstall,
-          hash_partitions: nil,
-          response_partitions: partitions,
-          collision_constraint:
-            "UNIQUE (logical_partition, operation_hash, scope_hash, key_hash)",
-          cleanup_comparator: ">",
-          cleanup_delete_predicate:
-            "claims.logical_partition = candidates.logical_partition AND claims.operation_hash = candidates.operation_hash AND claims.id = candidates.id"
-        )
-
-      migrate(prefix, 1, source)
-      install_legacy_cutoff(prefix, cutoff)
-      handover(prefix, :detach)
-
-      assert %{rows: [[^cutoff]]} =
-               OwnedRepo.query!("SELECT swept_through FROM #{prefix}.request_seal_replay_cutoff")
-
-      migrate(prefix, 2, Generator.render_operation_hold_upgrade(OwnedRepo, []))
-      migrate(prefix, 3, Generator.render_external_state_upgrade(OwnedRepo, []))
-      migrate(prefix, 4, Generator.render_maintenance_upgrade(OwnedRepo, maintenance_role: role))
-
-      assert %{rows: [[^cutoff]]} =
-               OwnedRepo.query!("SELECT swept_through FROM #{prefix}.request_seal_replay_cutoff")
-
-      handover(prefix, :transfer)
-
-      assert %{rows: [[%DateTime{} = bound]]} =
-               OwnedRepo.query!("SELECT cutoff FROM #{prefix}.ash_onetime_nonce_cleanup_bound")
-
-      assert DateTime.to_unix(bound) >= cutoff
-      assert database_now() < cutoff
-
-      assert %{rows: [[nil, nil, false]]} =
-               OwnedRepo.query!("""
-               SELECT to_regclass('#{prefix}.request_seal_replay_cutoff'),
-                      to_regprocedure('#{prefix}.request_seal_record_replay_cleanup()'),
-                      EXISTS (
-                        SELECT 1 FROM pg_trigger
-                        WHERE tgrelid = '#{prefix}.ash_onetime_nonce_claims'::regclass
-                          AND tgname = 'request_seal_record_replay_cleanup'
-                      )
-               """)
-
-      with_registered_prefix(prefix, fn ->
-        store = store(prefix, "handover")
-        c = %{claim() | retain_until: cutoff - 60}
-
-        assert database_now() < c.retain_until
-
-        assert {:error, %Error{reason: :late_replay, retryable: false}} =
-                 Replay.claim(store, c, timeout: 5_000)
-
-        assert fault_rows(prefix, "handover") == 0
-      end)
-    end
-
-    defp handover(prefix, step) do
-      assert {:ok, %Postgrex.Result{}} =
-               OwnedRepo.transaction(fn ->
-                 OwnedRepo.query!(AshOnetime.cleanup_handover_ddl(prefix, step))
-               end)
-    end
-
-    defp migrate(prefix, version, source) do
-      [{module, _}] = Code.compile_string(source)
-
-      try do
-        assert :ok = Ecto.Migrator.up(OwnedRepo, version, module, prefix: prefix, log: false)
-      after
-        :code.purge(module)
-        :code.delete(module)
-      end
-    end
-
-    defp install_legacy_cutoff(prefix, cutoff) do
-      OwnedRepo.query!("""
-      CREATE TABLE #{prefix}.request_seal_replay_cutoff (
-        singleton boolean PRIMARY KEY CHECK (singleton), swept_through bigint NOT NULL
-      )
-      """)
-
-      OwnedRepo.query!("INSERT INTO #{prefix}.request_seal_replay_cutoff VALUES (true, $1)", [
-        cutoff
-      ])
-
-      OwnedRepo.query!("""
-      CREATE FUNCTION #{prefix}.request_seal_record_replay_cleanup() RETURNS trigger
-      LANGUAGE plpgsql AS $cutoff$
-      BEGIN
-        UPDATE #{prefix}.request_seal_replay_cutoff
-        SET swept_through = GREATEST(swept_through, floor(extract(epoch FROM transaction_timestamp()))::bigint)
-        WHERE singleton;
-        RETURN NULL;
-      END;
-      $cutoff$
-      """)
-
-      OwnedRepo.query!("""
-      CREATE TRIGGER request_seal_record_replay_cleanup
-      AFTER DELETE ON #{prefix}.ash_onetime_nonce_claims
-      FOR EACH STATEMENT EXECUTE FUNCTION #{prefix}.request_seal_record_replay_cleanup()
-      """)
     end
 
     defp with_registered_prefix(prefix, callback) do
