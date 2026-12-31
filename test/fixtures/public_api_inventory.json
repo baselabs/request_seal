@@ -408,8 +408,10 @@
   ],
   "RequestSeal.PublicKey": [
     "function export/2",
+    "function from_certificate_chain/3",
     "function import/2",
     "function thumbprint/1",
+    "type certificate_evidence/0",
     "type t/0"
   ],
   "RequestSeal.Quorum": [

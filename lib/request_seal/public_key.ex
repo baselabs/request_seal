@@ -118,6 +118,501 @@ defmodule RequestSeal.PublicKey do
   def import(value, format),
     do: Support.safe(:invalid_key, fn -> {:ok, decode(value, format)} end)
 
+  @typedoc "Key and validity evidence for a path to a supplied X.509 trust anchor."
+  @type certificate_evidence :: %{
+          key: t(),
+          thumbprint: binary(),
+          evaluated_at: non_neg_integer(),
+          valid_from: integer(),
+          valid_until: integer(),
+          revocation: :not_checked
+        }
+
+  @doc """
+  Validate an explicit X.509 path to a caller-pinned trust anchor under RFC 5280.
+
+  Pass one to eight DER certificates in issuer-to-leaf order, excluding the
+  separately supplied pinned root. A direct root-to-leaf path contains only the
+  leaf. Each certificate, including the root, is limited to 16,384 bytes. The
+  required `:at` is an evaluation instant in Unix seconds (0..253,402,300,799).
+  Every certificate's validity includes both endpoints. The signed and outer
+  signature algorithm identifiers must agree, including parameters, and name a
+  supported scheme that the issuer's key supports: RSA PKCS #1 v1.5 or
+  RSASSA-PSS with SHA-256, SHA-384 or SHA-512, ECDSA with SHA-256 on P-256,
+  SHA-384 on P-384 or SHA-512 on P-521, Ed25519 or Ed448. PSS uses MGF1 over
+  the same digest, a salt of the digest's length and trailer field 1. MD5,
+  SHA-1 and every other scheme are refused, including for the pinned root.
+  No certificate, including the pinned root, may repeat an extension or carry
+  name constraints. A path certificate may mark critical only basic
+  constraints, key usage, subject alternative name and extended key usage;
+  the last two must decode structurally, and their names and purposes are
+  neither evaluated nor syntax-checked. Key usage must set only the nine bits
+  RFC 5280 defines, at least one. Each intermediate must be a v3 CA
+  (`basicConstraints.cA`) with `keyCertSign` when key usage is present, and
+  every path length, including one on the pinned root, must allow the
+  non-self-issued intermediates below it. An optional `:expected_key` pins the
+  leaf's typed public material.
+
+  Success returns the leaf public key and its RFC 7638 thumbprint, the
+  evaluation time, and the intersection of the certificates' validity windows
+  in `:valid_from` and `:valid_until`. Revocation is always `:not_checked`.
+  The caller selects the trust anchor and establishes revocation, certificate
+  purpose, and any application identity.
+
+  Invalid options yield `:invalid_options`. A malformed or untrusted path
+  yields `:invalid_certificate_chain`. A certificate whose window excludes
+  the instant yields `:certificate_not_valid_at`. An unsupported or invalid
+  public key yields `:invalid_key`, and a leaf pin disagreement yields
+  `:key_mismatch`.
+
+      iex> RequestSeal.PublicKey.from_certificate_chain([], <<>>, at: 1_700_000_000)
+      {:error, %RequestSeal.Crypto.Error{reason: :invalid_certificate_chain}}
+  """
+  @spec from_certificate_chain([binary()], binary(), keyword()) ::
+          {:ok, certificate_evidence()} | {:error, RequestSeal.Crypto.Error.t()}
+  def from_certificate_chain(chain, pinned_root, opts) do
+    Support.safe(:invalid_certificate_chain, fn ->
+      {at, expected_key} = certificate_options!(opts)
+
+      ensure(bounded_certificate_path?(chain, 8), :invalid_certificate_chain)
+
+      all = [pinned_root | chain]
+      ensure(Enum.all?(all, &bounded_binary?(&1, 1, 16_384)), :invalid_certificate_chain)
+      ensure(Enum.uniq(all) == all, :invalid_certificate_chain)
+
+      info = Enum.map(all, &certificate_info!/1)
+      valid_from = info |> Enum.map(&elem(&1, 0)) |> Enum.max()
+      valid_until = info |> Enum.map(&elem(&1, 1)) |> Enum.min()
+      ensure(valid_from <= at and at <= valid_until, :certificate_not_valid_at)
+
+      validate_path_extensions!(pinned_root, chain)
+      validate_signatures!(all, info)
+      validate_certificate_path!(all, info)
+      {_, _, spki, _} = List.last(info)
+      key = decode(:public_key.der_encode(:SubjectPublicKeyInfo, spki), :der)
+      ensure(expected_key == nil or expected_key.material == key.material, :key_mismatch)
+      {:ok, thumbprint} = thumbprint(key)
+
+      {:ok,
+       %{
+         key: key,
+         thumbprint: thumbprint,
+         evaluated_at: at,
+         valid_from: valid_from,
+         valid_until: valid_until,
+         revocation: :not_checked
+       }}
+    end)
+  end
+
+  defp bounded_certificate_path?([], remaining), do: remaining < 8
+
+  defp bounded_certificate_path?([_ | rest], remaining) when remaining > 0,
+    do: bounded_certificate_path?(rest, remaining - 1)
+
+  defp bounded_certificate_path?(_, _), do: false
+
+  defp certificate_options!(opts) do
+    ensure(Keyword.keyword?(opts), :invalid_options)
+    ensure(Enum.sort(Keyword.keys(opts)) in [[:at], [:at, :expected_key]], :invalid_options)
+
+    at = opts[:at]
+    ensure(is_integer(at) and at in 0..253_402_300_799, :invalid_options)
+
+    expected_key =
+      case Keyword.fetch(opts, :expected_key) do
+        {:ok, key} -> validate!(key)
+        :error -> nil
+      end
+
+    {at, expected_key}
+  end
+
+  defp certificate_info!(der) do
+    certificate = :public_key.der_decode(:Certificate, der)
+
+    ensure(:public_key.der_encode(:Certificate, certificate) == der, :invalid_certificate_chain)
+
+    case certificate do
+      {:Certificate,
+       {:TBSCertificate, _, _, signature_algorithm, _, {:Validity, from, until}, _, spki, _, _, _} =
+           tbs, outer_algorithm, signature}
+      when is_binary(signature) ->
+        # RFC 5280 §4.1.1.2: both identifiers, including parameters, must agree
+        # and name a supported scheme. OTP decodes them into differently named
+        # records.
+        {_, oid, parameters} = signature_algorithm
+
+        ensure(
+          Tuple.delete_at(outer_algorithm, 0) === {oid, parameters},
+          :invalid_certificate_chain
+        )
+
+        scheme =
+          case signature_scheme(oid, parameters) do
+            {:ok, scheme} -> scheme
+            :error -> fail(:invalid_certificate_chain)
+          end
+
+        valid_from = certificate_time!(from)
+        valid_until = certificate_time!(until)
+        ensure(valid_from <= valid_until, :invalid_certificate_chain)
+        # The round trip above makes these the certificate's signed bytes.
+        signed = {scheme, :public_key.der_encode(:TBSCertificate, tbs), signature}
+        {valid_from, valid_until, spki, signed}
+
+      _ ->
+        fail(:invalid_certificate_chain)
+    end
+  rescue
+    _ -> fail(:invalid_certificate_chain)
+  end
+
+  defp certificate_time!({type, chars}) do
+    bytes = List.to_string(chars)
+
+    pattern =
+      case type do
+        :utcTime -> ~r/\A([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})Z\z/
+        :generalTime -> ~r/\A([0-9]{4})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})Z\z/
+      end
+
+    with [_ | fields] <- Regex.run(pattern, bytes),
+         [year, month, day, hour, minute, second] <- Enum.map(fields, &String.to_integer/1),
+         year = if(type == :utcTime, do: year + if(year < 50, do: 2000, else: 1900), else: year),
+         {:ok, date} <- Date.new(year, month, day),
+         {:ok, time} <- Time.new(hour, minute, second),
+         {:ok, datetime} <- DateTime.new(date, time) do
+      DateTime.to_unix(datetime)
+    else
+      _ -> fail(:invalid_certificate_chain)
+    end
+  end
+
+  @sha256 {2, 16, 840, 1, 101, 3, 4, 2, 1}
+  @sha384 {2, 16, 840, 1, 101, 3, 4, 2, 2}
+  @sha512 {2, 16, 840, 1, 101, 3, 4, 2, 3}
+  @pss_digests %{@sha256 => {:sha256, 32}, @sha384 => {:sha384, 48}, @sha512 => {:sha512, 64}}
+  @mgf1 {1, 2, 840, 113_549, 1, 1, 8}
+  @rsa_key {1, 2, 840, 113_549, 1, 1, 1}
+  @rsa_pss {1, 2, 840, 113_549, 1, 1, 10}
+  @ec_key {1, 2, 840, 10_045, 2, 1}
+  @ed25519 {1, 3, 101, 112}
+  @ed448 {1, 3, 101, 113}
+  @null [:NULL, <<5, 0>>, {:asn1_OPENTYPE, <<5, 0>>}]
+
+  # The supported signature schemes. RFC 4055 §5: PKCS #1 v1.5 identifiers
+  # carry NULL, and absent parameters are accepted. RFC 5758 §3.2 and RFC 8410
+  # §3: ECDSA and EdDSA identifiers omit parameters. Each ECDSA digest is
+  # paired with its curve (RFC 5480 §4). MD5 and SHA-1 (RFC 6151, RFC 9155),
+  # SHA-224, DSA and every other identifier are refused.
+  @pkcs1 %{
+    {1, 2, 840, 113_549, 1, 1, 11} => :sha256,
+    {1, 2, 840, 113_549, 1, 1, 12} => :sha384,
+    {1, 2, 840, 113_549, 1, 1, 13} => :sha512
+  }
+  @ecdsa %{
+    {1, 2, 840, 10_045, 4, 3, 2} => {:sha256, {1, 2, 840, 10_045, 3, 1, 7}},
+    {1, 2, 840, 10_045, 4, 3, 3} => {:sha384, {1, 3, 132, 0, 34}},
+    {1, 2, 840, 10_045, 4, 3, 4} => {:sha512, {1, 3, 132, 0, 35}}
+  }
+
+  defp signature_scheme(oid, parameters) when is_map_key(@pkcs1, oid) do
+    if pss_null?(parameters), do: {:ok, {:rsa_pkcs1, Map.fetch!(@pkcs1, oid)}}, else: :error
+  end
+
+  defp signature_scheme(oid, :asn1_NOVALUE) when is_map_key(@ecdsa, oid) do
+    {digest, curve} = Map.fetch!(@ecdsa, oid)
+    {:ok, {:ecdsa, digest, curve}}
+  end
+
+  defp signature_scheme(oid, :asn1_NOVALUE) when oid in [@ed25519, @ed448],
+    do: {:ok, {:eddsa, oid}}
+
+  defp signature_scheme(@rsa_pss, parameters) do
+    with {:ok, pss} <- pss_parameters(parameters),
+         do: {:ok, {:rsa_pss, pss, pss_record(parameters)}}
+  end
+
+  defp signature_scheme(_, _), do: :error
+
+  # RFC 4055 §3.1 and RFC 8017 §9.1: the digest is SHA-256, SHA-384 or
+  # SHA-512 with NULL or absent parameters, the mask is MGF1 over the same
+  # digest, the salt is the digest's length, and the trailer field is 1.
+  defp pss_parameters(parameters) do
+    case pss_record(parameters) do
+      {:"RSASSA-PSS-params", {_, digest, digest_parameters},
+       {_, @mgf1, {_, digest, mask_parameters}}, salt, trailer}
+      when is_map_key(@pss_digests, digest) and trailer in [1, :trailerFieldBC] ->
+        {name, length} = Map.fetch!(@pss_digests, digest)
+
+        if salt == length and pss_null?(digest_parameters) and pss_null?(mask_parameters),
+          do: {:ok, {name, salt}},
+          else: :error
+
+      _ ->
+        :error
+    end
+  end
+
+  defp pss_null?(parameters), do: parameters == :asn1_NOVALUE or parameters in @null
+
+  defp pss_record({:"RSASSA-PSS-params", _, _, _, _} = record), do: record
+  defp pss_record({:asn1_OPENTYPE, der}), do: pss_record(der)
+
+  defp pss_record(der) when is_binary(der) do
+    :public_key.der_decode(:"RSASSA-PSS-params", der)
+  rescue
+    _ -> nil
+  end
+
+  defp pss_record(_), do: nil
+
+  # RFC 5280 §4.1.1.3 and RFC 4055 §3.3: each certificate's signature must use
+  # a scheme its issuer's key supports, and RequestSeal verifies it with that
+  # scheme. OTP chooses its primitive from the issuer key alone, and OTP 27
+  # cannot verify an RSASSA-PSS signature made with an rsaEncryption key.
+  # An RSASSA-PSS key with parameters admits only PSS with those parameters.
+  defp validate_signatures!(certificates, info) do
+    issuers = certificates |> Enum.drop(-1) |> Enum.map(&issuer_key!/1)
+
+    Enum.zip(issuers, info |> tl() |> Enum.map(&elem(&1, 3)))
+    |> Enum.each(fn {issuer, {scheme, tbs, signature}} ->
+      ensure(scheme_fits?(scheme, issuer), :invalid_certificate_chain)
+      ensure(signed?(scheme, issuer, tbs, signature), :invalid_certificate_chain)
+    end)
+  end
+
+  defp issuer_key!(der) do
+    case der |> otp_tbs!() |> elem(7) do
+      {:OTPSubjectPublicKeyInfo, {:PublicKeyAlgorithm, oid, parameters}, key} ->
+        {oid, parameters, key}
+
+      _ ->
+        fail(:invalid_certificate_chain)
+    end
+  end
+
+  defp signed?(scheme, {_, parameters, key}, tbs, signature) do
+    case scheme do
+      {:rsa_pkcs1, digest} ->
+        :public_key.verify(tbs, digest, signature, key)
+
+      {:rsa_pss, {digest, salt}, _} ->
+        :public_key.verify(tbs, digest, signature, key,
+          rsa_padding: :rsa_pkcs1_pss_padding,
+          rsa_pss_saltlen: salt,
+          rsa_mgf1_md: digest
+        )
+
+      {:ecdsa, digest, _} ->
+        :public_key.verify(tbs, digest, signature, {key, parameters})
+
+      {:eddsa, oid} ->
+        :public_key.verify(tbs, :none, signature, {key, {:namedCurve, oid}})
+    end
+  rescue
+    _ -> false
+  end
+
+  defp scheme_fits?({:rsa_pkcs1, _}, {@rsa_key, _, _}), do: true
+  defp scheme_fits?({:rsa_pss, _, _}, {@rsa_key, _, _}), do: true
+
+  # RFC 4055 §1.2 and §3.3: absent parameters leave the key unrestricted.
+  defp scheme_fits?({:rsa_pss, pss, _}, {@rsa_pss, parameters, _}),
+    do: parameters == :asn1_NOVALUE or pss_parameters(parameters) == {:ok, pss}
+
+  defp scheme_fits?({:ecdsa, _, curve}, {@ec_key, {:namedCurve, curve}, _}), do: true
+  defp scheme_fits?({:eddsa, oid}, {oid, _, _}), do: true
+  defp scheme_fits?(_, _), do: false
+
+  @key_usage {2, 5, 29, 15}
+  @subject_alt_name {2, 5, 29, 17}
+  @basic_constraints {2, 5, 29, 19}
+  @name_constraints {2, 5, 29, 30}
+  @extended_key_usage {2, 5, 29, 37}
+
+  # Critical extensions this function recognizes. Basic constraints and key
+  # usage are processed here. Subject alternative names and extended key usage
+  # must decode structurally; their names and purposes are not evaluated or
+  # syntax-checked, because the function returns a key and makes no identity
+  # or purpose decision. OTP may hand either to the verify callback.
+  @processed_critical [@key_usage, @subject_alt_name, @basic_constraints, @extended_key_usage]
+  @key_usages [
+    :digitalSignature,
+    :nonRepudiation,
+    :keyEncipherment,
+    :dataEncipherment,
+    :keyAgreement,
+    :keyCertSign,
+    :cRLSign,
+    :encipherOnly,
+    :decipherOnly
+  ]
+
+  # RFC 5280 §6.1.4 checks, applied here so OTP 27, 28 and 29 agree. The
+  # pinned anchor is not an intermediate: its extensions must be unique, it
+  # may not carry name constraints, and only its path length constrains the
+  # path, as OpenSSL applies it. `below` counts the non-self-issued
+  # intermediates beneath each CA, excluding the leaf.
+  defp validate_path_extensions!(root, chain) do
+    [{_, _, root_extensions} | path] =
+      Enum.map([root | chain], fn der ->
+        tbs = otp_tbs!(der)
+        {der, elem(tbs, 1), extensions!(tbs)}
+      end)
+
+    validate_unique!(root_extensions)
+    Enum.each(path, fn {_, _, extensions} -> validate_extension_set!(extensions) end)
+
+    below =
+      path
+      |> Enum.drop(-1)
+      |> Enum.reverse()
+      |> Enum.reduce(0, fn {der, version, extensions}, below ->
+        ensure(version == :v3, :invalid_certificate_chain)
+        validate_ca_authority!(extensions, below)
+        if :public_key.pkix_is_issuer(der, der), do: below, else: below + 1
+      end)
+
+    validate_path_length!(root_extensions, below)
+  end
+
+  defp extensions!(tbs) do
+    case elem(tbs, 10) do
+      :asn1_NOVALUE -> []
+      extensions when is_list(extensions) -> extensions
+      _ -> fail(:invalid_certificate_chain)
+    end
+  end
+
+  # OTP's decoder raises or exits on a malformed extension value, such as a
+  # subject alternative name that is not GeneralNames.
+  defp otp_tbs!(der) do
+    decoded =
+      try do
+        :public_key.pkix_decode_cert(der, :otp)
+      rescue
+        _ -> nil
+      catch
+        :exit, _ -> nil
+      end
+
+    case decoded do
+      {:OTPCertificate, tbs, _, _} when elem(tbs, 0) == :OTPTBSCertificate -> tbs
+      _ -> fail(:invalid_certificate_chain)
+    end
+  end
+
+  # RFC 5280 §4.2: an extension appears at most once. Name constraints are
+  # refused in any certificate, critical or not: the library returns a key,
+  # evaluates no names, and does not enforce subtrees itself (§4.2.1.10).
+  defp validate_unique!(extensions) do
+    ids = Enum.map(extensions, fn {:Extension, id, _, _} -> id end)
+    ensure(Enum.uniq(ids) == ids, :invalid_certificate_chain)
+    ensure(@name_constraints not in ids, :invalid_certificate_chain)
+  end
+
+  defp validate_extension_set!(extensions) do
+    validate_unique!(extensions)
+
+    Enum.each(extensions, fn
+      {:Extension, @key_usage, _, usage} ->
+        # RFC 5280 §4.2.1.3: at least one bit, and only the nine defined.
+        ensure(is_list(usage) and usage != [], :invalid_certificate_chain)
+        ensure(Enum.all?(usage, &(&1 in @key_usages)), :invalid_certificate_chain)
+
+      {:Extension, @subject_alt_name, true, names} ->
+        ensure(is_list(names) and names != [], :invalid_certificate_chain)
+
+      {:Extension, @extended_key_usage, true, purposes} ->
+        ensure(is_list(purposes) and purposes != [], :invalid_certificate_chain)
+        ensure(Enum.all?(purposes, &is_tuple/1), :invalid_certificate_chain)
+
+      {:Extension, id, critical, _} ->
+        ensure(critical != true or id in @processed_critical, :invalid_certificate_chain)
+    end)
+  end
+
+  defp validate_ca_authority!(extensions, below) do
+    case List.keyfind(extensions, @basic_constraints, 1) do
+      {:Extension, _, _, {:BasicConstraints, true, _}} -> validate_path_length!(extensions, below)
+      _ -> fail(:invalid_certificate_chain)
+    end
+
+    case List.keyfind(extensions, @key_usage, 1) do
+      nil -> :ok
+      {:Extension, _, _, usage} -> ensure(:keyCertSign in usage, :invalid_certificate_chain)
+    end
+  end
+
+  defp validate_path_length!(extensions, below) do
+    case List.keyfind(extensions, @basic_constraints, 1) do
+      {:Extension, _, _, {:BasicConstraints, _, limit}} when is_integer(limit) ->
+        ensure(limit >= below, :invalid_certificate_chain)
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp validate_certificate_path!(certificates, info) do
+    schemes = info |> tl() |> Enum.map(fn {_, _, _, {scheme, _, _}} -> scheme end)
+    [root | chain] = Enum.zip_with(certificates, schemes ++ [nil], &otp_input/2)
+
+    # OTP checks wall-clock time. Every supplied certificate has already
+    # passed its time check against the caller's stated evaluation instant.
+    # A delegated critical extension is accepted only from the recognized set
+    # validate_path_extensions!/2 has checked.
+    verify = fn
+      _, {:bad_cert, :cert_expired}, state ->
+        {:valid, state}
+
+      _, {:bad_cert, _}, _ ->
+        {:fail, :invalid_certificate_chain}
+
+      _, {:extension, {:Extension, id, _, _}}, state when id in @processed_critical ->
+        {:valid, state}
+
+      _, {:extension, {:Extension, _, true, _}}, _ ->
+        {:fail, :invalid_certificate_chain}
+
+      _, {:extension, _}, state ->
+        {:unknown, state}
+
+      _, event, state when event in [:valid, :valid_peer] ->
+        {:valid, state}
+    end
+
+    result =
+      try do
+        :public_key.pkix_path_validation(root, chain, verify_fun: {verify, nil})
+      rescue
+        _ -> :error
+      catch
+        :exit, _ -> :error
+      end
+
+    ensure(match?({:ok, _}, result), :invalid_certificate_chain)
+  end
+
+  # OTP verifies a certificate's signature with its issuer's decoded key
+  # parameters. OTP 27 applies RSASSA-PSS only when those parameters are
+  # RSASSA-PSS-params; with an rsaEncryption key it verifies PKCS #1 v1.5, and
+  # with an unrestricted id-RSASSA-PSS key it raises. After
+  # validate_signatures!/2 has verified the edge and checked that the issuer
+  # key permits the child's PSS parameters, OTP receives the issuer's DER
+  # unchanged with a decoded record that carries those parameters, so every
+  # OTP check, including the signature, runs on all supported releases.
+  defp otp_input(der, {:rsa_pss, _, record}) do
+    {:OTPCertificate, tbs, _, _} = certificate = :public_key.pkix_decode_cert(der, :otp)
+    {:OTPSubjectPublicKeyInfo, {:PublicKeyAlgorithm, oid, _}, key} = elem(tbs, 7)
+    spki = {:OTPSubjectPublicKeyInfo, {:PublicKeyAlgorithm, oid, record}, key}
+    {:cert, der, put_elem(certificate, 1, put_elem(tbs, 7, spki))}
+  end
+
+  defp otp_input(der, _), do: der
+
   @doc """
   Export a validated public key without dropping algorithm or operation restrictions.
 
