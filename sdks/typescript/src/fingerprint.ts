@@ -17,12 +17,18 @@ const invalid = () => err(fingerprintError('invalid_input'));
 
 /** A SHA-256 session whose independent clone starts with the same input prefix. */
 export type FingerprintHashSession = Readonly<{
+  /** Append bytes without retaining them. */
   update: (chunk: Uint8Array) => void;
+  /** Return the 32-byte digest. The session is not used again. */
   finish: () => Uint8Array;
+  /** Return a new independent session with the same input so far. */
   clone: () => FingerprintHashSession;
 }>;
 /** A caller-owned incremental SHA-256 capability. */
-export type FingerprintHasher = Readonly<{create: () => FingerprintHashSession}>;
+export type FingerprintHasher = Readonly<{
+  /** Start an empty SHA-256 session. */
+  create: () => FingerprintHashSession;
+}>;
 /** An opaque, immutable incremental fingerprint state. */
 export type FingerprintState = Readonly<{length: 4 | 8}>;
 
