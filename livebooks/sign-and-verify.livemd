@@ -227,13 +227,12 @@ replay = %{
 }
 
 {:ok, once_policy} = RequestSeal.Policy.new(%{policy_fields | replay: replay})
-{:ok, %{replay: %RequestSeal.Replay.Pending{} = first}} =
-  RequestSeal.verify(signed, once_policy, label: "sig")
+{:ok, %{replay: first}} = RequestSeal.verify(signed, once_policy, label: "sig")
+{:ok, %{replay: second}} = RequestSeal.verify(signed, once_policy, label: "sig")
+RequestSeal.Replay.Pending = first.__struct__
 
-{:ok, %{replay: %RequestSeal.Replay.Pending{} = second}} =
-  RequestSeal.verify(signed, once_policy, label: "sig")
-
-{:ok, %RequestSeal.Replay.Receipt{}} = RequestSeal.Replay.spend(first)
+{:ok, receipt} = RequestSeal.Replay.spend(first)
+RequestSeal.Replay.Receipt = receipt.__struct__
 {:error, %{reason: :replayed, layer: :replay}} = RequestSeal.Replay.spend(second)
 
 :ok = GenServer.stop(replay_store)
