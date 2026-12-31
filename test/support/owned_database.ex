@@ -10,13 +10,13 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
     use AshOnetime.Install, otp_app: :request_seal
 
     install do
-      repo RequestSeal.OwnedRepo
-      prefixes {Application, :fetch_env!, [:request_seal, :owned_replay_prefixes]}
-      maintenance_role {:config, :request_seal, :owned_replay_role}
+      repo(RequestSeal.OwnedRepo)
+      prefixes({Application, :fetch_env!, [:request_seal, :owned_replay_prefixes]})
+      maintenance_role({:config, :request_seal, :owned_replay_role})
     end
 
     maintenance do
-      runner :external
+      runner(:external)
     end
   end
 

@@ -15,7 +15,11 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
     end
 
     defp store(prefix, partition) do
-      AshOnetime.store(OwnedRepo, install: OwnedReplayInstall, partition: partition, prefix: prefix)
+      AshOnetime.store(OwnedRepo,
+        install: OwnedReplayInstall,
+        partition: partition,
+        prefix: prefix
+      )
     end
 
     defp claim do
@@ -102,9 +106,7 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
       assert :already_claimed = Replay.claim(store, c, timeout: 5_000)
 
       assert :claimed =
-               Replay.claim(store(prefix, "other"), c,
-                 timeout: 5_000
-               )
+               Replay.claim(store(prefix, "other"), c, timeout: 5_000)
 
       assert %{rows: [[retention]]} =
                OwnedRepo.query!(
@@ -269,7 +271,9 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
                  Replay.spend(pending)
 
         assert fault_rows(prefix, "native-bound") == 0
-        assert :claimed = Replay.claim(store, %{c | retain_until: c.retain_until + 1}, timeout: 5_000)
+
+        assert :claimed =
+                 Replay.claim(store, %{c | retain_until: c.retain_until + 1}, timeout: 5_000)
       end)
     end
 
@@ -493,7 +497,8 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
           module: __MODULE__.LegacyInstall,
           hash_partitions: nil,
           response_partitions: partitions,
-          collision_constraint: "UNIQUE (logical_partition, operation_hash, scope_hash, key_hash)",
+          collision_constraint:
+            "UNIQUE (logical_partition, operation_hash, scope_hash, key_hash)",
           cleanup_comparator: ">",
           cleanup_delete_predicate:
             "claims.logical_partition = candidates.logical_partition AND claims.operation_hash = candidates.operation_hash AND claims.id = candidates.id"
@@ -734,6 +739,7 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
       {proxy, options} = PostgresFaultProxy.start(options, fault)
       start_supervised!({StoppedOwnedRepo, Keyword.put(options, :log, false)})
       assert %{rows: [[1]]} = StoppedOwnedRepo.query!("SELECT 1")
+
       store =
         AshOnetime.store(StoppedOwnedRepo,
           install: StoppedOwnedInstall,
@@ -849,13 +855,13 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
     use AshOnetime.Install, otp_app: :request_seal
 
     install do
-      repo RequestSeal.StoppedOwnedRepo
-      prefixes {Application, :fetch_env!, [:request_seal, :owned_replay_prefixes]}
-      maintenance_role {:config, :request_seal, :owned_replay_role}
+      repo(RequestSeal.StoppedOwnedRepo)
+      prefixes({Application, :fetch_env!, [:request_seal, :owned_replay_prefixes]})
+      maintenance_role({:config, :request_seal, :owned_replay_role})
     end
 
     maintenance do
-      runner :external
+      runner(:external)
     end
   end
 end

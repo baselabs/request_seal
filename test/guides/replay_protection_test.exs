@@ -210,7 +210,8 @@ defmodule RequestSeal.GuideReplayProtectionTest do
       RequestSeal.OwnedDatabase.start_install(prefix)
 
       binding =
-        common ++ [repo: RequestSeal.OwnedRepo, install: RequestSeal.OwnedReplayInstall, prefix: prefix]
+        common ++
+          [repo: RequestSeal.OwnedRepo, install: RequestSeal.OwnedReplayInstall, prefix: prefix]
 
       Process.put(
         {RequestSeal.DocsExamples, "documentation/topics/security/replay-protection.md"},

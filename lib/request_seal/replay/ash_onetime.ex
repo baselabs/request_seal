@@ -322,7 +322,8 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
 
     defp valid_ref?(repo, install, partition, prefix) do
       is_atom(repo) and Code.ensure_loaded?(repo) and
-        function_exported?(repo, :transaction, 2) and function_exported?(repo, :in_transaction?, 0) and
+        function_exported?(repo, :transaction, 2) and
+        function_exported?(repo, :in_transaction?, 0) and
         is_atom(install) and install not in [nil, true, false] and
         text?(partition, 255) and text?(prefix, 63)
     end

@@ -57,7 +57,8 @@ if Code.ensure_loaded?(AshOnetime.KeyCustody) do
     defp translate({:error, %Custody.Error{reason: :invalid_signature}}, :verify),
       do: {:error, :invalid_signature}
 
-    defp translate({:error, %Custody.Error{reason: :deadline_exceeded}}, _), do: {:error, :timeout}
+    defp translate({:error, %Custody.Error{reason: :deadline_exceeded}}, _),
+      do: {:error, :timeout}
 
     defp translate({:error, %Custody.Error{reason: reason}}, _)
          when reason in [
