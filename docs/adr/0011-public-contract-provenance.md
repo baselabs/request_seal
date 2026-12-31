@@ -11,12 +11,12 @@ examples need traceable public requirements.
 
 ## Decision
 
-Accept a caller-supplied commitment function for replay. It binds the selected verified
-nonce, challenge, or transaction identifier to the caller's declared security scope.
-RequestSeal validates the selected profile first, invokes this function once for the
-complete envelope, and submits its bounded result to one atomic claim. It provides no
-application-specific commitment recipe. Required callback/input/store failures reject.
-ADR 0005 defines timing, cancellation, and store behavior.
+The caller declares the security scope of every replay claim. RequestSeal validates the
+selected profile first, then derives one commitment from that scope and the authenticated
+nonce or operation, and submits it to one atomic claim. A missing scope, a missing
+identifier or a store failure rejects. RequestSeal never guesses a scope from the wire key
+ID or the signature label. [ADR 0005](0005-atomic-replay-envelope.md) defines
+timing, cancellation, and store behavior.
 
 HMAC key-equivalence identity is an opaque nonsecret value supplied by the trusted
 custodian. RequestSeal never derives it. Existing distinct-key policy and redaction

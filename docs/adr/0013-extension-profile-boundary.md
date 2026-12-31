@@ -52,10 +52,9 @@ ADR 0011. Undocumented internals do not become part of this public surface.
 
 ### Reserved package names
 
-The core additionally reserves the hyphenated package names `:"request-seal"`
-and `:"web-bot-auth"`. These join the original reserved names to prevent
-extensions from impersonating the published core package and named profile.
-The remaining extension contract is unchanged.
+The core also reserves the hyphenated package names `:"request-seal"` and
+`:"web-bot-auth"`, so an extension cannot impersonate the published core
+package or its named profile.
 
 [ADR 0028](0028-strict-json-object-decoding.md) defines the strict JSON object
 decoder. [ADR 0015](0015-jose-protected-members-and-embedded-keys.md) defines

@@ -11,8 +11,8 @@ containing its key material.
 ## Decision
 
 Private-key operations use `RequestSeal.KeyHandle`. Resolvers still select
-keys. JWS resolvers return a verified-policy-compatible public key,
-verification handle or embedded-key selection as described in
+keys. JWS resolvers return a `RequestSeal.PublicKey`, a `:verify` handle or
+`:embedded`, as described in
 [ADR 0015](0015-jose-protected-members-and-embedded-keys.md). JWE decryption
 resolvers return an unwrap handle. JWE encryption can also use a public
 recipient key.

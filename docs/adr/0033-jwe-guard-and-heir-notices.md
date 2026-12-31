@@ -4,147 +4,167 @@ Status: Accepted
 
 ## Context
 
-JWE open combines untrusted input, caller-owned custody and callbacks that can
-block or exit with arbitrarily large reasons. Cancellation cannot depend on the
-coordinator finishing a pass, nor can callback reasons enter a library queue.
-The admission, resolution, unwrap and content outcomes of
+JWE open combines untrusted input, caller-owned custody and callbacks that can block or
+exit with arbitrarily large reasons. Cancellation cannot depend on the coordinator
+finishing a pass, nor can callback reasons enter a library queue. The admission,
+resolution, unwrap and content outcomes of
 [ADR 0016](0016-bounded-jwe-open-coordinator.md) remain the public contract.
 
 ## Decision
 
 A raw-monitored guard creates the caller notice, an ETS ended set and a protected
-registry whose heir is the guard. The coordinator owns that registry while it
-runs and registers every library-owned child. Each callback child receives a
-private ordered-set notice table before its library link is removed. Deleting an
-empty ordered set avoids the hash-set segment scan charge per child. Its exit
-transfers the empty table to the guard. Before the registry sweep, the guard
-records the end, deletes the notice and only then forwards completion. After
-that sole sweep, it deletes each notice and joins it against the immutable
-registry with scalar awaiting and coordinator-exit counters, without copying
-the state map or growing the ended set per child. A custody slot proves that P3
-already joined every resolver notice, so the sweep skips ended-set reads for
-resolver slots while retaining every registry row. Ended-set checks read only the
-stored pid; registry joins still require the caller-code role. Library processes
-exit with closed atoms. The guard
-checks ownership before every dequeue, kills the coordinator once, then sweeps
-the inherited registry once. Coordinator ownership changing is the end marker;
-queued transfer and EXIT messages cannot reopen causes. A reply outcome row
-precedes the reply send and determines the guard's final reason.
+registry whose heir is the guard. The coordinator owns that registry while it runs and
+registers every library-owned child. Each callback child receives a private ordered-set
+notice table before its library link is removed. Deleting an empty ordered set avoids
+the hash-set segment scan charge per child. Its exit transfers the empty table to the
+guard.
 
-R ends admission and resolution. U is the accepted resolution barrier plus the
-unwrap budget. D ends content work. F = D + 100 ms independently ends a stalled
-coordinator. An early resolution barrier retains its original U even if its end
-notices arrive after R. R expiry is independent of an existing barrier and
-preserves its original U. Every range shares that U; group intake counts members
-directly. R and D rebuild positional state once per expiry; U likewise rebuilds
-group state once, issuing all unfinished-group kills before summary traffic.
-U notifies each live range once with the shared deadline, instead of sending a
-timeout summary for every group. Per-group durations and item counts remain
-intact. A terminal result updates only its position and settled count; admission
-and resolution counters do not change when content work finishes.
-At U, each worker revokes all remaining routes, authenticates each undelivered
-prepared position once under its fallback, and rebuilds positional state once.
-This includes positions whose member message is still queued, so late members
-cannot start another expiry pass. An accepted delivery remains settled. Revoking
-a route prevents new deliveries; the main worker receive discards queued outcomes for removed
-positions without a separate mailbox scan per route. A range returns normally
-as soon as no positions remain, including after U authentication; it does not
-wait for the coordinator's reply, notice drain or reason-bearing link signal.
-Normal range completion follows its last result send, preserving sender order
-at the coordinator. Worker-end handling does not kill resolvers for settled
-positions. A normal range has sent its contributions or expired them at U/D,
-so its end never scans the custody-group map for missing contributions. An
-unexpected range exit still notifies every unfinished group it contributed to.
-U expiry releases revoked route and group maps and the old position map before
-fallback authentication. The reply passes read their fixed tag and address once,
-while retaining every ordered positional and group message. Other unfinished
-ranges still end through D or the coordinator link during cancellation.
-Callback children check caller-notice ownership and their deadline
-immediately before entering caller code. After the registry flips, teardown ends
-by anchor + B(n), where B(n) = 20 ms + 15 microseconds × n. The anchor is the
-first caller-death observation, F, or min(now, D) for an otherwise uncaused end.
-The caller stamps wait-end by F + B(n), before cleanup and telemetry handlers.
-The accepted cardinality is published once in a second atomics cell; before
-acceptance n = 0. The guard reads it once at the owner flip. Between a cause and
-that flip it uses B(10,000). Absolute timers and receive waits round upward to
-milliseconds from internal monotonic microseconds. Every caller wait phase
-(notice intake, bootstrap, cancellation and result intake) wakes 10 ms inside
-F + B(n). Upward rounding consumes less than 1 ms, leaving over 9 ms for timer
-delivery, scheduling and the wait-end stamp under the release gate's reference
+Before the registry sweep, the guard records the end, deletes the notice and only then
+forwards completion. After that sole sweep, it deletes each notice and joins it against
+the immutable registry with scalar awaiting and coordinator-exit counters, without
+copying the state map or growing the ended set per child.
+
+A custody slot proves that P3 already joined every resolver notice, so the sweep skips
+ended-set reads for resolver slots while retaining every registry row. Ended-set checks
+read only the stored pid; registry joins still require the caller-code role.
+
+Library processes exit with closed atoms. The guard checks ownership before every
+dequeue, kills the coordinator once, then sweeps the inherited registry once.
+Coordinator ownership changing is the end marker; queued transfer and EXIT messages
+cannot reopen causes. A reply outcome row precedes the reply send and determines the
+guard's final reason.
+
+R ends admission and resolution. U is the accepted resolution barrier plus the unwrap
+budget. D ends content work. F = D + 100 ms independently ends a stalled coordinator. An
+early resolution barrier retains its original U even if its end notices arrive after R.
+R expiry is independent of an existing barrier and preserves its original U.
+
+Every range shares that U; group intake counts members directly. R and D rebuild positional state
+once per expiry; U likewise rebuilds group state once, issuing all unfinished-group
+kills before summary traffic. U notifies each live range once with the shared deadline,
+instead of sending a timeout summary for every group. Per-group durations and item
+counts remain intact.
+
+A terminal result updates only its position and settled count; admission and resolution
+counters do not change when content work finishes.
+
+At U, each worker revokes all
+remaining routes, authenticates each undelivered prepared position once under its
+fallback, and rebuilds positional state once. This includes positions whose member message is still queued, so late members cannot
+start another expiry pass. An accepted delivery remains settled. Revoking a route
+prevents new deliveries; the main worker receive discards queued outcomes for removed
+positions without a separate mailbox scan per route.
+
+A range returns normally as soon as no positions remain, including after U
+authentication; it does not wait for the coordinator's reply, notice drain or
+reason-bearing link signal.
+
+Normal range completion follows its last result send, preserving sender order at the
+coordinator. Worker-end handling does not kill resolvers for settled positions. A normal
+range has sent its contributions or expired them at U/D, so its end never scans the
+custody-group map for missing contributions. An unexpected range exit still notifies
+every unfinished group it contributed to.
+
+U expiry releases revoked route and group maps and the old position map before fallback
+authentication. The reply passes read their fixed tag and address once, while retaining
+every ordered positional and group message. Other unfinished ranges still end through D
+or the coordinator link during cancellation.
+
+Callback children check caller-notice ownership and their deadline immediately before
+entering caller code. After the registry flips, teardown ends by anchor + B(n), where
+B(n) = 20 ms + 15 microseconds × n. The anchor is the first caller-death observation, F,
+or min(now, D) for an otherwise uncaused end.
+
+The caller stamps wait-end by F + B(n), before cleanup and telemetry handlers. The
+accepted cardinality is published once in a second atomics cell; before acceptance n =
+0. The guard reads it once at the owner flip. Between a cause and that flip it uses
+B(10,000). Absolute timers and receive waits round upward to milliseconds from internal
+monotonic microseconds.
+
+Every caller wait phase (notice intake, bootstrap, cancellation and result intake) wakes
+10 ms inside F + B(n). Upward rounding consumes less than 1 ms, leaving over 9 ms for
+timer delivery, scheduling and the wait-end stamp under the release gate's reference
 conditions. The public bound, accepted cardinality and K_pf remain unchanged.
-The caller arms each wakeup as an absolute timer and cancels it when that phase
-ends. Cancellation rechecks the accepted cardinality when waking, as result
-intake does. The coordinator also arms R, U and D wakeups, and the guard arms
-its stop deadline: descheduling between a clock read and a receive cannot start a fresh
-relative wait beyond the absolute deadline.
-The guard arms the temporary cancellation limit once as well, so it need not
-convert the remaining timeout again for every child notice.
 
-The caller walks input without bulk copying and sends one bounded item per
-message, checking D and the stop flag first. Preflight checks each bounded unit
-and each row handoff, cooperates by D + K_pf (5 ms), and exits. Policies excluding
-single-open `protected.expected` have a 4,096-word bound including function
-environments. Each expectation has a 4,096-word bound and 16,384 binary-byte
-sum; each permitted UTF-8 name has a 16,384-byte bound before scanning. These
-violations are `:invalid_policy`. Resolvers validate and digest their answer
-before forwarding it, with the same word and binary-byte bounds for handles;
-oversized answers are `:key_resolver_failed`. Sink delivery normalizes in its
-sender. RequestSeal owns UTF-8 traversal on every library path.
-Serialization detection validates eight whitespace bytes, then compares the
-binary with its eight-byte tail using OTP's native common-prefix search when
-the next word repeats. A common prefix of length k proves that the first k + 8
-bytes repeat that validated word, including a partial final repetition. The
-classifier skips those bytes without copying them. Nonperiodic input advances
-one word; a partial word uses byte steps. Each byte lane accepts only space,
-tab, LF and CR. JSON openings are refused before attempting compact form. This
-avoids compiling a 252-pattern automaton or allocating wide integers. JSON
-trailing whitespace uses the same classifier. At most five scoped dot searches
-then establish exactly four separators; the first search starts after the
-already-classified whitespace.
-There is no per-token regular expression compilation or backtracking. Allocation
-is bounded independently of the number of dots. Leading whitespace remains part
-of the original protected bytes, and parts reference the original token. Byte
-classification yields through ordinary reductions; the Codec function consumes
-each native dot-search result,
-retaining its continuation while OTP yields. Placement suspends first, then
-checks that stack for the actual Codec unit; it never depends on the native
-continuation's current function name. The checkpoint unit remains one
-whole token, including its separator scan and accounting.
+The caller arms each wakeup as an absolute timer and cancels it when that phase ends.
+Cancellation rechecks the accepted cardinality when waking, as result intake does. The
+coordinator also arms R, U and D wakeups, and the guard arms its stop deadline:
+descheduling between a clock read and a receive cannot start a fresh relative wait
+beyond the absolute deadline. The guard arms the temporary cancellation limit once as
+well, so it need not convert the remaining timeout again for every child notice.
 
-Validation catches only explicit input failures. Unexpected library exceptions
-and exits become `:internal_failure`, including a preflight exit without a final
-report during the D drain. A successful validation report ends outer validation
-verdicts; completion also requires the row handoff. Caller notice ownership is
-retained through exception cleanup, and a guard past F keeps and deletes its
-notice instead of transferring it to a caller that may already have returned.
-A caller whose notice wait times out kills and joins the guard before draining
-late transfers and deleting their tables. Error-class exceptions in every plain
-library entry exit with a closed atom, keeping exception arguments out of logs.
-A worker's unexpected exit settles its unfinished positions as internal failures.
-The caller prepares every telemetry measurement before publishing any outcome;
-telemetry's handler isolation preserves the completed result if a handler raises.
+The caller walks input without bulk copying and sends one bounded item per message,
+checking D and the stop flag first. Preflight checks each bounded unit and each row
+handoff, cooperates by D + K_pf (5 ms), and exits. Policies excluding single-open
+`protected.expected` have a 4,096-word bound including function environments. Each
+expectation has a 4,096-word bound and 16,384 binary-byte sum; each permitted UTF-8 name
+has a 16,384-byte bound before scanning. These violations are `:invalid_policy`.
+
+Resolvers validate and digest their answer before forwarding it, with the same word and
+binary-byte bounds for handles; oversized answers are `:key_resolver_failed`. Sink
+delivery normalizes in its sender. RequestSeal owns UTF-8 traversal on every library
+path.
+
+Serialization detection validates eight whitespace bytes, then compares the binary with
+its eight-byte tail using OTP's native common-prefix search when the next word repeats.
+A common prefix of length k proves that the first k + 8 bytes repeat that validated
+word, including a partial final repetition. The classifier skips those bytes without
+copying them. Nonperiodic input advances one word; a partial word uses byte steps. Each
+byte lane accepts only space, tab, LF and CR.
+
+JSON openings are refused before attempting compact form. This avoids compiling a
+252-pattern automaton or allocating wide integers. JSON trailing whitespace uses the
+same classifier. At most five scoped dot searches then establish exactly four
+separators; the first search starts after the already-classified whitespace.
+
+There is no per-token regular expression compilation or backtracking. Allocation is
+bounded independently of the number of dots. Leading whitespace remains part of the
+original protected bytes, and parts reference the original token.
+
+Byte classification yields through ordinary reductions; the Codec function consumes each
+native dot-search result, retaining its continuation while OTP yields. Placement
+suspends first, then checks that stack for the actual Codec unit; it never depends on
+the native continuation's current function name. The checkpoint unit remains one whole
+token, including its separator scan and accounting.
+
+Validation catches only explicit input failures. Unexpected library exceptions and exits
+become `:internal_failure`, including a preflight exit without a final report during the
+D drain. A successful validation report ends outer validation verdicts; completion also
+requires the row handoff. Caller notice ownership is retained through exception cleanup,
+and a guard past F keeps and deletes its notice instead of transferring it to a caller
+that may already have returned.
+
+A caller whose notice wait times out kills and joins the guard before draining late
+transfers and deleting their tables. Error-class exceptions in every plain library entry
+exit with a closed atom, keeping exception arguments out of logs.
+
+A worker's unexpected exit settles its unfinished positions as internal failures. The
+caller prepares every telemetry measurement before publishing any outcome; telemetry's
+handler isolation preserves the completed result if a handler raises.
 
 ### Reasons
 
-Teardown work is linear per child. B(n) represents that work directly while
-retaining the 10,000-item admission cap; reducing the item cap would change the
-supported batch size. A constant reaction is separated from the bounded sweep.
-ETS and an off-heap guard mailbox keep reaction state independent of n. End
-notices avoid copying caller-sized exit reasons. The inherited registry remains
-complete even when the coordinator stops between process creation and handoff.
+Teardown work is linear per child. B(n) represents that work directly while retaining
+the 10,000-item admission cap; reducing the item cap would change the supported batch
+size. A constant reaction is separated from the bounded sweep. ETS and an off-heap guard
+mailbox keep reaction state independent of n. End notices avoid copying caller-sized
+exit reasons. The inherited registry remains complete even when the coordinator stops
+between process creation and handoff.
 
-The near-cap teardown measurement checks absolute trigger-to-last-end
-time against B(10,000). It measures K_pf as the longest bounded preflight
-unit plus the maximum report send and preflight exit. The limits apply under
-the [shared CPU interference rule](0031-performance-release-gates.md).
-The measurement rejects unobserved process ends or insufficient samples.
+The near-cap teardown measurement checks absolute trigger-to-last-end time against
+B(10,000). It measures K_pf as the longest bounded preflight unit plus the maximum
+report send and preflight exit. The limits apply under the
+[shared CPU interference rule](0031-performance-release-gates.md). The measurement
+rejects unobserved process ends or insufficient samples.
 
 ## Consequences
 
-At most n + 35 library-owned processes coexist; at most 2n + 35 are created over
-a call. Resolver and custody phases do not overlap. At most n + 3 ETS tables
-coexist, with one two-cell atomics array. Single open creates six processes and
-five tables over its lifetime. Large keyrings and custodian state belong behind
-references. A callback's arbitrary unlinked descendants and external effects
-remain outside library cancellation. Native cryptographic work and scheduler
-availability are covered by the release gate's reference measurements.
+At most n + 35 library-owned processes coexist; at most 2n + 35 are created over a call.
+Resolver and custody phases do not overlap. At most n + 3 ETS tables coexist, with one
+two-cell atomics array. Single open creates six processes and five tables over its
+lifetime.
+
+Large keyrings and custodian state belong behind references. A callback's
+arbitrary unlinked descendants and external effects remain outside library cancellation.
+Native cryptographic work and scheduler availability are covered by the release gate's
+reference measurements.
