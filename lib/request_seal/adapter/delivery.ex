@@ -9,7 +9,7 @@ defmodule RequestSeal.Adapter.Delivery do
   end
 
   defp unknown_statuses([]), do: {:ok, %{}}
-  defp unknown_statuses([unknown_statuses: statuses]), do: status_set(statuses, %{})
+  defp unknown_statuses(unknown_statuses: statuses), do: status_set(statuses, %{})
   defp unknown_statuses(_), do: :error
 
   # The range and uniqueness bound the walk to 500 entries, including for improper lists.
