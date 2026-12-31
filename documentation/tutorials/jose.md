@@ -287,10 +287,7 @@ applies to single and batch decryption. Omitting `content:` or selecting `:binar
 [Strict object content](../how-to/json-object-content.md) shows runnable success and rejection
 examples, including batch positions.
 
-For fresh keys use [generation and derivation](../topics/security/key-generation-and-derivation.md);
-for changed 1.x call shapes see [the 2.0 upgrade](../how-to/upgrading-to-2.0.md).
-
-## 3. Inspect, verify detached bytes, or require a quorum
+## Inspect, verify detached bytes, or require a quorum
 
 Use `JWS.peek/1` if you need an untrusted header to select a local policy.
 Only a successful verification authenticates the payload.
@@ -348,3 +345,6 @@ payload = "signed payload"
 To require a particular protected type from
 [RFC 7515 Section 4.1.9](https://www.rfc-editor.org/rfc/rfc7515.html#section-4.1.9),
 set `protected.expected` to a map containing the exact `"typ"` value.
+
+For fresh keys use [generation and derivation](../topics/security/key-generation-and-derivation.md);
+for changed 1.x call shapes see [the 2.0 upgrade](../how-to/upgrading-to-2.0.md).

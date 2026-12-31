@@ -104,7 +104,7 @@ defmodule RequestSeal.DiscoveryPinnedTest do
              KeySet.key_at(modified, old.id, @from, @opts)
   end
 
-  test "network and directory entry points require a source instead of pinned history", %{set: set} do
+  test "network and directory entry points refuse pinned history", %{set: set} do
     cache = start_supervised!(Discovery.Cache)
     deadline = System.monotonic_time(:millisecond) + 1_000
 

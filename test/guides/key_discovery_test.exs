@@ -120,6 +120,7 @@ defmodule RequestSeal.GuideKeyDiscoveryTest do
     example_result = Keyword.fetch!(binding, :example_result)
     assert {:error, %RequestSeal.Discovery.Error{reason: :revoked_key}} = example_result
     assert Keyword.fetch!(binding, :resolution).thumbprint == Keyword.fetch!(binding, :thumbprint)
+
     binding =
       E.eval(
         ~S'''

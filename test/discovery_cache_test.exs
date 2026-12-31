@@ -110,6 +110,7 @@ defmodule RequestSeal.DiscoveryCacheTest do
 
     assert Cache.resolve(cache, source, kid, fetch: false) == miss
     assert resolver.(%{keyid: kid}) == :error
+
     assert Discovery.resolver({cache, source}, algorithms: ["ed25519"], at: 0).(%{keyid: kid}) ==
              :error
 

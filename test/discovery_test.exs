@@ -61,6 +61,7 @@ defmodule RequestSeal.DiscoveryTest do
     ip = {127, 0, 0, 1}
 
     assert {:ok, %Source{address_order: :resolver}} = Source.new(attrs)
+
     assert {:error, %{reason: :invalid_source}} =
              Source.new(Map.put(attrs, :address_order, :first))
 
