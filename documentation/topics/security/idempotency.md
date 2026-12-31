@@ -113,15 +113,10 @@ The default key field is `idempotency-key`. To use a different covered
 header, pass its lowercase name in `:field`. Lookup preserves the field
 value's quotes and interior bytes. A key or Content-Digest value with outer
 space or horizontal tab is refused before verification spends the nonce.
-Reconcile a previously retained padded key with its application effect
-before accepting retries under a different key spelling.
 
 For durable storage, start a Postgrex pool and use
 `RequestSeal.Idempotency.Postgres.store/2`. Execute `ddl/1` and `ddl_index/1`
-for a new table. For an existing table without a token column, stop older
-writers and execute `token_ddl/1`. Completed rows retain their response
-bytes. An unfinished lease without a token is eligible for renewal after
-its lease expires. Schedule `Idempotency.sweep/3` with a trusted cutoff.
+for a new table. Completed rows retain their response bytes. Schedule `Idempotency.sweep/3` with a trusted cutoff.
 
 Use [the request journal](../../how-to/journaled-requests.md) on the sending
 side to retain intent and recover an ambiguous send.

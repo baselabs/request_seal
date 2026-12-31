@@ -66,9 +66,8 @@ defmodule RequestSeal.StoredRequestsPostgresTest do
     }
   end
 
-  test "the token migration preserves a completed row selected by verified wire bytes", ctx do
+  test "verified wire bytes select stored rows and an expired tokenless lease is renewed", ctx do
     # Exact digest and response framing derived separately with Python hashlib and struct.pack.
-    Postgrex.query!(ctx.pool, "ALTER TABLE #{ctx.responses} DROP COLUMN reservation_token", [])
     {:ok, signer} = Custody.Local.generate("ed25519", [])
     {:ok, public} = Custody.public_key(signer)
     on_exit(fn -> Custody.Local.release(signer) end)
@@ -103,9 +102,6 @@ defmodule RequestSeal.StoredRequestsPostgresTest do
       nil
     ])
 
-    migration = Idempotency.Postgres.token_ddl(ctx.responses)
-    Postgrex.query!(ctx.pool, migration, [])
-    Postgrex.query!(ctx.pool, migration, [])
     Postgrex.query!(ctx.pool, Idempotency.Postgres.ddl_index(ctx.responses), [])
 
     facts_options = [

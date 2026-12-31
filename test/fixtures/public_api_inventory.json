@@ -247,8 +247,7 @@
   "RequestSeal.Idempotency.Postgres": [
     "function ddl/1",
     "function ddl_index/1",
-    "function store/2",
-    "function token_ddl/1"
+    "function store/2"
   ],
   "RequestSeal.Idempotency.Record": [
     "function valid?/1",

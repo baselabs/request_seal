@@ -55,25 +55,6 @@ if Code.ensure_loaded?(Postgrex) do
         else: invalid()
     end
 
-    @doc """
-    Return the SQL to add the lease token column to an existing table.
-
-    Stop old writers before applying this migration. Completed responses stay
-    available. Unfinished leases without tokens must expire before callers can
-    acquire a new token and complete them.
-    """
-    @spec token_ddl(binary()) :: binary() | {:error, Error.t()}
-    def token_ddl(name) do
-      if table?(name) do
-        """
-        ALTER TABLE "#{name}" ADD COLUMN IF NOT EXISTS
-          reservation_token bytea CHECK (octet_length(reservation_token) = 16)
-        """
-      else
-        invalid()
-      end
-    end
-
     @impl Idempotency
     def reserve({pool, table}, %Record{} = record, %Context{} = context) do
       if table?(table) and Record.valid?(record) do
