@@ -54,8 +54,8 @@ defmodule RequestSeal.Telemetry do
   handlers.
 
       iex> defmodule MyApp.SealEvents do
-      ...>   def handle_event(event, %{duration: _}, metadata, destination) do
-      ...>     send(destination, {event, metadata})
+      ...>   def handle_event(event, measurements, metadata, destination) do
+      ...>     send(destination, {event, measurements, metadata})
       ...>   end
       ...> end
       ...> :telemetry.attach_many(
