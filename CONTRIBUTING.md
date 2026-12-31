@@ -150,7 +150,7 @@ consumers check.
 Write one bullet per user-visible change under the appropriate Keep a
 Changelog heading. Mark breaking changes and name any security advisory.
 Use `## Unreleased <version>` before release and
-`## <version> - YYYY-MM-DD` for the dated release. Leave a blank line before
+a dated heading such as `## 2.0.0 - 2026-01-01` for the release. Leave a blank line before
 each release heading.
 
 Use single-line absolute links. In a dated section, link to the matching
