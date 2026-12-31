@@ -71,7 +71,7 @@ test('CI red proofs require marker and failure count', () => {
 });
 test('core excludes extension-profile layers', () => {
   assert.doesNotMatch(read('../src/errors/types.ts'), /Layer<'core'> \| 'profile'/);
-  assert.match(read('../docs/reference/error-parity.md'), /profile row/);
+  assert.match(read('../docs/reference/error-parity.md'), /core layer union does not include `profile`/);
   assert.throws(() => errors.coreError('invalid_options', 'profile' as never), TypeError);
 });
 test('unknown error reasons and pairs throw TypeError', () => {

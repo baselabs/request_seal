@@ -185,7 +185,7 @@
       "ash_onetime": {
         "app": "ash_onetime",
         "optional": true,
-        "requirement": "~> 2.0",
+        "requirement": ">= 2.0.0 and < 3.0.0",
         "repository": "hexpm"
       },
       "finch": {

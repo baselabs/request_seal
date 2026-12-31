@@ -78,7 +78,7 @@ Custody, discovery, JOSE callbacks, Web Bot Auth trust callbacks, and required r
 
 RequestSeal cannot establish that a caller's trust anchors, proxy configuration, authorization policy, or external key-custody service are correct. It makes their inputs, provenance, and unevaluated state explicit so the caller cannot receive an accidental success signal. Assurance for a configured adapter comes from the real-substrate tests listed above, not from the existence of an interface.
 
-## Implementation boundaries
+## TypeScript boundaries
 
 These controls implement the security properties described above.
 
