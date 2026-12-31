@@ -286,11 +286,11 @@ the example above, capture and encode the result.
 :ok = RequestSeal.VerificationRecord.reverify(saved_bytes)
 ```
 
-Version 1 uses compact JSON with sorted ASCII object keys, preserved array
-order, printable ASCII strings with only quote and backslash escaped, null,
-and ordinary decimal integers for version and optional fetch time. The
-envelope contains a Base64url SHA-256 digest of the canonical record.
-It can detect changes when the stored digest or record is trusted.
+Version 1 uses [RFC 8785 canonical JSON](https://www.rfc-editor.org/rfc/rfc8785.html).
+An ordinary public key stores JWK members directly in `key`. A PSS-only key
+stores SPKI DER and its restrictions. The profile includes its revision and
+any extension selectors. Use `RequestSeal.VerificationRecord.digest/1` to
+compute the record object's checksum for comparison with a trusted value.
 
 A record checks the signature against the retained public key. Live trust,
 freshness, replay and body digest checks require the original context. A
@@ -299,10 +299,10 @@ key may still verify mathematically. Restrict access to the saved bytes
 because covered field values may be sensitive.
 
 Capture also supports asymmetric verification handles that export the public key used for the
-signature and approve the operation. PSS-only keys preserve their SPKI and validated restrictions in
-the record. For Web Bot Auth, the record uses the established directory origin and fetch time. A
-supplied `directory: resolution` must agree with both facts. A Web Bot Auth held-key result rejects
-an explicit directory. Generic HTTP capture can use a supplied resolution for the same verified key.
+signature and approve the operation. For Web Bot Auth, the record uses the
+established directory origin and fetch time. A supplied `directory: resolution`
+must agree with both facts. A Web Bot Auth held-key result rejects an explicit
+directory. Generic HTTP capture can use a supplied resolution for the verified key.
 
 When inspecting a signature base, the parser checks derived value syntax, canonical field framing
 and Structured Fields encoding, and the 1,024-byte nonce limit. It preserves internal tabs and the

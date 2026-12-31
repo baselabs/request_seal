@@ -524,6 +524,7 @@
   ],
   "RequestSeal.VerificationRecord": [
     "function decode/1",
+    "function digest/1",
     "function encode/1",
     "function from_verification/2",
     "function reverify/1",

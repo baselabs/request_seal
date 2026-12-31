@@ -45,6 +45,10 @@ dependencies.
    give callers only the wrapper. Anyone with the inner handle bypasses the gate.
    Keep MAC use on dedicated `[:mac]` handles and pass their assigned purpose to
    `RequestSeal.Custody.mac/4`. See [key custody](documentation/topics/security/key-custody.md).
+9. Retire public keys with a caller-owned `RequestSeal.DenySet` on signing,
+   verification, and encryption. When a leaf key arrives in a certificate,
+   validate its path with `RequestSeal.PublicKey.from_certificate_chain/3`
+   against a configured root and evaluation time.
 
 See the [generated API documentation](https://request-seal.hexdocs.pm) for function signatures,
 options, and error types.

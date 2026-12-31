@@ -481,12 +481,27 @@ when installing a seed for a configured public key. Compute `thumbprint` using
 option as `{"ed25519", source, expected_thumbprint: thumbprint}`. A mismatched seed fails before
 issuing a handle.
 
-To exclude a retired key, create a set with
-`{:ok, deny} = RequestSeal.DenySet.new([retired_thumbprint])` and pass
-`deny: deny` at custody import or in an HTTP, Web Bot Auth, or JWS
-verification policy. The set compares the selected public key's RFC 7638
-SHA-256 thumbprint, independent of its advertised key ID. An active set
-requires a public key.
+## Import a key from a pinned certificate path
+
+Call `RequestSeal.PublicKey.from_certificate_chain/3` with the DER path in
+issuer-to-leaf order, a separately pinned DER root, and an `:at` evaluation
+time in Unix seconds. Set `:expected_key` to pin the leaf's typed public key.
+The result includes the key, its thumbprint, and the common validity window.
+Establish certificate identity, purpose, and revocation in your application.
+
+## Retire keys by thumbprint
+
+Create a set with `{:ok, deny} = RequestSeal.DenySet.new([retired_thumbprint])`.
+Pass `deny: deny` at custody import, in an HTTP or Web Bot Auth signing spec,
+or to `RequestSeal.JOSE.JWS.sign/4`, `sign_protected/4`, or
+`RequestSeal.JOSE.JWE.encrypt/4`. Verification accepts the set in the HTTP,
+Web Bot Auth, and JWS policies, or directly in `RequestSeal.Crypto.verify/5`
+and `RequestSeal.Custody.verify/4`.
+
+The set compares the selected key's RFC 7638 SHA-256 thumbprint. It returns
+`:key_denied` for a match. Even an empty set requires public-key evidence and
+refuses symmetric operations with `:key_fingerprint_unknown`. Signing checks the
+custody binding before key use under the signing deadline.
 
 ## Hash or authenticate framed bytes
 
@@ -526,5 +541,4 @@ Public-key screening at local import compares the derived thumbprint before a
 private-key possession probe. Once custody issues a handle, retire it by
 withdrawing it from callers and releasing it through its owner. To reject an
 already-issued key when verifying a message, update the verification policy
-with its thumbprint. An active set still requires the custodian's approval
-when the handle implements a verifier.
+with its thumbprint.

@@ -12,8 +12,10 @@
 - Reserve verified idempotency keys and replay stored responses from ETS or PostgreSQL.
 - Journal requests and classify send attempts in ETS or PostgreSQL. Reissue retained intent with fresh signatures and optional signer pins.
 - Require both replay stores to admit a claim during a storage migration.
-- Capture and independently check public-key HTTP verification records.
-- Check public-key thumbprints during custody import and screen verification against a caller-owned deny set.
+- Capture and independently check version 1 public-key HTTP verification records using canonical JSON.
+- Import public keys from a pinned certificate path evaluated at a supplied time.
+- Screen custody import, HTTP and JWS signing and verification, and JWE encryption with caller-owned deny sets.
+- Require a trusted held-key purpose in Web Bot Auth policies.
 - Confirm that a signing handle holds the expected public key with a fresh proof of possession.
 - Check a caller-declared SHA-256 before signing or spending an approval.
 - Bind signing and verification to a caller-selected purpose. Require single-use admission for new or existing HTTP signing handles.

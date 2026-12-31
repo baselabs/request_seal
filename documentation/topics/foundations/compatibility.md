@@ -30,6 +30,7 @@ Within a major release line, a release never removes or incompatibly changes:
   tokens, and which inputs verification accepts or rejects, except for security fixes
   (below).
 - **Stored custody values:** the [framing for approved commitments and spent decisions](../security/key-custody.md#bind-a-key-purpose-and-approve-exact-covered-values).
+- **Retained evidence:** version 1 [public-key verification records](../../tutorials/signing-and-verifying.md#retain-a-public-key-verification-record).
 - **Behaviors:** the `RequestSeal.Custody` and `RequestSeal.Replay` callbacks,
   including their timeout and cancellation context.
 - **Telemetry:** the events in `RequestSeal.Telemetry`, their measurement keys and

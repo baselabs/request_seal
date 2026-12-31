@@ -11,14 +11,15 @@ defmodule RequestSeal.VerificationRecord do
   are outside the signed HTTP bytes.
 
   The version 1 envelope is compact UTF-8 JSON with `digest` and `record`
-  members and a 2 MiB limit. Its closed schema has ASCII member names sorted by
-  byte order, printable ASCII strings with only quote and backslash escaped, ordered
-  arrays, null, and nonnegative decimal integers without leading zeros.
+  members and a 2 MiB limit. The closed schema uses RFC 8785 canonical JSON
+  with UTF-16 member ordering, Unicode strings, safe integers, booleans, and
+  null. A profile includes its revision, which defaults to its source or
+  `"RFC9421"`. An extension's selectors stay in the profile object.
   The digest is unpadded Base64url SHA-256 of the canonical record object.
   Signature bases, signatures and DER are also unpadded Base64url. Keys
-  retain their validated public JWK restrictions. A PSS-only RSA key uses
-  public SubjectPublicKeyInfo DER plus optional `alg`, `use`, and `key_ops`
-  restrictions in the same object.
+  store public JWK members directly in `key`, including restrictions. A
+  PSS-only RSA key uses public SubjectPublicKeyInfo DER plus optional `alg`,
+  `use`, and `key_ops` restrictions in the same object.
 
   Offline checks establish mathematical validity against the retained key.
   Trust in that key, freshness, replay, and body integrity are time- and
@@ -30,16 +31,20 @@ defmodule RequestSeal.VerificationRecord do
 
   Sources are [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html),
   [RFC 7638](https://www.rfc-editor.org/rfc/rfc7638.html), and
-  [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259.html).
+  [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785.html).
   """
 
-  alias RequestSeal.{Crypto, PublicKey, SignatureBase, SignatureFields, Verification}
+  alias RequestSeal.{Crypto, Profile, PublicKey, SignatureBase, SignatureFields, Verification}
   alias RequestSeal.Discovery.{Resolution, Source}
 
   @max_bytes 2_097_152
   @max_base 1_048_576
   @max_signature 1024
   @max_second 253_402_300_799
+  @safe_integer 9_007_199_254_740_991
+  @max_selector_integer 999_999_999_999_999
+  @max_atom_bytes 1020
+  @reserved_packages ~w(request_seal request-seal rfc9421 web_bot_auth web-bot-auth)
   @refusal {:error, :invalid_record}
 
   @derive {Inspect, only: []}
@@ -105,7 +110,7 @@ defmodule RequestSeal.VerificationRecord do
         "version" => 1
       }
 
-      record = %__MODULE__{data: data, digest: checksum(data)}
+      record = %__MODULE__{data: data, digest: digest(data)}
 
       case reverify(record) do
         :ok -> {:ok, record}
@@ -174,6 +179,20 @@ defmodule RequestSeal.VerificationRecord do
     with {:ok, _} <- check(record, nil), do: :ok
   end
 
+  @doc """
+  Return the unpadded Base64url SHA-256 of a canonical record object.
+
+  Accepts a string-keyed map with supported JSON values nested up to 32 levels.
+  Invalid UTF-8, floats, integers outside the safe range, and unsupported values
+  raise `ArgumentError`. The digest alone does not verify a signature.
+
+      iex> RequestSeal.VerificationRecord.digest(%{})
+      "RBNvo1WzZ4oRRq0W9-hknpT7T8If536DEMBg9hyq_4o"
+  """
+  @spec digest(map()) :: binary()
+  def digest(data) when is_map(data), do: b64(:crypto.hash(:sha256, canonical(data)))
+  def digest(_), do: raise(ArgumentError)
+
   defp check(%__MODULE__{data: data, digest: digest} = record, original)
        when map_size(record) == 3 do
     with %{
@@ -190,6 +209,7 @@ defmodule RequestSeal.VerificationRecord do
          }
          when map_size(data) == 10 <- data,
          true <- profile?(profile) and directory?(directory),
+         ^digest <- digest(data),
          {:ok, key} <- import_key(public),
          {:ok, ^thumbprint} <- PublicKey.thumbprint(key),
          {:ok, base} <- unb64(base_wire, @max_base),
@@ -199,7 +219,6 @@ defmodule RequestSeal.VerificationRecord do
          algorithm = decode_algorithm(algorithm),
          true <- SignatureFields.algorithm?(algorithm),
          true <- SignatureFields.parameters(inner)["alg"] in [nil, algorithm],
-         ^digest <- checksum(data),
          bytes = canonical(%{"record" => data, "digest" => digest}),
          true <- byte_size(bytes) <= @max_bytes and (original == nil or original == bytes),
          :ok <- Crypto.verify(algorithm, base, signature, key) do
@@ -231,15 +250,7 @@ defmodule RequestSeal.VerificationRecord do
     end
   end
 
-  defp export_key(key) do
-    with {:ok, jwk} <- PublicKey.export(key, :jwk), do: {:ok, %{"jwk" => jwk}}
-  end
-
-  defp import_key(%{"jwk" => jwk} = wire) when map_size(wire) == 1 do
-    with {:ok, key} <- PublicKey.import(jwk, :jwk),
-         {:ok, ^wire} <- export_key(key),
-         do: {:ok, key}
-  end
+  defp export_key(key), do: PublicKey.export(key, :jwk)
 
   defp import_key(%{"spki" => encoded} = wire) when map_size(wire) in 1..4 do
     with {:ok, der} <- unb64(encoded, 16_384),
@@ -249,36 +260,78 @@ defmodule RequestSeal.VerificationRecord do
          do: {:ok, key}
   end
 
-  defp import_key(_), do: :error
+  defp import_key(wire) do
+    with {:ok, key} <- PublicKey.import(wire, :jwk),
+         {:ok, ^wire} <- export_key(key),
+         do: {:ok, key}
+  end
 
   defp export_profile(%{name: :rfc9421} = profile) when map_size(profile) == 1,
-    do: {:ok, %{"name" => "rfc9421"}}
+    do: {:ok, %{"name" => "rfc9421", "revision" => "RFC9421"}}
 
   defp export_profile(%{name: :web_bot_auth, revision: revision} = profile)
        when map_size(profile) == 2 do
-    if ascii?(revision, 128),
-      do: {:ok, %{"name" => "web_bot_auth", "revision" => revision}},
-      else: :error
+    wire = %{"name" => "web_bot_auth", "revision" => revision}
+    if profile?(wire), do: {:ok, wire}, else: :error
+  end
+
+  defp export_profile(%{name: {package, kind}} = profile) do
+    if Profile.stamp?(profile) do
+      wire =
+        profile
+        |> Map.delete(:name)
+        |> Map.new(fn {k, v} -> {Atom.to_string(k), selector(v)} end)
+        |> Map.put("name", [Atom.to_string(package), Atom.to_string(kind)])
+
+      {:ok, Map.put_new(wire, "revision", Map.get(wire, "source", "RFC9421"))}
+    else
+      :error
+    end
   end
 
   defp export_profile(_), do: :error
 
-  defp profile?(%{"name" => "rfc9421"} = profile), do: map_size(profile) == 1
+  defp selector(value) when is_atom(value) and value not in [true, false, nil],
+    do: Atom.to_string(value)
+
+  defp selector(value), do: value
+
+  defp profile?(%{"name" => "rfc9421", "revision" => "RFC9421"} = profile),
+    do: map_size(profile) == 2
 
   defp profile?(%{"name" => "web_bot_auth", "revision" => revision} = profile),
-    do: map_size(profile) == 2 and ascii?(revision, 128)
+    do: map_size(profile) == 2 and ascii?(revision, 256)
+
+  defp profile?(%{"name" => [package, kind], "revision" => _} = profile)
+       when map_size(profile) in 2..9 do
+    selector_name?(package) and selector_name?(kind) and package not in @reserved_packages and
+      Enum.all?(Map.delete(profile, "name"), fn {name, value} ->
+        selector_name?(name) and selector_value?(value)
+      end)
+  end
 
   defp profile?(_), do: false
+
+  defp selector_name?(name), do: is_binary(name) and byte_size(name) <= @max_atom_bytes
+
+  defp selector_value?(value) when is_integer(value), do: abs(value) <= @max_selector_integer
+
+  defp selector_value?(value),
+    do: is_nil(value) or is_boolean(value) or selector_name?(value)
 
   defp directory(%{profile: %{name: :web_bot_auth}, principal: %{kind: :key}}, opts, _) do
     if opts == [], do: {:ok, nil}, else: :error
   end
 
-  defp directory(%{principal: principal}, opts, thumbprint) do
+  defp directory(%{principal: principal, signature: signature}, opts, thumbprint) do
     with {:ok, established} <- established_directory(principal, thumbprint),
-         {:ok, supplied} <- supplied_directory(opts, thumbprint),
-         true <- is_nil(established) or is_nil(supplied) or established == supplied do
-      {:ok, established || supplied}
+         {:ok, captured} <- captured_directory(signature, principal),
+         {:ok, supplied} <- supplied_directory(opts, thumbprint) do
+      case Enum.reject(Enum.uniq([established, captured, supplied]), &is_nil/1) do
+        [] -> {:ok, nil}
+        [directory] -> {:ok, directory}
+        _ -> :error
+      end
     else
       _ -> :error
     end
@@ -292,6 +345,23 @@ defmodule RequestSeal.VerificationRecord do
 
   defp established_directory(%{kind: :agent}, _), do: :error
   defp established_directory(_, _), do: {:ok, nil}
+
+  defp captured_directory(signature, principal) do
+    case Map.get(signature, :provenance) || principal_fact(principal, :provenance) do
+      nil ->
+        {:ok, nil}
+
+      %{fetched_at: time} = provenance ->
+        origin = Map.get(provenance, :origin) || principal_fact(principal, :origin)
+        checked_directory(origin, time)
+
+      _ ->
+        :error
+    end
+  end
+
+  defp principal_fact(principal, field) when is_map(principal), do: Map.get(principal, field)
+  defp principal_fact(_, _), do: nil
 
   defp supplied_directory([], _), do: {:ok, nil}
 
@@ -348,34 +418,52 @@ defmodule RequestSeal.VerificationRecord do
 
   defp unb64(_, _), do: :error
 
-  defp checksum(data), do: b64(:crypto.hash(:sha256, canonical(data)))
-  defp canonical(data), do: data |> json() |> IO.iodata_to_binary()
+  defp canonical(data), do: data |> json(0) |> IO.iodata_to_binary()
 
-  defp json(nil), do: "null"
-  defp json(n) when is_integer(n) and n in 0..@max_second, do: Integer.to_string(n)
+  defp json(_, depth) when depth > 32, do: raise(ArgumentError)
+  defp json(nil, _), do: "null"
+  defp json(true, _), do: "true"
+  defp json(false, _), do: "false"
 
-  defp json(s) when is_binary(s) do
-    escaped =
-      s
-      |> :binary.replace(<<92>>, <<92, 92>>, [:global])
-      |> :binary.replace(<<34>>, <<92, 34>>, [:global])
+  defp json(n, _) when is_integer(n) and n in -@safe_integer..@safe_integer,
+    do: Integer.to_string(n)
 
-    [?", escaped, ?"]
+  defp json(s, _) when is_binary(s) do
+    unless String.valid?(s), do: raise(ArgumentError)
+    [?", Regex.replace(~r/[\x00-\x1f"\\]/, s, &escape/1), ?"]
   end
 
-  defp json(values) when is_list(values),
-    do: ["[", Enum.intersperse(Enum.map(values, &json/1), ","), "]"]
+  defp json(values, depth) when is_list(values),
+    do: ["[", Enum.intersperse(Enum.map(values, &json(&1, depth + 1)), ","), "]"]
 
-  defp json(object) when is_map(object) do
+  defp json(object, depth) when is_map(object) and not is_struct(object) do
     members =
       object
-      |> Enum.sort()
-      |> Enum.map(fn {name, value} -> [json(name), ":", json(value)] end)
+      |> Enum.sort_by(fn {name, _} ->
+        unless is_binary(name) and String.valid?(name), do: raise(ArgumentError)
+        :unicode.characters_to_binary(name, :utf8, {:utf16, :big})
+      end)
+      |> Enum.map(fn {name, value} -> [json(name, depth + 1), ":", json(value, depth + 1)] end)
 
     ["{", Enum.intersperse(members, ","), "}"]
   end
 
-  defp decimal(bytes) when byte_size(bytes) <= 12, do: String.to_integer(bytes)
+  defp json(_, _), do: raise(ArgumentError)
+
+  defp escape(<<8>>), do: "\\b"
+  defp escape(<<9>>), do: "\\t"
+  defp escape(<<10>>), do: "\\n"
+  defp escape(<<12>>), do: "\\f"
+  defp escape(<<13>>), do: "\\r"
+  defp escape(<<34>>), do: "\\\""
+  defp escape(<<92>>), do: "\\\\"
+  defp escape(byte), do: "\\u00" <> Base.encode16(byte, case: :lower)
+
+  defp decimal(bytes) when byte_size(bytes) <= 17 do
+    value = String.to_integer(bytes)
+    if value in -@safe_integer..@safe_integer, do: value, else: throw(:invalid_record)
+  end
+
   defp decimal(_), do: throw(:invalid_record)
 
   defp object_member(name, value, acc) do
@@ -388,6 +476,8 @@ defmodule RequestSeal.VerificationRecord do
     [value | acc]
   end
 
+  # A record has at most nine containers at depth four, including the envelope.
+  # The covered list has at most 256 entries and the largest object has ten members.
   # Bound nesting and total containers before the JSON decoder allocates them.
   defp json_bound(<<>>, 0, false, _), do: :ok
 

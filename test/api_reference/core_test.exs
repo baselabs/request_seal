@@ -5,4 +5,5 @@ defmodule RequestSeal.APIReference.CoreTest do
   doctest RequestSeal.AcceptSignature
   doctest RequestSeal.SignatureBase
   doctest RequestSeal.Telemetry
+  doctest RequestSeal.VerificationRecord
 end
