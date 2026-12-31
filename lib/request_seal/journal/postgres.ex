@@ -46,7 +46,7 @@ if Code.ensure_loaded?(Postgrex) do
     @spec ddl_index(binary()) :: binary() | {:error, Error.t()}
     def ddl_index(name) do
       if table?(name),
-        do: ~s(CREATE INDEX "#{name}_retain_until_idx" ON "#{name}" (retain_until)),
+        do: ~s[CREATE INDEX "#{name}_retain_until_idx" ON "#{name}" (retain_until)],
         else: invalid()
     end
 
