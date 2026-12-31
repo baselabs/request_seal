@@ -34,7 +34,8 @@ if Code.ensure_loaded?(AshHooks.Custody) do
 
       {:ok, _} =
         repo.transaction(fn ->
-          repo.query!("SELECT set_config('requestseal.test_role_password', $1, true)",
+          repo.query!(
+            "SELECT set_config('requestseal.test_role_password', $1, true)",
             [password],
             log: false,
             telemetry_event: nil
