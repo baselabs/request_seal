@@ -1,0 +1,1 @@
+{"fixture_key":"rfc9421/ed25519","fixture_public_key_file":"sources/rfc9421/keys/ed25519_public.pem","fixture_seed_file":"sources/rfc9421/keys/ed25519_private.pem","format":"request-seal-authority-vector-runner/1","signing":"OpenSSL Ed25519 over the recorded bytes of each signature base","verification_clock":{"int":"1700000030"}}

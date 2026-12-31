@@ -1,16 +1,20 @@
 defmodule RequestSeal.Conformance.Surfaces do
   @moduledoc false
   alias RequestSeal.{
+    Authority,
     Body,
     Crypto,
+    Custody,
     FieldOccurrence,
     Message,
     Policy,
     Profile,
     PublicKey,
+    Service,
     TransportFacts
   }
 
+  alias RequestSeal.Authority.Response
   alias RequestSeal.Conformance, as: C
   alias RequestSeal.Conformance.StructuredFields, as: F
   alias RequestSeal.StructuredFields, as: SF
@@ -28,6 +32,12 @@ defmodule RequestSeal.Conformance.Surfaces do
     "signature_base.parse" => :parse_signature_base,
     "sign" => :sign,
     "verify" => :verify,
+    "authority.sign" => :authority_sign,
+    "authority.verify" => :authority_verify,
+    "authority-response.sign" => :authority_response_sign,
+    "authority-response.verify" => :authority_response_verify,
+    "service.sign" => :service_sign,
+    "service.verify" => :service_verify,
     "verification_record.capture/v1" => :verification_record,
     "verification_record.reverify/v1" => :verification_record_recheck,
     "accept_signature.parse" => :accept_signature,
@@ -615,7 +625,11 @@ defmodule RequestSeal.Conformance.Surfaces do
         [name, Enum.map(ps, fn {k, val} -> [k, bare(val)] end)]
       end)
 
-    profile = Map.new(v.profile, fn {k, value} -> {to_string(k), atom_value(value)} end)
+    profile =
+      Map.new(v.profile, fn
+        {k, value} when is_integer(value) -> {to_string(k), C.number(value)}
+        {k, value} -> {to_string(k), atom_value(value)}
+      end)
 
     content =
       case v.content do
@@ -649,6 +663,9 @@ defmodule RequestSeal.Conformance.Surfaces do
         :unattributed ->
           "unattributed"
 
+        %{kind: {package, kind}, value: value} ->
+          %{"kind" => [to_string(package), to_string(kind)], "value" => value}
+
         p ->
           %{"agent" => p.origin, "source" => to_string(p.type), "thumbprint" => p.thumbprint}
       end
@@ -678,6 +695,7 @@ defmodule RequestSeal.Conformance.Surfaces do
     do: %{"dec" => Integer.to_string(v), "scale" => C.number(scale)}
 
   defp bare({_, v}), do: v
+  defp atom_value(v) when is_boolean(v), do: v
   defp atom_value(v) when is_atom(v), do: to_string(v)
   defp atom_value({a, b}), do: [to_string(a), to_string(b)]
   defp atom_value(v), do: v
@@ -761,6 +779,119 @@ defmodule RequestSeal.Conformance.Surfaces do
 
       {String.to_existing_atom(k), value}
     end)
+  end
+
+  def authority_sign(root, c) do
+    spec = c["inputs"]["spec"]
+
+    grant =
+      case spec["grant"] do
+        %{"grant" => grant, "proof" => proof} -> %{grant: grant, proof: proof}
+        nil -> nil
+      end
+
+    attrs = %{
+      origin: spec["origin"],
+      installation: spec["installation"],
+      keyid: spec["keyid"],
+      version: spec["version"],
+      idempotency_key: spec["idempotency_key"],
+      grant: grant
+    }
+
+    profile_sign(root, c, Authority, attrs)
+  end
+
+  def authority_response_sign(root, c) do
+    Code.ensure_loaded!(Response)
+    spec = c["inputs"]["spec"]
+
+    attrs = %{
+      keyid: spec["keyid"],
+      version: spec["version"],
+      request_id: spec["request_id"],
+      provenance:
+        Map.new(spec["provenance"], fn {field, value} ->
+          {String.to_existing_atom(field), value}
+        end),
+      location: spec["location"],
+      retry_after: if(spec["retry_after"], do: C.int(spec["retry_after"]))
+    }
+
+    profile_sign(root, c, Response, attrs)
+  end
+
+  def service_sign(root, c) do
+    spec = c["inputs"]["spec"]
+
+    attrs = %{
+      origin: spec["origin"],
+      keyid: spec["keyid"],
+      idempotency_key: spec["idempotency_key"]
+    }
+
+    profile_sign(root, c, Service, attrs)
+  end
+
+  defp profile_sign(root, c, profile, spec) do
+    inputs = c["inputs"]
+    message = case_message(root, inputs)
+    before = length(message.fields)
+
+    opts =
+      Enum.map(inputs["options"], fn
+        {"clock", value} -> {:clock, fn -> C.int(value) end}
+        {"lifetime", value} -> {:lifetime, C.int(value)}
+        {"nonce", value} -> {:nonce, value}
+      end)
+
+    C.require!(inputs["key"] == "rfc9421/ed25519", :profile_fixture_key)
+    {:ok, handle} = Custody.Local.new("ed25519", material(root, "ed25519"))
+
+    try do
+      with {:ok, signed} <- profile.sign(message, spec, handle, opts) do
+        fields =
+          signed.fields |> Enum.drop(before) |> Enum.map(fn f -> [f.name, C.b64(f.value)] end)
+
+        {:ok, %{"fields" => fields}}
+      end
+    after
+      :ok = Custody.release(handle)
+    end
+  end
+
+  def authority_verify(root, c), do: profile_verify(root, c, Authority, Authority.Policy)
+  def authority_response_verify(root, c), do: profile_verify(root, c, Response, Response.Policy)
+  def service_verify(root, c), do: profile_verify(root, c, Service, Service.Policy)
+
+  defp profile_verify(root, c, profile, policy_module) do
+    descriptor = c["policy"]
+    C.require!(descriptor["key"] == "rfc9421/ed25519", :profile_fixture_key)
+    key = public(root, "ed25519")
+    keyid = descriptor["keyid"]
+    principal = descriptor["principal"]
+
+    attrs = %{
+      key_resolver: fn
+        %{keyid: ^keyid} when is_binary(keyid) -> {:ok, %{key: key, principal: principal}}
+        %{keyid: id} when is_nil(keyid) -> {:ok, %{key: key, principal: principal <> id}}
+        _ -> :error
+      end,
+      freshness: %{clock: fn -> freshness_clock(c["now"]) end, skew: C.int(descriptor["skew"])},
+      test_keys: String.to_existing_atom(descriptor["test_keys"])
+    }
+
+    attrs =
+      if profile == Response,
+        do: attrs,
+        else: Map.merge(attrs, %{origin: descriptor["origin"], replay: :not_required})
+
+    message = case_message(root, c["inputs"])
+
+    with {:ok, policy} <- policy_module.new(attrs),
+         {:ok, verified} <- profile.verify(message, policy) do
+      {:ok, %{"verification" => verification(verified, message)}}
+    end
   end
 
   def accept_signature(_, c) do
