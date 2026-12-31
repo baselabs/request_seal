@@ -380,8 +380,8 @@ the first claim. A claim whose retention end is at or before the greatest cutoff
 Successful cases require tagged `count` and `retain_until`, sorted filled slot IDs, and a byte-tagged
 `commitment` from the actual claim. They require exactly one stored row. Use the replay v1 construction
 with profile `rfc9421` and scope bytes `namespace` for these cases. For a quorum scoped by trusted
-principals, scope bytes are ASCII `principals` followed by the individually framed, deduplicated
-principal bytes sorted lexicographically. A rejected case requires the specified rule ID and no stored
+principals, scope bytes are ASCII `principals` followed by the individually framed principal bytes,
+including repeats, sorted lexicographically. A rejected case requires the specified rule ID and no stored
 claim.
 
 A slot may declare `flags_schema` as `list` or `dictionary` over token and Boolean items for the `flags`
