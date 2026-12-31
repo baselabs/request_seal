@@ -9,7 +9,8 @@ const maxFields = 256;
 const maxWidth4 = 0xff_ffff;
 const maxStreamBytes = 1_099_511_627_776;
 const maxStreamFields = 1_048_576;
-const lengthOf = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), 'length')!.get!;
+// The shared TypedArray getter also works when Uint8Array allocations are instrumented.
+const lengthOf = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint16Array.prototype), 'length')!.get!;
 const sha256 = globalThis.crypto.subtle.digest.bind(globalThis.crypto.subtle);
 const prefix64 = encodeUtf8('\0request-seal fingerprint 64 v1\0');
 const invalid = () => err(fingerprintError('invalid_input'));

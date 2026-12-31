@@ -93,19 +93,21 @@ test('internal receipts accept already-expired safe-number ends like claims', ()
 });
 
 test('caller store ports reject extra own keys and require explicitly bound prototype methods', async () => {
-  const memory = value(api.createMemoryStore({maxEntries: 1}));
   const c = value(api.Claim.create({namespace: new Uint8Array([1]), key: new Uint8Array([2]), retainUntil: 100}));
   class Port {
-    claim(claim: api.ReplayClaim, ctx: api.Context) {return memory.claim(claim, ctx);}
-    sweep(now: number, ctx: api.Context) {return memory.sweep(now, ctx);}
+    memory = value(api.createMemoryStore({maxEntries: 1}));
+    claim(claim: api.ReplayClaim, ctx: api.Context) {return this.memory.claim(claim, ctx);}
+    sweep(now: number, ctx: api.Context) {return this.memory.sweep(now, ctx);}
   }
   const prototype = new Port();
-  const bound = {claim: prototype.claim.bind(prototype), sweep: prototype.sweep.bind(prototype)};
+  const bindPort = (port: Port) => ({claim: port.claim.bind(port), sweep: port.sweep.bind(port)});
+  const bound = bindPort(prototype);
   for (const port of [prototype, {...bound, state: {}}, {...bound, [Symbol('extra')]: true}]) {
     const r = api.Replay.store(port);
     assert.equal(r.ok, false); if (!r.ok) assert.equal(r.error.reason, 'invalid_store');
   }
-  for (const port of [bound, {...bound, identity: 'caller'}]) {
+  // Each port owns a fresh store, because a sweep permanently advances its cutoff.
+  for (const port of [bound, {...bindPort(new Port()), identity: 'caller'}]) {
     const store = value(api.Replay.store(port));
     assert.equal(value(await api.Replay.claim(store, c, value(api.withDeadline()))), 'claimed');
     assert.equal(value(await api.Replay.sweep(store, 100, value(api.withDeadline()))), 1);

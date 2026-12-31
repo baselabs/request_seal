@@ -131,9 +131,10 @@ See [error parity](error-parity.md) for signature-base parse refusals.
 | `signature_base/invalid_message` | The value is not a branded Message. | Pass a Message. |
 | `signature_base/invalid_options` | Build options are malformed. | Fix the options. |
 | `signature_base/invalid_query_encoding` | The query cannot be decoded as form data. | Do not cover `@query-param` for that request. |
-| `signature_base/invalid_signature_parameters` | The signature parameters are malformed, or a serialized base fails structural inspection within the byte ceiling. | Fix the parameters, or reject the serialized base; inspection does not authenticate it. |
+| `signature_base/invalid_signature_parameters` | The signature parameters are malformed. | Fix the parameters. |
 | `signature_base/invalid_structured_field` | A field covered with `sf` or `key` is not valid under its schema. | Reject, or fix the schema. |
 | `signature_base/limit` | The base would exceed a size or count bound. | Cover less. |
+| `signature_base/malformed` | A serialized base within the byte ceiling fails structural inspection. | Reject the serialized base; inspection does not authenticate it. |
 | `signature_base/missing_dictionary_key` | A `key` parameter names a member the dictionary lacks. | Reject the request. |
 | `signature_base/missing_field` | A covered field is absent. | Reject, or cover only present fields. |
 | `signature_base/missing_query_parameter` | `@query-param` names a parameter the query lacks. | Reject the request. |
@@ -240,6 +241,14 @@ Returned by discovery sources, snapshots, key sets, caches, and the Node transpo
 | `discovery/unexpected_status` | The final status is unsupported, a protocol switch was attempted, or more than four interim responses preceded it. Conditional 304 handling is separate. Retryable for 5xx. | Retry 5xx later; check status and protocol rules for other rejections. |
 | `discovery/unknown_key` | The key set has no fresh, compatible key with that ID. | Reject, or refresh the set. |
 
+## fingerprint
+
+Returned by `Fingerprint` helpers.
+
+| Reason | Meaning | What to do |
+| --- | --- | --- |
+| `fingerprint/invalid_input` | The domain, fields, limits, hasher, or fingerprint state is invalid, or hashing failed. | Fix the input or the hasher. |
+
 ## jose
 
 Returned by `JWS`, `JWE`, `Nested`, and `KeyManagement`.
@@ -278,10 +287,16 @@ Returned by replay claims, stores, and `Replay` helpers. During verification the
 
 | Reason | Meaning | What to do |
 | --- | --- | --- |
+| `replay/externally_managed` | The store's cleanup is delegated to an external retention manager, so it cannot be swept here. | Do not call `Replay.sweep`; run the external manager's cleanup. |
+| `replay/install_mismatch` | The store reports that its target belongs to another install or lacks a required database object. | Fix the store's installation. |
 | `replay/invalid_claim` | Claim bytes or retention are malformed. | Fix the claim. |
 | `replay/invalid_options` | Options, a sweep time, or retention inputs are malformed. | Fix the input. |
 | `replay/invalid_store` | A store port or PostgreSQL table name is malformed. | Fix the store. |
-| `replay/store_failed` | The store failed. | Check the store. |
+| `replay/late_replay` | The store refused a claim whose retention window has ended. | Reject the request; the sender can sign again. |
+| `replay/maintenance_overdue` | The store reports that its maintenance is overdue. | Run the store's maintenance, then accept new claims. |
+| `replay/maintenance_undeclared` | The store reports that no live maintenance registration exists. | Register the store's maintenance. |
+| `replay/maintenance_unverified` | The store reports that its maintenance lacks a current verified result. | Verify the store's maintenance. |
+| `replay/store_failed` | The store failed, or a built-in store refused a claim that ends at or before its last sweep. | Check the store and the claim's retention. |
 | `replay/store_full` | The store is full: the memory store reached `maxEntries`, or a caller store port returned `"full"`. | Sweep, or use a larger or shared store. |
 | `replay/store_indeterminate` | The store operation result was lost; it may have committed. | Treat the outcome as unknown. |
 | `replay/store_timeout` | The store operation ran out of time; it may have committed. | Treat the outcome as unknown. |
