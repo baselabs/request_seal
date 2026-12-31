@@ -446,7 +446,7 @@ defmodule RequestSeal.QuorumTest do
     assert {:ok, _} = RequestSeal.verify_quorum(valid, policy, [])
   end
 
-  test "assignment refuses impossible dense policies within its work limit without claiming", ctx do
+  test "assignment refuses impossible dense policies within its work limit", ctx do
     ids = [:one, :two, :three, :four, :five, :six, :seven, :eight, :nine, :ten]
     signer_ids = Enum.map(Enum.take(ids, 9), &Atom.to_string/1)
 
