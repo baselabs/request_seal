@@ -87,9 +87,8 @@ defmodule RequestSeal.Custody.Gate do
   end
 
   @type config :: %{
-          required(:port) =>
-            (Request.t(), Context.t() ->
-               {:allow, Admission.t()} | :deny | {:error, :unavailable}),
+          required(:port) => (Request.t(), Context.t() ->
+                                {:allow, Admission.t()} | :deny | {:error, :unavailable}),
           required(:once) => {:store, Store.t(), binary()} | :port_owned,
           required(:required_components) => [binary()],
           required(:max_lifetime) => 1..86_400,

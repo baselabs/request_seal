@@ -228,11 +228,11 @@
   },
   {
     "file": "lib/request_seal/custody/gate.ex",
-    "line": 427,
+    "line": 426,
     "expression": "reason",
     "kind": "custody",
     "allows": [],
-    "comment": "lib/request_seal/custody/gate.ex:427: Selects the bounded failure reason supplied by an admission, clock or recorder call site."
+    "comment": "lib/request_seal/custody/gate.ex:426: Selects the bounded failure reason supplied by an admission, clock or recorder call site."
   },
   {
     "file": "lib/request_seal/custody/ssh_agent.ex",

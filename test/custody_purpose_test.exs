@@ -189,7 +189,10 @@ defmodule RequestSeal.CustodyPurposeTest do
       for _ <- 1..2 do
         assert :ok = Custody.confirm(legacy, public)
         assert_receive :provider_sign
-        assert_receive {:challenge, :raw, <<"request-seal custody confirmation v1", 0, nonce::256>>}
+
+        assert_receive {:challenge, :raw,
+                        <<"request-seal custody confirmation v1", 0, nonce::256>>}
+
         nonce
       end
 
