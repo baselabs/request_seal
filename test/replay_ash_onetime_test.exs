@@ -82,13 +82,13 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
                  issued_at = DateTime.truncate(now, :second)
 
                  {:ok, proof} =
-                   AshOnetime.Verified.new(
+                   Elixir.AshOnetime.Verified.new(
                      key: key,
                      issued_at: issued_at,
                      verifier_id: "request_seal.replay.v1"
                    )
 
-                 AshOnetime.Transaction.nonce(OwnedRepo,
+                 Elixir.AshOnetime.Transaction.nonce(OwnedRepo,
                    install: OwnedReplayInstall,
                    operation: operation,
                    partition: partition,

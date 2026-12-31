@@ -463,12 +463,13 @@ defmodule RequestSeal.QuorumTest do
         Task.async(fn -> RequestSeal.verify_quorum(message, race_policy, []) end)
       end)
 
-    for task <- tasks do
-      pid = task.pid
-      assert_receive {^barrier, ^pid}, 1000
-    end
+    verifiers =
+      for _ <- tasks do
+        assert_receive {^barrier, pid}, 1000
+        pid
+      end
 
-    Enum.each(tasks, &send(&1.pid, barrier))
+    Enum.each(verifiers, &send(&1, barrier))
     results = Task.await_many(tasks, 3000)
 
     assert Enum.count(results, &match?({:ok, %{count: 2}}, &1)) == 1
@@ -722,8 +723,7 @@ defmodule RequestSeal.QuorumTest do
 
     in_flight = %{policy | slots: [put_in(slot.policy.key_resolver, blocked)]}
     task = Task.async(fn -> RequestSeal.verify_quorum(signed, in_flight, []) end)
-    pid = task.pid
-    assert_receive {^tag, ^pid}, 1000
+    assert_receive {^tag, pid}, 1000
     assert {:ok, 1} = Replay.ETS.sweep(ctx.pid, policy.replay.retain_until)
     send(pid, tag)
     assert {:error, %{reason: :store_failed, layer: :replay}} = Task.await(task, 3000)
@@ -789,13 +789,13 @@ defmodule RequestSeal.QuorumTest do
 
     try do
       assert :trace.function(session, mfa, true, [:local]) == 1
-      assert :trace.process(session, worker, true, [:call, :arity]) == 1
+      assert :trace.process(session, worker, true, [:call, :arity, :set_on_spawn]) == 1
       send(worker, :verify)
       assert_receive {:verdict, ^worker, {:ok, %{count: 2}}}, 3000
-      delivered = :trace.delivered(session, worker)
-      assert_receive {:trace_delivered, ^worker, ^delivered}
-      assert_received {:trace, ^worker, :call, ^mfa}
-      refute_received {:trace, ^worker, :call, ^mfa}
+      delivered = :trace.delivered(session, :all)
+      assert_receive {:trace_delivered, :all, ^delivered}
+      assert_received {:trace, _, :call, ^mfa}
+      refute_received {:trace, _, :call, ^mfa}
     after
       :trace.session_destroy(session)
       Task.shutdown(task, :brutal_kill)

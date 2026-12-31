@@ -547,11 +547,7 @@ defmodule RequestSeal.Authentication do
       {:ok, %{algorithm: algorithm, key: key} = result} ->
         scope = Map.get(result, :replay_scope)
 
-        accepts_scope =
-          match?(%{scope: kind} when kind in [:credential, :principal], policy.replay)
-
-        allowed = [:algorithm, :key, :issued_for, :credential_id, :identity]
-        allowed = if accepts_scope, do: [:replay_scope | allowed], else: allowed
+        allowed = [:algorithm, :key, :issued_for, :credential_id, :identity, :replay_scope]
 
         ensure(
           map_size(result) <= length(allowed) and Enum.all?(Map.keys(result), &(&1 in allowed)),
