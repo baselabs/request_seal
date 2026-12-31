@@ -1,5 +1,5 @@
 defmodule RequestSeal.QuorumTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias RequestSeal.{Custody, Message, Policy, Quorum, Replay}
   alias RequestSeal.Custody.Local
@@ -768,37 +768,16 @@ defmodule RequestSeal.QuorumTest do
     assert {:error, %{reason: :quorum_not_met}} =
              RequestSeal.verify_quorum(missing_digest, policy, [])
 
-    owner = self()
-
-    task =
-      Task.async(fn ->
-        receive do
-          :verify ->
-            result = RequestSeal.verify_quorum(valid, policy, [])
-            send(owner, {:verdict, self(), result})
-
-            receive do
-              :join -> :ok
-            end
-        end
-      end)
-
+    # Verification runs in a sensitive process, which emits no trace messages.
     session = :trace.session_create(:quorum_digest, self(), [])
-    worker = task.pid
     mfa = {RequestSeal.Digest, :check_validated, 3}
 
     try do
-      assert :trace.function(session, mfa, true, [:local]) == 1
-      assert :trace.process(session, worker, true, [:call, :arity, :set_on_spawn]) == 1
-      send(worker, :verify)
-      assert_receive {:verdict, ^worker, {:ok, %{count: 2}}}, 3000
-      delivered = :trace.delivered(session, :all)
-      assert_receive {:trace_delivered, :all, ^delivered}
-      assert_received {:trace, _, :call, ^mfa}
-      refute_received {:trace, _, :call, ^mfa}
+      assert :trace.function(session, mfa, true, [:call_count]) == 1
+      assert {:ok, %{count: 2}} = RequestSeal.verify_quorum(valid, policy, [])
+      assert :trace.info(session, mfa, :call_count) == {:call_count, 1}
     after
       :trace.session_destroy(session)
-      Task.shutdown(task, :brutal_kill)
     end
   end
 
