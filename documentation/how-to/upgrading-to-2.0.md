@@ -328,6 +328,7 @@ the unused header. A struct that passed the 1.0.0 map check gives `:invalid_head
 | Custodian `unwrap(ref, algorithm, encrypted_key, context)` returning key bytes | `unwrap(ref, algorithm, indexed_items, sink, context)` delivers each `{index, encrypted_key, params, content_bits}` outcome from the holder with `Custody.Sink.deliver(sink, index, {:ok, cek})` or `:error`; callback returns only `:ok` or a bounded error. |
 | Custody type `unwrap_algorithm` and narrow capability list | Use `key_algorithm`. `algorithm` also covers derivation selections. `capability` includes `:wrap`, `:derive`, and `:mac`. |
 | `Local.release(handle)` for local holders | Still supported; `Custody.release(handle)` also releases through the custodian's optional `release/2` callback. Derive-capable custodians must implement it. |
+| `Custody.Local.Owner` accepts named seed sources. | Additive. An owner may also set `reservation_capacity:` and reserve a generated key for an operation and digest. Seed declarations can specify purpose, denial, and an expected thumbprint. |
 
 ```elixir
 # Public, disposable example content-key bytes; never print a real CEK.
@@ -397,6 +398,7 @@ for authenticated examples, batch results, and every rejection bound.
 | HTTP signers can fail with `:signer_failed` when a signing callback fails. | Handle-operation failure is `:signing_failed`, with a bounded custody error in `source`. `:signer_failed` covers signature serialization. |
 | The `KeyIdentity` implementation has `kind` and `value`. | The identity can also hold a `salt`. Retrieve identities through custody and use `KeyIdentity.same?/2`. A comparison between tags derived under different salts cannot establish a match. |
 | HTTP policies and signing specs have no key-purpose or denial options. | Additive. Set `issued_for:` on an assigned signing spec and `require_issued_for:` in the policy for trusted purpose matching. Use `deny:` to retire public keys without changing their identifiers. |
+| `RequestSeal.Error`, `Digest.Error`, and `StructuredFields.Error` type `reason` as an atom. | Public reason types enumerate the supported atoms. Match each reason your application handles and keep a fallback error clause. `Crypto.Error.reason()` also includes certificate and deny-set failures. |
 | Every telemetry event carries `:duration`. | Existing event names retain their measurement shape. Match new events by name before extracting fields. JWE content authentication has no measurements, batch decryption reports counts, and indexed custody unwrap reports `:duration` and `:items`. |
 
 Additive. `capture: true` gives accepted public-key results material for
