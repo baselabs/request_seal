@@ -277,6 +277,7 @@ defmodule RequestSeal.CustodyGateTest do
 
       assert {:error, %Custody.Error{reason: ^reason, retryable: ^retryable}} =
                sign(handle, ctx.base)
+
       assert :ok = Local.release(handle)
     end
 

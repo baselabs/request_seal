@@ -1208,6 +1208,7 @@ defmodule RequestSeal.Custody do
   defp invoke(handle, :mac, [label, fields], context) do
     if handle.custodian != RequestSeal.Custody.Local do
       ensure(context.issued_for == handle.issued_for, :issued_for_mismatch)
+      check_signing_assignment!(handle, context)
     end
 
     normalize(:mac, handle.custodian.mac(handle.ref, label, fields, context))

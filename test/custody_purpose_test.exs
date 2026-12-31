@@ -163,6 +163,7 @@ defmodule RequestSeal.CustodyPurposeTest do
     assert handle.capabilities == [:sign]
     assert :ok = Custody.confirm(handle, public)
     assert {:ok, signature} = Custody.sign(handle, "manifest")
+
     assert {:error, %{reason: :unsupported_operation}} =
              Custody.verify(handle, "manifest", signature)
 
@@ -204,6 +205,7 @@ defmodule RequestSeal.CustodyPurposeTest do
 
     assert {:error, %{reason: :deadline_exceeded}} =
              Custody.confirm(blocking, public, timeout: 100)
+
     assert_receive {:confirm_worker, _}, 1_000
     refute_received :provider_sign
   end

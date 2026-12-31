@@ -131,6 +131,7 @@ defmodule RequestSeal.Custody.Support do
   end
 
   def signing_input!(bytes, _, _, %{operation: :confirm}), do: confirmation_bytes!(bytes)
+
   def signing_input!(bytes, algorithm, purpose, _) when purpose != nil,
     do: signing_bytes!(bytes, algorithm)
 

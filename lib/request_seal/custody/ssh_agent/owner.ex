@@ -8,7 +8,8 @@ defmodule RequestSeal.Custody.SSHAgent.Owner do
   the owner proves possession again and issues fresh handles. Old handles
   return `:key_not_found` on signing or binding.
   """
-  use GenServer
+  @behaviour :gen_server
+
   alias RequestSeal.{Crypto, KeyHandle, PublicKey}
   alias RequestSeal.Custody.{Context, Error, Holder, SSHAgent, Support}
   import Support, only: [ensure: 2, fail: 1]
@@ -92,7 +93,8 @@ defmodule RequestSeal.Custody.SSHAgent.Owner do
 
     case install(keys, context) do
       {:ok, handles} -> {:ok, handles, {:continue, :discard_descriptors}}
-      {:error, error} -> {:stop, error}
+      # The starter receives this error and the process exits normally.
+      error -> error
     end
   end
 
