@@ -45,7 +45,8 @@ Select the trusted key, required coverage, freshness, body integrity, and replay
     algorithms: ["ed25519"],
     components: ~s[("@method" "@scheme" "@authority" "@path" "content-digest")],
     key_resolver: fn
-      %{keyid: "demo-key"} -> {:ok, %{algorithm: "ed25519", key: key}}
+      %{keyid: "demo-key"} ->
+        {:ok, %{algorithm: "ed25519", key: key, replay_scope: {:principal, thumbprint}}}
       _ -> :error
     end,
     freshness: %{
@@ -82,7 +83,7 @@ signing = %{
 replay = %{
   identifier: :nonce,
   namespace: "demo-api",
-  commitment: fn facts -> {:ok, facts.identifier} end,
+  scope: :principal,
   store: RequestSeal.Replay.ETS.store(replay_pid),
   timeout: 5_000
 }
@@ -98,10 +99,9 @@ RequestSeal.verify(signed, replay_policy, label: "sig")
 # => {:error, %RequestSeal.Error{reason: :replayed, ...}}
 ```
 
-Your namespace and commitment define the security context. This example returns the nonce directly
-because the policy accepts one pinned key; it is not a general application commitment recipe. Supply
-your own binding for keys, profiles, and tenants. RequestSeal calls it after cryptography, coverage,
-freshness, and content checks, with authenticated facts, and accepts 1 to 256 returned bytes.
+The namespace names this verifier's trust boundary. The resolver supplies a trusted principal, and
+RequestSeal commits to it and the signed nonce after verification. Choose a stable application
+principal if a rotated key should share the same nonce history.
 
 ## Spend a claim after checking the request
 
@@ -109,8 +109,8 @@ Set `spend: :caller` in the replay map to derive the claim without contacting th
 Web Bot Auth, and quorum verification return a `RequestSeal.Replay.Pending` in `verification.replay`.
 Once your request checks pass, call `RequestSeal.Replay.spend(verification.replay)`.
 
-Spending samples the configured trusted clock once and checks the signed freshness windows again.
-For a quorum, those are the windows of the assigned signatures. A successful spend returns the same
+Spending samples each distinct trusted clock once and checks the signed freshness windows at the
+largest upper endpoint. For a quorum, the pending claim retains every qualifying candidate's window. A successful spend returns the same
 receipt as verification-time spending. Competing spends use the same atomic store claim and the
 duplicate receives `:replayed`. Keep the pending value in trusted caller code.
 
@@ -133,11 +133,9 @@ RequestSeal.Replay.ETS.sweep(replay_pid, retain_until)
 # => {:ok, 1}
 ```
 
-Use a trusted clock consistent with verification. Retention ends at the first rejected second: the
-minimum of expiration plus skew and created plus max-age plus skew plus one. Multi-node operators
-sweep at the current time minus the maximum internode skew, so a claim remains while any verifier can still accept it. Use
-one freshness bound per namespace; duplicate claims never extend retention. Claims never evict
-entries, and no RequestSeal adapter schedules a background sweep.
+Use a trusted clock consistent with verification. Multi-node operators sweep at the current time
+minus the maximum internode skew. Use one freshness bound per namespace. Duplicates keep the
+first claim's retention end, and RequestSeal schedules no sweeps.
 
 Each successful sweep raises the store's cutoff, including when it removes zero entries. An older
 sweep never lowers it. ETS and Postgrex atomically refuse claims whose retention ends at or before
@@ -165,7 +163,7 @@ alias RequestSeal.Replay.{ETS, Pair}
 {:ok, store} = Pair.store(ETS.store(destination), ETS.store(retiring))
 ```
 
-Keep the namespace, commitment function and freshness rules consistent during the move. Start the
+Keep the namespace, key encoding, commitment inputs and freshness rules consistent during the move. Start the
 retention clock when the last retiring-only verifier has finished its last claim. Wait through the
 longest retention of any claim it could have written, including skew and the exclusive endpoint, before
 switching any verifier to destination only. When a policy admits arbitrarily distant expiry, use the
@@ -175,11 +173,11 @@ expire.
 Finish draining paired verifiers before stopping the retiring store. A node-local store contributes its
 existing local history, so keep it alive across the switch to paired operation.
 
-A claim succeeds after two new writes. A retirement-side refusal leaves the destination entry spent. An
-indeterminate destination stops the pair before the retiring claim. An indeterminate retiring claim
-returns the same result with the destination entry already spent. A retiring store that could not accept
-dispatch after the destination wrote yields `:store_failed`. Budget the policy timeout for two sequential
-operations and continue sweeping both stores under their existing retention rules.
+A claim succeeds after two new writes. A retirement-side refusal leaves the destination entry spent.
+An indeterminate destination still consults the retiring store under the shared deadline. A known
+duplicate returns `:already_claimed`. Other retiring outcomes leave the result indeterminate. If the
+destination writes and the retiring store is unavailable, verification returns `:store_indeterminate`.
+Budget the timeout for both operations and continue sweeping both stores.
 
 The shared deadline covers both adapters and synchronous telemetry, even on direct pair calls. A blocked
 adapter, blocked event handler, or late reply reports timeout. Direct calls require an integer deadline
@@ -253,13 +251,9 @@ is unknown. Existing retention indexes can be reused. Use a connection or pool p
 adapter refuses checked-out transaction handles so its successful results confirm a committed
 transaction.
 
-For Web Bot Auth, give `RequestSeal.WebBotAuth.Policy` the nonce replay map from the example. Its
-commitment receives the signing agent as `agent` in place of `tag`. The [Web Bot Auth
-guide](../../tutorials/web-bot-auth.md) shows how to commit to the identifier, key ID, and agent.
-Required replay accepts exactly one selected Web Bot Auth signature per message. A generic single-label
-policy requires bounded freshness. Nonce modes also require a nonempty authenticated nonce.
-
-The built-in operation mode uses ordered mandatory signed component values as its identifier.
+Web Bot Auth supports library-built replay and a single-signature callback policy. Its callback
+receives the signing agent as `agent` in place of `tag`. The [Web Bot Auth
+guide](../../tutorials/web-bot-auth.md) shows the callback form.
 
 ## Errors
 
@@ -290,23 +284,37 @@ Module docs: `RequestSeal.Policy`, `RequestSeal.Replay`, `RequestSeal.Replay.ETS
 
 ## Library-built nonce and operation commitments
 
-Set `replay` to a map with `:identifier`, `:scope`, `:namespace`, `:store`, `:timeout` and
-`:retain_until` in a generic `RequestSeal.Policy`. Choose `:nonce` for a fresh RFC 9421 attempt. Choose
-`{:operation, [~s["@method"], ~s["@target-uri"], ...]}` for single-use operation semantics, with exact
-identifiers from the policy's required coverage. Include every covered value that determines the
-operation and require verified content when it has a body.
+Supply `:identifier`, `:scope`, `:namespace`, `:store` and `:timeout` in the replay map.
+Choose `:nonce` for a fresh RFC 9421 attempt or
+`{:operation, [~s["@method"], ~s["@target-uri"], ...]}` for single-use operation semantics.
+Operation identifiers must be in the policy's required coverage. Include the covered values that
+identify the operation and require verified content for a body. Signature and Signature-Input
+fields are excluded from operation identity, including parameterized forms.
 
-Choose a separate namespace for each distinct trust and freshness policy. Verification refuses a
-signature window extending past the fixed exclusive `:retain_until`. Keep the bound and namespace
-consistent across aliases and rotation, and allow for clock skew and in-flight verification when
-scheduling a sweep.
+In generic verification, the trusted resolver supplies `replay_scope: {:principal, id}` for
+`scope: :principal`. For `scope: :credential`, supply the stable `:credential_id` and optional
+`:issued_for` binding or the matching `replay_scope: {:credential, purpose, id}`. Use
+`scope: :key` to follow verified key material. Symmetric handles use an opaque identity or a
+tag computed under the policy's `:key_identity_salt`.
 
-With `:scope` set to `:credential` or `:principal`, the trusted key resolver adds
-`replay_scope: {:credential, purpose, id}` or `replay_scope: {:principal, id}`. A credential may
-use `nil` for the purpose. Choose `:key` when the identity should follow key material. Symmetric
-handles need a caller-supplied opaque key identity. Key IDs on the wire can locate keys but do not
-enter the commitment. Inspect the deterministic construction with
-`RequestSeal.Replay.Commitment.key/2`.
+Web Bot Auth principal scope uses the authenticated agent identifier or the held key's thumbprint.
+A held-key resolver can supply `:credential_id` with optional `:issued_for` for credential scope.
+Every selected signature must agree on both scope and replay identity. A quorum uses all configured
+principals, including repeats, when selecting principal scope.
 
-Use nonce replay with [stored-response recovery](idempotency.md) when a fresh
-retry should retrieve a prior response.
+The default `encoding: :digest` stores a 32-byte SHA-256 key. Integer revisions of the same
+extension profile share a digest key. Use `encoding: :framed` to store the typed namespace,
+profile, scope and identity bytes. Framed keys are limited to 1,536 bytes. Use one encoding per
+namespace and let existing claims age out before switching. `RequestSeal.Replay.key/5` derives the
+same key for a verified message when its scope, identifier and encoding options match the policy.
+
+Library-built policies retain claims through the policy's acceptance window even when the first
+signature expires early. A max-age policy uses the signed creation time, max age and skew. Web Bot
+Auth also bounds retention by its maximum signature lifetime. For a generic policy with only a
+signed expiry, automatic retention uses the supported timestamp ceiling. Choose a fixed
+`:retain_until` when one operation must remain single use throughout an application-defined window.
+Verification refuses signatures that could remain valid after that fixed end.
+
+A callback policy receives authenticated facts and returns 1 to 256 key bytes. Its retention ends
+at the first rejected second of that signature. Use nonce replay with
+[stored-response recovery](idempotency.md) when a fresh retry should retrieve a prior response.

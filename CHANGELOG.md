@@ -6,7 +6,9 @@
 
 - Verify a quorum of HTTP signatures with one replay claim for the operation.
 - Verify HTTP, Web Bot Auth, and quorum signatures before spending the resulting replay claim with `RequestSeal.Replay.spend/1`.
-- Build nonce and operation replay commitments from verified facts.
+- Build digest or framed nonce and operation replay keys from verified scopes.
+- Derive salted symmetric key identity tags inside custody.
+- Hash large fields incrementally using bounded four- or eight-byte length frames.
 - Reserve verified idempotency keys and retrieve stored responses for repeated operations.
 - Record unsigned requests for freshly signed retries with `RequestSeal.Journal`.
 - Require both replay stores to admit a claim during a storage migration.
@@ -38,6 +40,7 @@
 - **Breaking:** Require AshOnetime 2.x and a caller-owned install for durable replay. Use `cleanup_handover_ddl/2` to transfer a legacy cutoff.
 - **Breaking:** Durable replay stores own the claim commit and can report `{:error, :indeterminate}`. Verification returns `:store_indeterminate` when the nonce might already be spent.
 - **Breaking:** Initialize existing Postgrex replay tables with `RequestSeal.Replay.Postgres.cutoff_ddl/2` and a trusted upper bound on prior sweeps.
+- **Breaking:** ETS replay stores require a local owner PID.
 - **Breaking:** Require a 400 to 599 status when Plug verification or response signing sends an error response.
 - **Breaking:** Require Finch `>= 0.25.0 and < 0.26.0`. An HTTP/1 connection failure with `phase: :connect` is refused. A failed HTTP/2 upload with a non-nil body remains unknown.
 - Accept trusted clock intervals for HTTP freshness. Check future creation, expiration and maximum age against the upper bound as applicable.

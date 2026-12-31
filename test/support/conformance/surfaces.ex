@@ -1605,7 +1605,7 @@ defmodule RequestSeal.Conformance.Surfaces do
           {:operation, Enum.map(pairs, fn [id, bytes] -> {id, C.bytes(bytes)} end)}
       end
 
-    case RequestSeal.Replay.Commitment.key(scope, identity) do
+    case RequestSeal.Replay.Commitment.key(%{name: :rfc9421}, scope, identity) do
       {:ok, digest} -> {:ok, %{"commitment" => C.b64(digest)}}
       {:error, reason} -> {:error, RequestSeal.Error.new(reason, :replay)}
     end

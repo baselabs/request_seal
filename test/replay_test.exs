@@ -16,9 +16,10 @@ defmodule RequestSeal.ReplayTest do
     %{pid: pid, store: ETS.store(pid)}
   end
 
-  test "commitments reject invalid and duplicate identifiers and quorum-only scopes" do
+  test "commitments reject invalid and duplicate identifiers and malformed scopes" do
     scope = {:principal, "principal"}
-    assert {:ok, _} = Commitment.key(scope, {:operation, [{~s["@method"], "POST: parameter"}]})
+    profile = %{name: :rfc9421}
+    assert {:ok, _} = Commitment.key(profile, scope, {:operation, [{~s["@method"], "POST: parameter"}]})
 
     for pairs <- [
           [{~s["@method": POST], "parameter"}],
@@ -26,19 +27,130 @@ defmodule RequestSeal.ReplayTest do
           [{~s["flags";sf=?1], "value"}],
           [{~s["flags";sf;tr], "value"}, {~s["flags";tr;sf], "value"}]
         ] do
-      assert {:error, :missing_replay_identifier} = Commitment.key(scope, {:operation, pairs})
+      assert {:error, :missing_replay_identifier} =
+               Commitment.key(profile, scope, {:operation, pairs})
     end
 
-    for invalid <- [:namespace, {:principals, ["principal"]}, {:principals, [nil]}] do
-      assert {:error, :ambiguous_replay_scope} = Commitment.key(invalid, {:nonce, "nonce"})
+    for invalid <- [nil, {:principal, ""}, {:principals, [nil]}] do
+      assert {:error, :ambiguous_replay_scope} =
+               Commitment.key(profile, invalid, {:nonce, "nonce"})
     end
   end
 
   test "internal quorum scope rejects malformed principal collections" do
     for malformed <- [[:unknown | :tail], [nil], []] do
       assert {:error, :ambiguous_replay_scope} =
-               Commitment.quorum_key({:principals, malformed}, {:nonce, "nonce"})
+               Commitment.key(%{name: :rfc9421}, {:principals, malformed}, {:nonce, "nonce"})
     end
+  end
+
+  test "digest keys bind generic, credential, extension and salted key scopes" do
+    # Independently derived with Python hashlib over domain + LP(profile, scope, identity).
+    nonce = {:nonce, "vector-nonce"}
+    generic = %{name: :rfc9421}
+    principal = {:principal, "principal-1"}
+    credential = {:credential, :receiver, "credential-1"}
+    extension = %{name: {:example_signatures, :receiver}, revision: 1}
+    salt = :binary.copy(<<7>>, 32)
+    material = :erlang.list_to_binary(Enum.to_list(0..31))
+    {:ok, handle} = RequestSeal.Custody.Local.new("hmac-sha256", {:hmac, material})
+    on_exit(fn -> RequestSeal.Custody.release(handle) end)
+
+    # Python hmac over the identity domain followed by the length-prefixed salt.
+    assert {:ok, identity} = RequestSeal.Custody.identity(handle, salt: salt)
+    assert identity.salt == salt
+    assert Base.encode16(identity.value) ==
+             ("3B5D139832B44581E2A24F889C4DD2D2" <> "A387B591CDFB11FB4BE61F5571F699C3")
+
+    for {profile, scope, expected} <- [
+          {generic, principal, ("9F2FEDB8A56F0132368C1CC1537E79BF" <> "35EFF2CF550B5B3A39183B09B2592577")},
+          {generic, credential, ("9348FF4F9FB5510103B43B8ED12AEFAA" <> "BFD6C10FC0829F6CD2D06A1C94A6B0E2")},
+          {extension, principal, ("B903287B1685D20E5B6CCCC5813CBC86" <> "70F321177D4DB7514237FFC3DB2FBC32")},
+          {generic, {:key, identity},
+           ("3A0F6BAEE92BB18D0EFC9A97992F95ED" <> "A9FB14C5A867F07C0841E9A0494E6649")}
+        ] do
+      assert {:ok, digest} = Commitment.key(profile, scope, nonce)
+      assert Base.encode16(digest) == expected
+    end
+
+    assert Commitment.key(extension, principal, nonce) ==
+             Commitment.key(%{extension | revision: 2}, principal, nonce)
+  end
+
+  test "salted key replay refuses a resolver tag that no longer matches custody", ctx do
+    {:ok, handle} =
+      RequestSeal.Custody.Local.new("hmac-sha256", {:hmac, :binary.copy(<<42>>, 32)})
+
+    on_exit(fn -> RequestSeal.Custody.release(handle) end)
+    salt = :binary.copy(<<7>>, 32)
+    {:ok, tag} = RequestSeal.Custody.identity(handle, salt: salt)
+    {:ok, message} = Message.request("POST", "https://example.test/", [], "")
+    components = ~s[("@method")]
+    now = @created
+
+    spec = %{
+      algorithm: "hmac-sha256",
+      label: "sig",
+      signature_input: components <> ~s(;created=#{now};expires=#{now + 1};nonce="once")
+    }
+
+    assert {:ok, signed} = RequestSeal.sign(message, spec, handle)
+
+    resolver = fn identity ->
+      fn _ -> {:ok, %{algorithm: "hmac-sha256", key: handle, identity: identity}} end
+    end
+
+    attrs = %{
+      algorithms: ["hmac-sha256"],
+      components: components,
+      key_resolver: resolver.(tag),
+      key_identity_salt: salt,
+      freshness: %{clock: fn -> now end, max_age: 60, skew: 0, require_expires: true},
+      content: :not_required,
+      replay: %{identifier: :nonce, scope: :key, namespace: "keys", store: ctx.store, timeout: 1000}
+    }
+
+    {:ok, policy} = Policy.new(attrs)
+    changed = %{tag | value: :crypto.exor(tag.value, <<1::256>>)}
+    bad_policy = %{policy | key_resolver: resolver.(changed)}
+    error(RequestSeal.verify(signed, bad_policy, label: "sig"), :key_identity_changed, :key)
+
+    assert {:ok, %{replay: %{retain_until: until}}} =
+             RequestSeal.verify(signed, policy, label: "sig")
+
+    assert until == now + 61
+    assert {:ok, 0} = ETS.sweep(ctx.pid, now + 1)
+    error(RequestSeal.verify(signed, policy, label: "sig"), :replayed, :replay)
+  end
+
+  test "framed operation matches manual derivation and stores only its named namespace", ctx do
+    profile = %{name: :rfc9421}
+    scope = {:principal, "principal-1"}
+    operation = {:operation, [{~s["@method"], "POST"}]}
+
+    # Independently written 32-bit frames for each byte string in the stored key.
+    expected =
+      <<"request-seal replay framed v1", 7::32, "vectors", 7::32, "rfc9421", 24::32,
+        "principal", 11::32, "principal-1", 30::32, "operation", 9::32, "\"@method\"",
+        4::32, "POST">>
+
+    assert {:ok, ^expected} = Commitment.key(profile, scope, operation, :framed, "vectors")
+
+    expires = @created + 200
+    framed = {:nonce, :binary.copy("n", 1024)}
+    assert {:ok, extended} = Commitment.key(profile, scope, framed, :framed, "vectors")
+    assert byte_size(extended) > 256
+    assert :claimed = Replay.claim(ctx.store, claim("vectors", extended, expires), timeout: 1000)
+    assert :already_claimed =
+             Replay.claim(ctx.store, claim("vectors", extended, expires), timeout: 1000)
+
+    assert {:error, %{reason: :invalid_claim}} =
+             Replay.claim(ctx.store, claim("other", extended, expires), timeout: 1000)
+
+    bad = {:operation, [{~s["signature";key="sig"], :binary.copy("x", 300)}]}
+
+    assert {:error, :missing_replay_identifier} =
+             Commitment.key(profile, scope, bad, :framed, "vectors")
   end
 
   test "sweep bounds protect claims through both public and direct entry points", ctx do

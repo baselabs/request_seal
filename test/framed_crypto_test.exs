@@ -6,6 +6,30 @@ defmodule RequestSeal.FramedCryptoTest do
 
   doctest Fingerprint
 
+  test "incremental fingerprints preserve four-byte frames and separate eight-byte frames" do
+    {:ok, state} = Fingerprint.init("projection v1", length: 8)
+    {:ok, state} = Fingerprint.update(state, "path", [])
+    {:ok, final} = Fingerprint.update(state, {4, ["da", "ta"]}, [])
+    assert {:ok, digest} = Fingerprint.finish(final)
+
+    # Python hashlib over the 64-bit domain prelude and two big-endian frames.
+    assert Base.encode16(digest) ==
+             ("C61B6D5E4B6DF2DB99D8B015BEC66F40" <> "800AA358EE467D953C48DAD7509DF497")
+
+    assert {:error, :invalid_input} = Fingerprint.update(state, {4, ["data", "x"]}, [])
+    assert {:error, :invalid_input} = Fingerprint.update(state, {4, ["da"]}, [])
+    assert {:error, :invalid_input} = Fingerprint.update(state, {4, ["", "data"]}, [])
+
+    {:ok, short} = Fingerprint.init("projection v1", [])
+    {:ok, short} = Fingerprint.update(short, {4, ["pa", "th"]}, [])
+    assert Fingerprint.finish(short) == Fingerprint.digest("projection v1", ["path"])
+    assert "4:é:x" = Fingerprint.prefixed("é:x", format: :decimal, separator: ?:)
+    assert {:ok, "é:x", "!"} =
+             Fingerprint.read_prefixed("4:é:x!", 4, format: :decimal, separator: ?:)
+
+    assert :error = Fingerprint.read_prefixed("04:é:x", 4, format: :decimal, separator: ?:)
+  end
+
   test "framing preserves split points and returns unread bytes" do
     assert Fingerprint.prefixed("abc") == <<3::32, "abc">>
     assert {:ok, "abc", "rest"} = Fingerprint.read_prefixed(<<3::32, "abc", "rest">>)

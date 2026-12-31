@@ -88,6 +88,8 @@ retention period under the proposed window after the last old proof. See
 
 ### ETS replay stores
 
+Pass a local owner PID to `RequestSeal.Replay.ETS.store/1`. Use a shared PostgreSQL store when more than one node must see each claim.
+
 For a running ETS owner, pause claims and sweeps and suspend the owner. Use
 `:sys.change_code/4` with `{:swept_through, last_cutoff}` to preserve its
 table and install the trusted cutoff before resuming.

@@ -105,6 +105,7 @@ defmodule RequestSeal.Error do
   * `:replay`: `:replay_identity_mismatch` (qualifying candidates lack one shared identity),
     `:ambiguous_replay_scope` (missing or invalid trusted scope),
     `:missing_replay_identifier` (absent or unusable authenticated nonce or operation),
+    `:limit` (a framed replay key exceeds its byte ceiling),
     `:retention_exceeded` (derived claim retention end above 253,402,300,799;
     rejected before commitment or storage),
     `:commitment_failed` (callback fault, error, malformed or oversized key),
@@ -160,6 +161,7 @@ defmodule RequestSeal.Error do
           | :key_resolver_failed
           | :key_denied
           | :key_fingerprint_unknown
+          | :key_identity_changed
           | :label_in_use
           | :label_mismatch
           | :late_replay

@@ -13,9 +13,10 @@ defmodule RequestSeal.Quorum do
   alias RequestSeal.StructuredFields.{Schema, Value}
 
   @verification_budget 128
+  @optional [:bindings, :max_signatures, :key_identity_salt]
   @derive {Inspect, only: [:mode, :unit, :max_signatures]}
   @enforce_keys [:mode, :unit, :slots, :unexpected, :invalid, :replay]
-  defstruct @enforce_keys ++ [bindings: [], max_signatures: 16]
+  defstruct @enforce_keys ++ [bindings: [], max_signatures: 16, key_identity_salt: nil]
 
   @type t :: %__MODULE__{
           mode: :all | :any | {:threshold, 1..16},
@@ -25,6 +26,7 @@ defmodule RequestSeal.Quorum do
           invalid: :ignore | :reject,
           replay: map(),
           bindings: [term()],
+          key_identity_salt: <<_::256>> | nil,
           max_signatures: 1..64
         }
 
@@ -43,14 +45,14 @@ defmodule RequestSeal.Quorum do
   with finite freshness and `replay: :not_required`, and a Boolean
   `:required`. Optional `:label` and `:tag` limit matching signatures.
   A tag selector is a Structured Fields String of 1 to 256 printable ASCII bytes.
-  All slots must use the same trusted freshness clock function. Verification
-  reads it once and applies each slot's freshness rules to the returned
-  Unix second or to the upper endpoint of the returned interval.
+  Verification reads each distinct slot clock once and applies every slot's
+  freshness rules at the largest upper endpoint. Optional `:key_identity_salt`
+  selects a shared 32-byte identity boundary. Every slot salt must match or be nil.
   `:principal` is a trusted binary for principal and role units, and
   `:role` is a trusted atom for role units.
 
-  `:replay` supplies a bounded namespace, store, timeout and fixed exclusive
-  retention end, as in the library-built replay policy. Choose
+  `:replay` supplies a bounded namespace, store, timeout, and optional encoding
+  and retention end, as in the library-built replay policy. Choose
   `identifier: {:nonce, :shared}` or `identifier: {:operation, ordered_ids}`
   and `scope: :namespace` or `scope: :principals`. The latter requires a
   trusted principal in every slot. Operation identifiers must be mandatory
@@ -69,7 +71,7 @@ defmodule RequestSeal.Quorum do
   @spec new(map()) :: {:ok, t()} | {:error, Error.t()}
   def new(attrs) when is_map(attrs) and not is_struct(attrs) do
     if Enum.all?(@enforce_keys, &Map.has_key?(attrs, &1)) and
-         Enum.all?(Map.keys(attrs), &(&1 in (@enforce_keys ++ [:bindings, :max_signatures]))) do
+         Enum.all?(Map.keys(attrs), &(&1 in (@enforce_keys ++ @optional))) do
       quorum = struct(__MODULE__, attrs)
       if valid?(quorum), do: {:ok, quorum}, else: invalid()
     else
@@ -81,11 +83,14 @@ defmodule RequestSeal.Quorum do
 
   @doc false
   def valid?(%__MODULE__{} = quorum) do
-    map_size(quorum) == 9 and quorum.max_signatures in 1..64 and
+    map_size(quorum) == 10 and quorum.max_signatures in 1..64 and
       bounded_list?(quorum.slots, 1, 16) and unit?(quorum.unit) and
       Enum.all?(quorum.slots, &slot?(&1, quorum.unit)) and
       unique?(Enum.map(quorum.slots, & &1.id)) and
-      common_clock?(quorum.slots) and
+      (quorum.key_identity_salt == nil or match?(<<_::256>>, quorum.key_identity_salt)) and
+      Enum.all?(quorum.slots, fn slot ->
+        Map.get(slot.policy, :key_identity_salt) in [nil, quorum.key_identity_salt]
+      end) and
       mode?(quorum.mode, quorum.slots, quorum.max_signatures) and
       quorum.unexpected in [:ignore, :reject] and quorum.invalid in [:ignore, :reject] and
       bounded_list?(quorum.bindings, 0, 64) and unique?(quorum.bindings) and
@@ -104,9 +109,6 @@ defmodule RequestSeal.Quorum do
   @doc false
   def selector_matches?(slot, label, tag),
     do: slot[:label] in [nil, label] and slot[:tag] in [nil, tag]
-
-  defp common_clock?([first | rest]),
-    do: Enum.all?(rest, &(&1.policy.freshness.clock == first.policy.freshness.clock))
 
   defp admission_possible?(quorum) do
     bound_slots =

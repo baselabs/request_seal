@@ -97,7 +97,7 @@ defmodule RequestSeal.Idempotency.ETS do
   end
 
   defp read_clock(clock, context) do
-    case Replay.run(context, fn -> {:clock, clock.()} end) do
+    case Replay.Operation.run(context, fn -> {:clock, clock.()} end) do
       {:clock, now} when is_integer(now) and now in 0..253_402_300_799 -> {:ok, now}
       {:error, %Replay.Error{reason: :store_timeout}} -> {:error, :timeout}
       _ -> {:error, :failure}

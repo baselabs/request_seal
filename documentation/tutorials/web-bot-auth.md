@@ -124,7 +124,8 @@ RequestSeal.WebBotAuth.verify(agent_request, once_policy)
 # => {:error, %RequestSeal.Error{reason: :replayed, layer: :replay}}
 ```
 
-Required replay accepts exactly one selected Web Bot Auth signature per message; more than one rejects with `:unexpected_signature` at `:policy` before any claim.
+Callback replay accepts one selected signature. More than one returns `:unexpected_signature` at
+`:policy` before any claim. Library-built replay requires one shared scope and identity.
 
 For a library-built commitment, supply `identifier`, `scope`, `namespace`, `store`, `timeout`,
 and `retain_until`. Use `scope: :key` to share the claim across associations of the same verified
@@ -249,7 +250,7 @@ policy's optional `max_lifetime` (default 86,400 seconds, at most 604,800).
 discovery. Published test keys reject by default.
 
 Nested signatures cover the inner Signature-Input and all inner components independently. `evidence`
-records inner labels, without implying delegation. Required replay accepts exactly one selected
+records inner labels, without implying delegation. Callback replay accepts one selected
 signature, so nested envelopes verify only with `replay: :not_required`; the claim runs after that
 signature passes and never includes its uncovered label. See [replay
 protection](../topics/security/replay-protection.md).

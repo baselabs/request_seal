@@ -23,7 +23,7 @@ forms, limits, and errors.
 bounded discovery, replay protection, optional Req, Finch, Plug and Phoenix adapters, Ash scope mapping,
 compact JWS and JWE, and one-level JWS-in-JWE nesting. `RequestSeal.WebBotAuth` signs and verifies Web
 Bot Auth protocol-00 with explicit trust, discovery and nested coverage. Its required replay makes one
-claim over a single selected signature's covered values.
+claim over covered values. Callback policies accept one selected signature.
 
 ## Core concepts
 
@@ -345,7 +345,7 @@ policy layer succeeds and contains one explicitly selected label:
 | `authorization` | Always `:not_evaluated` in RequestSeal. |
 
 `RequestSeal.WebBotAuth.Verification` maps independently validated labels to these per-signature facts
-and records nested coverage evidence. Required replay accepts exactly one selected signature and claims
+and records nested coverage evidence. Callback replay accepts one selected signature and claims
 over its covered values after it succeeds; more than one selected signature rejects with
 `:unexpected_signature`. A directory agent identifier is the resolved well-known URL; origin remains a
 separate principal field. Other named application profiles compose the implemented extension surface in

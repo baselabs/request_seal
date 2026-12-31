@@ -18,8 +18,9 @@ defmodule RequestSeal.Replay.Claim do
   ## Parameters
 
     * `claim` - any term. Only a `RequestSeal.Replay.Claim` struct with exactly
-      its three fields can pass: `namespace` and `key` binaries of 1 to 256 bytes
-      each (UTF-8 not required) and an integer `retain_until` from
+      its three fields can pass: `namespace` is a binary of 1 to 256 bytes. The `key`
+      is a binary of 1 to 256 bytes or a library frame of up to 1,536 bytes
+      carrying that namespace. The integer `retain_until` ranges from
       -9,223,372,036,854,775,808 through 253,402,300,799. Negative ends remain
       valid already-expired claims.
 
@@ -41,7 +42,8 @@ defmodule RequestSeal.Replay.Claim do
   @spec valid?(term()) :: boolean()
   def valid?(%__MODULE__{namespace: namespace, key: key, retain_until: until} = claim),
     do:
-      map_size(claim) == 4 and bounded?(namespace) and bounded?(key) and
+      map_size(claim) == 4 and bounded?(namespace) and
+        (bounded?(key) or RequestSeal.Replay.Commitment.framed_key?(key, namespace)) and
         is_integer(until) and until in -9_223_372_036_854_775_808..253_402_300_799
 
   def valid?(_), do: false

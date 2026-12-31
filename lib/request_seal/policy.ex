@@ -40,6 +40,7 @@ defmodule RequestSeal.Policy do
     field_schemas: %{},
     extra_components: :allow,
     max_signatures: 16,
+    key_identity_salt: nil,
     require_issued_for: nil
   ]
 
@@ -52,8 +53,11 @@ defmodule RequestSeal.Policy do
                               required(:algorithm) => RequestSeal.Crypto.algorithm(),
                               required(:key) =>
                                 RequestSeal.PublicKey.t() | RequestSeal.KeyHandle.t(),
+                              optional(:identity) => RequestSeal.KeyIdentity.t(),
+                              optional(:credential_id) => binary(),
                               optional(:issued_for) => atom() | nil,
-                              optional(:replay_scope) => RequestSeal.Replay.Commitment.scope()
+                              optional(:replay_scope) =>
+                                {:principal, binary()} | {:credential, atom() | nil, binary()}
                             }}
                            | :error),
           freshness: :not_evaluated | map(),
@@ -63,10 +67,18 @@ defmodule RequestSeal.Policy do
           field_schemas: map(),
           extra_components: :allow | :reject,
           max_signatures: 1..64,
+          key_identity_salt: <<_::256>> | nil,
           require_issued_for: atom() | nil
         }
   @required [:algorithms, :components, :key_resolver, :freshness, :content, :replay]
-  @optional [:deny, :field_schemas, :extra_components, :max_signatures, :require_issued_for]
+  @optional [
+    :deny,
+    :field_schemas,
+    :extra_components,
+    :max_signatures,
+    :require_issued_for,
+    :key_identity_salt
+  ]
   @doc """
   Construct a fully explicit policy or return a bounded invalid-policy error.
 
@@ -123,17 +135,20 @@ defmodule RequestSeal.Policy do
         253,402,300,799 rejects with `:retention_exceeded` at `:replay` before
         commitment or storage, even if the authenticated wire timestamp is valid.
         Alternatively use the library-built policy documented in
-        [Replay protection](replay-protection.html). It requires six keys,
+        [Replay protection](replay-protection.html). It requires
         `:identifier` (`:nonce` or `{:operation, ordered_identifiers}`),
         `:scope` (`:key`, `:credential` or `:principal`), `:namespace`,
-        `:store`, `:timeout` and a fixed exclusive `:retain_until`.
+        `:store` and `:timeout`. Set optional `encoding: :framed` for typed
+        key bytes or `:retain_until` for a fixed exclusive retention end.
         Both maps accept optional `:spend` (`:verification` by default or
         `:caller`). With caller spend, verification returns a
         `RequestSeal.Replay.Pending` for `RequestSeal.Replay.spend/1`.
         Nonce is an authenticated
         RFC 9421 signature parameter, limited to 1,024 bytes; absent/empty nonce rejects.
-        Retention ends at the first rejected second: minimum of `expires + skew`
-        and `created + max_age + skew + 1`, over present bounds.
+        The callback form retains the nonce through the signed freshness window.
+      * `:key_identity_salt` - optional 32-byte salt for symmetric custody
+        identities. A resolver may supply a previously retained tag in
+        `:identity`. Verification checks that tag against current custody.
       * `:field_schemas` - optional, default `%{}`. At most 1,024 lowercase
         field names mapped to validated `RequestSeal.StructuredFields.Schema`
         values.
@@ -192,7 +207,11 @@ defmodule RequestSeal.Policy do
 
   @doc false
   def valid?(%__MODULE__{} = p) do
-    p = p |> Map.put_new(:require_issued_for, nil) |> Map.put_new(:deny, nil)
+    p =
+      p
+      |> Map.put_new(:require_issued_for, nil)
+      |> Map.put_new(:deny, nil)
+      |> Map.put_new(:key_identity_salt, nil)
 
     Enum.sort(Map.keys(p)) == Enum.sort(Map.keys(%__MODULE__{})) and
       list?(p.algorithms, &SignatureFields.algorithm?/1) and
@@ -204,7 +223,8 @@ defmodule RequestSeal.Policy do
       RequestSeal.DenySet.valid?(p.deny) and p.extra_components in [:allow, :reject] and
       is_integer(p.max_signatures) and
       p.max_signatures in 1..64 and
-      KeyHandle.purpose?(p.require_issued_for)
+      KeyHandle.purpose?(p.require_issued_for) and
+      (p.key_identity_salt == nil or match?(<<_::256>>, p.key_identity_salt))
   end
 
   def valid?(_), do: false

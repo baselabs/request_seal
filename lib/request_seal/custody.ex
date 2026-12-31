@@ -65,6 +65,8 @@ defmodule RequestSeal.Custody do
               :ok | {:error, Error.reason()}
   @callback public_key(term()) :: {:ok, PublicKey.t()} | {:error, Error.reason()}
   @callback identity(term()) :: KeyIdentity.t() | {:error, Error.reason()}
+  @callback identity(term(), <<_::256>>, Context.t()) ::
+              KeyIdentity.t() | {:error, Error.reason()}
   @callback unwrap(term(), key_algorithm(), [item()], Sink.t(), Context.t()) ::
               :ok | {:error, Error.reason()}
   @callback wrap(term(), key_algorithm(), binary(), Context.t()) ::
@@ -103,6 +105,7 @@ defmodule RequestSeal.Custody do
                }}
               | {:error, Error.reason()}
   @optional_callbacks signing_assignment: 2,
+                      identity: 3,
                       binding: 2,
                       verify: 5,
                       unwrap: 5,
@@ -740,6 +743,70 @@ defmodule RequestSeal.Custody do
   def identity(handle), do: operation(handle, :identity, [], fn _max -> [] end)
 
   @doc """
+  Compute the handle's symmetric identity tag under a policy's salt, inside custody.
+
+  The custodian computes HMAC-SHA256 keyed by the secret over
+  `"request-seal key-identity v1"` and the length-prefixed salt, in its own
+  process; the secret never leaves custody. Two handles holding one secret
+  return equal tags under one salt whatever their key identifiers; a different
+  secret or a different salt returns an unrelated tag. The domain separates
+  these tags from RFC 9421 signature bases and JWS signing inputs. Keep tags
+  out of general results, logs, and telemetry.
+
+  ## Parameters
+
+    * `handle` - any valid `t:RequestSeal.KeyHandle.t/0`.
+    * `opts` - keyword list: `salt:` (required, exactly 32 bytes) and
+      `timeout:` (1 to 300,000 ms, default 5,000).
+
+  ## Returns
+
+    * `{:ok, %RequestSeal.KeyIdentity{kind: :symmetric, value: tag, salt: salt}}` -
+      a 32-byte tag.
+    * `{:ok, %RequestSeal.KeyIdentity{kind: :unknown}}` - the custodian does not
+      implement `c:identity/3`.
+    * `{:error, %RequestSeal.Custody.Error{}}` - `:invalid_options`,
+      `:invalid_handle`, `:unsupported_algorithm`, `:unsupported_operation`
+      (the handle has no identity operation), `:invalid_key` (local secret is
+      shorter than 32 bytes), `:key_not_found`,
+      `:deadline_exceeded`, and `:custodian_failure` (including any result
+      other than a 32-byte tag under the requested salt). Meanings:
+      `RequestSeal.Custody.Error`.
+
+  ## Examples
+
+      iex> secret = :crypto.strong_rand_bytes(32)
+      iex> {:ok, first} = RequestSeal.Custody.Local.new("hmac-sha256", {:hmac, secret})
+      iex> {:ok, alias_handle} = RequestSeal.Custody.Local.new({:jws, "HS256"}, {:hmac, secret})
+      iex> salt = :binary.copy(<<7>>, 32)
+      iex> {:ok, a} = RequestSeal.Custody.identity(first, salt: salt)
+      iex> {:ok, b} = RequestSeal.Custody.identity(alias_handle, salt: salt)
+      iex> {a.kind, byte_size(a.value), RequestSeal.KeyIdentity.same?(a, b)}
+      {:symmetric, 32, true}
+      iex> {:ok, c} = RequestSeal.Custody.identity(first, salt: :binary.copy(<<8>>, 32))
+      iex> RequestSeal.KeyIdentity.same?(a, c)
+      false
+      iex> RequestSeal.Custody.identity(first, salt: "short")
+      {:error, %RequestSeal.Custody.Error{reason: :invalid_options, retryable: false}}
+      iex> RequestSeal.Custody.Local.release(first)
+      :ok
+      iex> RequestSeal.Custody.Local.release(alias_handle)
+      :ok
+  """
+  @spec identity(KeyHandle.t(), keyword()) :: {:ok, KeyIdentity.t()} | {:error, Error.t()}
+  def identity(handle, opts) do
+    Support.safe(
+      fn ->
+        Support.options(opts, [:salt, :timeout])
+        salt = Keyword.get(opts, :salt)
+        ensure(is_binary(salt) and byte_size(salt) == 32, :invalid_options)
+        operation(handle, :tag, Keyword.delete(opts, :salt), fn _max -> [salt] end)
+      end,
+      :custodian_failure
+    )
+  end
+
+  @doc """
   Reads the algorithm, operation family, purpose and public-key thumbprint from
   custody under a bounded deadline. Symmetric keys have a nil thumbprint.
   A custodian without a binding callback returns `:unsupported_operation`.
@@ -996,6 +1063,14 @@ defmodule RequestSeal.Custody do
         apply(handle.custodian, :wrap, [handle.ref, handle.algorithm | args] ++ [context])
       )
 
+  defp invoke(handle, :tag, [salt], context) do
+    if function_exported?(handle.custodian, :identity, 3) do
+      normalize({:tag, salt}, handle.custodian.identity(handle.ref, salt, context))
+    else
+      {:ok, %KeyIdentity{kind: :unknown}}
+    end
+  end
+
   defp invoke(handle, :binding, [], context) do
     public = read_binding!(handle, context)
     thumbprint = if public != nil, do: Support.unwrap(PublicKey.thumbprint(public))
@@ -1087,18 +1162,22 @@ defmodule RequestSeal.Custody do
     {:ok, public}
   end
 
-  defp normalize(:identity, %KeyIdentity{kind: :public, value: value} = identity)
-       when map_size(identity) == 3 do
+  defp normalize({:tag, salt}, %KeyIdentity{kind: :symmetric, value: tag, salt: salt} = identity)
+       when map_size(identity) == 4 and is_binary(tag) and byte_size(tag) == 32,
+       do: {:ok, identity}
+
+  defp normalize(:identity, %KeyIdentity{kind: :public, value: value, salt: nil} = identity)
+       when map_size(identity) == 4 do
     Support.unwrap(PublicKey.import(value, :raw))
     {:ok, %{identity | value: KeyIdentity.normalize(value)}}
   end
 
-  defp normalize(:identity, %KeyIdentity{kind: :symmetric, value: value} = identity)
-       when map_size(identity) == 3 and is_binary(value) and byte_size(value) in 1..256,
+  defp normalize(:identity, %KeyIdentity{kind: :symmetric, value: value, salt: nil} = identity)
+       when map_size(identity) == 4 and is_binary(value) and byte_size(value) in 1..256,
        do: {:ok, identity}
 
-  defp normalize(:identity, %KeyIdentity{kind: :unknown, value: nil} = identity)
-       when map_size(identity) == 3, do: {:ok, identity}
+  defp normalize(:identity, %KeyIdentity{kind: :unknown, value: nil, salt: nil} = identity)
+       when map_size(identity) == 4, do: {:ok, identity}
 
   defp normalize(_, _), do: {:error, Error.new(:custodian_failure)}
 

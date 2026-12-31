@@ -311,6 +311,10 @@ defmodule RequestSeal.Profile do
     end)
   end
 
+  @doc false
+  @spec stamp?(term()) :: boolean()
+  def stamp?(profile), do: profile?(profile)
+
   defp profile?(%{name: {package, kind}} = profile),
     do:
       not is_struct(profile) and is_atom(package) and is_atom(kind) and

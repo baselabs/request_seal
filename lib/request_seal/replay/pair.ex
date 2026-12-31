@@ -36,11 +36,10 @@ defmodule RequestSeal.Replay.Pair do
 
   @doc """
   Claims the destination first and, on a new claim, claims the retiring store.
-  A definite refusal is returned as soon as it is observed. An indeterminate
-  destination stops the claim there. An indeterminate retiring result is
-  returned after a successful destination claim. If the retiring store is
-  unavailable after the destination claimed, the pair returns `:failure`
-  because the destination has already stored the claim.
+  An indeterminate destination still consults the retiring store. A duplicate
+  there is definitive. Other outcomes leave the pair indeterminate. If the
+  destination claims and the retiring store is unavailable, the pair reports
+  `:indeterminate` because the destination already holds the claim.
   The shared deadline covers both adapters and their synchronous events.
   Malformed contexts return `{:error, :failure}` before either adapter runs.
   """
@@ -52,11 +51,21 @@ defmodule RequestSeal.Replay.Pair do
   def claim({destination, retiring}, claim, %Context{} = context) do
     run(context, fn ->
       if distinct?(destination, retiring) and Claim.valid?(claim) do
-        with :claimed <- invoke(:claim, :destination, destination, claim, context) do
-          case invoke(:claim, :retiring, retiring, claim, context) do
-            {:error, :unavailable} -> {:error, :failure}
-            result -> result
-          end
+        case invoke(:claim, :destination, destination, claim, context) do
+          :claimed ->
+            case invoke(:claim, :retiring, retiring, claim, context) do
+              {:error, :unavailable} -> {:error, :indeterminate}
+              result -> result
+            end
+
+          {:error, :indeterminate} ->
+            case invoke(:claim, :retiring, retiring, claim, context) do
+              :already_claimed -> :already_claimed
+              _ -> {:error, :indeterminate}
+            end
+
+          result ->
+            result
         end
       else
         {:error, :failure}
@@ -70,8 +79,8 @@ defmodule RequestSeal.Replay.Pair do
   Sweeps both stores within the shared deadline and sums deleted entries.
   Externally managed stores contribute zero. When both are externally managed,
   returns `{:error, :externally_managed}`. Other errors take precedence in
-  destination-first order. The deadline and context requirements are the
-  same as in `claim/3`.
+  destination-first order after any indeterminate outcome. The deadline
+  and context requirements are the same as in `claim/3`.
   """
   @impl RequestSeal.Replay
   @spec sweep(term(), integer(), Context.t()) :: {:ok, non_neg_integer()} | {:error, atom()}
@@ -165,6 +174,9 @@ defmodule RequestSeal.Replay.Pair do
   defp sweep_result({:ok, first}, {:ok, second}), do: {:ok, first + second}
   defp sweep_result({:error, :externally_managed}, second), do: second
   defp sweep_result(first, {:error, :externally_managed}), do: first
+  defp sweep_result(_, {:error, :indeterminate}),
+    do: {:error, :indeterminate}
+
   defp sweep_result({:error, _} = first, _), do: first
   defp sweep_result(_, second), do: second
 end

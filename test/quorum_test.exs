@@ -82,7 +82,8 @@ defmodule RequestSeal.QuorumTest do
              RequestSeal.verify_quorum(signed, caller, [])
 
     assert {:ok, %{replay: ^pending}} = RequestSeal.verify_quorum(signed, caller, [])
-    assert {:ok, key} = Replay.Commitment.quorum_key(:namespace, {:nonce, nonce})
+    profile = %{name: :rfc9421}
+    assert {:ok, key} = Replay.Commitment.key(profile, :namespace, {:nonce, nonce})
 
     assert pending.claim == %Replay.Claim{
              namespace: "operation",
@@ -104,6 +105,25 @@ defmodule RequestSeal.QuorumTest do
     assert Enum.count(results, &match?({:error, %{reason: :replayed}}, &1)) == 1
     assert {:error, %{reason: :replayed}} = Replay.spend(pending)
     assert {:error, %{reason: :replayed}} = RequestSeal.verify_quorum(signed, default, [])
+  end
+
+  test "quorum digest retains repeated configured principals", ctx do
+    first = sign(ctx.message, ctx.keys, "primary", "one", "vector-nonce")
+    signed = sign(first, ctx.keys, "optional", "two", "vector-nonce")
+
+    slots = [
+      Map.put(slot(ctx, :one, "primary", true), :principal, "same"),
+      Map.put(slot(ctx, :two, "optional", true), :principal, "same")
+    ]
+
+    policy = quorum(ctx, {:nonce, :shared}, slots)
+    replay = Map.merge(policy.replay, %{scope: :principals, spend: :caller})
+    assert {:ok, %{replay: pending}} =
+             RequestSeal.verify_quorum(signed, %{policy | replay: replay}, [])
+
+    # Python hashlib over the rfc9421 domain and two separately framed principals.
+    assert Base.encode16(pending.claim.key) ==
+             ("E072AB97CD2410178279161CEE27FA76" <> "D24B308350C0DF6A7C52755F0E02A9E5")
   end
 
   test "aliases cannot count twice and a rejected threshold leaves the replay store empty", ctx do
@@ -255,8 +275,20 @@ defmodule RequestSeal.QuorumTest do
     [slot | rest] = slots
     other_clock = put_in(slot.policy.freshness.clock, fn -> @now end)
 
-    assert {:error, %{reason: :invalid_quorum}} =
+    assert {:ok, distinct} =
              Quorum.new(Map.from_struct(%{policy | slots: [other_clock | rest]}))
+
+    :atomics.put(clock_reads, 1, 0)
+    distinct = put_in(distinct.replay[:spend], :caller)
+    assert {:ok, %{assignments: assignments, replay: pending}} =
+             RequestSeal.verify_quorum(intersecting, distinct, [])
+
+    assert assignments.one.freshness.now == @now + 5
+    assert assignments.two.freshness.now == @now + 5
+    assert length(pending.clocks) == 2
+    assert :atomics.get(clock_reads, 1) == 1
+    assert {:error, %{reason: :expired, layer: :freshness}} = Replay.spend(pending)
+    assert :atomics.get(clock_reads, 1) == 2
   end
 
   test "principal scope comes from all configured slots and role counts obey principal sharing",

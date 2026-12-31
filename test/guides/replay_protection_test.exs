@@ -42,7 +42,8 @@ defmodule RequestSeal.GuideReplayProtectionTest do
             algorithms: ["ed25519"],
             components: ~s[("@method" "@scheme" "@authority" "@path" "content-digest")],
             key_resolver: fn
-              %{keyid: "demo-key"} -> {:ok, %{algorithm: "ed25519", key: key}}
+              %{keyid: "demo-key"} ->
+                {:ok, %{algorithm: "ed25519", key: key, replay_scope: {:principal, thumbprint}}}
               _ -> :error
             end,
             freshness: %{
@@ -89,7 +90,7 @@ defmodule RequestSeal.GuideReplayProtectionTest do
         replay = %{
           identifier: :nonce,
           namespace: "demo-api",
-          commitment: fn facts -> {:ok, facts.identifier} end,
+          scope: :principal,
           store: RequestSeal.Replay.ETS.store(replay_pid),
           timeout: 5_000
         }

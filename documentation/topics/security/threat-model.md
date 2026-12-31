@@ -65,7 +65,7 @@ multiple discovery types. Selection is configuration, not content negotiation by
 signatures and requests use their own profile rules; support for `req` in one does not imply support in
 the other. Nested signatures must independently satisfy required coverage.
 
-Required replay accepts exactly one selected signature and claims over its covered values only: labels
+Callback replay accepts one selected signature and claims over its covered values only: labels
 are uncovered (RFC 9421 Section 7.2.5), and a claim over a set of signatures would let a relabeled,
 stripped, or recombined capture claim afresh.
 

@@ -20,13 +20,12 @@ defmodule RequestSeal.Quorum.Evaluation do
   def verify(message, quorum, opts) do
     protect(fn ->
       {deadline, requests} = options(opts)
+      ensure(Quorum.valid?(quorum), :invalid_quorum, :input)
+      deadline = deadline || System.monotonic_time(:millisecond) + quorum.replay.timeout
       checkpoint(deadline)
 
-      {assignments, count, negotiation, key} =
+      {assignments, count, negotiation, replay} =
         unwrap(evaluate(message, quorum, requests, deadline))
-
-      checkpoint(deadline)
-      replay = claim(key, quorum, assignments, deadline)
 
       {:ok,
        %Verification{
@@ -42,7 +41,6 @@ defmodule RequestSeal.Quorum.Evaluation do
     callback = fn ->
       protect(fn ->
         checkpoint(deadline)
-        ensure(Quorum.valid?(quorum), :invalid_quorum, :input)
         ensure(Message.validate(message) == :ok, :invalid_message, :input)
         validate_requests(requests, message.kind)
 
@@ -54,26 +52,22 @@ defmodule RequestSeal.Quorum.Evaluation do
         candidates = qualify(eligible, signatures, message, quorum, deadline)
         {count, selected} = assign(candidates, quorum, deadline)
         negotiation = negotiate(requests, candidates, entries, deadline)
-        key = replay_key(candidates, quorum.replay)
+        replay = claim(candidates, quorum, deadline)
 
         assignments =
           Map.new(selected, fn {id, candidate} -> {id, candidate.verification} end)
 
-        {:ok, {assignments, count, negotiation, key}}
+        {:ok, {assignments, count, negotiation, replay}}
       end)
     end
 
-    if deadline do
-      context = %Context{owner: self(), deadline: deadline}
+    context = %Context{owner: self(), deadline: deadline}
 
-      case Replay.run(context, callback) do
-        {:error, %Replay.Error{reason: :store_timeout}} -> fail(:deadline, :quorum)
-        {:error, %Replay.Error{reason: :invalid_options}} -> fail(:invalid_options, :input)
-        {:error, %Replay.Error{}} -> {:error, Error.new(:internal, :internal, :exit)}
-        result -> result
-      end
-    else
-      callback.()
+    case Replay.Operation.run(context, callback) do
+      {:error, %Replay.Error{reason: :store_timeout}} -> fail(:deadline, :quorum)
+      {:error, %Replay.Error{reason: :invalid_options}} -> fail(:invalid_options, :input)
+      {:error, %Replay.Error{}} -> {:error, Error.new(:internal, :internal, :exit)}
+      result -> result
     end
   end
 
@@ -135,12 +129,16 @@ defmodule RequestSeal.Quorum.Evaluation do
   end
 
   defp qualify(eligible, signatures, message, quorum, deadline) do
-    [first | _] = quorum.slots
-    now = unwrap(Authentication.freshness_time(first.policy.freshness))
+    now =
+      case Replay.clock_interval(clocks(quorum)) do
+        {:ok, interval} -> interval
+        {:error, :invalid_clock} -> fail(:invalid_clock, :freshness)
+      end
 
     context = %{
       quorum_now: now,
-      quorum_replay: {scope(quorum), identifier(quorum.replay.identifier)}
+      quorum_replay: identifier(quorum.replay.identifier),
+      key_identity_salt: quorum.key_identity_salt
     }
 
     {groups, _} =
@@ -197,7 +195,8 @@ defmodule RequestSeal.Quorum.Evaluation do
   end
 
   defp identity_vertex(%KeyIdentity{kind: :public, value: material}), do: {:public, material}
-  defp identity_vertex(%KeyIdentity{kind: :symmetric, value: value}), do: {:symmetric, value}
+  defp identity_vertex(%KeyIdentity{kind: :symmetric, value: value, salt: salt}),
+    do: {:symmetric, salt, value}
   defp identity_vertex(_), do: :unknown
 
   defp assignments_by_slot(records, quorum, state) do
@@ -462,34 +461,39 @@ defmodule RequestSeal.Quorum.Evaluation do
     :fulfilled
   end
 
-  defp replay_key(candidates, replay) do
-    ensure(
-      Enum.all?(
-        candidates,
-        &(Authentication.retain_until(&1.verification.freshness) <= replay.retain_until)
-      ),
-      :retention_exceeded,
-      :replay
-    )
+  defp claim(candidates, quorum, deadline) do
+    replay = quorum.replay
+    freshness = Enum.map(candidates, & &1.verification.freshness)
+    retain_until = unwrap(Replay.retention(replay, freshness))
 
-    case Enum.uniq_by(candidates, & &1.replay) do
-      [%{replay: {:ok, digest}}] -> digest
-      _ -> fail(:replay_identity_mismatch, :replay)
+    identities =
+      candidates
+      |> Enum.map(& &1.replay)
+      |> Enum.uniq()
+
+    case identities do
+      [identity] ->
+        facts = %{profile: %{name: :rfc9421}, scope: scope(quorum), identity: identity}
+        freshness = {clocks(quorum), freshness}
+
+        case Replay.finish(replay, facts, retain_until, freshness, deadline) do
+          {:error, %Error{reason: :missing_replay_identifier}} ->
+            fail(:replay_identity_mismatch, :replay)
+
+          result ->
+            unwrap(result)
+        end
+
+      _ ->
+        fail(:replay_identity_mismatch, :replay)
     end
   end
 
-  defp claim(key, quorum, assignments, deadline) do
-    [first | _] = quorum.slots
-    clock = first.policy.freshness.clock
-    freshness = for slot <- quorum.slots, v = assignments[slot.id], do: v.freshness
-    replay = Map.put(quorum.replay, :commitment, fn _ -> {:ok, key} end)
-    unwrap(Replay.commit(replay, %{}, replay.retain_until, {clock, freshness}, deadline))
-  end
+  defp clocks(quorum), do: Enum.map(quorum.slots, & &1.policy.freshness.clock)
 
   defp scope(%{replay: %{scope: :namespace}}), do: :namespace
 
-  defp scope(quorum),
-    do: {:principals, quorum.slots |> Enum.map(& &1.principal) |> Enum.uniq() |> Enum.sort()}
+  defp scope(quorum), do: {:principals, Enum.map(quorum.slots, & &1.principal)}
 
   defp identifier({:nonce, :shared}), do: :nonce
   defp identifier(identifier), do: identifier

@@ -405,7 +405,8 @@ if Code.ensure_loaded?(Postgrex) do
                   else: result
             end
           end,
-          timeout: remaining
+          timeout: remaining,
+          checkout_retries: 0
         )
 
       case result do

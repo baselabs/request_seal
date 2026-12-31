@@ -686,6 +686,13 @@ defmodule RequestSeal.Custody.Local do
   def identity(ref), do: request(ref, :identity, default_context())
 
   @impl true
+  @doc false
+  def identity(ref, salt, context) when is_binary(salt) and byte_size(salt) == 32,
+    do: request(ref, {:identity_tag, salt}, context)
+
+  def identity(_, _, _), do: {:error, :invalid_options}
+
+  @impl true
   def binding(ref, context), do: request(ref, :binding, context)
 
   @impl true
@@ -1069,6 +1076,21 @@ defmodule RequestSeal.Custody.Local do
   defp holder_operation(:public_key, {_, _, nil, _, _, _, _}), do: {:error, :no_public_key}
   defp holder_operation(:public_key, {_, _, public, _, _, _, _}), do: {:ok, public}
   defp holder_operation(:identity, {_, _, _, identity, _, _, _}), do: identity
+
+  defp holder_operation({:identity_tag, salt}, {_, {:hmac, secret}, _, _, capabilities, _, _}) do
+    ensure(Enum.any?(capabilities, &(&1 in [:sign, :verify])), :unsupported_operation)
+    ensure(byte_size(secret) >= 32, :invalid_key)
+
+    tag =
+      :crypto.mac(:hmac, :sha256, secret, [
+        "request-seal key-identity v1",
+        RequestSeal.Fingerprint.prefixed(salt)
+      ])
+
+    %KeyIdentity{kind: :symmetric, value: tag, salt: salt}
+  end
+
+  defp holder_operation({:identity_tag, _}, _), do: {:error, :unsupported_operation}
 
   defp holder_operation(:signing_assignment, {algorithm, _, _, _, _, issued_for, _}),
     do: {:ok, {algorithm, issued_for}}

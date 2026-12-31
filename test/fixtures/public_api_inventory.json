@@ -58,6 +58,7 @@
     "callback commit/3",
     "callback derive/3",
     "callback identity/1",
+    "callback identity/3",
     "callback mac/4",
     "callback public_key/1",
     "callback release/2",
@@ -70,6 +71,7 @@
     "function cleanup/2",
     "function derive/4",
     "function identity/1",
+    "function identity/2",
     "function mac/4",
     "function public_key/1",
     "function release/1",
@@ -212,9 +214,14 @@
   ],
   "RequestSeal.Fingerprint": [
     "function digest/2",
+    "function finish/1",
+    "function init/2",
     "function prefixed/1",
-    "function read_prefixed/2"
-
+    "function prefixed/2",
+    "function read_prefixed/2",
+    "function read_prefixed/3",
+    "function update/3",
+    "type state/0"
   ],
   "RequestSeal.Idempotency": [
     "callback reserve/3",
@@ -367,6 +374,9 @@
     "callback claim/3",
     "callback sweep/3",
     "function claim/3",
+    "function key/4",
+    "function key/5",
+    "function retain_until/1",
     "function spend/1",
     "type claim_failure/0"
   ],
@@ -380,11 +390,6 @@
   "RequestSeal.Replay.Claim": [
     "function valid?/1",
     "type t/0"
-  ],
-  "RequestSeal.Replay.Commitment": [
-    "function key/2",
-    "type identity/0",
-    "type scope/0"
   ],
   "RequestSeal.Replay.ETS": [
     "function child_spec/1",
@@ -404,8 +409,8 @@
     "function sweep/3"
   ],
   "RequestSeal.Replay.Pending": [
-    "type t/0",
-    "type window/0"
+    "type freshness/0",
+    "type t/0"
   ],
   "RequestSeal.Replay.Postgres": [
     "function claim/3",

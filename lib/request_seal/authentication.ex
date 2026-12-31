@@ -14,6 +14,7 @@ defmodule RequestSeal.Authentication do
     Message,
     Policy,
     PublicKey,
+    Replay,
     SignatureBase,
     SignatureFields,
     Verification
@@ -80,7 +81,7 @@ defmodule RequestSeal.Authentication do
           :policy
         )
 
-        {algorithm, key, scope} = resolve(policy, label, params)
+        {algorithm, key, scope, supplied} = resolve(policy, label, params)
         match_algorithm(params, algorithm, :policy)
         ensure(algorithm in policy.algorithms, :algorithm_not_permitted, :policy)
         capture? = Map.get(opts, :capture, false)
@@ -102,14 +103,14 @@ defmodule RequestSeal.Authentication do
 
         key_evidence? =
           algorithm not in ["hmac-sha256", {:jws, "HS256"}] and
-            (match?(%{scope: :key}, policy.replay) or Map.has_key?(opts, :quorum_replay))
+            key_evidence?(policy, opts)
 
         screening = {deny, capture? or key_evidence?, Map.get(policy, :require_issued_for)}
-        {:ok, {algorithm, key, scope, screening, params, freshness}}
+        {:ok, {algorithm, key, scope, supplied, screening, params, freshness}}
       end)
 
     case prepared do
-      {:ok, {algorithm, key, scope, screening, params, freshness}} ->
+      {:ok, {algorithm, key, scope, supplied, screening, params, freshness}} ->
         schemas = policy.field_schemas
         cache_key = {label, schemas}
 
@@ -133,6 +134,12 @@ defmodule RequestSeal.Authentication do
           result =
             with {:ok, content} <- content do
               protect(fn ->
+                salt = Map.get(opts, :key_identity_salt, Map.get(policy, :key_identity_salt))
+                identity =
+                  if salt != nil or supplied != nil or key_evidence?(policy, opts),
+                    do: replay_identity(key, public, salt, supplied),
+                    else: {:ok, %KeyIdentity{kind: :unknown}}
+
                 replay =
                   replay(
                     policy.replay,
@@ -141,7 +148,7 @@ defmodule RequestSeal.Authentication do
                     freshness,
                     policy.freshness,
                     Map.get(opts, :profile, %{name: :rfc9421}),
-                    {scope, key, public, components}
+                    {scope, identity, components}
                   )
 
                 covered =
@@ -178,7 +185,7 @@ defmodule RequestSeal.Authentication do
                   replay: replay
                 }
 
-                quorum_evidence(verification, key, public, components, opts)
+                quorum_evidence(verification, identity, components, opts)
               end)
             end
 
@@ -192,32 +199,91 @@ defmodule RequestSeal.Authentication do
     end
   end
 
-  defp quorum_evidence(verification, key, public, components, %{
-         quorum_replay: {scope, identifier}
-       }) do
-    case verified_key_identity(key, public) do
+  defp key_evidence?(policy, opts),
+    do: match?(%{scope: :key}, policy.replay) or Map.has_key?(opts, :quorum_replay)
+
+  defp quorum_evidence(verification, identity, components, %{quorum_replay: identifier}) do
+    case identity do
       {:ok, identity} ->
         selected = Commitment.select(identifier, verification.signature.parameters, components)
-        {:ok, {verification, identity, Commitment.quorum_key(scope, selected)}}
+        {:ok, {verification, identity, selected}}
 
       {:error, _} ->
         fail(:verifier_failed, :crypto)
     end
   end
 
-  defp quorum_evidence(verification, _, _, _, _), do: {:ok, verification}
+  defp quorum_evidence(verification, _, _, _), do: {:ok, verification}
 
-  defp verified_key_identity(%KeyHandle{} = handle, %PublicKey{} = public) do
+  defp replay_identity(%KeyHandle{} = handle, %PublicKey{} = public, _, supplied) do
     with {:ok, claimed} <- Commitment.key_identity(handle),
          {:ok, actual} <- Commitment.key_identity(public),
          true <- KeyIdentity.same?(claimed, actual) do
-      {:ok, actual}
+      validate_identity(actual, supplied)
     else
       _ -> {:error, :key_fingerprint_unknown}
     end
   end
 
-  defp verified_key_identity(key, _), do: Commitment.key_identity(key)
+  defp replay_identity(%PublicKey{} = key, _, _, supplied) do
+    {:ok, actual} = Commitment.key_identity(key)
+    validate_identity(actual, supplied)
+  end
+
+  defp replay_identity(%KeyHandle{} = handle, _, <<_::256>> = salt, supplied)
+       when handle.algorithm in ["hmac-sha256", {:jws, "HS256"}] do
+    computed =
+      case Custody.identity(handle, salt: salt) do
+        {:ok, %KeyIdentity{kind: :symmetric, salt: ^salt} = tag} -> tag
+        _ -> %KeyIdentity{kind: :unknown}
+      end
+
+    case supplied do
+      nil ->
+        {:ok, computed}
+
+      %KeyIdentity{kind: :unknown, value: nil, salt: nil} ->
+        {:ok, computed}
+
+      %KeyIdentity{kind: :symmetric, salt: ^salt} ->
+        ensure(KeyIdentity.same?(computed, supplied), :key_identity_changed, :key)
+        {:ok, computed}
+
+      _ ->
+        fail(:key_resolver_failed, :key)
+    end
+  end
+
+  defp replay_identity(%KeyHandle{} = handle, _, nil, supplied)
+       when handle.algorithm in ["hmac-sha256", {:jws, "HS256"}] do
+    case Commitment.key_identity(handle) do
+      {:ok, %KeyIdentity{kind: :unknown}} when supplied != nil ->
+        ensure(
+          match?(%KeyIdentity{kind: :symmetric, salt: nil}, supplied) and
+            KeyIdentity.same?(supplied, supplied),
+          :key_resolver_failed,
+          :key
+        )
+
+        {:ok, supplied}
+
+      {:ok, actual} ->
+        validate_identity(actual, supplied)
+
+      error ->
+        error
+    end
+  end
+
+  defp replay_identity(_, _, _, nil), do: {:ok, %KeyIdentity{kind: :unknown}}
+  defp replay_identity(_, _, _, _), do: fail(:key_resolver_failed, :key)
+
+  defp validate_identity(actual, nil), do: {:ok, actual}
+
+  defp validate_identity(actual, supplied) do
+    ensure(KeyIdentity.same?(actual, supplied), :key_resolver_failed, :key)
+    {:ok, actual}
+  end
 
   @doc false
   def preflight(input, components, extra, freshness_policy) do
@@ -483,7 +549,7 @@ defmodule RequestSeal.Authentication do
         accepts_scope =
           match?(%{scope: kind} when kind in [:credential, :principal], policy.replay)
 
-        allowed = [:algorithm, :key, :issued_for]
+        allowed = [:algorithm, :key, :issued_for, :credential_id, :identity]
         allowed = if accepts_scope, do: [:replay_scope | allowed], else: allowed
 
         ensure(
@@ -518,7 +584,25 @@ defmodule RequestSeal.Authentication do
 
         ensure(purpose == nil or KeyHandle.family(algorithm) == :http, :algorithm_mismatch, :key)
 
-        {algorithm, key, scope}
+        ensure(
+          not Map.has_key?(result, :identity) or match?(%KeyIdentity{}, result.identity),
+          :key_resolver_failed,
+          :key
+        )
+
+        scope =
+          case Map.fetch(result, :credential_id) do
+            {:ok, id} ->
+              ensure(Replay.Claim.bounded?(id), :key_resolver_failed, :key)
+              credential = {:credential, purpose, id}
+              ensure(scope == nil or scope == credential, :key_resolver_failed, :key)
+              credential
+
+            :error ->
+              scope
+          end
+
+        {algorithm, key, scope, Map.get(result, :identity)}
 
       _ ->
         fail(:key_resolver_failed, :key)
@@ -584,9 +668,6 @@ defmodule RequestSeal.Authentication do
 
   defp freshness(params, policy), do: freshness(params, policy, freshness_time!(policy))
 
-  @doc false
-  def freshness_time(policy), do: protect(fn -> {:ok, freshness_time!(policy)} end)
-
   defp freshness_time!(policy) do
     case Freshness.read(policy.clock) do
       {:ok, interval} -> interval
@@ -610,46 +691,22 @@ defmodule RequestSeal.Authentication do
          freshness,
          %{clock: clock},
          profile,
-         {scope, key, public, components}
+         {scope, identity, components}
        ) do
-    ensure(profile == %{name: :rfc9421}, :invalid_policy, :input)
-    ensure(retain_until(freshness) <= policy.retain_until, :retention_exceeded, :replay)
-
     scope =
-      case {kind, scope} do
-        {:key, _} ->
-          case verified_key_identity(key, public) do
-            {:ok, identity} -> {:key, identity}
-            {:error, _} -> fail(:ambiguous_replay_scope, :replay)
-          end
-
-        {:credential, {:credential, _, _}} ->
-          scope
-
-        {:principal, {:principal, _}} ->
-          scope
-
-        _ ->
-          nil
+      case {kind, scope, identity} do
+        {:key, _, {:ok, identity}} -> {:key, identity}
+        {:credential, {:credential, _, _}, _} -> scope
+        {:principal, {:principal, _}, _} -> scope
+        _ -> nil
       end
 
-    identity = Commitment.select(policy.identifier, params, components)
-
-    case Commitment.key(scope, identity) do
-      {:ok, digest} ->
-        claim(
-          Map.put(policy, :commitment, fn _ -> {:ok, digest} end),
-          %{},
-          policy.retain_until,
-          {clock, [freshness]}
-        )
-
-      {:error, :ambiguous_replay_scope} ->
-        fail(:ambiguous_replay_scope, :replay)
-
-      {:error, :missing_replay_identifier} ->
-        fail(:missing_replay_identifier, :replay)
-    end
+    facts = %{
+      scope: scope,
+      identity: Commitment.select(policy.identifier, params, components),
+      profile: profile
+    }
+    claim(policy, facts, clock, freshness)
   end
 
   defp replay(policy, params, algorithm, freshness, %{clock: clock}, profile, _) do
@@ -671,28 +728,15 @@ defmodule RequestSeal.Authentication do
       profile: profile
     }
 
-    claim(policy, facts, retain_until(freshness), {clock, [freshness]})
+    claim(policy, facts, clock, freshness)
   end
 
-  @doc false
-  def retain_until(freshness) do
-    # Expiration is exclusive; max-age accepts its final second.
-    bounds = if freshness.expires, do: [freshness.expires + freshness.skew], else: []
-
-    bounds =
-      if freshness.max_age,
-        do: [freshness.created + freshness.max_age + freshness.skew + 1 | bounds],
-        else: bounds
-
-    Enum.min(bounds)
-  end
-
-  defp claim(policy, facts, retain_until, freshness) do
-    ensure(retain_until <= 253_402_300_799, :retention_exceeded, :replay)
-
-    case RequestSeal.Replay.commit(policy, facts, retain_until, freshness) do
-      {:ok, replay} -> replay
-      {:error, %{reason: reason}} -> fail(reason, :replay)
+  defp claim(policy, facts, clock, freshness) do
+    with {:ok, retain_until} <- Replay.retention(policy, [freshness]),
+         {:ok, replay} <- Replay.finish(policy, facts, retain_until, {[clock], [freshness]}) do
+      replay
+    else
+      {:error, %Error{} = error} -> throw({:authentication_result, error})
     end
   end
 
@@ -831,6 +875,9 @@ defmodule RequestSeal.Authentication do
     # observable in detail and telemetry.
     exception -> {:error, Error.new(:internal, :internal, exception_class(exception))}
   catch
+    {:authentication_result, %Error{} = error} ->
+      {:error, error}
+
     {:authentication_error, reason, layer, detail, source} ->
       {:error, Error.new(reason, layer, detail, source)}
 

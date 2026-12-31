@@ -77,12 +77,12 @@ defmodule RequestSeal.Replay.ETS do
 
   ## Parameters
 
-    * `pid` - the pid returned by `start_link/1`.
+    * `pid` - the local PID returned by `start_link/1`.
 
   ## Returns
 
     * `RequestSeal.Replay.Store` - adapter `RequestSeal.Replay.ETS` with `pid` as its reference.
-      A non-pid argument raises `FunctionClauseError`.
+      An argument other than a local PID raises `FunctionClauseError`.
 
   ## Examples
 
@@ -94,7 +94,8 @@ defmodule RequestSeal.Replay.ETS do
       :ok
   """
   @spec store(pid()) :: Store.t()
-  def store(pid) when is_pid(pid), do: %Store{adapter: __MODULE__, ref: pid}
+  def store(pid) when is_pid(pid) and node(pid) == node(),
+    do: %Store{adapter: __MODULE__, ref: pid}
 
   @impl true
   def init(max) do
@@ -323,10 +324,12 @@ defmodule RequestSeal.Replay.ETS do
   defp live?(pid) when is_pid(pid) and node(pid) == node(), do: Process.alive?(pid)
   defp live?(pid), do: is_pid(pid) or is_nil(pid)
 
-  defp call(pid, request, context) do
+  defp call(pid, request, context) when is_pid(pid) and node(pid) == node() do
     GenServer.call(pid, request, max(1, Context.remaining(context)))
   catch
     :exit, {:timeout, _} -> {:error, :timeout}
     :exit, _ -> {:error, :unavailable}
   end
+
+  defp call(_, _, _), do: {:error, :failure}
 end

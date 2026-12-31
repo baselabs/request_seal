@@ -93,7 +93,7 @@ defmodule RequestSeal.WebBotAuth.Policy do
       but expiration is always required.
     * `:content` - `:not_required` or a `RequestSeal.Policy` content map.
     * `:replay` - `:not_required`, a callback replay map, or a library-built
-      replay map with `:key` or `:principal` scope, as described above and in
+      replay map with `:key`, `:principal`, or `:credential` scope, as described above and in
       `RequestSeal.Policy`.
 
   ## Options
@@ -158,7 +158,7 @@ defmodule RequestSeal.WebBotAuth.Policy do
       is_integer(p.max_lifetime) and p.max_lifetime in 1..604_800 and
       p.test_keys in [:reject, :allow] and p.untagged in [:ignore, :reject] and
       (p.unresolved == :reject or match?({:held_keys, fun} when is_function(fun, 1), p.unresolved)) and
-      freshness?(p.freshness) and not match?(%{scope: :credential}, p.replay) and
+      freshness?(p.freshness) and
       generic_valid?(p)
   end
 

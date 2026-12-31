@@ -25,10 +25,10 @@ defmodule RequestSeal.Replay do
   while any verifier still accepts the authenticated input.
   One namespace should use one freshness bound because duplicates never extend retention.
   """
-  alias RequestSeal.Custody
+  alias RequestSeal.Replay.Operation
   alias RequestSeal.Custody.Context
   alias RequestSeal.Freshness
-  alias RequestSeal.Replay.{Claim, Error, Pending, Receipt, Store}
+  alias RequestSeal.Replay.{Claim, Commitment, Error, Pending, Receipt, Store}
 
   @typedoc "Bounded failures that a replay adapter can return from a claim."
   @type claim_failure ::
@@ -44,7 +44,7 @@ defmodule RequestSeal.Replay do
           | :maintenance_overdue
 
   @doc """
-  Atomically record `claim` in the store `ref`, unless its namespace and key are already stored.
+  Atomically record `claim` in the store `ref` unless its namespace and key are already stored.
 
   `RequestSeal.Replay.claim/3` validates the claim and builds `context` before
   calling the adapter. An adapter honors `context` as the operation deadline
@@ -159,13 +159,13 @@ defmodule RequestSeal.Replay do
   @spec claim(Store.t(), Claim.t(), keyword()) ::
           :claimed | :already_claimed | {:error, Error.t()}
   def claim(store, claim, opts) do
-    safe(fn -> claim_in_context(store, claim, context!(opts)) end)
+    safe(fn -> claim_with_context(store, claim, context!(opts)) end)
   end
 
   @doc false
-  @spec claim_in_context(Store.t(), Claim.t(), Context.t()) ::
+  @spec claim_with_context(Store.t(), Claim.t(), Context.t()) ::
           :claimed | :already_claimed | {:error, Error.t()}
-  def claim_in_context(store, claim, %Context{} = context) do
+  def claim_with_context(store, claim, %Context{} = context) do
     safe(fn ->
       ensure(Store.valid?(store), :invalid_store)
       ensure(Claim.valid?(claim), :invalid_claim)
@@ -175,6 +175,268 @@ defmodule RequestSeal.Replay do
         invoke(store, claim, context)
       end)
     end)
+  end
+
+  @max_retention 253_402_300_799
+
+  @doc """
+  Derive the exclusive replay retention end from evaluated freshness facts.
+
+  Uses the smaller present bound: `expires + skew` or
+  `created + max_age + skew + 1`. Expiry is exclusive; max-age includes its
+  final second. This function neither claims a nonce nor reads a clock.
+
+  ## Parameters
+
+    * `freshness` - the bounded `now`, `created`, `expires`, `max_age` and
+      `skew` map from one successful verification, with at least one bound.
+
+  ## Returns
+
+    * `{:ok, unix_seconds}` - the exclusive retention end.
+    * `{:error, %RequestSeal.Error{}}` - `:invalid_options` at `:input` for
+      malformed or unbounded facts (including `:not_evaluated`), or
+      `:retention_exceeded` at `:replay` above 253,402,300,799.
+
+  ## Examples
+
+      iex> facts = %{now: 100, created: 90, expires: 120, max_age: 20, skew: 5}
+      iex> RequestSeal.Replay.retain_until(facts)
+      {:ok, 116}
+  """
+  @spec retain_until(map()) :: {:ok, non_neg_integer()} | {:error, RequestSeal.Error.t()}
+  def retain_until(%{now: now, created: created, expires: expires, max_age: age, skew: skew} = f)
+      when map_size(f) == 5 or (map_size(f) == 6 and :erlang.map_get(:checked?, f) == true) do
+    if is_integer(now) and now in 0..@max_retention and
+         timestamp?(created) and timestamp?(expires) and
+         (age == nil or (is_integer(age) and age in 1..@max_retention)) and
+         is_integer(skew) and skew in 0..86_400 and
+         (expires != nil or (age != nil and created != nil)) and
+         (age == nil or created != nil) do
+      bounds = if expires == nil, do: [], else: [expires + skew]
+      bounds = if age == nil, do: bounds, else: [created + age + skew + 1 | bounds]
+      until = Enum.min(bounds)
+
+      if until <= @max_retention,
+        do: {:ok, until},
+        else: {:error, RequestSeal.Error.new(:retention_exceeded, :replay)}
+    else
+      {:error, RequestSeal.Error.new(:invalid_options, :input)}
+    end
+  end
+
+  def retain_until(_), do: {:error, RequestSeal.Error.new(:invalid_options, :input)}
+
+  @doc false
+  def retention(replay, windows, lifetime \\ nil) do
+    bounds =
+      Enum.map(windows, fn freshness ->
+        case retain_until(freshness) do
+          {:ok, end_at} -> end_at
+          {:error, error} -> throw({:retention, error})
+        end
+      end)
+
+    finish_retention(replay, Enum.max(bounds), windows, lifetime)
+  catch
+    {:retention, error} -> {:error, error}
+  end
+
+  defp finish_retention(%{retain_until: end_at}, minimum, _, _) when end_at >= minimum,
+    do: {:ok, end_at}
+
+  defp finish_retention(%{retain_until: _}, _, _, _),
+    do: {:error, RequestSeal.Error.new(:retention_exceeded, :replay)}
+
+  defp finish_retention(%{scope: _}, _, windows, lifetime) do
+    end_at =
+      Enum.max(Enum.map(windows, fn
+        %{created: created, max_age: age, skew: skew} when is_integer(age) ->
+          max_age_end = created + age + skew + 1
+          if lifetime, do: min(max_age_end, created + lifetime + skew), else: max_age_end
+
+        %{created: created, skew: skew} when is_integer(lifetime) ->
+          created + lifetime + skew
+
+        _ ->
+          @max_retention
+      end))
+
+    if end_at <= @max_retention,
+      do: {:ok, end_at},
+      else: {:error, RequestSeal.Error.new(:retention_exceeded, :replay)}
+  end
+
+  defp finish_retention(_, minimum, _, _), do: {:ok, minimum}
+
+  @doc """
+  Derive the same replay key as a required principal- or credential-scoped policy.
+
+  This consumes no nonce and performs no verification. Supply the already
+  verified message and its single-signature result. The selected profile and
+  nonce come from the result; operation values come from the selected message
+  signature's ordered component derivation.
+
+  ## Parameters
+
+    * `message` - the verified `RequestSeal.Message`.
+    * `verification` - its successful `RequestSeal.Verification`.
+    * `scope` - `{:principal, value}` or `{:credential, issued_for, credential_id}`,
+      with caller-held immutable scope bytes. Key and namespace scopes are not
+      offered; a key-scoped policy uses nonce first.
+    * `identifier` - `:nonce` or `{:operation, mandatory_identifiers}` with
+      1 to 64 unique covered identifier strings, in the policy's order.
+
+  ## Returns
+
+    * `{:ok, digest}` - the 32-byte key. Use the same namespace and freshness
+      bounds as the corresponding required policy.
+    * `{:error, %RequestSeal.Error{}}` - `:invalid_options` at `:input` for
+      invalid arguments; the builder's `:ambiguous_replay_scope` or
+      `:missing_replay_identifier` at `:replay` for missing scope or identity.
+
+  A namespace uses one key form. Before changing forms, wait out the longest
+  retention any policy in that namespace can produce. Caller commitments are
+  evaluated by their caller over its verified facts; this function does not
+  invoke a caller commitment or expose internal key-equivalence identities.
+  """
+  @spec key(
+          RequestSeal.Message.t(),
+          RequestSeal.Verification.t(),
+          {:principal, binary()} | {:credential, atom() | nil, binary()},
+          :nonce | {:operation, [binary()]}
+        ) ::
+          {:ok, <<_::256>>} | {:error, RequestSeal.Error.t()}
+  def key(message, verification, scope, identifier),
+    do: key(message, verification, scope, identifier, [])
+
+  @doc """
+  Derive a replay key with an explicit encoding.
+
+  ## Parameters
+
+    * `message`, `verification`, `scope`, and `identifier` - as in `key/4`.
+      Framed keys also accept `:namespace` scope with a named namespace.
+    * `opts` - `encoding: :digest` (default) gives the legacy 32-byte key.
+      `encoding: :framed` gives the exact typed frame, at most 1,536 bytes.
+      With framed encoding, pass `namespace:` to match the required policy or
+      to store an extended key. Omission encodes an empty namespace for
+      standalone use. For structured fields in an operation identity, pass the
+      same `field_schemas:` map used for verification. Web Bot Auth applies its
+      standard schemas in addition to the caller's map.
+
+  ## Returns
+
+    * `{:ok, binary}` - the selected replay key.
+    * `{:error, %RequestSeal.Error{}}` - the same errors as `key/4`, or
+      `:limit` at `:replay` if the framed key exceeds its storage bound.
+
+  See the replay-protection guide for storage and encoding transitions.
+  """
+  @spec key(
+          RequestSeal.Message.t(),
+          RequestSeal.Verification.t(),
+          {:principal, binary()} | {:credential, atom() | nil, binary()} | :namespace,
+          :nonce | {:operation, [binary()]},
+          keyword()
+        ) :: {:ok, binary()} | {:error, RequestSeal.Error.t()}
+  def key(
+        message,
+        %RequestSeal.Verification{
+          signature: %{crypto: :valid, parameters: params},
+          authorization: :not_evaluated
+        } = verification,
+        scope,
+        identifier,
+        opts
+      ) do
+    with {:ok, encoding, namespace, schemas} <- key_options(opts),
+         true <-
+           manual_key_input?(message, verification, scope, identifier, encoding, namespace) do
+      schemas =
+        case verification.profile do
+          %{name: :web_bot_auth} -> RequestSeal.WebBotAuth.field_schemas(schemas)
+          _ -> schemas
+        end
+
+      identity = manual_identity(message, verification.label, params, identifier, schemas)
+
+      case Commitment.key(verification.profile, scope, identity, encoding, namespace) do
+        {:ok, key} -> {:ok, key}
+        {:error, reason} -> {:error, RequestSeal.Error.new(reason, :replay)}
+      end
+    else
+      _ -> {:error, RequestSeal.Error.new(:invalid_options, :input)}
+    end
+  rescue
+    _ -> {:error, RequestSeal.Error.new(:invalid_options, :input)}
+  end
+
+  def key(_, _, _, _, _), do: {:error, RequestSeal.Error.new(:invalid_options, :input)}
+
+  defp manual_key_input?(message, verification, scope, identifier, encoding, namespace) do
+    valid_scope =
+      match?({:principal, _}, scope) or match?({:credential, _, _}, scope) or
+        (scope == :namespace and encoding == :framed and namespace != "")
+
+    RequestSeal.Message.validate(message) == :ok and
+      RequestSeal.SignatureFields.label?(verification.label) and
+      manual_profile?(verification.profile) and is_map(verification.signature.parameters) and
+      valid_scope and identifier?(identifier)
+  end
+
+  defp key_options(opts) do
+    with true <- is_list(opts) and Keyword.keyword?(opts),
+         keys = Keyword.keys(opts),
+         true <-
+           keys == Enum.uniq(keys) and
+             Enum.all?(keys, &(&1 in [:encoding, :namespace, :field_schemas])),
+         encoding when encoding in [:digest, :framed] <- Keyword.get(opts, :encoding, :digest),
+         namespace = Keyword.get(opts, :namespace, ""),
+         true <-
+           not Keyword.has_key?(opts, :namespace) or
+             (encoding == :framed and Claim.bounded?(namespace)),
+         schemas = Keyword.get(opts, :field_schemas, %{}),
+         true <- RequestSeal.Policy.schemas?(schemas) do
+      {:ok, encoding, namespace, schemas}
+    else
+      _ -> :error
+    end
+  end
+
+  defp timestamp?(nil), do: true
+  defp timestamp?(value), do: is_integer(value) and value in 0..999_999_999_999_999
+  defp manual_profile?(%{name: :rfc9421} = profile), do: map_size(profile) == 1
+
+  defp manual_profile?(%{name: :web_bot_auth, revision: revision}),
+    do: is_binary(revision) and byte_size(revision) in 1..256
+
+  defp manual_profile?(profile), do: RequestSeal.Profile.stamp?(profile)
+  defp manual_identity(_, _, params, :nonce, _schemas), do: {:nonce, Map.get(params, "nonce")}
+
+  defp manual_identity(message, label, _, {:operation, ids}, schemas) do
+    lines =
+      with {:ok, {entries, _}} <- RequestSeal.Profile.dictionaries(message, 64),
+           input when not is_nil(input) <- Map.new(entries)[label],
+           {:ok, _} <- Commitment.operation_components(ids) do
+        operation_lines(message, input, ids, schemas)
+      else
+        _ -> nil
+      end
+
+    {:operation, lines}
+  end
+
+  @doc false
+  def operation_lines(message, input, mandatory, schemas) do
+    with {:ok, %{components: pairs}} <-
+           RequestSeal.SignatureBase.components(message, input, field_schemas: schemas),
+         lines = Enum.map(mandatory, &List.keyfind(pairs, &1, 0)),
+         true <- Enum.all?(lines, &(not is_nil(&1))) do
+      lines
+    else
+      _ -> nil
+    end
   end
 
   @doc false
@@ -193,12 +455,32 @@ defmodule RequestSeal.Replay do
   def policy?(_, _), do: false
 
   @doc false
-  def settings_size?(replay, size) do
+  def policy_encoding?(replay) do
+    size = 5
+
+    optional = Enum.count([:encoding, :spend, :retain_until], &Map.has_key?(replay, &1))
+
+    map_size(replay) == size + optional and
+      Map.get(replay, :encoding, :digest) in [:digest, :framed] and
+      Map.get(replay, :spend, :verification) in [:verification, :caller] and
+      (not Map.has_key?(replay, :retain_until) or valid_retention?(replay.retain_until))
+  end
+
+  defp valid_retention?(value), do: is_integer(value) and value in 1..@max_retention
+
+  defp settings_size?(replay, size) do
     case Map.fetch(replay, :spend) do
       :error -> map_size(replay) == size
       {:ok, spend} -> spend in [:verification, :caller] and map_size(replay) == size + 1
     end
   end
+
+  defp identifier?(:nonce), do: true
+
+  defp identifier?({:operation, ids}) when is_list(ids) and length(ids) in 1..64,
+    do: match?({:ok, _}, Commitment.operation_components(ids))
+
+  defp identifier?(_), do: false
 
   @doc false
   def caller_spend?(replay), do: match?(%{spend: :caller}, replay)
@@ -206,8 +488,8 @@ defmodule RequestSeal.Replay do
   @doc """
   Atomically spend the pending claim returned by verification.
 
-  The configured trusted clock is sampled once. Every signed freshness window
-  must still accept that sample before the configured store is called. The
+  Each distinct trusted clock is sampled once. Every signed freshness window
+  must still accept the greatest upper endpoint before the configured store is called. The
   original namespace, key, retention end, store, and timeout are used.
 
   Returns a replay receipt on success or a `RequestSeal.Error` for invalid
@@ -220,20 +502,24 @@ defmodule RequestSeal.Replay do
           claim: claim,
           store: store,
           timeout: timeout,
-          clock: clock,
+          clocks: clocks,
           freshness: freshness
         } = pending
       ) do
     valid =
       map_size(pending) == 6 and Claim.valid?(claim) and Store.valid?(store) and
-        is_integer(timeout) and timeout in 1..300_000 and match?([_ | _], freshness)
+        is_integer(timeout) and timeout in 1..300_000 and
+        is_list(clocks) and length(clocks) in 1..16 and
+        Enum.all?(clocks, fn pending_clock -> is_function(pending_clock, 0) end) and
+        is_list(freshness) and length(freshness) in 1..128 and
+        Enum.all?(freshness, &valid_window?/1)
 
     if valid do
       context = context!(timeout: timeout)
 
       claim_event(fn ->
         run(context, fn ->
-          with {:ok, interval} <- Freshness.read(clock),
+          with {:ok, interval} <- clock_interval(clocks),
                :ok <- recheck(freshness, interval) do
             submit(store, claim, context)
           else
@@ -249,7 +535,7 @@ defmodule RequestSeal.Replay do
   def spend(_), do: {:error, RequestSeal.Error.new(:invalid_options, :input)}
 
   @doc false
-  def commit(replay, facts, retain_until, {clock, freshness}, deadline \\ nil) do
+  def finish(replay, facts, retain_until, {clocks, freshness}, deadline \\ nil) do
     context = context!(timeout: replay.timeout)
 
     context =
@@ -264,8 +550,8 @@ defmodule RequestSeal.Replay do
            claim: claim,
            store: replay.store,
            timeout: replay.timeout,
-           clock: clock,
-           freshness: Enum.map(freshness, &Map.take(&1, [:created, :expires, :max_age, :skew]))
+           clocks: Enum.uniq(clocks),
+           freshness: freshness
          }}
       end)
       |> authentication_result()
@@ -279,6 +565,23 @@ defmodule RequestSeal.Replay do
     end
   end
 
+  @doc false
+  def clock_interval(clocks) do
+    Enum.reduce_while(Enum.uniq(clocks), {:ok, nil}, fn clock, {:ok, bounds} ->
+      case Freshness.read(clock) do
+        {:ok, {lower, upper}} when bounds != nil ->
+          {first, last} = bounds
+          {:cont, {:ok, {min(first, lower), max(last, upper)}}}
+
+        {:ok, interval} ->
+          {:cont, {:ok, interval}}
+
+        {:error, _} = error ->
+          {:halt, error}
+      end
+    end)
+  end
+
   defp recheck(freshness, interval) do
     Enum.reduce_while(freshness, :ok, fn facts, :ok ->
       case Freshness.recheck(facts, interval) do
@@ -287,6 +590,9 @@ defmodule RequestSeal.Replay do
       end
     end)
   end
+
+  defp valid_window?(%{checked?: true} = facts), do: match?({:ok, _}, retain_until(facts))
+  defp valid_window?(_), do: false
 
   defp claim_event(operation) do
     start = System.monotonic_time()
@@ -311,9 +617,24 @@ defmodule RequestSeal.Replay do
 
   defp derive(replay, facts, retain_until, context) do
     key =
-      case commitment(replay.commitment, facts) do
-        {:ok, key} -> key
-        _ -> throw({:commitment_failed})
+      case replay do
+        %{commitment: fun} ->
+          case commitment(fun, facts) do
+            {:ok, key} -> key
+            _ -> throw({:commitment_failed})
+          end
+
+        %{scope: scope} ->
+          case Commitment.key(
+                 facts.profile,
+                 scope_term(scope, facts),
+                 facts.identity,
+                 Map.get(replay, :encoding, :digest),
+                 replay.namespace
+               ) do
+            {:ok, key} -> key
+            {:error, reason} -> throw({:replay_reason, reason})
+          end
       end
 
     claim = %Claim{namespace: replay.namespace, key: key, retain_until: retain_until}
@@ -321,6 +642,9 @@ defmodule RequestSeal.Replay do
     ensure(Context.remaining(context) > 0, :store_timeout)
     claim
   end
+
+  defp scope_term(:namespace, _), do: :namespace
+  defp scope_term(_, facts), do: facts.scope
 
   defp submit(store, claim, context) do
     ensure(Context.remaining(context) > 0, :store_timeout)
@@ -394,23 +718,9 @@ defmodule RequestSeal.Replay do
   catch
     {:replay_error, reason} -> {:error, Error.new(reason)}
     {:commitment_failed} -> {:error, RequestSeal.Error.new(:commitment_failed, :replay)}
+    {:replay_reason, reason} -> {:error, RequestSeal.Error.new(reason, :replay)}
     _, _ -> {:error, Error.new(:store_failed)}
   end
 
-  @doc false
-  def run(context, callback) do
-    case Context.remaining(context) do
-      0 -> {:error, Error.new(:store_timeout)}
-      remaining when remaining <= 4_294_967_295 -> run_monitored(context, callback)
-      _ -> {:error, Error.new(:invalid_options)}
-    end
-  end
-
-  defp run_monitored(context, callback) do
-    case Custody.run(context, fn -> {:ok, safe(callback)} end) do
-      {:ok, result} -> result
-      {:error, %{reason: :deadline_exceeded}} -> {:error, Error.new(:store_timeout)}
-      {:error, _} -> {:error, Error.new(:store_failed)}
-    end
-  end
+  defp run(context, callback), do: Operation.run(context, fn -> safe(callback) end)
 end

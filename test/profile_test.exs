@@ -322,6 +322,76 @@ defmodule RequestSeal.ProfileTest do
     assert_receive {:facts, %{identifier: "same-nonce", profile: ^other_profile}}
   end
 
+  test "library-built replay keys bind an extension stamp and can be spent" do
+    now = 1_760_000_000
+    pid = start_supervised!({RequestSeal.Replay.ETS, max_entries: 16})
+    store = RequestSeal.Replay.ETS.store(pid)
+    principal = {:principal, "principal-1"}
+    profile = %{name: {:example_signatures, :receiver}, revision: 1}
+
+    message =
+      S.local_sign(
+        S.unsigned(),
+        "s",
+        ~s[("@method");created=#{now};expires=#{now + 60};nonce="vector-nonce"]
+      )
+
+    initial =
+      S.policy(freshness: %{clock: fn -> now end, skew: 0, max_age: 90, require_expires: true})
+
+    resolver = fn input ->
+      {:ok, key} = initial.key_resolver.(input)
+      {:ok, Map.put(key, :replay_scope, principal)}
+    end
+
+    replay = %{
+      identifier: :nonce,
+      scope: :principal,
+      namespace: "vectors",
+      store: store,
+      timeout: 1_000,
+      spend: :caller
+    }
+
+    {:ok, policy} =
+      RequestSeal.Policy.new(%{Map.from_struct(initial) | key_resolver: resolver, replay: replay})
+
+    {:ok, {entries, signatures}} = Profile.dictionaries(message, 16)
+    assert Profile.stamp?(profile)
+    input = Map.new(entries)["s"]
+
+    # Python hashlib over the extension profile, principal scope and nonce frames.
+    expected =
+      Base.decode16!("B903287B1685D20E5B6CCCC5813CBC86" <> "70F321177D4DB7514237FFC3DB2FBC32")
+
+    assert {:ok, verification} =
+             Profile.verify_label(message, policy, "s", input, signatures["s"], profile)
+
+    assert verification.replay.claim.key == expected
+    assert verification.replay.claim.retain_until == now + 91
+    assert :claimed = RequestSeal.Replay.claim(store, verification.replay.claim, timeout: 1_000)
+    assert {:error, %{reason: :replayed}} = RequestSeal.Replay.spend(verification.replay)
+
+    framed = put_in(policy.replay[:encoding], :framed)
+    assert {:ok, verification} =
+             Profile.verify_label(message, framed, "s", input, signatures["s"], profile)
+
+    # Independent field lengths and type bytes for this extension and its numeric revision.
+    expected =
+      <<"request-seal replay framed v1", 7::32, "vectors", 54::32, "extension",
+        18::32, "example_signatures", 8::32, "receiver", 1::32, 0, 2::32, 3, "1",
+        24::32, "principal", 11::32, "principal-1", 21::32, "nonce", 12::32, "vector-nonce">>
+
+    assert verification.replay.claim.key == expected
+    assert {:ok, ^expected} =
+             RequestSeal.Replay.key(message, verification, principal, :nonce,
+               encoding: :framed,
+               namespace: "vectors"
+             )
+
+    assert {:ok, _} = RequestSeal.Replay.spend(verification.replay)
+  end
+
   defp verify(c, profile, label \\ "sig-b26"),
     do: Profile.verify_label(c.message, c.policy, label, c.input, c.signature, profile)
 end

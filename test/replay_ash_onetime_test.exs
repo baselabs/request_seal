@@ -67,6 +67,45 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
       {signed, policy, nonce}
     end
 
+    test "claim matches the existing operation, scope and key encoding", %{prefix: prefix} do
+      c = %Claim{namespace: <<255, 0, 1>>, key: <<1, 0, 255>>, retain_until: database_now() + 120}
+
+      # Vector derived directly from the operation tuple and unpadded RFC 4648 URL-safe bytes.
+      operation = {RequestSeal.Replay.AshOnetime, :claim}
+      scope = "_wAB"
+      key = "AQD_"
+      partition = "wire-vector"
+
+      assert {:ok, :ok} =
+               OwnedRepo.transaction(fn ->
+                 %{rows: [[now]]} = OwnedRepo.query!("SELECT transaction_timestamp()")
+                 issued_at = DateTime.truncate(now, :second)
+
+                 {:ok, proof} =
+                   AshOnetime.Verified.new(
+                     key: key,
+                     issued_at: issued_at,
+                     verifier_id: "request_seal.replay.v1"
+                   )
+
+                 AshOnetime.Transaction.nonce(OwnedRepo,
+                   install: OwnedReplayInstall,
+                   operation: operation,
+                   partition: partition,
+                   prefix: prefix,
+                   scope: scope,
+                   key: key,
+                   verified: [proof],
+                   max_age: c.retain_until - DateTime.to_unix(issued_at),
+                   clock_skew: 1
+                 )
+               end)
+
+      assert :already_claimed = Replay.claim(store(prefix, partition), c, timeout: 5_000)
+      assert :claimed =
+               Replay.claim(store(prefix, partition), %{c | namespace: "other"}, timeout: 5_000)
+    end
+
     test "one pending spend wins and writes both managed stores", %{prefix: prefix} do
       destination = store(prefix, "pending-destination")
       retiring = store(prefix, "pending-retiring")
@@ -705,19 +744,26 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
         assert fault_rows(prefix, "after-deadline") == 1
       end
 
-      test "a pair reports uncertainty at either position and stops at a destination duplicate",
+      test "a pair consults the retiring store after losing the destination commit result",
            %{prefix: prefix} do
         {proxy, uncertain} = fault_store(prefix, "pair-uncertain", :after_commit)
         direct = store(prefix, "pair-direct")
         {:ok, destination_fault} = Pair.store(uncertain, direct)
         {:ok, retiring_fault} = Pair.store(direct, uncertain)
 
+        prior = claim()
+        assert :claimed = Replay.claim(direct, prior, timeout: 5_000)
+        assert :already_claimed = Replay.claim(destination_fault, prior, timeout: 5_000)
+
+        PostgresFaultProxy.assert_fault(proxy, :reply_dropped)
+        assert fault_rows(prefix, "pair-uncertain") == 1
+        assert fault_rows(prefix, "pair-direct") == 1
+
         assert {:error, %Error{reason: :store_indeterminate}} =
                  Replay.claim(destination_fault, claim(), timeout: 5_000)
 
         PostgresFaultProxy.assert_fault(proxy, :reply_dropped)
-        assert fault_rows(prefix, "pair-uncertain") == 1
-        assert fault_rows(prefix, "pair-direct") == 0
+        assert fault_rows(prefix, "pair-direct") == 2
 
         c = claim()
 
@@ -725,8 +771,8 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
                  Replay.claim(retiring_fault, c, timeout: 5_000)
 
         PostgresFaultProxy.assert_fault(proxy, :reply_dropped)
-        assert fault_rows(prefix, "pair-uncertain") == 2
-        assert fault_rows(prefix, "pair-direct") == 1
+        assert fault_rows(prefix, "pair-uncertain") == 3
+        assert fault_rows(prefix, "pair-direct") == 3
 
         assert :already_claimed = Replay.claim(retiring_fault, c, timeout: 5_000)
         refute_received {PostgresFaultProxy, ^proxy, :reply_dropped}

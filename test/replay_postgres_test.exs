@@ -52,6 +52,52 @@ defmodule RequestSeal.ReplayPostgresTest do
     }
   end
 
+  test "a stored operation commitment remains spent across verification and pool changes", ctx do
+    {signed, policy, _, _} = signed_nonce(ctx.store)
+    # Python hashlib over the ordered RFC 9421 component lines framed as complete lines.
+    key =
+      Base.decode16!("D499D1CDB1F8496E2DA993575988D5C1" <> "AAF6B3A1B5AFC200729F4847FAED2B4B")
+    now = System.system_time(:second)
+    namespace = "operation"
+    retain_until = now + 121
+
+    assert %{num_rows: 1} =
+             Postgrex.query!(
+               ctx.admin,
+               "INSERT INTO #{ctx.table} (namespace, key, retain_until) VALUES ($1, $2, $3)",
+               [namespace, key, retain_until]
+             )
+
+    attrs = Map.from_struct(policy)
+    resolver = fn principal ->
+      fn input ->
+        {:ok, resolution} = attrs.key_resolver.(input)
+        {:ok, Map.put(resolution, :replay_scope, {:principal, principal})}
+      end
+    end
+
+    replay = %{
+      identifier: {:operation, [~s["@method"], ~s["@authority"]]},
+      scope: :principal,
+      namespace: namespace,
+      store: Postgres.store(ctx.b, table: ctx.table),
+      timeout: 5_000
+    }
+
+    attrs = %{attrs | replay: replay, key_resolver: resolver.("principal-1")}
+    assert {:ok, p} = RequestSeal.Policy.new(attrs)
+
+    assert {:ok, v} = RequestSeal.verify(signed, put_in(p.replay[:spend], :caller), label: "sig")
+    assert v.replay.claim.key == key
+    assert {:ok, ^key} = Replay.key(signed, v, {:principal, "principal-1"}, replay.identifier)
+    assert {:error, %{reason: :replayed}} = RequestSeal.verify(signed, p, label: "sig")
+    assert {:ok, _} =
+             RequestSeal.verify(signed, put_in(p.replay.namespace, "other"), label: "sig")
+
+    assert {:ok, _} =
+             RequestSeal.verify(signed, %{p | key_resolver: resolver.("principal-2")}, label: "sig")
+  end
+
   test "migration to PostgreSQL preserves retiring ETS claims", ctx do
     {:ok, pid} = ETS.start_link(max_entries: 10)
     retiring = ETS.store(pid)
@@ -656,7 +702,16 @@ defmodule RequestSeal.ReplayPostgresTest do
   if Code.ensure_loaded?(RequestSeal.Plug.Verify) do
     test "Plug returns its configured 503 and retains the indeterminate replay reason", ctx do
       {proxy, store} = fault_store(ctx, :after_commit)
-      {signed, policy, url, claim} = signed_nonce(store)
+      {signed, policy, url, _} = signed_nonce(store)
+      replay = policy.replay |> Map.delete(:commitment) |> Map.put(:scope, :key)
+      policy = %{policy | replay: replay}
+      pending_policy = put_in(policy.replay[:spend], :caller)
+      assert {:ok, %{replay: %{claim: claim}}} =
+               RequestSeal.verify(signed, pending_policy, label: "sig")
+
+      assert_raise RequestSeal.Adapter.Error, fn ->
+        RequestSeal.Plug.Verify.init(policy: pending_policy, label: "sig", on_reject: {:halt, 503})
+      end
 
       conn =
         Enum.reduce(signed.fields, Plug.Test.conn(:post, url, ""), fn field, conn ->

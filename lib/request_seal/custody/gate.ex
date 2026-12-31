@@ -307,7 +307,7 @@ defmodule RequestSeal.Custody.Gate do
       retain_until: retain_until
     }
 
-    case Replay.claim_in_context(store, claim, context) do
+    case Replay.claim_with_context(store, claim, context) do
       :claimed -> :ok
       :already_claimed -> fail(:gate_spent)
       _ -> fail(:gate_store_failed)

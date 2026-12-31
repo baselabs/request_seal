@@ -136,6 +136,7 @@
       "lib/request_seal/replay/commitment.ex",
       "lib/request_seal/replay/error.ex",
       "lib/request_seal/replay/ets.ex",
+      "lib/request_seal/replay/operation.ex",
       "lib/request_seal/replay/pair.ex",
       "lib/request_seal/replay/pending.ex",
       "lib/request_seal/replay/postgres.ex",

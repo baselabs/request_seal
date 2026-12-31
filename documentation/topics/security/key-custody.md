@@ -458,6 +458,11 @@ requires a public key.
 
 ## Hash or authenticate framed bytes
 
+For a salted symmetric identity, call `RequestSeal.Custody.identity/2` with a 32-byte `:salt`.
+The custodian computes the tag inside custody. Use the same salt for handles whose identities you
+need to compare, and keep the tags out of logs and telemetry. HTTP and quorum policies can select
+this identity with `:key_identity_salt`. Use random symmetric keys of at least 32 bytes.
+
 Use `RequestSeal.Fingerprint.digest("example v1", ["ab", "c", <<0, 255>>])` when you need a stable
 digest of ordered byte fields. To authenticate those bytes, generate a dedicated handle with
 `RequestSeal.Custody.Local.generate("hmac-sha256", capabilities: [:mac])` and pass it to

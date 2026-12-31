@@ -752,6 +752,38 @@ defmodule RequestSeal.WebBotAuthTest do
     end
   end
 
+  test "directory principal commitments preserve profile and principal bytes" do
+    pid = start_supervised!({ETS, max_entries: 10})
+    replay = %{
+      identifier: :nonce,
+      scope: :principal,
+      namespace: "webbot-vector",
+      store: ETS.store(pid),
+      timeout: 5_000,
+      spend: :caller
+    }
+
+    message = request("directory")
+    assert {:ok, %{replay: pending, signatures: signatures}} =
+             WebBotAuth.verify(message, policy(replay: replay))
+
+    # Python hashlib over the protocol revision, directory URL and published nonce.
+    key =
+      Base.decode16!("437C0046D3EBE0A9F538F8056DB79D22" <> "2A707304F9D23B69A4DFE53833D9836C")
+    assert pending.claim.key == key
+    [verification] = Map.values(signatures)
+    assert {:ok, ^key} =
+             RequestSeal.Replay.key(
+               message,
+               verification,
+               {:principal, verification.principal.identifier},
+               :nonce
+             )
+
+    assert :claimed = RequestSeal.Replay.claim(replay.store, pending.claim, timeout: 5000)
+    assert_error(RequestSeal.Replay.spend(pending), :replayed, :replay)
+  end
+
   test "caller spend preserves the authenticated nonce scope and signed expiry" do
     pid = start_supervised!({ETS, max_entries: 20})
     time = :atomics.new(1, [])
@@ -833,9 +865,14 @@ defmodule RequestSeal.WebBotAuthTest do
     refute Map.has_key?(SignatureFields.parameters(input(without_nonce, "agent")), "nonce")
     assert_error(WebBotAuth.verify(without_nonce, p), :replayed, :replay)
 
-    unsupported = %{replay | scope: :credential}
-    attrs = Map.merge(policy_attrs(), %{components: p.components, replay: unsupported})
-    assert_error(Policy.new(attrs), :invalid_policy, :input)
+    credential = %{replay | scope: :credential}
+    attrs = Map.merge(policy_attrs(), %{components: p.components, replay: credential})
+    assert {:ok, credential_policy} = Policy.new(attrs)
+    assert_error(
+      WebBotAuth.verify(directory, credential_policy),
+      :ambiguous_replay_scope,
+      :replay
+    )
   end
 
   test "signer matches independent bytes and validates its contract" do

@@ -346,7 +346,7 @@ defmodule RequestSeal.Idempotency do
          function_exported?(adapter, operation, length(arguments)) do
       callback = fn -> invoke_adapter(adapter, operation, arguments) end
 
-      case RequestSeal.Replay.run(context, callback) do
+      case RequestSeal.Replay.Operation.run(context, callback) do
         {:adapter_result, {:error, reason}} -> store_error(reason)
         {:adapter_result, result} -> result
         {:error, %RequestSeal.Replay.Error{reason: :store_timeout}} -> error(:store_timeout)

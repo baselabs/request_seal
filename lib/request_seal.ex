@@ -234,6 +234,7 @@ defmodule RequestSeal do
   to check their label, coverage and signed parameters before claiming.
   The optional `:deadline` is an absolute monotonic millisecond time. It
   bounds verification, including callbacks, assignment, and the store call.
+  When omitted, verification uses the quorum replay policy's `:timeout`.
   A remaining interval above 4,294,967,295 milliseconds returns `:invalid_options`.
   Verification admits at most 128 eligible label-slot checks. Assignment has
   a 16,384-unit work cap. Results establish no application authorization.

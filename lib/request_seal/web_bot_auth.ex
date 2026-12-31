@@ -8,10 +8,11 @@ defmodule RequestSeal.WebBotAuth do
   `verify/3` validates every `web-bot-auth` signature independently. Legacy
   string `Signature-Agent` fields reject. Caller trust resolves the (URL, key)
   pair before agent attribution. Nested signature coverage includes the inner
-  input and every inner component. With required replay, verification accepts
-  exactly one selected signature and claims over its covered values only, never
-  its label (RFC 9421 Section 7.2.5); a message with more than one selected
-  signature rejects with `:unexpected_signature` at `:policy`. Verify nested
+  input and every inner component. Callback replay accepts exactly one selected
+  signature. Library-built replay requires all selected signatures to agree on
+  the replay scope and identifier. The claim uses covered values and never uses
+  its label (RFC 9421 Section 7.2.5). Callback replay returns
+  `:unexpected_signature` at `:policy` when multiple signatures pass. Verify nested
   envelopes with `replay: :not_required`. Unresolved associations return `:agent_unresolved` with a
   bounded detail; they never imply invalid cryptography or populate a URL
   principal. Policy explicitly permits held keys when desired. No network or
@@ -28,7 +29,6 @@ defmodule RequestSeal.WebBotAuth do
     Message,
     PublicKey,
     Replay,
-    SignatureBase,
     SignatureFields
   }
 
@@ -59,14 +59,12 @@ defmodule RequestSeal.WebBotAuth do
   the policy sets `test_keys: :allow`, for both request and directory-proof
   signers. Each signature is then checked by
   `RequestSeal.verify/3` with the resolved key, and nested signatures must be
-  covered completely. With required replay, the message must carry exactly one
-  selected signature, or verification returns `:unexpected_signature` at
-  `:policy` after the signatures pass and before any claim: labels are not
-  covered (RFC 9421 Section 7.2.5), and a claim over a set of signatures would
-  change whenever the set does, so a stripped or recombined envelope would claim
-  afresh. Callback facts include the nonce, algorithm, key ID, attributed
-  agent, `created`, and `expires`. Library-built replay uses the authenticated
-  scope and the nonce or covered operation values. A freshness window past the
+  covered completely. Callback replay requires one selected signature and
+  returns `:unexpected_signature` at `:policy` before claiming if more pass.
+  Callback facts include the nonce, algorithm, key ID, attributed agent,
+  `created`, and `expires`. Library-built replay uses one authenticated
+  scope and nonce or operation identity shared by all selected signatures.
+  A disagreement refuses before storage. A freshness window past the
   configured retention end or 253,402,300,799 rejects with
   `:retention_exceeded` at `:replay` before commitment or storage.
 
@@ -115,7 +113,7 @@ defmodule RequestSeal.WebBotAuth do
       `:signature_base_failed`, `:invalid_signature`, `:verifier_failed`;
       content: `:digest_not_covered`, `:digest_unsupported`, `:digest_mismatch`,
       `:body_unavailable`; replay: `:missing_replay_identifier`, `:ambiguous_replay_scope`,
-      `:retention_exceeded`, `:commitment_failed`, `:replayed`,
+      `:retention_exceeded`, `:replay_identity_mismatch`, `:commitment_failed`, `:replayed`,
       `:store_unavailable`, `:store_indeterminate`, `:store_timeout`, `:store_failed`,
       `:late_replay`, `:maintenance_undeclared`, `:install_mismatch`,
       `:maintenance_unverified`, `:maintenance_overdue`. Other reasons: see `RequestSeal.Error`.
@@ -273,7 +271,7 @@ defmodule RequestSeal.WebBotAuth do
               {:error, reason} -> fail(reason, :freshness)
             end
 
-          {algorithm, key, principal} =
+          {algorithm, key, principal, credential} =
             resolve(agent, label, params, policy, deadline, interval)
 
           components =
@@ -293,13 +291,13 @@ defmodule RequestSeal.WebBotAuth do
                 replay: :not_required,
                 deny: Map.get(policy, :deny),
                 max_signatures: policy.max_signatures,
-                field_schemas: schemas(policy.field_schemas)
+                field_schemas: field_schemas(policy.field_schemas)
               })
             )
 
           verification = unwrap(RequestSeal.verify(message, p, [label: label] ++ generic_opts))
 
-          {label, %{verification | profile: @profile, principal: principal}}
+          {label, %{verification | profile: @profile, principal: principal}, key, credential}
         end)
 
       evidence = nested(selected, entries)
@@ -308,7 +306,7 @@ defmodule RequestSeal.WebBotAuth do
       {:ok,
        %Verification{
          profile: @profile,
-         signatures: Map.new(results, fn {l, v} -> {l, %{v | replay: replay}} end),
+         signatures: Map.new(results, fn {l, v, _, _} -> {l, %{v | replay: replay}} end),
          evidence: evidence,
          ignored: Enum.map(ignored, &elem(&1, 0)),
          replay: replay
@@ -552,7 +550,7 @@ defmodule RequestSeal.WebBotAuth do
           fetched_at: resolution.fetched_at,
           revision: revision
         }
-      }}}
+      }, nil}}
   end
 
   defp held(resolver, label, params, policy, deadline) do
@@ -563,7 +561,7 @@ defmodule RequestSeal.WebBotAuth do
       )
 
     case result do
-      {:ok, %{algorithm: algorithm, key: %PublicKey{} = key}} ->
+      {:ok, %{algorithm: algorithm, key: %PublicKey{} = key} = held} ->
         ensure(
           algorithm in policy.algorithms and PublicKey.thumbprint(key) == {:ok, params["keyid"]},
           :agent_unresolved,
@@ -571,7 +569,26 @@ defmodule RequestSeal.WebBotAuth do
           :unknown_key
         )
 
-        {algorithm, key, %{kind: :key, thumbprint: params["keyid"]}}
+        credential =
+          case Map.fetch(held, :credential_id) do
+            {:ok, id} ->
+              purpose = Map.get(held, :issued_for)
+
+              ensure(
+                Replay.Claim.bounded?(id) and RequestSeal.KeyHandle.purpose?(purpose) and
+                  (purpose != nil or not Map.has_key?(held, :issued_for)),
+                :agent_unresolved,
+                :key,
+                :unknown_key
+              )
+
+              {:credential, purpose, id}
+
+            :error ->
+              nil
+          end
+
+        {algorithm, key, %{kind: :key, thumbprint: params["keyid"]}, credential}
 
       _ ->
         fail(:agent_unresolved, :key, :unknown_key)
@@ -676,48 +693,28 @@ defmodule RequestSeal.WebBotAuth do
 
   defp replay(%{replay: :not_required}, _, _, _), do: :not_required
 
-  defp replay(policy, results, message, selected) do
-    # One claim per verification, over covered values only: the uncovered label
-    # and the set of signatures stay out, so relabeling, stripping or
-    # recombining captured signatures cannot produce a fresh claim.
+  defp replay(%{replay: %{scope: scope} = replay} = policy, results, message, selected) do
+    scopes = results |> Enum.map(&replay_scope(scope, &1)) |> Enum.uniq()
+    ensure(match?([value] when value != nil, scopes), :ambiguous_replay_scope, :replay)
+
+    inputs = Map.new(selected)
+    schemas = field_schemas(policy.field_schemas)
+
+    identities =
+      results
+      |> Enum.map(fn {label, v, _, _} ->
+        replay_identifier(replay.identifier, scope, v, message, inputs[label], schemas)
+      end)
+      |> Enum.uniq()
+
+    ensure(length(identities) == 1, :replay_identity_mismatch, :replay)
+    facts = %{profile: @profile, scope: hd(scopes), identity: hd(identities)}
+    finish_replay(policy, replay, facts, results)
+  end
+
+  defp replay(%{replay: replay} = policy, results, _, _) do
     ensure(length(results) == 1, :unexpected_signature, :policy)
-    [{label, v}] = results
-    [{^label, input}] = selected
-    claim_replay(policy.replay, v, message, input, policy.field_schemas, policy.freshness.clock)
-  end
-
-  defp claim_replay(%{scope: scope} = replay, v, message, input, field_schemas, clock) do
-    ensure(
-      Authentication.retain_until(v.freshness) <= replay.retain_until,
-      :retention_exceeded,
-      :replay
-    )
-
-    components =
-      case replay.identifier do
-        :nonce ->
-          []
-
-        {:operation, _} ->
-          case SignatureBase.components(message, input, field_schemas: schemas(field_schemas)) do
-            {:ok, %{components: components}} -> components
-            {:error, _} -> fail(:missing_replay_identifier, :replay)
-          end
-      end
-
-    identifier = Commitment.select(replay.identifier, v.signature.parameters, components)
-
-    case Commitment.web_bot_auth_key(scope, v.principal, identifier) do
-      {:ok, digest} ->
-        replay = Map.put(replay, :commitment, fn _ -> {:ok, digest} end)
-        unwrap(Replay.commit(replay, %{}, replay.retain_until, {clock, [v.freshness]}))
-
-      {:error, reason} ->
-        fail(reason, :replay)
-    end
-  end
-
-  defp claim_replay(replay, v, _, _, _, clock) do
+    [{_, v, _, _}] = results
     p = v.signature.parameters
 
     ensure(
@@ -726,8 +723,6 @@ defmodule RequestSeal.WebBotAuth do
       :replay
     )
 
-    # The same facts shape as generic verification, with the agent in place of
-    # the tag, so one commitment function serves both.
     facts = %{
       identifier: p["nonce"],
       algorithm: v.signature.algorithm,
@@ -738,9 +733,51 @@ defmodule RequestSeal.WebBotAuth do
       profile: @profile
     }
 
-    retain = Authentication.retain_until(v.freshness)
-    ensure(retain <= 253_402_300_799, :retention_exceeded, :replay)
-    unwrap(Replay.commit(replay, facts, retain, {clock, [v.freshness]}))
+    finish_replay(policy, replay, facts, results)
+  end
+
+  defp finish_replay(policy, replay, facts, results) do
+    freshness = Enum.map(results, fn {_, v, _, _} -> v.freshness end)
+    retain_until = unwrap(Replay.retention(replay, freshness, policy.max_lifetime))
+    unwrap(Replay.finish(replay, facts, retain_until, {[policy.freshness.clock], freshness}))
+  end
+
+  defp replay_scope(:key, {_, _, key, _}) do
+    {:ok, identity} = Commitment.key_identity(key)
+    {:key, identity}
+  end
+
+  defp replay_scope(:principal, {_, %{principal: %{kind: :agent, identifier: id}}, _, _}),
+    do: {:principal, id}
+
+  defp replay_scope(:principal, {_, %{principal: %{kind: :key, thumbprint: id}}, _, _}),
+    do: {:principal, id}
+
+  defp replay_scope(:credential, {_, _, _, credential}), do: credential
+  defp replay_scope(_, _), do: nil
+
+  defp replay_identifier(:nonce, scope, verification, _, _, _) do
+    nonce = verification.signature.parameters["nonce"]
+
+    if scope == :credential do
+      ensure(is_binary(nonce) and nonce != "", :missing_replay_identifier, :replay)
+    else
+      ensure(is_binary(nonce) and nonce != "", :replay_identity_mismatch, :replay)
+    end
+
+    {:nonce, nonce}
+  end
+
+  defp replay_identifier({:operation, ids}, scope, _, message, input, schemas) do
+    lines = Replay.operation_lines(message, input, ids, schemas)
+
+    if scope == :credential do
+      ensure(is_list(lines), :replay_identity_mismatch, :replay)
+    else
+      ensure(is_list(lines), :missing_replay_identifier, :replay)
+    end
+
+    {:operation, lines}
   end
 
   @doc """
@@ -915,7 +952,7 @@ defmodule RequestSeal.WebBotAuth do
           issued_for: Map.get(spec, :issued_for)
         },
         signer,
-        field_schemas: schemas(Keyword.get(opts, :field_schemas, %{}))
+        field_schemas: field_schemas(Keyword.get(opts, :field_schemas, %{}))
       )
     end)
   end
@@ -992,7 +1029,8 @@ defmodule RequestSeal.WebBotAuth do
 
   defp agent_schema, do: SignatureFields.schema(:dictionary, [:string], false)
 
-  defp schemas(extra),
+  @doc false
+  def field_schemas(extra),
     do:
       Map.merge(extra, %{
         "signature-agent" => agent_schema(),
