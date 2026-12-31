@@ -95,9 +95,9 @@ test('internal receipts accept already-expired safe-number ends like claims', ()
 test('caller store ports reject extra own keys and require explicitly bound prototype methods', async () => {
   const c = value(api.Claim.create({namespace: new Uint8Array([1]), key: new Uint8Array([2]), retainUntil: 100}));
   class Port {
-    memory = value(api.createMemoryStore({maxEntries: 1}));
-    claim(claim: api.ReplayClaim, ctx: api.Context) {return this.memory.claim(claim, ctx);}
-    sweep(now: number, ctx: api.Context) {return this.memory.sweep(now, ctx);}
+    #memory = value(api.createMemoryStore({maxEntries: 1}));
+    claim(claim: api.ReplayClaim, ctx: api.Context) {return this.#memory.claim(claim, ctx);}
+    sweep(now: number, ctx: api.Context) {return this.#memory.sweep(now, ctx);}
   }
   const prototype = new Port();
   const bindPort = (port: Port) => ({claim: port.claim.bind(port), sweep: port.sweep.bind(port)});
