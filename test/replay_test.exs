@@ -77,6 +77,36 @@ defmodule RequestSeal.ReplayTest do
              Commitment.key(%{extension | revision: 2}, principal, nonce)
   end
 
+  test "public and opaque key scopes have fixed digest and frame encodings" do
+    # RFC 8032 section 7.1 test 1 public key, also encoded as RFC 8410 SubjectPublicKeyInfo.
+    raw =
+      Base.decode16!("D75A980182B10AB7D54BFED3C964073A" <> "0EE172F3DAA62325AF021A68F707511A")
+
+    public = %RequestSeal.KeyIdentity{kind: :public, value: {:ed25519, raw}}
+    opaque = %RequestSeal.KeyIdentity{kind: :symmetric, value: "opaque-identity"}
+    profile = %{name: :rfc9421}
+    nonce = {:nonce, "vector-nonce"}
+
+    # Python hashlib over the canonical RFC 7638 JWK or opaque value and the replay fields.
+    assert {:ok, digest} = Commitment.key(profile, {:key, public}, nonce)
+    assert Base.encode16(digest) ==
+             ("0FAC128C20334A4ECD0EABB6921564A3" <> "6CEA94141A3992E48E4A228EFF1B9ECE")
+
+    assert {:ok, digest} = Commitment.key(profile, {:key, opaque}, nonce)
+    assert Base.encode16(digest) ==
+             ("EBB38EB571F12493B3EF34672C66E809" <> "9FAA4158D11C3A8CF2EFE5EC9ECFD47A")
+
+    spki = <<0x30, 0x2A, 0x30, 5, 6, 3, 0x2B, 0x65, 0x70, 3, 0x21, 0, raw::binary>>
+
+    framed =
+      <<"request-seal replay framed v1", 7::32, "vectors", 7::32, "rfc9421",
+        61::32, "key", 6::32, "public", 44::32, spki::binary, 21::32, "nonce",
+        12::32, "vector-nonce">>
+
+    assert {:ok, ^framed} = Commitment.key(profile, {:key, public}, nonce, :framed, "vectors")
+    assert Commitment.framed_key?(framed, "vectors")
+  end
+
   test "salted key replay refuses a resolver tag that no longer matches custody", ctx do
     {:ok, handle} =
       RequestSeal.Custody.Local.new("hmac-sha256", {:hmac, :binary.copy(<<42>>, 32)})
