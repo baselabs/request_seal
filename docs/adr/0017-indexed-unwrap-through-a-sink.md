@@ -1,4 +1,6 @@
-# 0017 — Unwrap indexed items into a caller-created sink
+# 0017: Unwrap indexed items into a caller-created sink
+
+Status: Accepted
 
 ## Context
 
@@ -31,7 +33,5 @@ one handle, and a holder process must never run caller code.
 
 ## Consequences
 
-The callback change is breaking for custodians written against 1.x and lands in 2.0. A
-custodian that does not implement `unwrap/5` cannot serve JWE decryption. The batch
-coordinator in [ADR 0016](0016-bounded-jwe-open-coordinator.md) builds on the sink, and the
-TypeScript package adopts the same delivery model in its next minor line.
+A custodian needs `unwrap/5` to serve JWE decryption. The batch coordinator
+in [ADR 0016](0016-bounded-jwe-open-coordinator.md) uses the same sink.

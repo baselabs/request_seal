@@ -1,4 +1,6 @@
-# 0024 — Keep provider-specific profiles in separate packages
+# 0024: Keep provider-specific profiles in separate packages
+
+Status: Accepted
 
 ## Context
 
@@ -12,7 +14,7 @@ the core standards-only.
 
 1. The public package ships only profiles defined by open standards.
 2. A provider-specific profile lives in its own package, built on `RequestSeal.Profile` and
-   the public behaviours, with its own release cadence and support terms.
+   the public behaviors.
 3. `RequestSeal.Profile` is under the compatibility promise, so a separate profile package
    can depend on a stable major.
 

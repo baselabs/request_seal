@@ -1,4 +1,6 @@
-# 0019 — Wrap with AES Key Wrap and keep GCMKW and dir unwrap-only
+# 0019: Wrap with AES Key Wrap and keep GCMKW and dir unwrap-only
+
+Status: Accepted
 
 ## Context
 
@@ -29,5 +31,4 @@ is deterministic and needs no IV state.
 ## Consequences
 
 Senders that need a symmetric wrap use AES-KW. Decryption of GCMKW and `dir` tokens
-continues. Custodians that implement `wrap/4` implement AES-KW only. The TypeScript
-package moves its handle wrap from GCMKW to AES-KW in its next minor line.
+continues. Custodians that implement `wrap/4` implement AES-KW only.

@@ -1,4 +1,6 @@
-# 0009 — Make an independent corpus the Elixir–TypeScript semantic contract
+# 0009: Make an independent corpus the Elixir and TypeScript semantic contract
+
+Status: Accepted
 
 ## Context
 
@@ -14,15 +16,7 @@ Expected values come from primary published vectors, definitive provider bytes, 
 
 Corpus changes are compatibility-sensitive reviews. A source correction may change both implementations, but the change is visible as data with provenance rather than hidden in one codebase. TypeScript can choose native types and error classes while mapping to stable semantic rule IDs.
 
-## Acceptance
-
-- Every corpus file is consumed once by both implementations, with inventory/result cardinalities tied out.
-- Intentional expected-byte and rejection-rule tampering fails each consumer.
-- Reciprocal tests use separate native processes and fresh outputs.
-- Published/provider cases retain source revision and immutable bytes; unresolved source ambiguities have no invented golden output.
-- Unicode, numeric bounds, duplicate names, Structured Fields ordering, base64/base64url, raw targets, trailers, and ECDSA encodings have positive and negative cases.
-
-## Corpus layout and publication
+### Corpus layout and publication
 
 `corpus/` contains licensed immutable source bytes and provenance under `sources/<origin>/`,
 canonical manifests under `cases/<surface>/`, and an `index.json` digest inventory.
@@ -32,12 +26,9 @@ Named batch formats cover HTTP WG Structured Fields, Wycheproof, and RFC 9421 ba
 Numbers are tagged decimal strings; bytes use unpadded base64url objects.
 Verification facts use fixed members, canonical objects, and ordered component/parameter arrays.
 The [format reference](../../documentation/topics/conformance/corpus-format.md) defines schemas and refusal rules.
-Qualification builds the deterministic `corpus.tar.gz` and `corpus.sha256` and attests
-the corpus with the package, docs and SBOM. Publication read-back verifies the exact
-commit's evidence and gives the release maintainers one `release-assets` artifact.
-They tag and attach the assets to the GitHub release. Tag pushes start no workflow.
-See [ADR 0044](0044-qualify-hex-release-archives.md).
-Neither runtime package ships the corpus; the TypeScript repository vendors its selected release.
+The corpus ships as a separate checksummed release asset.
+See [release verification](../../documentation/how-to/verifying-releases.md).
+Neither runtime package ships the corpus; the TypeScript package vendors its selected corpus release.
 The Elixir runner's pin changes atomically with the local index and protects inventory integrity.
 The independent TypeScript pin protects cross-language identity by tag, commit, and index digest.
 A self-consistent local repin does not establish counterpart adoption.

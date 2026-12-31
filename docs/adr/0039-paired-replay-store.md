@@ -1,6 +1,6 @@
-# 0039 — Require both replay stores during migration
+# 0039: Require both replay stores during migration
 
-Status: Accepted.
+Status: Accepted
 
 ## Context
 

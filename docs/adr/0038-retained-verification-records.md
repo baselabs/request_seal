@@ -1,6 +1,6 @@
-# 0038 — Retain public-key HTTP verification records
+# 0038: Retain public-key HTTP verification records
 
-Status: Accepted.
+Status: Accepted
 
 ## Context
 
@@ -14,7 +14,7 @@ a successful result. Version 1 records store those bytes, the RFC 7638
 thumbprint, and descriptive profile and directory facts in a closed JSON
 format. Offline checking validates the encoding and verifies the signature.
 
-## Reasons
+### Reasons
 
 A deterministic record supports reproducible storage and byte comparison.
 Canonical signature-base parsing checks the covered identifiers and their

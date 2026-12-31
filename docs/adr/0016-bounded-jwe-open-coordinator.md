@@ -1,6 +1,6 @@
-# 0016 — Open JWE through one bounded coordinator
+# 0016: Open JWE through one bounded coordinator
 
-Status: Accepted; coordination amended by [ADR 0033](0033-jwe-guard-and-heir-notices.md).
+Status: Accepted
 
 ## Context
 
@@ -16,10 +16,8 @@ expiry depends on which step was running.
 1. `JWE.decrypt/2` and `JWE.decrypt_many/2` share one lifecycle. No plaintext leaves before full authentication, and a batch releases none before its final list. Indexed custody delivery follows [ADR 0017](0017-indexed-unwrap-through-a-sink.md).
 2. The decrypt policy has exactly `:algorithms`, `:encryption`, `:max_plaintext`,
    `:timeout`, `:resolve_timeout`, `:unwrap_timeout`, `:key_resolver` and `:protected`
-   ([ADR 0015](0015-jose-protected-members-and-embedded-keys.md)). The optional `:content`
-   key arrives with [ADR 0028](0028-strict-json-object-decoding.md) and is decided there,
-   not here. Budgets are required
-   integers from 1 to 300,000 ms with `resolve_timeout + unwrap_timeout < timeout`.
+   ([ADR 0015](0015-jose-protected-members-and-embedded-keys.md)). The optional `:content` key follows
+   [ADR 0028](0028-strict-json-object-decoding.md). Budgets are required integers from 1 to 300,000 ms with `resolve_timeout + unwrap_timeout < timeout`.
 3. From call start t0 there are three clocks. R = t0 + `resolve_timeout` ends admission and
    resolution. U = the end of resolution + `unwrap_timeout` ends custody unwrap.
    D = t0 + `timeout` ends content authentication. Admission unfinished at R returns
@@ -50,9 +48,6 @@ No plaintext leaves before complete authentication; batches return one final ord
 Caller death cancels work without releasing partial plaintext.
 Batch telemetry carries only `count`, `groups`, `failed`, and `deadline_exceeded`;
 custody unwrap carries only `duration` and `items`.
-The `jwe.decrypt_many` corpus surface defines cross-language cases for the proposed API.
-
-
 [ADR 0033](0033-jwe-guard-and-heir-notices.md) defines the guard, inherited
 registry, private child notices, bounded bootstrap and callback ingress. The
 coordinator handles control data; sensitive ranges own input and sinks. The

@@ -1,4 +1,6 @@
-# 0005 — Claim replay atomically for the complete authenticated envelope
+# 0005: Claim replay atomically for the complete authenticated envelope
+
+Status: Accepted
 
 ## Context
 
@@ -15,15 +17,7 @@ Required missing/ambiguous input, callback/store failure, cancellation, or deadl
 
 Verification has a deliberate external commit point. A caller that retries after an indeterminate store outcome must treat the result as indeterminate, not automatically replay. Backends carry explicit operational guarantees and real concurrency evidence.
 
-## Acceptance
-
-- Real concurrent backend claims have one winner per namespace and commitment.
-- Direct and adapter paths use the same verified inputs and callback contract.
-- Retention changes never alter commitment identity or consume invalid input.
-- Required missing/failed callbacks and unavailable stores reject authenticated success.
-- Actual backends exercise expiry, reclamation, restart, and distributed-node guarantees.
-
-## Selected-signature scope
+### Selected-signature scope
 
 For single-label verification, one claim covers the selected signature's
 authenticated components and parameters. Labels do not enter identity.

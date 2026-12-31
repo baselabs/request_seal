@@ -1,4 +1,6 @@
-# 0015 — Proposed: Require declared protected members and approve embedded public keys
+# 0015: Require declared protected members and approve embedded public keys
+
+Status: Accepted
 
 ## Context
 
@@ -47,10 +49,7 @@ expectations.
 
 ## Consequences
 
-Every JOSE verify and decrypt policy changes in 2.0; the upgrade guide maps each 1.x
-policy. Headers read before authentication are untrusted: a forged header that matches the
-expectations can still reach resolution and custody, so resolvers must have no
-authorization, replay or other trusted side effects. Expected values are public context.
-The `jwe.protected` corpus surface carries the cross-language cases, and the TypeScript
-package adopts the same policy in its next minor line. This record stays Proposed until
-the change lands on the main branch.
+Headers read before authentication are untrusted. A forged header that matches
+the expectations can still reach resolution and custody. Keep authorization,
+replay and other trusted side effects out of resolvers. Expected values are
+public context.

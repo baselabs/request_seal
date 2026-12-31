@@ -1,6 +1,6 @@
-# 0033 — Bound JWE teardown with a guard and heir notices
+# 0033: Bound JWE teardown with a guard and heir notices
 
-Status: Accepted.
+Status: Accepted
 
 ## Context
 
@@ -124,7 +124,7 @@ A worker's unexpected exit settles its unfinished positions as internal failures
 The caller prepares every telemetry measurement before publishing any outcome;
 telemetry's handler isolation preserves the completed result if a handler raises.
 
-## Reasons
+### Reasons
 
 Teardown work is linear per child. B(n) represents that work directly while
 retaining the 10,000-item admission cap; reducing the item cap would change the
@@ -133,150 +133,11 @@ ETS and an off-heap guard mailbox keep reaction state independent of n. End
 notices avoid copying caller-sized exit reasons. The inherited registry remains
 complete even when the coordinator stops between process creation and handoff.
 
-The committed reduction oracles and 73 distinct reversing mutations check constant reaction,
-linear complete teardown, queue bounds, guard heap and caller wait-end. A
-mutation selects its test by the manifest's exact test name, with an independent
-check that the name exists exactly once in its file. Moving test lines cannot
-change the selection. The past-F oracle first joins the guard, then rejects any
-caller-notice transfer before asserting its deadline exit: a forbidden transfer
-allows the already-expired coordinator and the guard's F check to race.
-A reaction sample pauses the guard at its receive and joins caller death before
-resuming it; the receive entry after the kill ends the measured interval before
-another dequeue or the registry sweep. Topology samples install only the kill
-and finish reduction dumps after placement, so setup does not trace every queued
-end notice.
-Placement collectors match each new event once. Sweep placement drains earlier
-traces while the guard is suspended, then selects its first new sweep event
-before processing unrelated traffic. The return collector checks its absolute
-deadline before each dequeue, including under continuous
-receive-timeout traces from a caller-bound mutation. It checks the caller result
-before a trace barrier, then stops the producer before cleanup drains the queue.
-A second trigger during a sweep requires both a verified registry owner flip
-and a guard still paused in the sweep.
-OTP fold helpers may have different arities; a helper frame must retain the
-enclosing guard check. Byte-scan placements likewise require the codec
-unit on the suspended process's stack.
-A release gate measures the absolute bound and derives K_pf from byte units,
-report send and preflight exit. Constants come from Bounds; no baseline ratio replaces them.
-Final report measurements send the production row, count and control envelopes
-from a sensitive process with an off-heap mailbox to an off-heap observer.
-The report records the observer's actual queue flag. The consumer independently
-recomputes the longest unit + maximum report send + maximum preflight exit.
-Token units cover both compact input and a JSON candidate with mixed whitespace;
-each sample retains the slower scan.
-Timed topology samples keep the observer mailbox off heap and omit caller input
-send traces and inherited receive traces. Coordinator sends establish placement,
-then stop before the trigger. Lifecycle and required call traces remain active;
-an isolated trace session filters receives to monitor deliveries and the single
-handoff marker. Untimed message and ownership oracles retain their full traces.
-Every observed birth receives a monitor owned by a dedicated high-priority,
-off-heap receiver and must have both a processed DOWN and an end timestamp.
-The receiver stamps the DOWN immediately, before forwarding it or inspecting
-its own queue length. It performs no birth or lifecycle analysis. Ordinary
-roles use the VM's monotonic exit trace timestamp.
-[Sensitive roles](https://www.erlang.org/doc/apps/erts/erlang.html#process_flag/2)
-suppress exit traces, so their end upper bound is the dedicated receiver's
-DOWN receipt stamp. A receive trace in the scenario observer would instead
-include the time until that busy process processes its monitor signal; it
-cannot establish a sensitive process's exact exit time. The dedicated stamp
-remains an upper bound, including that receiver's own scheduling, signal and
-queue work. The gate retains the receiver queue length, independent observer
-dequeue lag and complete birth and receipt counts for every role. The Python
-consumer requires exact equality of those inventories. The timestamp is
-converted from native units to the same microseconds as Bounds. The preflight
-exit unit and cooperative exits use that same conservative upper bound. A trace
-barrier also joins the isolated tracer's forwarded events before inspection.
-Collection has a separate 10 s hang cap; it never uses B as its dequeue deadline.
-After collecting, the gate judges the maximum end timestamp minus the original
-anchor against the unchanged B. It retains every sample, placement, missing or
-live role, late role and assertion failure before writing its final verdict.
-Every sample also retains closed exit reasons, first and last end stamps per
-role and reason, every library-only end, and arity-only coordinator U, reply
-and finish call stamps. Caller-code reasons outside the known lifecycle atoms
-are labeled without retaining their payload. These observations distinguish
-normal worker completion from a shared coordinator exit without tracing
-sensitive worker data. Custody callbacks run in the Unwrap child itself; this
-path has no nested custody runner or guardian.
-Range workers retain decoded protected headers only until sending their resolver
-requests. They rebuild a successful Result's header from the same authenticated
-protected segment, without reserializing it. Once a group contributes, its worker
-positions drop handles, encrypted keys and key-management parameters; they retain
-the original protected segment, algorithm and encryption, IV, ciphertext, tag,
-width validity, per-position fallback CEK and delivery/group routing until settlement.
-Every undelivered position still performs fallback AEAD.
-Guard kill, owner-flip deadline calculation and finish calls, and coordinator
-range-end and post-kill-pass calls, retain arities and timestamps only. Before
-each timed placement, library-role snapshots retain queue lengths, memory and
-reductions. The guard's single registry-fold return stamps the end of its kill
-pass and retains only the scalar awaiting count. Caller exit-entry timestamps
-distinguish exit-request delay from guard reaction. The caller-death interval
-begins immediately before the kill request, conservatively before its notice
-transfer; it includes no VM-wide
-reduction-statistics barrier. Reduction oracles retain their separate barriers.
-Custody placement sends its handshake only to the observer. An unused message
-per custody group in the caller mailbox would force its selective receive to
-rescan those messages for each positional and group result, creating quadratic
-fixture work that competes with the library's teardown. No callback, sample,
-input, role, cryptographic operation or deadline is removed by that correction.
-A capped, incomplete lifecycle fails even if its observed timestamps fit B.
-The linear-teardown reduction oracle reports an unfinished guard at the hang
-cap as a teardown failure before asking for its finish reduction endpoint.
-An incomplete coordinator pass likewise fails its linear-work assertion at its
-existing hang cap. Placement collectors check one absolute deadline before
-every dequeue, so queued traces cannot extend a cap. A capped trigger does not
-enter a trace barrier while the incomplete producer is still running.
-The caller stamps its own return immediately after the public call. The public
-bound applies to wait-end by F + B, before cleanup and telemetry handlers; the
-handler-free blocked-resolver peer checks both that marker and its return stamp.
-Return collection has its own hang cap and cannot lose a result because an end
-collection consumed a previously passed deadline.
-Verify and the gate share the blocked-resolver driver, including the 30/20/5 s
-policy, trace patterns, near-cap inputs and original U + B(10,000) end bound.
-The driver holds the coordinator across R through U, queues its bounded wake,
-then resumes it. This restores the due timer event of ordinary descheduling:
-[debug suspension](https://www.erlang.org/doc/apps/erts/erlang.html#suspend_process/2)
-pauses receive timeouts since OTP 28 and PID-addressed BIF timers since OTP 29,
-including absolute timers. Without that event, the fixture can wait for a
-worker's D exit to wake the coordinator instead of exercising its U transition.
-Deadline placements consume events while waiting and poll the last two
-milliseconds. An upward-rounded receive timeout and its timer tick must not
-place a requested D - 1 ms resume after D. The K_pf derivation retains every
-byte-unit, report and exit sample, including the first sample and residual
-cooperative work. Unit setup records module-load state and loading time for
-Codec and Worker before taking any byte-unit time.
-Production enters Codec for policy and checkpoints before splitting a token,
-and enters Worker.run before authentication, so loading those entry modules
-is not part of either measured unit. Other helper loading remains in its
-unit. Setup invokes no measured operation. Each scan sample retains both
-compact and JSON timings as well as their maximum.
-The token, JSON candidate and AEAD ciphertext are built before timing. All
-five samples still include their own first data access, allocation, heap
-growth and garbage collection within the unit; no sample is warmed or dropped.
-
-Samples use the [shared CPU interference rule](0031-performance-release-gates.md).
-Steal and foreign CPU use the tick-resolution allowance for each window.
-Each workload measures its own BEAM process, including the isolated peers.
-Raw host and process counters, load, CPU model, logical CPU count, online
-schedulers, OTP release and headroom accompany measurements.
-The Python runner independently brackets the run with Linux CPU and load
-readings, rejects regressing or out-of-bracket aggregate CPU counters, and
-replays admission from each attempt's raw counters.
-Counter windows span at least 20 ms, outside the timed units, to admit short
-units only with a measurable CPU accounting denominator. A zero elapsed window
-is rejected and consumes a host-condition attempt on both sides.
-The second-trigger reversing mutation reopens causes in the reached join loop;
-the ended-state check clause remains necessary for the coordinator EXIT path.
-Foreign CPU and steal share 30 host-condition attempts. Invalid placements
-have 20 attempts. Exhausting either budget fails and reports the observed attempts.
-These are verification obligations, not one-run performance claims.
-
-Whole-VM custody lifecycle assertions run in isolated peers and retain exact
-process-set equality. HTTP caller-death checks trace every descendant of the
-call while independently checking sockets and late wire requests. TLS test
-publishers supervise the acceptor and each connection handler together; test
-Agents and relays have test-supervisor lifetimes. Tracer and worker shutdowns
-join process death, and failed JWE runtime placement destroys its trace session
-and joins its processes through the same cleanup as a completed placement.
+The near-cap teardown measurement checks absolute trigger-to-last-end
+time against B(10,000). It measures K_pf as the longest bounded preflight
+unit plus the maximum report send and preflight exit. The limits apply under
+the [shared CPU interference rule](0031-performance-release-gates.md).
+The measurement rejects unobserved process ends or insufficient samples.
 
 ## Consequences
 

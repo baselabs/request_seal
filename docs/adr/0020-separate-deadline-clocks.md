@@ -1,4 +1,6 @@
-# 0020 — Keep HTTP freshness, operation deadlines and body retention on separate clocks
+# 0020: Keep HTTP freshness, operation deadlines and body retention on separate clocks
+
+Status: Accepted
 
 ## Context
 
@@ -16,10 +18,9 @@ while believing it tightens another.
 3. The Finch and Req adapters retain a request body for at most 16,384 chunks or 5,000 ms.
    That fixed bound applies only to request-body retention; Req response collection stops
    at 16,384 chunks or `:max_stream_bytes`.
-4. The 2.0 JWE coordinator splits its operation deadline into resolve, unwrap and
+4. The JWE coordinator splits its operation deadline into resolve, unwrap and
    authentication clocks with required budgets
    ([ADR 0016](0016-bounded-jwe-open-coordinator.md)).
-5. Documentation names which clock a bound uses and never describes one as another.
 
 ## Consequences
 

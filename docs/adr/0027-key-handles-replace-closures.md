@@ -1,27 +1,28 @@
-# 0027 — Accepted: Replace raw-key closures with key handles
+# 0027: Use key handles for private-key operations
+
+Status: Accepted
 
 ## Context
 
-In 1.x several entry points accept a closure that returns raw key bytes or performs a
-private-key operation: JWS resolvers, the JWE unwrapper, the HTTP `signer` and
-`verify_fun` policy types, and the accept-signature fulfillment path. Several 1.x closure paths already run inside deadline-bound workers; neither a closure nor a handle by itself cancels an external service’s work. Handles provide one explicit algorithm binding, capability set, context, redaction and release contract. Removing the closure alternatives makes the library’s private-key operations use that single audited custody contract; it does not prove that caller memory never contained a key. [ADR 0004](0004-key-custody-and-discovery.md) introduced handles,
-but the closure forms remained beside them.
+Private-key operations need an explicit algorithm binding, capability set and
+deadline. An external custodian remains responsible for cancellation and for
+containing its key material.
 
 ## Decision
 
-1. Every private-key operation takes a `RequestSeal.KeyHandle`.
-2. A JWS resolver answers with a `RequestSeal.PublicKey`, a `:verify` handle, or
-   `:embedded` ([ADR 0015](0015-jose-protected-members-and-embedded-keys.md)).
-3. JWE encryption takes a public RSA, EC or X25519 recipient key, or a `:wrap` handle. JWE
-   decryption takes `key:` only ([ADR 0016](0016-bounded-jwe-open-coordinator.md)).
-4. The `signer` and `verify_fun` policy types are removed.
-5. Accept-signature fulfillment takes a list of handles with distinct algorithms; when no
-   handle fits, it returns `:negotiation_unfulfillable`.
-6. The strict JSON object decoder lands in the same slice
-   ([ADR 0028](0028-strict-json-object-decoding.md)).
+Private-key operations use `RequestSeal.KeyHandle`. Resolvers still select
+keys. JWS resolvers return a verified-policy-compatible public key,
+verification handle or embedded-key selection as described in
+[ADR 0015](0015-jose-protected-members-and-embedded-keys.md). JWE decryption
+resolvers return an unwrap handle. JWE encryption can also use a public
+recipient key.
+
+Accept-Signature fulfillment takes a list of handles with distinct algorithms.
+If none satisfies the requested algorithm, it returns `:negotiation_unfulfillable`.
 
 ## Consequences
 
-Every 1.x closure call site changes in 2.0, and the upgrade guide must show the handle form for
-each. Applications with keys in an external service implement the custody behaviour
-instead of a closure. This decision is accepted for the 2.0 key-handle API.
+Applications with external keys implement the custody behavior. A handle
+does not prove the key was never in caller memory and does not itself cancel
+external work. See [key custody](../../documentation/topics/security/key-custody.md)
+for the lifecycle and cancellation contract.

@@ -1,6 +1,6 @@
-# 0034 — Parse canonical signature bases
+# 0034: Parse canonical signature bases
 
-Status: Accepted.
+Status: Accepted
 
 ## Context
 
@@ -12,7 +12,7 @@ The parser checks the canonical signature parameter list and matches each line t
 ordered identifier. It accepts precisely the same byte alphabet as the builder.
 Rebuilding the parsed result must reproduce the supplied bytes.
 
-## Reasons
+### Reasons
 
 Byte equality detects normalization. Using the signature-input validator keeps
 recorded identifiers within the same grammar as live verification.

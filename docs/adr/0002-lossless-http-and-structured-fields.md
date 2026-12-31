@@ -1,4 +1,6 @@
-# 0002 — Preserve lossless HTTP evidence before interpretation
+# 0002: Preserve lossless HTTP evidence before interpretation
+
+Status: Accepted
 
 ## Context
 
@@ -14,15 +16,7 @@ Component derivation consumes only this model. It covers requests, responses, re
 
 Adapters have a stricter capture contract and may reject when a framework has already consumed or normalized needed bytes. The core remains independent of transport libraries. Structured Fields evolution becomes a schema/revision decision rather than an accidental parser upgrade.
 
-## Acceptance
-
-- Exact published signature bases round-trip for all RFC component forms.
-- Duplicate, reordered, percent-encoding, empty path/query, response-context, and trailer mutations fail as specified.
-- Parser work is bounded for bytes, members, depth, integers, decimals, and parameters.
-- Known RFC 8941 fields do not accept RFC 9651-only types without an explicit field revision.
-- Elixir and TypeScript produce the same bases and rejection rule IDs from the same occurrence model.
-
-## Cross-language fidelity
+### Cross-language fidelity
 
 The Elixir corpus implements the published language-neutral format.
 The separate native `@request-seal/core` package consumes that contract through

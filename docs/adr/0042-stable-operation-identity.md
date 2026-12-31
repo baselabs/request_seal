@@ -1,6 +1,6 @@
-# 0042 — Stable operation identity and stored responses
+# 0042: Stable operation identity and stored responses
 
-Status: Accepted.
+Status: Accepted
 
 ## Context
 
@@ -55,7 +55,7 @@ uses caller-owned custody. The in-process journal
 and idempotency store validate their call arguments before accessing stored
 records, and reject unsupported calls without terminating the state owner.
 
-## Reasons
+### Reasons
 
 A nonce identifies a transport attempt. A separate operation key allows the
 same logical request to recover after a lost response. A fixed retention end

@@ -1,13 +1,12 @@
-# 0043 — Bind quorum replay to one operation
+# 0043: Bind quorum replay to one operation
 
-Status: Accepted.
+Status: Accepted
 
 ## Context
 
 [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html) defines independently
 verifiable signatures and dictionary labels. It leaves multi-signature
-acceptance to applications. Public RequestSeal 0.x exposed quorum verification.
-The 1.0.0 release removed that API and fixed set-dependent replay in Web Bot Auth.
+acceptance to applications.
 The earlier threat analysis in commit
 `c2c4ad7311485e29593c7eb929de44e5d631a372` identifies relabeling, recombination,
 and subset changes as ways to bypass a commitment over signature facts.
@@ -42,7 +41,7 @@ ETS and Postgrex advance the cutoff with deletion and refuse claims whose
 retention end is at or before it. The AshOnetime integration uses AshOnetime's
 native nonce cleanup bound during admission.
 
-## Reasons
+### Reasons
 
 - Relabeling leaves each authenticated nonce or operation value unchanged
   under RFC 9421 Section 7.2.5. Labels can select slots and can affect the

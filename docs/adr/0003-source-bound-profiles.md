@@ -1,4 +1,6 @@
-# 0003 — Make profiles source-bound and ambiguity fail-closed
+# 0003: Make profiles source-bound and ambiguity fail-closed
+
+Status: Accepted
 
 ## Context
 
@@ -28,11 +30,3 @@ Callers select and migrate source revisions explicitly. Profiles share RFC
 machinery while retaining distinct acceptance predicates. Results expose the
 selected profile and revision. A profile stamp remains descriptive; consumers
 allowlist trusted verification implementations.
-
-## Acceptance
-
-- Cross-profile replay and tag/representation substitution reject.
-- Web Bot Auth protocol-00 selects exact field and nested-coverage predicates.
-- Positive and rejection evidence identifies the selected source revision.
-- No spelling, algorithm, or encoding alias exists without definitive source evidence.
-- An ambiguity-dependent feature cannot be advertised as conformant before its evidence is resolved.

@@ -1,6 +1,6 @@
-# 0035 — Check freshness across trusted clock intervals
+# 0035: Check freshness across trusted clock intervals
 
-Status: Accepted.
+Status: Accepted
 
 ## Context
 
@@ -16,7 +16,7 @@ freshness check therefore binds at the upper endpoint. An integer clock is a
 singleton interval. The verification result reports the upper endpoint as `now`. Web Bot
 Auth samples once per selected signature and uses that same sample throughout.
 
-## Reasons
+### Reasons
 
 Checking `created` at the lower endpoint refuses a correctly timed peer whenever
 the signing instant lies more than the skew above it. The upper endpoint is

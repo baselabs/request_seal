@@ -1,6 +1,6 @@
-# 0036 — Check RFC 7638 public-key identity
+# 0036: Check RFC 7638 public-key identity
 
-Status: Accepted.
+Status: Accepted
 
 ## Context
 
@@ -13,7 +13,7 @@ Verification policies may screen the public key used for cryptography against
 a caller-owned deny set. Custody import checks the public key derived from the
 seed against an optional expected thumbprint or deny set before issuing a handle.
 
-## Reasons
+### Reasons
 
 RFC 7638 thumbprints identify key material independent of wire names. An
 active set requires public identity, including when the set is empty.

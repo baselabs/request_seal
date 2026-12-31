@@ -1,6 +1,6 @@
-# 0040 — Bind tenant context to the signed path
+# 0040: Bind tenant context to the signed path
 
-Status: Accepted.
+Status: Accepted
 
 ## Context
 

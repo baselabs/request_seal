@@ -1,4 +1,6 @@
-# 0018 — Support ECDH-ES key agreement over P-256, P-384 and X25519
+# 0018: Support ECDH-ES key agreement over P-256, P-384 and X25519
+
+Status: Accepted
 
 ## Context
 
@@ -29,4 +31,4 @@ whether a forged header can extract key information.
 
 ## Consequences
 
-The JWE encrypt and decrypt allowlists include these ECDH-ES forms (ADR 0019). JWE decryption in the reviewed 2.0 branch accepts only unwrap handles; it rejects the legacy unwrap closure for every algorithm (ADR 0027). @request-seal/core 0.5.0 has no ECDH-ES support. Its proposed 0.6 parity contract uses X25519 where available and returns crypto/unsupported_algorithm on a runtime without it.
+The JWE encrypt and decrypt allowlists include these ECDH-ES forms (ADR 0019). JWE decryption accepts only unwrap handles ([ADR 0027](0027-key-handles-replace-closures.md)).

@@ -1,6 +1,6 @@
-# 0041 — Bind key use to purpose and signing admission
+# 0041: Bind key use to purpose and signing admission
 
-Status: Accepted.
+Status: Accepted
 
 ## Context
 

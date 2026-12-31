@@ -1,4 +1,6 @@
-# 0007 — Keep adapters optional and byte-preserving
+# 0007: Keep adapters optional and byte-preserving
+
+Status: Accepted
 
 ## Context
 
@@ -18,15 +20,7 @@ Missing evidence rejects; adapters neither invent bytes nor start mandatory serv
 
 Framework dependencies are optional and do not start with the base application. Some framework configurations are rejected unless capture/reconstruction is configured earlier. Guides must name hook ordering and retry/redirect behavior exactly.
 
-## Acceptance
-
-- Real Req/Finch flows cover serialization, retries, redirects, cancellation, and response association.
-- Real Plug/Phoenix flows cover capture, duplicates, rejection, and final response bytes.
-- Required unavailable exact targets and trailers reject.
-- Trusted/untrusted proxy tests and Ash policy tests preserve caller authority boundaries.
-- Core consumers compile and run without framework dependencies.
-
-## Plug reader and response-cookie contract
+### Plug reader and response-cookie contract
 
 Plug reconstructs targets from `request_path` and `query_string`; exact target form
 and an empty query delimiter are unavailable. Required `@request-target`, `@target-uri`,
@@ -52,7 +46,7 @@ Sources: [Plug.Conn](https://hexdocs.pm/plug/Plug.Conn.html) and
 `test/plug_transport_test.exs` exercises live Bandit HTTP/1.1, h2c, TLS HTTP/2,
 multipart replay, cookies, and read limits with Finch/Mint.
 
-## Pass-through parsing and mapped proxy ranges
+### Pass-through parsing and mapped proxy ranges
 
 Verification uses actual replay reads and handed-out digests, not fetched params,
 as consumption evidence. Pass-through parsing may leave bytes unread, including

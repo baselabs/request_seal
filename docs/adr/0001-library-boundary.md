@@ -1,42 +1,26 @@
-# 0001 — Own one native standards library
+# 0001: Keep the standards library independent of transports
+
+Status: Accepted
 
 ## Context
 
-RequestSeal must cover complete RFC 9421 semantics, all current IANA algorithms, RFC 9651 Structured Fields, RFC 9530 digests, the source-selected Web Bot Auth draft and generic compact JOSE. It must work without a framework, network, process, or store. Elixir is the project-owned reference implementation; native TypeScript implements the same contract and corpus without a Go runtime.
+HTTP signatures depend on lossless message fields, exact canonical bytes,
+and explicit policy. A transport library can normalize the same fields
+before RequestSeal receives them.
 
 ## Decision
 
-Own HTTP message-signature parsing, bases, Structured Fields schemas, digests, profiles,
-results, and the shared corpus in one Elixir library over OTP cryptographic primitives.
-Public semantics remain independent of other signature libraries.
+The core defines its own HTTP message model, signature bases, Structured
+Fields schemas, digests, profiles and verification results. It also provides
+compact JOSE over OTP `:crypto` and `:public_key`. The core requires no
+framework, network, key store or separate JOSE runtime.
 
 ## Consequences
 
-RequestSeal carries full responsibility for standards maintenance and corpus quality. Consumers get one coherent model, error vocabulary, profile selection, and adapter contract. Cryptographic and JOSE primitive implementation stays with established runtimes/libraries rather than being rewritten. TypeScript remains a separate native package and shares data, not runtime code.
+Adapters preserve available transport facts in the message model. Callers
+provide policy and custody. See [supported standards](../../documentation/topics/foundations/standards.md)
+for the covered operations and revisions.
 
-## Acceptance
-
-- One ordinary Elixir consumer installs without Phoenix, Ash, a daemon, network configuration, or a store.
-- Every required RFC/profile feature maps to owned code and shared-corpus cases.
-- OTP and JOSE boundaries are covered by real primitive/vector evidence.
-- No public module merely forwards another signature library's API.
-- Native TypeScript runs reciprocal corpus checks without Elixir or Go.
-
-## Native primitives
-
-Compact JOSE and public-key handling use bounded owned machinery over OTP
-`:crypto` and `:public_key`; no JOSE runtime dependency is required.
-Published vectors and independent cryptographic peers exercise those boundaries.
-The portable corpus defines exact shared bytes and rejection semantics.
-
-## Native counterpart
-
-The separate native npm package `@request-seal/core` shares corpus data and
-semantic contracts with Elixir, without sharing runtime code.
-Its corpus identity pins a release tag, source commit, and index digest.
-Each repository adopts a new corpus identity explicitly.
-
-## Key-management primitives
-
-ECDH-ES follows [ADR 0018](0018-ecdh-es-key-agreement.md);
-AES Key Wrap custody follows [ADR 0019](0019-aes-key-wrap-custody.md).
+The TypeScript package shares the corpus format and supported wire behavior
+while using its own runtime code and pins. For the selected corpus and
+reciprocal peer, see [ADR 0022](0022-typescript-conformance-contract.md).

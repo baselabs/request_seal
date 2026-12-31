@@ -1,4 +1,6 @@
-# 0006 — Return layered verification facts and bounded safe diagnostics
+# 0006: Return layered verification facts and bounded safe diagnostics
+
+Status: Accepted
 
 ## Context
 
@@ -14,14 +16,7 @@ Errors and telemetry use bounded classifications without sensitive or attacker-c
 
 The result type is richer and compatibility-sensitive. Callers can make explicit decisions without parsing strings. Safe defaults reduce diagnostic detail, so authorized troubleshooting uses controlled opt-in views rather than globally verbose logging.
 
-## Acceptance
-
-- Policy, attribution, content, freshness, replay, and storage outcomes stay distinct.
-- Verification grants no authorization or payment approval.
-- Sensitive canaries remain absent from values, inspection, errors, logs, and telemetry.
-- Public reasons have bounded stable semantics, including cardinality and byte limits.
-
-## Result boundary
+### Result boundary
 
 Single-label results record algorithm, ordered coverage and parameters, content,
 freshness, replay, and profile. Generic results are unattributed; Web Bot Auth
@@ -32,8 +27,7 @@ Default inspection omits principals and signature metadata.
 without callback text. Error reasons and layers are documented public contracts.
 HMAC identity remains an opaque custodian-supplied value outside generic results.
 
-## Telemetry boundary
+### Telemetry boundary
 
-`RequestSeal.Telemetry` defines six events: verify stop, Web Bot Auth verify stop,
-replay claim, custody sign stop, custody wrap, and custody unwrap, with bounded measurements
-and low-cardinality metadata. [ADR 0016](0016-bounded-jwe-open-coordinator.md) proposes JOSE coordination events.
+`RequestSeal.Telemetry` lists supported events, bounded measurements and
+low-cardinality metadata.

@@ -1,6 +1,6 @@
-# 0037 — Frame byte sequences for hashing and custody MAC
+# 0037: Frame byte sequences for hashing and custody MAC
 
-Status: Accepted.
+Status: Accepted
 
 ## Context
 
@@ -13,7 +13,7 @@ Hash or MAC a printable domain followed by each field's unsigned 32-bit
 big-endian byte count and exact bytes. SHA-256 is unkeyed. HMAC-SHA256 uses a
 dedicated custody capability and returns a 32-byte tag.
 
-## Reasons
+### Reasons
 
 The lengths disambiguate concatenation. The first count starts with a
 nonprinting byte, so it also separates the domain from the field sequence. The
