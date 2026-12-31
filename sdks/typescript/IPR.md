@@ -14,9 +14,10 @@ its section 5 describes, with a Developer Certificate of Origin 1.1 sign-off
 license agreement is required.
 
 **Specifications.** RequestSeal implements published IETF specifications, among them
-RFC 9421 and RFC 9530, and Internet-Drafts its documentation names. It defines no
-specification of its own. Rights in those specifications belong to their authors and
-the IETF Trust.
+RFC 9421 and RFC 9530, and Internet-Drafts its documentation names. Rights in those
+specifications belong to their authors and the IETF Trust. RequestSeal also defines the
+Bounded Authority profile wire contracts in its documentation. They are licensed like
+the rest of this repository.
 
 **Names.** "RequestSeal" is a trademark of BaseLabs Holdings LLC. The license grants no
 rights in the name (section 6). Use of the name follows TRADEMARKS.md.
