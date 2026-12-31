@@ -9,6 +9,9 @@ Use stored-response recovery in a service whose clients can lose a response
 after an operation commits. The example verifies the first signed request,
 stores its response, and retrieves it on a freshly signed retry.
 
+Run the [idempotency and journal notebook](../../../livebooks/idempotency-and-journal.livemd)
+to exercise recovery with local ETS stores.
+
 ```elixir
 alias RequestSeal.{Custody, Idempotency, Message, Policy, Replay}
 

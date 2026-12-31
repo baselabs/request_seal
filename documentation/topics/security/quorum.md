@@ -12,6 +12,9 @@ the quorum's replay policy explicitly. Use a shared nonce when the signers
 coordinate on an attempt. Use mandatory operation components when independent
 signatures should approve the same single-use operation.
 
+Run the [quorum notebook](../../../livebooks/quorum.livemd) to compare the two replay policies
+with a two-of-three threshold.
+
 This example requires two distinct Ed25519 signers and claims the operation
 once, using its method and target. It uses an empty GET request so there is no
 body to authenticate.

@@ -1,0 +1,89 @@
+# Retain and reverify an HTTP signature in Livebook
+
+Keep the accepted signature bytes for a later public-key check under
+[RFC 9421 HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421.html).
+Use Livebook with access to Hex. See the
+[signing tutorial](../documentation/tutorials/signing-and-verifying.md#retain-a-public-key-verification-record)
+for record storage and trust requirements.
+
+```elixir
+Mix.install([{:request_seal, "~> 2.0"}])
+```
+
+## Capture the accepted signature
+
+Use `capture: true` with a public-key algorithm. The verifier accepts the
+signature under the policy in force at the fixed verification time.
+
+```elixir
+alias RequestSeal.{Custody, Message, Policy, VerificationRecord}
+
+now = 1_800_000_000
+clock = fn -> now end
+components = ~s[("@method" "@target-uri")]
+{:ok, request} = Message.request("GET", "https://api.example.test/jobs/7", [], nil)
+{:ok, handle} = Custody.Local.generate("ed25519", [])
+{:ok, key} = Custody.public_key(handle)
+
+spec = %{label: "sig", algorithm: "ed25519", components: components, expires_in: 60}
+
+policy = fn algorithm, trusted_key ->
+  Policy.new(%{
+    algorithms: [algorithm],
+    components: components,
+    key_resolver: fn _ -> {:ok, %{algorithm: algorithm, key: trusted_key}} end,
+    freshness: %{clock: clock, max_age: 60, skew: 0, require_expires: true},
+    content: :not_required,
+    replay: :not_required
+  })
+end
+
+{:ok, signed} = RequestSeal.sign(request, spec, handle, clock: clock)
+{:ok, verify} = policy.("ed25519", key)
+{:ok, accepted} = RequestSeal.verify(signed, verify, label: "sig", capture: true)
+{:ok, record} = VerificationRecord.from_verification(accepted)
+{:ok, bytes} = VerificationRecord.encode(record)
+:ok = Custody.release(handle)
+IO.puts("Encoded the accepted signature and released the signing handle")
+```
+
+## Read it in a fresh process
+
+The task receives only the encoded bytes. The record checks the retained
+signature base and signature against its retained public key. Keep independent
+evidence of trust, freshness, replay and authorization if those facts matter
+to your decision. A later signature check does not repeat those decisions.
+
+```elixir
+:ok =
+  Task.async(fn ->
+    {:ok, decoded} = VerificationRecord.decode(bytes)
+    :ok = VerificationRecord.reverify(decoded)
+
+    <<?{, rest::binary>> = bytes
+    {:error, :invalid_record} = VerificationRecord.decode(<<?[, rest::binary>>)
+    :ok
+  end)
+  |> Task.await()
+
+IO.puts("Reverified with only the encoded record and refused a changed byte")
+```
+
+## Refuse symmetric capture
+
+HMAC verification needs the shared secret. A portable public-key record cannot
+carry that secret or establish who among its holders signed.
+
+```elixir
+{:ok, mac} = Custody.Local.generate("hmac-sha256", [])
+hmac_spec = %{spec | algorithm: "hmac-sha256"}
+{:ok, hmac_signed} = RequestSeal.sign(request, hmac_spec, mac, clock: clock)
+{:ok, verify_mac} = policy.("hmac-sha256", mac)
+{:ok, _} = RequestSeal.verify(hmac_signed, verify_mac, label: "sig")
+
+{:error, %{reason: :invalid_options, layer: :input}} =
+  RequestSeal.verify(hmac_signed, verify_mac, label: "sig", capture: true)
+
+:ok = Custody.release(mac)
+IO.puts("Verified HMAC and refused to capture a public-key record")
+```

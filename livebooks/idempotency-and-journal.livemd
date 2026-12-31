@@ -1,0 +1,143 @@
+# Reserve and reissue signed requests in Livebook
+
+Reserve the intent of a signed POST, keep its response, and record a send
+attempt before a retry. Use Livebook with access to Hex. The examples sign
+exact bytes under [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html)
+and use [HTTP retry semantics](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2).
+
+ETS state ends with its owner, and production deployments that need durable
+state use PostgreSQL as shown in [idempotency](../documentation/topics/security/idempotency.md)
+and [journaled requests](../documentation/how-to/journaled-requests.md).
+
+```elixir
+Mix.install([{:request_seal, "~> 2.0"}])
+```
+
+## Set up an intent and a verification policy
+
+Keep the idempotency key stable across attempts. The signature covers the
+method, target, body digest, and key. Its nonce is fresh on every signing.
+
+```elixir
+alias RequestSeal.{Custody, Idempotency, Journal, Message, Policy, Replay}
+
+{:ok, handle} = Custody.Local.generate("ed25519", [])
+{:ok, key} = Custody.public_key(handle)
+{:ok, replay_owner} = Replay.ETS.start_link(max_entries: 100)
+now = 1_800_000_000
+clock = fn -> now end
+{:ok, response_owner} = Idempotency.ETS.start_link(max_entries: 100, clock: clock)
+responses = Idempotency.ETS.store(response_owner)
+operation_key = ~s["order-7"]
+components = ~s[("@method" "@target-uri" "content-digest" "idempotency-key")]
+spec = %{label: "sig", algorithm: "ed25519", components: components, expires_in: 60}
+intent = [namespace: "orders", principal: "account-7", now: now, retention: 3_600]
+opts = [timeout: 1_000]
+
+request_with = fn body ->
+  Message.request(
+    "POST",
+    "https://api.example.test/orders",
+    [{"idempotency-key", operation_key}],
+    body,
+    digest: ["sha-256"]
+  )
+end
+
+sign = &RequestSeal.sign(&1, spec, handle, clock: clock)
+
+{:ok, policy} =
+  Policy.new(%{
+    algorithms: ["ed25519"],
+    components: components,
+    key_resolver: fn _ ->
+      {:ok, %{algorithm: "ed25519", key: key, replay_scope: {:principal, "account-7"}}}
+    end,
+    freshness: %{clock: clock, max_age: 60, skew: 0, require_expires: true},
+    content: %{kind: :content, algorithms: ["sha-256"], section: :headers},
+    replay: %{
+      namespace: "orders",
+      identifier: :nonce,
+      scope: :principal,
+      store: Replay.ETS.store(replay_owner),
+      timeout: 1_000,
+      retain_until: now + 120
+    }
+  })
+
+IO.puts("Ready to verify and reserve signed order intents")
+```
+
+## Store a response and retry
+
+Reserve before the effect, commit the effect under its durable operation
+identity, then store its response. Here the example supplies a response and
+performs no external effect.
+
+```elixir
+{:ok, request} = request_with.(~s({"item":"notebook"}))
+{:ok, first} = sign.(request)
+{:ok, record} = Idempotency.prepare(first, policy, "sig", intent)
+{:reserved, lease} = Idempotency.reserve(responses, record, opts)
+
+response = %{status: 201, headers: [{"content-type", "text/plain"}], body: "created"}
+:stored = Idempotency.store(responses, lease, response, opts ++ [allow_headers: ["content-type"]])
+
+{:ok, retry} = sign.(request)
+{:ok, retry_record} = Idempotency.prepare(retry, policy, "sig", intent)
+{:stored, ^response} = Idempotency.reserve(responses, retry_record, opts)
+
+{:ok, changed_request} = request_with.(~s({"item":"pen"}))
+{:ok, changed} = sign.(changed_request)
+{:ok, changed_record} = Idempotency.prepare(changed, policy, "sig", intent)
+:conflict = Idempotency.reserve(responses, changed_record, opts)
+
+IO.puts("Returned the stored response for the retry and refused the changed body")
+```
+
+## Journal a possible send and reissue
+
+Record each signed attempt before dispatch. This demonstration sends no
+request and records the conservative `:unknown` outcome. Retain the intent
+and obtain a fresh signature when your retry policy permits another attempt.
+
+```elixir
+{:ok, journal_owner} = Journal.ETS.start_link(max_entries: 100)
+journal = Journal.ETS.store(journal_owner)
+
+{:ok, entry} =
+  Journal.entry(request,
+    namespace: "orders",
+    operation_key: operation_key,
+    now: now,
+    retain_until: now + 3_600
+  )
+
+:recorded = Journal.record(journal, entry, opts)
+{:ok, attempt} = Journal.sent(journal, entry, first, opts ++ [now: now])
+:classified = Journal.outcome(journal, entry, attempt, :unknown, opts)
+
+{:ok, %{attempts: [{^attempt, _, ^now, :unknown}]}} =
+  Journal.load(journal, "orders", operation_key, opts)
+
+signing = %{sign: sign, timeout: 1_000}
+{:ok, reissued} = Journal.reissue(journal, "orders", operation_key, signing)
+
+inspect_policy = %{policy | replay: :not_required}
+
+nonce_of = fn signed ->
+  {:ok, %{signature: %{parameters: %{"nonce" => nonce}}}} =
+    RequestSeal.verify(signed, inspect_policy, label: "sig")
+
+  nonce
+end
+
+true = nonce_of.(first) != nonce_of.(reissued)
+{:ok, 2} = Journal.sent(journal, entry, reissued, opts ++ [now: now])
+
+:ok = Custody.release(handle)
+:ok = GenServer.stop(journal_owner)
+:ok = GenServer.stop(response_owner)
+:ok = GenServer.stop(replay_owner)
+IO.puts("Recorded an unknown attempt and prepared the same intent with a fresh nonce")
+```

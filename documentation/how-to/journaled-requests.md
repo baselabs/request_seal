@@ -14,6 +14,9 @@ The example stores a request in ETS, signs it with a caller-owned key, and
 records a send attempt. An unknown result leaves the request eligible for
 reissue. An answered attempt closes it to further sends.
 
+Run the [idempotency and journal notebook](../../livebooks/idempotency-and-journal.livemd)
+to record and reissue an intent without network I/O.
+
 ```elixir
 alias RequestSeal.{Custody, Journal, Message}
 

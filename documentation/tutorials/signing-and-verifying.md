@@ -278,6 +278,9 @@ Web Bot Auth.
 
 ## Retain a public-key verification record
 
+Run the [verification records notebook](../../livebooks/verification-records.livemd) to capture
+and reverify a signature in Livebook.
+
 Use this when you need to check accepted signature bytes after the message
 or original key-discovery context is gone. With the public-key policy from
 the example above, capture and encode the result.

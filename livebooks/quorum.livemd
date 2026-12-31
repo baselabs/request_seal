@@ -1,0 +1,141 @@
+# Verify two of three signers in Livebook
+
+Require two distinct keys to approve one operation with
+[RFC 9421 HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421.html).
+Use Livebook with access to Hex. This notebook generates all three keys
+locally. See [signature quorums](../documentation/topics/security/quorum.md)
+for slot selection and replay policy.
+
+```elixir
+Mix.install([{:request_seal, "~> 2.0"}])
+```
+
+## Configure three optional slots
+
+Each slot has an expected label and uses keys from a trusted local registry.
+The quorum owns the replay policy, so each slot uses `replay: :not_required`.
+
+```elixir
+alias RequestSeal.{Custody, Message, Policy, Quorum, Replay}
+
+now = 1_800_000_000
+clock = fn -> now end
+components = ~s[("@method" "@target-uri")]
+ids = [:build, :review, :release]
+
+keys =
+  Map.new(ids, fn id ->
+    {:ok, handle} = Custody.Local.generate("ed25519", [])
+    {:ok, key} = Custody.public_key(handle)
+    {Atom.to_string(id), {handle, key}}
+  end)
+
+{:ok, policy} =
+  Policy.new(%{
+    algorithms: ["ed25519"],
+    components: components,
+    key_resolver: fn %{keyid: id} ->
+      case Map.fetch(keys, id) do
+        {:ok, {_handle, key}} -> {:ok, %{algorithm: "ed25519", key: key}}
+        :error -> :error
+      end
+    end,
+    freshness: %{clock: clock, max_age: 60, skew: 0, require_expires: true},
+    content: :not_required,
+    replay: :not_required
+  })
+
+slots =
+  Enum.map(ids, fn id ->
+    %{id: id, label: Atom.to_string(id), required: false, policy: policy}
+  end)
+
+{:ok, owner} = Replay.ETS.start_link(max_entries: 16)
+store = Replay.ETS.store(owner)
+
+quorum = fn identifier, namespace ->
+  Quorum.new(%{
+    slots: slots,
+    mode: {:threshold, 2},
+    unit: :key,
+    invalid: :reject,
+    unexpected: :reject,
+    replay: %{
+      identifier: identifier,
+      scope: :namespace,
+      namespace: namespace,
+      store: store,
+      timeout: 1_000,
+      retain_until: now + 120
+    }
+  })
+end
+
+IO.puts("Three optional approval slots configured")
+```
+
+## Claim the operation once
+
+The operation commitment uses the covered method and target. Fresh nonces
+leave that commitment unchanged. Signing the same operation with one key under
+two labels still contributes one key to the threshold.
+
+```elixir
+{:ok, request} = Message.request("POST", "https://api.example.test/jobs/7", [], nil)
+
+sign = fn message, label, keyid, nonce ->
+  {handle, _key} = Map.fetch!(keys, keyid)
+
+  spec = %{
+    label: label,
+    algorithm: "ed25519",
+    signature_input:
+      components <> ~s(;created=#{now};expires=#{now + 60};nonce="#{nonce}";keyid="#{keyid}")
+  }
+
+  {:ok, signed} = RequestSeal.sign(message, spec, handle)
+  signed
+end
+
+first = sign.(request, "build", "build", "approval-a")
+aliases = sign.(first, "review", "build", "approval-a")
+approved = sign.(first, "review", "review", "approval-b")
+
+{:ok, operation} =
+  quorum.({:operation, [~s["@method"], ~s["@target-uri"]]}, "job-operation")
+
+{:error, %{reason: :quorum_not_met}} = RequestSeal.verify_quorum(aliases, operation, [])
+
+changed = %{approved | raw_target: "/jobs/8"}
+{:error, %{reason: :nonqualifying_signature}} = RequestSeal.verify_quorum(changed, operation, [])
+
+{:ok, %{count: 2, authorization: :not_evaluated}} =
+  RequestSeal.verify_quorum(approved, operation, [])
+
+{:error, %{reason: :replayed}} = RequestSeal.verify_quorum(approved, operation, [])
+IO.puts("Two distinct approvals accepted once for the covered operation")
+```
+
+## Claim a shared nonce
+
+Use a shared nonce when the signers coordinate one fresh challenge. Every
+qualifying signature must cover the same nonce. Use a separate namespace for
+the shared-nonce demonstration.
+
+```elixir
+{:ok, shared_nonce} = quorum.({:nonce, :shared}, "job-challenge")
+
+{:error, %{reason: :replay_identity_mismatch}} =
+  RequestSeal.verify_quorum(approved, shared_nonce, [])
+
+matching = sign.(first, "review", "review", "approval-a")
+{:ok, %{count: 2}} = RequestSeal.verify_quorum(matching, shared_nonce, [])
+{:error, %{reason: :replayed}} = RequestSeal.verify_quorum(matching, shared_nonce, [])
+
+Enum.each(keys, fn {_id, {handle, _key}} ->
+  :ok = Custody.release(handle)
+end)
+
+:ok = GenServer.stop(owner)
+IO.puts("Shared nonce claimed once and local handles released")
+```

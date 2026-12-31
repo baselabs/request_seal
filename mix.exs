@@ -55,7 +55,10 @@ defmodule RequestSeal.MixProject do
     "livebooks/web-bot-auth.livemd",
     "livebooks/jose.livemd",
     "livebooks/ecdh-es.livemd",
-    "livebooks/jwe-batch.livemd"
+    "livebooks/jwe-batch.livemd",
+    "livebooks/quorum.livemd",
+    "livebooks/verification-records.livemd",
+    "livebooks/idempotency-and-journal.livemd"
   ]
 
   def project do
