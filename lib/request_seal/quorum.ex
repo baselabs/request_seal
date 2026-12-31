@@ -39,10 +39,10 @@ defmodule RequestSeal.Quorum do
   `:unexpected` and `:invalid` choose `:ignore` or `:reject` for an
   unselected label or a label which fails all selector-eligible policies.
 
-  Each of 1–16 slots requires a unique atom `:id`, a generic `:policy`
+  Each of 1 to 16 slots requires a unique atom `:id`, a generic `:policy`
   with finite freshness and `replay: :not_required`, and a Boolean
   `:required`. Optional `:label` and `:tag` limit matching signatures.
-  A tag selector is a Structured Fields String of 1–256 printable ASCII bytes.
+  A tag selector is a Structured Fields String of 1 to 256 printable ASCII bytes.
   All slots must use the same trusted freshness clock function. Verification
   reads it once and applies each slot's freshness rules to the returned
   Unix second or to the upper endpoint of the returned interval.
@@ -62,7 +62,7 @@ defmodule RequestSeal.Quorum do
   `{:nested, outer: slot_id, inner: slot_id}` or
   `{:same_parameter, name, slot_ids}` constraints. Names are `"nonce"`,
   `"tag"` or `"created"`. Both kinds require every referenced slot.
-  `:max_signatures` defaults to 16 and may be 1–64.
+  `:max_signatures` defaults to 16 and may be 1 to 64.
   Policies whose mandatory work already exceeds 128 label-slot checks are
   refused. Additional signatures on the wire can exhaust that budget.
   """

@@ -62,7 +62,7 @@ defmodule RequestSeal.Custody.SSHAgent do
     * `algorithm` - `"ed25519"`, `"rsa-v1_5-sha256"`, `"ecdsa-p256-sha256"`,
       `"ecdsa-p384-sha384"`, or `{:jws, name}` with `name` one of `"EdDSA"`,
       `"RS256"`, `"ES256"`, or `"ES384"`. PSS and HMAC reject.
-    * `socket_path` - an absolute agent socket path of 1–103 bytes with no NUL byte.
+    * `socket_path` - an absolute agent socket path of 1 to 103 bytes with no NUL byte.
     * `public` - the trusted `t:RequestSeal.PublicKey.t/0` of the agent key; it
       must fit `algorithm`, and any JWK restrictions must permit verification
       with it.
@@ -71,7 +71,7 @@ defmodule RequestSeal.Custody.SSHAgent do
   ## Options
 
     * `:timeout` - deadline in milliseconds for the possession check, integer
-      1–300,000. Default `5_000`.
+      1 to 300,000. Default `5_000`.
     * `:issued_for` - application purpose atom or nil. Default nil.
     * `:deny`, `:expected_thumbprint` - screen the public key before connecting,
       returning `:key_denied` for a match or `:key_mismatch` on disagreement.

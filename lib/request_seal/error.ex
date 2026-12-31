@@ -6,13 +6,13 @@ defmodule RequestSeal.Error do
   lowercase hex `correlation`, and `detail: nil` except the Web Bot Auth reasons listed below and `:signature_base_failed`,
   whose detail is one of these bounded signature-base reason atoms:
 
-  * `:limit` — signature-base or Structured Fields resource ceiling.
+  * `:limit`. The signature base or Structured Fields exceeds a bound.
   * `:wrong_message_kind`, `:missing_request_context`, `:unavailable_origin`,
-    `:unavailable_trailers`, `:missing_field` — required context or field unavailable.
+    `:unavailable_trailers`, `:missing_field`. A required context or field is unavailable.
   * `:non_ascii`, `:unknown_field_schema`, `:invalid_field_schema`,
-    `:invalid_structured_field`, `:missing_dictionary_key` — field derivation rejects.
+    `:invalid_structured_field`, `:missing_dictionary_key`. Derivation rejects the field.
   * `:noncanonical_query_name`, `:invalid_query_encoding`, `:missing_query_parameter`,
-    `:ambiguous_query_parameter` — query derivation rejects.
+    `:ambiguous_query_parameter`. Derivation rejects the query.
 
   No caller bytes, key identifiers, exception text, or partial verification value
   are kept. `source` is nil except for custody signing failures, which retain a
@@ -80,7 +80,7 @@ defmodule RequestSeal.Error do
     algorithms), `:body_unavailable` (required body or representation
     unavailable).
   * `:internal`: `:internal` (an unexpected internal fault, not named by the
-    input; `detail` is the exception class — the raised exception's module, or
+    input. `detail` is the raised exception's module,
     `:exit` or `:throw`). Report the correlation token.
   * `:negotiation`: `:invalid_accept_signature` (malformed request or unsupported
     parameter), `:inapplicable_component` (wrong target context),

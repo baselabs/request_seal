@@ -717,43 +717,43 @@
   },
   {
     "file": "lib/request_seal/signature_base.ex",
-    "line": 143,
+    "line": 140,
     "expression": "reason",
     "kind": "signature_base",
     "allows": [],
-    "comment": "lib/request_seal/signature_base.ex:143: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/signature_base.ex:140: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/signature_base.ex",
-    "line": 183,
+    "line": 180,
     "expression": "reason",
     "kind": "signature_base",
     "allows": [],
-    "comment": "lib/request_seal/signature_base.ex:183: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/signature_base.ex:180: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/signature_base.ex",
-    "line": 804,
+    "line": 801,
     "expression": "reason",
     "kind": "signature_base",
     "allows": [],
-    "comment": "lib/request_seal/signature_base.ex:804: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/signature_base.ex:801: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/signature_base.ex",
-    "line": 808,
+    "line": 805,
     "expression": "reason",
     "kind": "signature_base",
     "allows": [],
-    "comment": "lib/request_seal/signature_base.ex:808: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/signature_base.ex:805: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/signature_base.ex",
-    "line": 1019,
+    "line": 1016,
     "expression": "reason",
     "kind": "signature_base",
     "allows": [],
-    "comment": "lib/request_seal/signature_base.ex:1019: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/signature_base.ex:1016: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/signing.ex",

@@ -55,7 +55,7 @@ defmodule RequestSeal.Discovery.KeySet do
     * `set` - a `RequestSeal.Discovery.KeySet`, normally from
       `RequestSeal.Discovery.fetch/2`.
     * `keyid` - an ID under the source's `key_id` mode: an RFC 7638 thumbprint
-      (43 base64url characters) by default, or a directory-assigned ID of 1–256
+      (43 base64url characters) by default, or a directory-assigned ID of 1 to 256
       printable ASCII bytes with `key_id: :directory`.
     * `algorithms` - 1 to 64 algorithm identifiers accepted by a policy (the names
       in `RequestSeal.Crypto.algorithms/0` or `{:jws, name}` tuples). The first

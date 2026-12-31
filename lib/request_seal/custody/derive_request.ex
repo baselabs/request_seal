@@ -2,7 +2,7 @@ defmodule RequestSeal.Custody.DeriveRequest do
   @moduledoc """
   A custody-only derivation request with a caller-owned, uncommitted child.
 
-  `target` fixes the algorithm and, for ECDH-ES, the curve. `domain` is 1–255
+  `target` fixes the algorithm and, for ECDH-ES, the curve. `domain` is 1 to 255
   bytes and `capabilities` narrows the target family's defaults. The custodian
   gives the child its final `owner` immediately and the context's absolute
   commit deadline. No operation is usable before atomic `commit/3` succeeds.

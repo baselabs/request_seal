@@ -52,7 +52,7 @@ if Code.ensure_loaded?(Plug.Conn) do
     lowercase names with digits and underscores. A final `*` permits additional
     safe segments. The optional `:validator` is `:token` by default or `:uuid`
     for lowercase UUID text. Token captures also use lowercase ASCII.
-    `:lookup_timeout` bounds principal mapping in milliseconds (1–30,000,
+    `:lookup_timeout` bounds principal mapping in milliseconds (1 to 30,000,
     default 1,000). Optional `:refuse_names` and `:refuse_headers` add
     competing selectors to the defaults. Malformed options return
     `{:error, %RequestSeal.Adapter.Error{reason: :invalid_options}}`.

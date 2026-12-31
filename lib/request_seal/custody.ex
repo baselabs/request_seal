@@ -118,7 +118,7 @@ defmodule RequestSeal.Custody do
   The parent must bind `{:derive, "hkdf-sha256"}` and grant `:derive`.
   HKDF-SHA256 extracts with salt `"request-seal/derive/v1"` and expands with
   that prefix followed by the family and domain, each prefixed by its unsigned
-  16-bit big-endian byte length. The domain is 1–255 bytes, including binary
+  16-bit big-endian byte length. The domain is 1 to 255 bytes, including binary
   domains. Families: `x25519-dhkem`, `p256-dhkem`, `p384-dhkem`, `ed25519-seed`,
   `hmac-sha256-key`, `aes128-key`, `aes256-key`. DHKEM applies RFC 9180
   Section 7.1.3 after HKDF; P-384 uses its SHA-384 KEM.
@@ -128,8 +128,8 @@ defmodule RequestSeal.Custody do
     * `parent` - a derivation `RequestSeal.KeyHandle`.
     * `algorithm` - `"ed25519"`, `"hmac-sha256"`, `{:jwe, "A128KW"}`,
       `{:jwe, "A256KW"}`, or one of the three ECDH-ES algorithms.
-    * `domain` - 1–255 bytes; no encoding or normalization is applied.
-    * `opts` - exactly `:timeout` (required, 1–300,000 ms), `:capabilities`
+    * `domain` - 1 to 255 bytes; no encoding or normalization is applied.
+    * `opts` - exactly `:timeout` (required, 1 to 300,000 ms), `:capabilities`
       (optional nonempty unique subset of the family's defaults), and `:curve`
       (required for ECDH-ES: `"P-256"`, `"P-384"`, or `"X25519"`; refused otherwise).
 
@@ -199,7 +199,7 @@ defmodule RequestSeal.Custody do
   @doc """
   Retry destruction using a caller-owned `RequestSeal.Custody.Cleanup` capability.
 
-  Options are exactly `:timeout`, required, 1–300,000 ms. Returns `:ok` only
+  Options are exactly `:timeout`, required, 1 to 300,000 ms. Returns `:ok` only
   when destruction or absence is confirmed; success is idempotent. An error
   leaves the obligation with the caller. Invalid capabilities return
   `:invalid_handle`; invalid options return `:invalid_options`. Other errors
@@ -294,14 +294,14 @@ defmodule RequestSeal.Custody do
   @doc """
   Unwrap a bounded list with the handle's exact key-management algorithm.
 
-  `items` contains 1–10,000 `{encrypted_key, params, content_bits}` tuples in
-  input order. Each encrypted key is a binary of 0–1,024 bytes, and content bits
+  `items` contains 1 to 10,000 `{encrypted_key, params, content_bits}` tuples in
+  input order. Each encrypted key is a binary of 0 to 1,024 bytes, and content bits
   are 128 or 256. Params are exactly `%{}` for RSA-OAEP, AES-KW, and `dir`, or
   `%{iv: twelve_bytes, tag: sixteen_bytes}` for AES-GCMKW, or
   `%{epk: public_key, apu: bytes, apv: bytes, algorithm_id: id, key_bits: bits}`
   for ECDH-ES. Params are decoded before custody; no header is parsed here.
   The handle must grant
-  `:unwrap`. Only `:timeout` is accepted: 1–300,000 ms, default 5,000; unknown,
+  `:unwrap`. Only `:timeout` is accepted: 1 to 300,000 ms, default 5,000; unknown,
   duplicate, and invalid options reject before the handle and items.
 
   The owner accepts each delivery strictly before one absolute monotonic
@@ -437,7 +437,7 @@ defmodule RequestSeal.Custody do
   Wrap a 128- or 256-bit CEK with an AES-KW handle granting `:wrap`.
 
   The CEK is a binary of exactly 16 or 32 bytes. Options are exactly `:timeout`,
-  1–300,000 ms (default 5,000). Returns
+  1 to 300,000 ms (default 5,000). Returns
   `{:ok, %{encrypted_key: bytes, params: %{}}}`; validation, capability,
   deadline, or custodian failure returns a bounded `Custody.Error`. GCMKW and
   `dir` handles cannot wrap. Telemetry contains only `outcome: :ok | :failed`.
@@ -488,10 +488,10 @@ defmodule RequestSeal.Custody do
 
   ## Options
 
-    * `:timeout` - operation deadline in milliseconds, integer 1–300,000
+    * `:timeout` - operation deadline in milliseconds, integer 1 to 300,000
       (`:infinity` is refused). Default `5_000`.
     * `:max_bytes` - largest accepted `bytes` size, integer
-      1–16,777,216 (`RequestSeal.Crypto.max_bytes_ceiling/0`). Default `1_048_576`.
+      1 to 16,777,216 (`RequestSeal.Crypto.max_bytes_ceiling/0`). Default `1_048_576`.
     * `:issued_for` - matches the retained purpose. Omission and nil select
       unassigned custody.
     * `:operation` - `:http` for canonical HTTP bases, `:jws` for compact JWS
@@ -502,7 +502,7 @@ defmodule RequestSeal.Custody do
 
   ## Returns
 
-    * `{:ok, signature}` - signature bytes, 1–16,384 bytes long.
+    * `{:ok, signature}` - signature bytes, 1 to 16,384 bytes long.
     * `{:error, %RequestSeal.Custody.Error{}}` - reasons this function can return:
       `:invalid_options`, `:invalid_handle`, `:unsupported_algorithm` (the handle
       names an unknown algorithm), `:unsupported_operation` (the handle lacks
@@ -575,10 +575,10 @@ defmodule RequestSeal.Custody do
 
   ## Options
 
-    * `:timeout` - operation deadline in milliseconds, integer 1–300,000
+    * `:timeout` - operation deadline in milliseconds, integer 1 to 300,000
       (`:infinity` is refused). Default `5_000`.
     * `:max_bytes` - largest accepted `bytes` size, integer
-      1–16,777,216 (`RequestSeal.Crypto.max_bytes_ceiling/0`). Default `1_048_576`.
+      1 to 16,777,216 (`RequestSeal.Crypto.max_bytes_ceiling/0`). Default `1_048_576`.
     * `:issued_for` - matches the retained purpose. Omission and nil select
       unassigned custody.
     * `:operation` - `:http` for canonical HTTP bases, `:jws` for compact JWS
@@ -709,7 +709,7 @@ defmodule RequestSeal.Custody do
 
     * `{:ok, %RequestSeal.KeyIdentity{}}` - kind `:public` (validated public
       components, with `:rsa_pss` normalized to `:rsa`), `:symmetric` (an opaque
-      custodian-supplied binary of 1–256 bytes), or `:unknown` (value `nil`).
+      custodian-supplied binary of 1 to 256 bytes), or `:unknown` (value `nil`).
     * `{:error, %RequestSeal.Custody.Error{}}` - reasons this function can return:
       `:invalid_handle`, `:unsupported_algorithm` (the handle names an unknown
       algorithm), `:key_not_found` (local holder released or stopped),
@@ -760,12 +760,12 @@ defmodule RequestSeal.Custody do
   @doc """
   Compute a framed HMAC-SHA256 through a handle that grants `:mac`.
 
-  The label is 1–64 printable ASCII bytes, contains a space, and cannot begin
-  with a quote or the reserved prefix `request-seal `. The 1–256 binary fields
+  The label is 1 to 64 printable ASCII bytes, contains a space, and cannot begin
+  with a quote or the reserved prefix `request-seal `. The list of 1 to 256 binary fields
   total at most 1 MiB. The input is the label followed by each field's
   four-byte big-endian byte count and exact bytes.
 
-  The optional `:timeout` bounds custody work (1–300,000 ms, default 5,000).
+  The optional `:timeout` bounds custody work (1 to 300,000 ms, default 5,000).
   Returns a 32-byte tag. Unsupported capability or a missing callback yields
   `:unsupported_operation`. Invalid labels or options yield `:invalid_options`.
   Invalid fields yield `:invalid_data`. The operation emits no telemetry.

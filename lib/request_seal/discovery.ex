@@ -767,9 +767,8 @@ defmodule RequestSeal.Discovery do
 
   defp keys(_, _, _, _, _), do: fail(:invalid_key_set)
 
-  # A key whose alg names an algorithm this verifier does not use — an
-  # encryption key, or a signing name outside both registries — cannot satisfy
-  # any signature policy: skip it and keep the rest of the set.
+  # Skip keys for encryption or an unrecognized signing algorithm.
+  # The other keys in the set remain available for verification.
   defp unusable_alg?(asserted) when is_binary(asserted),
     do: asserted not in Algorithm.http() and asserted not in Algorithm.jose_names()
 

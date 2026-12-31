@@ -37,9 +37,9 @@ defmodule RequestSeal.Telemetry do
   result shape, never a telemetry reason or outcome.
 
   A rejected verification reports its bounded `reason` and `layer` exactly as
-  returned to the caller; `:limit` makes resource exhaustion observable. An
-  `:internal` reason marks an unexpected internal
-  fault — not named by the input — with the exception class in `detail`.
+  returned to the caller. `:limit` identifies resource exhaustion.
+  `:internal` identifies an unexpected fault and carries the exception
+  class in `detail`.
 
   The event list, names, measurement keys and units, metadata keys, and the
   meaning of each value are a versioned public contract: additive events and

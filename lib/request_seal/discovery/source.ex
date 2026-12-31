@@ -74,7 +74,7 @@ defmodule RequestSeal.Discovery.Source do
     * `attrs` - a plain map (not a struct) with the required keys `:type` and
       `:location` plus any options below. Unknown keys reject.
       * `:type` - `:directory`, `:jwks_uri` or `:cimd`.
-      * `:location` - an `https` URL of 1–2,048 printable ASCII bytes with a host,
+      * `:location` - an `https` URL of 1 to 2,048 printable ASCII bytes with a host,
         without userinfo, fragment, backslash, malformed percent-escape or dot
         segment. A `:directory` location is either an origin (expanded to the
         well-known path) or exactly that path, without a query. A `:cimd`
@@ -85,7 +85,7 @@ defmodule RequestSeal.Discovery.Source do
     * `:key_id` - `:thumbprint` (default) or `:directory`; see "Key ID modes"
       above. A `:directory` type requires `:thumbprint`.
     * `:cacerts` - `:os` (default) or a nonempty list of DER certificates, each
-      1–16,384 bytes.
+      1 to 16,384 bytes.
     * `:permitted_addresses` - at most 16 exact IPv4 or IPv6 address tuples that
       are allowed even though they are private or special-purpose. Default `[]`.
     * `:revoked` - at most 256 RFC thumbprints. Default `[]`.
@@ -250,7 +250,7 @@ defmodule RequestSeal.Discovery.Source do
 
   ## Returns
 
-    * `true` - a binary of 1–256 bytes, each printable ASCII (0x20 through 0x7E).
+    * `true` - a binary of 1 to 256 bytes, each printable ASCII (0x20 through 0x7E).
     * `false` - anything else.
 
   ## Examples

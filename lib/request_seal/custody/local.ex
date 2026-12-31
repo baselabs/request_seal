@@ -18,7 +18,7 @@ defmodule RequestSeal.Custody.Local do
   before returning a signing handle. RSA-OAEP construction validates CRT
   components and performs an actual OAEP wrap/unwrap; AES-KW construction
   performs a real wrap/unwrap. ECDH construction performs real agreement and recovery. Decrypt-only symmetric handles validate key widths. Only `equivalence: nonsecret_binary` is accepted, and
-  only for HMAC (1–256 bytes). Absent HMAC equivalence remains `:unknown`; no value
+  only for HMAC (1 to 256 bytes). Absent HMAC equivalence remains `:unknown`; no value
   is derived from the secret. HMAC verification stays inside the custodian.
   No private key export, global store, or server is provided. The custody facade
   emits bounded wrap and unwrap telemetry without key identity.
@@ -99,17 +99,17 @@ defmodule RequestSeal.Custody.Local do
       or `{:derive, "hkdf-sha256"}` for an HKDF parent.
     * `material` - an operation-local OTP descriptor that fits `algorithm`:
       * `{:rsa, otp_private_key}` - a two-prime `:RSAPrivateKey` record with a
-        2048–8192-bit modulus and consistent CRT components; RSA signing
+        modulus of 2,048 to 8,192 bits and consistent CRT components; RSA signing
         algorithms and both OAEP algorithms.
       * `{:ec, "P-256" | "P-384", scalar_bytes}` - a 32- or 48-byte scalar on the
         algorithm's curve.
       * `{:x25519, scalar_bytes}` - a 32-byte ECDH scalar, for ECDH-ES only.
       * `{:ed25519, seed_bytes}` - a 32-byte seed.
-      * `{:hmac, secret_bytes}` - a 32–16,384-byte secret.
+      * `{:hmac, secret_bytes}` - a 32 to 16,384-byte secret.
       * `{:aes, kek}` - exactly 16 bytes for A128KW/A128GCMKW or 32 for
         A256KW/A256GCMKW.
       * `{:cek, key}` - exactly 16 or 32 bytes for `dir`.
-      * `{:ikm, bytes}` - 32–64 bytes for `{:derive, "hkdf-sha256"}`, granting
+      * `{:ikm, bytes}` - 32 to 64 bytes for `{:derive, "hkdf-sha256"}`, granting
         only `:derive`, with unknown identity and no public export.
     * `opts` - keyword list; see Options.
 
@@ -128,7 +128,7 @@ defmodule RequestSeal.Custody.Local do
       If an enabled check has no public key, it rejects `:key_fingerprint_unknown`.
       These checks run before the possession probe. To retire an issued handle,
       withdraw it from callers and release it through its owner.
-    * `:equivalence` - a nonsecret binary of 1–256 bytes, accepted only for HMAC
+    * `:equivalence` - a nonsecret binary of 1 to 256 bytes, accepted only for HMAC
       algorithms; it becomes the handle's `:symmetric` `RequestSeal.KeyIdentity`.
       When absent, an HMAC handle's identity is `:unknown`. No default.
 
@@ -295,10 +295,10 @@ defmodule RequestSeal.Custody.Local do
 
     * `algorithm` - as in `new/3`.
     * `value` - the encoded private key, matching `format`:
-      * PEM: a binary of 1–16,384 bytes holding exactly one unencrypted entry,
+      * PEM: a binary of 1 to 16,384 bytes holding exactly one unencrypted entry,
         PKCS #1 RSA, SEC1 EC (P-256 or P-384), or PKCS #8 RSA, RSASSA-PSS, EC, or
         Ed25519. DER inside the entry must be canonical.
-      * DER: a canonical PKCS #8 binary of 1–16,384 bytes with the same key types.
+      * DER: a canonical PKCS #8 binary of 1 to 16,384 bytes with the same key types.
       * JWK: a private JWK map of at most 32 fields: `"RSA"` with all two-prime
         CRT members, `"EC"` (P-256 or P-384), `"OKP"` Ed25519/X25519, or `"oct"`. ECDH permits `deriveKey` or
         `deriveBits` (also `decrypt`/`unwrapKey`) and yields `[:unwrap]` only.
@@ -335,7 +335,7 @@ defmodule RequestSeal.Custody.Local do
       material before issuing a handle.
     * `:issued_for` - optional signing purpose atom or nil, as in `new/3`.
     * `:admission` - optional signing admission for an HTTP key, as in `new/3`.
-    * `:equivalence` - as in `new/3`: a nonsecret binary of 1–256 bytes, accepted
+    * `:equivalence` - as in `new/3`: a nonsecret binary of 1 to 256 bytes, accepted
       only for HMAC algorithms. No default.
 
   ## Returns

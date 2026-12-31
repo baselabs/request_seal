@@ -20,7 +20,7 @@ defmodule RequestSeal.Digest do
   Hash HTTP content after transfer framing removal but before content decoding.
   Gzip bytes remain gzip bytes. A range's content is only the transmitted range;
   a HEAD response's content is empty. Representation hashing always uses the
-  complete selected representation, including content encoding (Sections 2–3).
+  complete selected representation, including content encoding (Sections 2 to 3).
   The caller selects that representation using HTTP method, status, metadata,
   and resource semantics; this library never reconstructs it from partial content.
   No unavailable body substitutes for empty bytes.

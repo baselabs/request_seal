@@ -19,7 +19,7 @@ defmodule RequestSeal.PublicKey do
   RSA-PSS SubjectPublicKeyInfo with absent parameters retains its PSS-only type,
   which binds only `PS256`, `PS384`, and `PS512`.
 
-  RSA moduli are odd, 2048–8192 bits; public exponents are odd, 3–2^32-1 and
+  RSA moduli are odd, 2048 to 8192 bits; public exponents are odd, 3 to 2^32 - 1 and
   smaller than the modulus. EC points must have the exact uncompressed width and
   pass OTP point validation. Ed25519 keys are 32 bytes with canonical encoded y
   and must decode to a curve point under
@@ -75,13 +75,13 @@ defmodule RequestSeal.PublicKey do
         `"EC"` (`"crv"`, `"x"`, `"y"`), or `"OKP"` Ed25519/X25519 (`"x"`). Components are
         canonical unpadded Base64url of at most 1,366 characters; RSA integers have
         no leading zero byte. Private members (`d`, `p`, `q`, `dp`, `dq`, `qi`,
-        `oth`) and symmetric `k` reject. `alg` (printable ASCII, 1–64 bytes), `use`
+        `oth`) and symmetric `k` reject. `alg` (printable ASCII, 1 to 64 bytes), `use`
         (`"sig"` or `"enc"`), and `key_ops` (at most eight distinct registered
         operations) are retained; an explicit `null` rejects, and simultaneous
         `use` and `key_ops` restrictions must agree.
-      * `:pem` - a binary of 1–16,384 bytes holding exactly one unencrypted
+      * `:pem` - a binary of 1 to 16,384 bytes holding exactly one unencrypted
         SubjectPublicKeyInfo or PKCS #1 RSA public key entry. Private material rejects.
-      * `:der` - a canonical SubjectPublicKeyInfo binary of 1–16,384 bytes. RSA-PSS
+      * `:der` - a canonical SubjectPublicKeyInfo binary of 1 to 16,384 bytes. RSA-PSS
         with absent parameters imports as `:rsa_pss`; parameter-constrained PSS keys
         reject instead of discarding constraints.
     * `format` - `:jwk`, `:pem`, `:der`, or `:raw`.

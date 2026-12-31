@@ -23,7 +23,7 @@ defmodule RequestSeal.Crypto do
 
   `sign/4` takes operation-local signing material and `verify/5` a
   `RequestSeal.PublicKey`; their documentation lists the descriptors. HMAC secrets must be
-  32–16,384 bytes for both `"hmac-sha256"` and `{:jws, "HS256"}`; no identity is
+  32 to 16,384 bytes for both `"hmac-sha256"` and `{:jws, "HS256"}`; no identity is
   derived from a secret. HMAC compares
   with OTP `:crypto.hash_equals/2`. HMAC proves shared-secret possession only.
 
@@ -84,16 +84,16 @@ defmodule RequestSeal.Crypto do
     * `bytes` - the entire signature base as a binary, at most `:max_bytes` bytes.
     * `material` - an operation-local descriptor that fits `algorithm`:
       * `{:rsa, otp_private_key}` - a two-prime `:RSAPrivateKey` record with a
-        valid 2048–8192-bit public part and consistent CRT components.
+        valid public part of 2,048 to 8,192 bits and consistent CRT components.
       * `{:ec, "P-256" | "P-384", scalar_bytes}` - a 32- or 48-byte scalar in
         `1..order-1` on the algorithm's curve.
       * `{:ed25519, seed_bytes}` - a 32-byte seed.
-      * `{:hmac, secret_bytes}` - a 32–16,384-byte secret.
+      * `{:hmac, secret_bytes}` - a 32 to 16,384-byte secret.
     * `opts` - keyword list; see Options.
 
   ## Options
 
-    * `:max_bytes` - largest accepted `bytes` size, integer 1–16,777,216
+    * `:max_bytes` - largest accepted `bytes` size, integer 1 to 16,777,216
       (`max_bytes_ceiling/0`). Default `1_048_576`. It is the only option; any
       other key, a duplicate, or an out-of-range or non-integer value returns
       `:invalid_options`.
@@ -151,13 +151,13 @@ defmodule RequestSeal.Crypto do
     * `key` - a `t:RequestSeal.PublicKey.t/0` that fits `algorithm`: its type and
       curve must match, its JWK `alg` must be absent or equal the JOSE name, its
       `use` absent or `"sig"`, and its `key_ops` absent or include `"verify"`.
-      Only inside the HMAC custodian, `{:hmac, secret_bytes}` (32–16,384 bytes)
+      Only inside the HMAC custodian, `{:hmac, secret_bytes}` (32 to 16,384 bytes)
       for an HMAC algorithm.
     * `opts` - keyword list; see Options.
 
   ## Options
 
-    * `:max_bytes` - largest accepted `bytes` size, integer 1–16,777,216
+    * `:max_bytes` - largest accepted `bytes` size, integer 1 to 16,777,216
       (`max_bytes_ceiling/0`). Default `1_048_576`. It is the only option; any
       other key, a duplicate, or an out-of-range or non-integer value returns
       `:invalid_options`.
@@ -169,7 +169,7 @@ defmodule RequestSeal.Crypto do
       `:invalid_options`, `:unsupported_algorithm`, `:invalid_data` (`bytes` is
       not a binary or exceeds `:max_bytes`), `:invalid_key` (`key` is malformed,
       is neither a public key nor an HMAC descriptor, or holds an HMAC secret
-      outside 32–16,384 bytes), `:key_mismatch` (`key` does not fit `algorithm`
+      outside 32 to 16,384 bytes), `:key_mismatch` (`key` does not fit `algorithm`
       or its restrictions forbid verification), and `:invalid_signature` (not a
       binary, wrong width, ECDSA r or s outside the curve order, noncanonical
       Ed25519 S, or failed verification). Meanings: `RequestSeal.Crypto.Error`.

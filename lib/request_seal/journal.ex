@@ -36,7 +36,7 @@ defmodule RequestSeal.Journal do
   @excluded ~w(authorization cookie proxy-authorization signature signature-input)
   @components [~s["@method"], ~s["@target-uri"], ~s["content-digest"], ~s["idempotency-key"]]
 
-  @doc "Start a bounded local journal, with the required `:max_entries` (1–10,000)."
+  @doc "Start a bounded local journal, with the required `:max_entries` (1 to 10,000)."
   @spec start_link(keyword()) :: GenServer.on_start() | {:error, :invalid_options}
   def start_link(max_entries: max) when is_integer(max) and max in 1..10_000,
     do: GenServer.start_link(__MODULE__, max)

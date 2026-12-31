@@ -14,7 +14,7 @@ defmodule RequestSeal.Idempotency.ETS do
   alias RequestSeal.Replay
 
   @doc """
-  Start a local store with required `:max_entries` capacity (1–10,000).
+  Start a local store with required `:max_entries` capacity (1 to 10,000).
   The optional zero-arity `:clock` returns trusted Unix seconds from
   0 through 253,402,300,799. It defaults to the system Unix clock. The
   store uses its latest observed time if the clock moves backward. The clock

@@ -174,7 +174,7 @@ defmodule RequestSeal.Message do
   Scheme, authority, path, and query bytes, including host case, explicit default
   ports, and percent escapes, are preserved. `@target-uri` uses those bytes;
   `@authority` and `@scheme` normalize only during signature-base derivation
-  ([RFC 9421 Sections 2.2.2–2.2.4](https://www.rfc-editor.org/rfc/rfc9421.html#section-2.2.2)).
+  ([RFC 9421 Sections 2.2.2 to 2.2.4](https://www.rfc-editor.org/rfc/rfc9421.html#section-2.2.2)).
   An absent path becomes `/`; an empty query retains its `?`. Unlike this URL
   builder, the Finch and Req adapters omit default ports to match Mint's wire
   authority. Transport declarations stay unknown and trailers `:unavailable`.

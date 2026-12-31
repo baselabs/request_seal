@@ -9,19 +9,16 @@ defmodule RequestSeal.SignatureBase do
   line has no trailing newline. Construction performs no signing, verification,
   key operation, body read, network request, or authorization.
 
-  Two component rules are deliberately stricter than a plain RFC 9421 reading,
-  and cross-implementation peers should know them before relying on the edges
-  (RFC 9421 Section 2.5): duplicate component identity is exact — the same
-  component name with the same parameters in a different order rejects as
-  `:duplicate_component` rather than coalescing — and duplicate identifiers
-  that differ only in parameter order never merge.
+  The same component with the same parameters is a duplicate even when the
+  parameters have a different order (RFC 9421 Section 2.5). Construction
+  returns `:duplicate_component` for those inputs.
 
   All nine derived components are supported. `@request-target`, `@path`, and
   `@query` preserve percent-encoded octets. `@target-uri` assembles the preserved
   target URI without normalizing it: percent-escape hex case and IPvFuture
   literal case pass through exactly, unlike `@authority`, which lowercases
-  host and IPvFuture case — signers targeting both components from one target
-  must send the bytes they signed for each. Only `@authority` and `@scheme`
+  host and IPvFuture case. When covering both components, preserve each
+  component as signed. Only `@authority` and `@scheme`
   normalize host/scheme case and the HTTP(S) default port. Origin-form requests need the
   caller's explicit `:scheme`/`:authority` for these three origin components;
   absolute-form requests provide them in the raw target. Host and Forwarded

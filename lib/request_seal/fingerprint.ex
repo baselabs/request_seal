@@ -8,7 +8,7 @@ defmodule RequestSeal.Fingerprint do
   @max_field 1_048_576
 
   @doc """
-  Hash a printable ASCII domain of 1–64 bytes followed by 1–256 binary fields.
+  Hash a printable ASCII domain of 1 to 64 bytes followed by 1 to 256 binary fields.
   Each field is at most 1 MiB. The prefix of each field is its unsigned 32-bit
   big-endian byte count. Invalid domains or fields return `{:error, :invalid_input}`.
 

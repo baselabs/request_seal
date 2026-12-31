@@ -231,7 +231,7 @@ defmodule RequestSeal.JOSE.JWS do
 
   Admission checks header refusals and algorithm selection, then the member
   set and expected values before resolution. Under :refuse, jwk is unsupported.
-  Under :require, jwk must be a public RSA (only kty/n/e, 2,048–8,192 bits), EC
+  Under :require, jwk must be a public RSA (only kty/n/e, 2,048 to 8,192 bits), EC
   (only kty/crv/x/y, P-256 or P-384), or OKP Ed25519 (only kty/crv/x) object
   accepted by `RequestSeal.PublicKey.import/2`. Missing/extra/private members,
   oct, X25519, nonobjects, or import failure give `:invalid_header`/`:input`.

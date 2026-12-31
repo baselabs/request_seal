@@ -5,7 +5,7 @@ defmodule RequestSeal.KeyIdentity do
 
   Public identities use validated `RequestSeal.PublicKey` components, with
   `:rsa_pss` normalized to `:rsa`. Symmetric identities are opaque, nonsecret
-  custodian-supplied binaries of 1–256 bytes. RequestSeal never derives one from
+  custodian-supplied binaries of 1 to 256 bytes. RequestSeal never derives one from
   a secret. A caller must supply the same identity for aliases within its trusted
   scope. Unknown equivalence never establishes equality, including with itself.
   Do not place these internal values in general results, logs, or telemetry.
@@ -29,7 +29,7 @@ defmodule RequestSeal.KeyIdentity do
     * `true` - both are `:public` identities whose components validate as
       `RequestSeal.PublicKey` material and are equal after `:rsa_pss` is
       normalized to `:rsa`, or both are `:symmetric` identities with equal
-      binary values of 1–256 bytes.
+      binary values of 1 to 256 bytes.
     * `false` - in every other case, including any `:unknown` identity (even
       compared with itself), identities of different kinds, and malformed values.
       This function returns no error and does not raise.

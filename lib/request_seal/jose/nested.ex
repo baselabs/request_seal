@@ -15,12 +15,11 @@ defmodule RequestSeal.JOSE.Nested do
   The outer protected `cty` must be one of the selected content types. Inner
   envelopes (plaintext that is not a three-segment compact JWS) reject as
   `:nesting_depth`. So does an inner JWS whose `cty` names a JOSE content type
-  — the registered `application/jose` and `application/jose+json`, the
-  per-structure `application/jws` and `application/jwe`, and RFC 7519's
-  `application/jwt` — all case-insensitively, with RFC 7515 Section 4.1.10's
-  abbreviation rule (a value with no `/` prepends `application/`, so `jose`,
-  `JWS`, and `JWT` land in that set) — because such a value declares the
-  payload is another JOSE envelope and this module verifies exactly one level.
+  such as `application/jose`, `application/jose+json`, `application/jws`,
+  `application/jwe` or `application/jwt`. These comparisons are case-insensitive.
+  As specified in RFC 7515 Section 4.1.10, a value without `/` is compared with
+  `application/` prepended. A matching value declares another JOSE envelope,
+  which exceeds this function's one permitted level.
   Any other inner `cty` (for example `application/json`) names ordinary typed
   payload content and is the application's business. Only complete success
   returns a result. Each policy supplies its own stage timeout; there is no
@@ -30,9 +29,9 @@ defmodule RequestSeal.JOSE.Nested do
 
     * `compact` - the outer compact JWE, as accepted by
       `RequestSeal.JOSE.JWE.decrypt/2`.
-    * `jwe_policy` - the 2.0 decryption policy, including `:protected`,
+    * `jwe_policy` - the decryption policy, including `:protected`,
       `:resolve_timeout`, and `:unwrap_timeout`; see the policy map for `RequestSeal.JOSE.JWE.decrypt/2`.
-    * `jws_policy` - the 2.0 verification policy, including `:protected` with
+    * `jws_policy` - the verification policy, including `:protected` with
       `:embedded_key`; see the policy map for `RequestSeal.JOSE.JWS.verify/2`.
     * `opts` - keyword list; required (there is no default).
 

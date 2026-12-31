@@ -482,11 +482,9 @@ defmodule RequestSeal.Discovery.Cache do
         owner = self()
         token = make_ref()
 
-        # A stored validator makes the revalidation conditional: an unchanged
-        # source answers 304 and its key set stays put. A CIMD document is not
-        # the key set itself — its 304 says nothing about the nested JWKS it
-        # names — so CIMD sources always revalidate unconditionally. Redirected
-        # snapshots also revalidate unconditionally from the configured URI.
+        # A 304 on a CIMD document does not validate the nested JWKS.
+        # Always revalidate CIMD sources and redirected snapshots
+        # unconditionally from the configured URI.
         {etag, freshness_fields} =
           case Map.get(state.entries, source) do
             {:positive, set} when source.type != :cimd ->

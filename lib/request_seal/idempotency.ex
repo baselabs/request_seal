@@ -101,7 +101,7 @@ defmodule RequestSeal.Idempotency do
   directly, with a checked header Content-Digest over retained bytes. The
   policy must claim a nonce before returning a record. Pass `:namespace`,
   `:principal` and `:retention` (seconds). `:lease` defaults to 30 seconds
-  (1–300, at most retention) and `:now` defaults to the system Unix clock.
+  (1 to 300, at most retention) and `:now` defaults to the system Unix clock.
   Resolve keys within the trusted principal's scope before serving a response.
   """
   @spec prepare(Message.t(), Policy.t(), binary(), keyword()) ::
@@ -147,7 +147,7 @@ defmodule RequestSeal.Idempotency do
   `:conflict`. Only `{:reserved, reservation}` admits the caller to its
   effect boundary. Its prepared lease and retention must still be live on the
   store's clock. Otherwise it returns `:record_expired`. The only option is
-  `:timeout` in milliseconds (1–300,000).
+  `:timeout` in milliseconds (1 to 300,000).
   """
   @spec reserve(store(), Record.t(), keyword()) ::
           {:reserved, Reservation.t()}

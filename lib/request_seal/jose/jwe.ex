@@ -243,9 +243,9 @@ defmodule RequestSeal.JOSE.JWE do
         A128KW, A256KW, A128GCMKW, A256GCMKW, dir, ECDH-ES,
         ECDH-ES+A128KW, ECDH-ES+A256KW.
       * `:encryption` - nonempty unique selection of A128GCM and A256GCM.
-      * `:max_plaintext` - 1–1,048,576 bytes.
+      * `:max_plaintext` - 1 to 1,048,576 bytes.
       * `:timeout`, `:resolve_timeout`, `:unwrap_timeout` - required integer
-        milliseconds 1–300,000; resolve_timeout + unwrap_timeout < timeout.
+        milliseconds 1 to 300,000; resolve_timeout + unwrap_timeout < timeout.
         Thus timeout is at least 3 ms. From call start t0, R is
         t0 + resolve_timeout, D is t0 + timeout, and U is actual resolution
         completion + unwrap_timeout. Size the reserved remainder for content
@@ -269,7 +269,7 @@ defmodule RequestSeal.JOSE.JWE do
   resolution. GCMKW iv/tag are decoded and checked before width failures take
   effect. ECDH public epk/party checks precede resolution; held-key checks stay
   in custody. Encrypted-key width is recorded, never rejected early: RSA permits
-  256–1,024 bytes (custody checks the modulus); KW permits 24/40 bytes for
+  256 to 1,024 bytes (custody checks the modulus); KW permits 24/40 bytes for
   128/256-bit content keys; GCMKW permits the CEK width; dir/direct ECDH require
   empty bytes. A width-failed token still receives member/expectation checks,
   then bypasses the resolver, unwrap, and every RFC 3394 round.
@@ -346,8 +346,8 @@ defmodule RequestSeal.JOSE.JWE do
 
   Each item has exactly `:token` (compact bytes) and `:expected` (public protected
   context). The policy has exactly `:algorithms`, `:encryption`, `:max_plaintext`,
-  `:max_tokens` (1–10,000), `:max_total_input` and `:max_total_plaintext`
-  (1–67,108,864 bytes each), `:timeout`, `:resolve_timeout`, `:unwrap_timeout`,
+  `:max_tokens` (1 to 10,000), `:max_total_input` and `:max_total_plaintext`
+  (1 to 67,108,864 bytes each), `:timeout`, `:resolve_timeout`, `:unwrap_timeout`,
   `:key_resolver`, and `:protected`, which contains only `:permitted`.
   Algorithm, ciphertext, expectation and permitted-name bounds are `decrypt/2`'s.
   Total input includes token bytes and serialized expectations; total plaintext
@@ -355,7 +355,7 @@ defmodule RequestSeal.JOSE.JWE do
 
   With call start t0, admission/resolution ends at R = t0 + resolve_timeout;
   each group's unwrap ends at U = resolution_end + unwrap_timeout; all work ends
-  at D = t0 + timeout. Budgets are required integers 1–300,000 ms and their sum
+  at D = t0 + timeout. Budgets are required integers 1 to 300,000 ms and their sum
   must be strictly below timeout. F = D + 100 ms; the caller stamps wait-end
   by F + B(n), where B(n) = 20 ms + 15 microseconds per item. Admission at R is `:deadline_exceeded`/`:input`; resolution at R
   is `:key_resolver_failed`/`:key`; unwrap at U still authenticates under a

@@ -18,7 +18,7 @@ defmodule RequestSeal.Replay.Claim do
   ## Parameters
 
     * `claim` - any term. Only a `RequestSeal.Replay.Claim` struct with exactly
-      its three fields can pass: `namespace` and `key` binaries of 1–256 bytes
+      its three fields can pass: `namespace` and `key` binaries of 1 to 256 bytes
       each (UTF-8 not required) and an integer `retain_until` from
       -9,223,372,036,854,775,808 through 253,402,300,799. Negative ends remain
       valid already-expired claims.
