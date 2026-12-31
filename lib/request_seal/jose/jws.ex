@@ -551,17 +551,15 @@ defmodule RequestSeal.JOSE.JWS do
          do: Crypto.verify({:jws, alg}, base, signature, key)
   end
 
-  defp check_verification!(:ok), do: :ok
-
-  defp check_verification!({:error, %{reason: reason}}) when is_atom(reason),
-    do: check_verification!({:error, reason})
-
-  defp check_verification!({:error, :key_denied}), do: fail(:key_denied, :key)
-
-  defp check_verification!({:error, :key_fingerprint_unknown}),
-    do: fail(:key_fingerprint_unknown, :key)
-
-  defp check_verification!(_), do: fail(:invalid_signature, :crypto)
+  defp check_verification!(result) do
+    case result do
+      {:error, :key_denied} -> fail(:key_denied, :key)
+      {:error, :key_fingerprint_unknown} -> fail(:key_fingerprint_unknown, :key)
+      {:error, %{reason: :key_denied}} -> fail(:key_denied, :key)
+      {:error, %{reason: :key_fingerprint_unknown}} -> fail(:key_fingerprint_unknown, :key)
+      _ -> ensure(result == :ok, :invalid_signature, :crypto)
+    end
+  end
 
   defp embedded!(jwk, alg) do
     ensure(is_map(jwk) and not is_struct(jwk), :invalid_header)

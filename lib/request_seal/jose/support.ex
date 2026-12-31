@@ -165,7 +165,11 @@ defmodule RequestSeal.JOSE.Support do
         encoded_size \\ nil,
         permitted_limit \\ 64
       ) do
-    ensure(permitted_names?(permitted, permitted_limit, MapSet.new()), :invalid_policy)
+    ensure(
+      permitted_names?(permitted, permitted_limit) and
+        MapSet.size(MapSet.new(permitted)) == length(permitted),
+      :invalid_policy
+    )
 
     ensure(
       is_map(expected) and not is_struct(expected) and map_size(expected) <= 64,
@@ -192,14 +196,12 @@ defmodule RequestSeal.JOSE.Support do
     end
   end
 
-  defp permitted_names?([], _, _), do: true
+  defp permitted_names?([], _), do: true
 
-  defp permitted_names?([name | rest], remaining, seen) when remaining > 0 and is_binary(name) do
-    String.valid?(name) and not MapSet.member?(seen, name) and
-      permitted_names?(rest, remaining - 1, MapSet.put(seen, name))
-  end
+  defp permitted_names?([name | rest], remaining) when remaining > 0 and is_binary(name),
+    do: String.valid?(name) and permitted_names?(rest, remaining - 1)
 
-  defp permitted_names?(_, _, _), do: false
+  defp permitted_names?(_, _), do: false
 
   def json_encode(value), do: value |> json_null() |> :json.encode() |> IO.iodata_to_binary()
   defp json_null(nil), do: :null
