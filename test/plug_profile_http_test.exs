@@ -64,8 +64,7 @@ defmodule RequestSeal.PlugProfileHTTPTest do
     assert 401 = send_request(port, "/x?", with_marker)
 
     assert_received {:verification,
-                     {:error,
-                      %{reason: :request_rejected, source: %{reason: :invalid_signature}}}}
+                     {:error, %{reason: :request_rejected, source: %{reason: :invalid_signature}}}}
 
     assert 204 = send_request(port, "/x?", plain)
     assert_received {:verification, {:ok, %{signature: %{crypto: :valid}}}}
@@ -75,8 +74,7 @@ defmodule RequestSeal.PlugProfileHTTPTest do
     assert 401 = send_request(port, "/x?q=two", query)
 
     assert_received {:verification,
-                     {:error,
-                      %{reason: :request_rejected, source: %{reason: :invalid_signature}}}}
+                     {:error, %{reason: :request_rejected, source: %{reason: :invalid_signature}}}}
 
     assert :ok = Custody.release(ctx.handle)
   end
