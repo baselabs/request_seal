@@ -222,7 +222,7 @@ defmodule RequestSeal.QuorumTest do
     valid = quorum(ctx, @operation, [slot])
 
     assert {:error, %{reason: :invalid_quorum}} =
-             Quorum.new(Map.from_struct(%{valid | replay: :not_required}))
+             valid |> Map.from_struct() |> Map.delete(:replay) |> Quorum.new()
 
     invalid = put_in(valid.replay.identifier, {:operation, [~s["@authority"]]})
     assert {:error, %{reason: :invalid_quorum}} = Quorum.new(Map.from_struct(invalid))
@@ -446,7 +446,7 @@ defmodule RequestSeal.QuorumTest do
     assert {:ok, _} = RequestSeal.verify_quorum(valid, policy, [])
   end
 
-  test "bounded assignment refuses an impossible dense policy without claiming", ctx do
+  test "assignment refuses impossible dense policies within its work limit without claiming", ctx do
     ids = [:one, :two, :three, :four, :five, :six, :seven, :eight, :nine, :ten]
     signer_ids = Enum.map(Enum.take(ids, 9), &Atom.to_string/1)
 
@@ -464,8 +464,20 @@ defmodule RequestSeal.QuorumTest do
     slots = Enum.map(ids, &slot(ctx, &1, nil, true))
     policy = quorum(ctx, @operation, slots, {:threshold, 10})
 
-    assert {:error, %{reason: :limit, layer: :input}} =
+    assert {:error, %{reason: :quorum_not_met, layer: :quorum}} =
              RequestSeal.verify_quorum(signed, policy, [])
+
+    # All nine signatures share a nonce, but none covers another signature.
+    # The last two slots fail the nested binding only after every prefix.
+    bindings = [
+      {:same_parameter, "nonce", Enum.take(ids, 9)},
+      {:nested, [outer: :two, inner: :three]}
+    ]
+
+    bound = %{policy | slots: Enum.take(slots, 9), mode: :all, bindings: bindings}
+
+    assert {:error, %{reason: :limit, layer: :input}} =
+             RequestSeal.verify_quorum(signed, bound, [])
 
     accepting = %{policy | slots: Enum.take(slots, 1), mode: :all}
     assert {:ok, %{count: 1}} = RequestSeal.verify_quorum(signed, accepting, [])
