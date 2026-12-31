@@ -25,9 +25,14 @@ retain legacy behavior for unassigned operations.
 SSH custody retains its assignment and socket path in a sensitive process
 and controls socket operations from there. A binding read reports held public
 facts and an RFC 7638 thumbprint when public material exists. SSH binding reads
-confirm current agent membership.
+confirm current agent membership. SSH construction proves possession with the
+same fresh challenge form as `Custody.confirm/3`. Confirmation compares
+thumbprints, then signs the ASCII domain `request-seal custody confirmation v1`,
+a zero byte, and 32 random bytes. Verifying its proof uses the held public
+material without changing ordinary JWK restrictions. Gated keys refuse the
+challenge.
 
-Purpose assignments apply to signing and verification keys. An assigned key
+An assigned signing key
 requires the matching purpose and protocol for both operations. An omitted
 or nil purpose works for an unassigned key. Assigned keys accept canonical
 HTTP bases or compact JWS signing inputs according to their retained family.
@@ -39,19 +44,38 @@ both operations even with no purpose. For HTTP public keys, the policy purpose
 must equal the resolver's trusted assignment. Purposes stay outside the wire
 format.
 Accept-Signature takes the purpose from the trusted chooser, and Web Bot Auth
-takes it from the caller's signing specification.
+takes it from the caller's signing specification. Dedicated MAC handles
+require the matching purpose even when nil. The MAC itself covers the same
+framed bytes regardless of the purpose.
 
 Local HTTP signing may require approval inside the sensitive key process.
+An existing HTTP signing handle can be wrapped for the same approval. The
+wrapper reads the retained binding and, for SSH, live membership before
+admission. Keeping the inner handle permits direct use of the key.
 A gate validates the typed HTTP Inner List, derived values, component
 applicability and field serialization before extracting any parameter value.
 Direct assigned HTTP operations and the base builder share the component and
 wire rules. The gate compares canonical covered components, tag, algorithm,
-optional key ID, and the approved digest, nonce, and time window. It consumes the decision
-under the operation deadline before signing. The claim worker monitors the
+optional key ID, and the approved digest, nonce, and time window. A declared
+SHA-256 of the signing bytes must match before admission.
+
+The commitment hashes `request-seal signing-commitment` followed by one
+length-prefixed field per covered line. Each line contains the length-prefixed
+identifier and value. The replay key hashes `request-seal signing-gate` followed
+by the length-prefixed decision. All prefixes are unsigned 32-bit big-endian
+byte counts.
+
+The gate consumes the decision under the operation deadline before signing.
+The claim worker monitors the
 holder that calls it, the original signing caller, and the creator of the key.
 Their lifetimes also bound admission and recording. Key use and result
-delivery require a live creator. A configured recorder must succeed before
-return. Committed claims survive every subsequent failure.
+delivery require a live creator. The signature must still be current before and
+after recording. Committed claims survive every subsequent failure.
+
+A supervised Local owner can reserve a generated Ed25519 key per operation
+ID and digest. The same ID and digest reuse the same live handle. Releasing
+the key keeps the ID occupied until owner restart. A capacity limits retained
+IDs, including released ones.
 
 ## Alternatives
 

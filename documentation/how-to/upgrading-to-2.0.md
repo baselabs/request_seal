@@ -155,6 +155,9 @@ handles through their normal constructors before resuming operation. Rebuild
 custom handles with the current struct and implement `signing_assignment/2`
 for assigned operations. Keep SSH handle creators alive for the lifetime of
 their handles, including handles transferred to another process.
+SSH agents must sign a fresh 69-byte challenge during construction. A signer
+that only accepts the empty possession probe from 1.x must accept the
+challenge described in `RequestSeal.Custody.confirm/3`.
 
 Rebuild HTTP verification policies through `RequestSeal.Policy.new/1` when
 selecting an assigned key. An in-memory policy with the exact previous

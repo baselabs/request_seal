@@ -14,8 +14,11 @@
 - Require both replay stores to admit a claim during a storage migration.
 - Capture and independently check public-key HTTP verification records.
 - Check public-key thumbprints during custody import and screen verification against a caller-owned deny set.
-- Bind key use to a caller-selected purpose and enforce single-use admission for local HTTP signing.
-- Hash framed byte sequences with SHA-256 or authenticate them with a dedicated HMAC-SHA256 custody capability.
+- Confirm that a signing handle holds the expected public key with a fresh proof of possession.
+- Check a caller-declared SHA-256 before signing or spending an approval.
+- Bind signing and verification to a caller-selected purpose. Require single-use admission for new or existing HTTP signing handles.
+- Supervise named OpenSSH signing handles and reserve local Ed25519 signing handles per operation.
+- Hash framed bytes with SHA-256 or authenticate them with a purpose-bound, dedicated HMAC-SHA256 handle.
 - Bind Plug tenant context to a signed path and pass it into Ash scope mapping.
 - Integrate RequestSeal key handles with AshOnetime token custody.
 - Support ash_hooks 4.x alongside 3.x.
@@ -45,7 +48,7 @@
 - **Breaking:** Require Finch `>= 0.25.0 and < 0.26.0`. An HTTP/1 connection failure with `phase: :connect` is refused. A failed HTTP/2 upload with a non-nil body remains unknown.
 - Accept trusted clock intervals for HTTP freshness. Check future creation, expiration and maximum age against the upper bound as applicable.
 - Report `:unbounded` in Ash scope when verification accepts a signature without a checked freshness bound.
-- Retire SSH custody handles when their creator exits or releases them. Recreate these handles during an upgrade.
+- Prove SSH key possession with a fresh challenge at construction. Retire SSH custody handles when their creator exits or releases them.
 
 ### Removed
 

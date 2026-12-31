@@ -12,8 +12,9 @@ dependencies.
 1. Keep private operations behind a custody handle. Use
    `RequestSeal.Custody.Local.generate("ed25519", [])` for a fresh local key and
    pass its handle to `RequestSeal.sign(message, spec, handle)`. Passing raw
-   private key bytes as the third argument is invalid. Release a local handle
-   with `RequestSeal.Custody.Local.release(handle)` when finished.
+   private key bytes as the third argument is invalid. Prove that a handle
+   holds the expected public key with `RequestSeal.Custody.confirm(handle, trusted_key)`
+   before installing an approval gate. Release handles with `RequestSeal.Custody.release(handle)`.
 2. Resolve keys from your trust configuration. Return
    `{:ok, %{algorithm: "ed25519", key: trusted_key}}` from your configured
    `key_resolver` for a recognized key. Return `:error` for an unknown key;
@@ -40,6 +41,10 @@ dependencies.
 7. Branch on bounded error reasons. Match
    `{:error, %RequestSeal.Error{reason: :invalid_signature}}` to refuse a bad
    signature. Do not match exception text or retry under a weaker policy.
+8. When wrapping an HTTP signing handle with `RequestSeal.Custody.Gate.wrap/2`,
+   give callers only the wrapper. Anyone with the inner handle bypasses the gate.
+   Keep MAC use on dedicated `[:mac]` handles and pass their assigned purpose to
+   `RequestSeal.Custody.mac/4`. See [key custody](documentation/topics/security/key-custody.md).
 
 See the [generated API documentation](https://request-seal.hexdocs.pm) for function signatures,
 options, and error types.

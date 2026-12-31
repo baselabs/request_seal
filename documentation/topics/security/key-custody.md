@@ -46,6 +46,7 @@ handling.
 {:ok, handle} = RequestSeal.Custody.Local.generate("ed25519", [])
 {:ok, key} = RequestSeal.Custody.public_key(handle)
 {:ok, thumbprint} = RequestSeal.PublicKey.thumbprint(key)
+:ok = RequestSeal.Custody.confirm(handle, key)
 ```
 
 A handle exposes signing operations and public metadata, not private key export. Construction
@@ -54,10 +55,17 @@ explicitly starts a sensitive holder process; loading the library starts nothing
 format, validates algorithm/key restrictions, derives the public key, and performs a real
 sign/verify before returning the handle.
 
+To check a handle you received or kept, pass your trusted public key to
+`Custody.confirm/3`. It compares thumbprints and proves possession with a fresh
+challenge under one deadline. Pass the assigned `:issued_for` when present.
+Use this before installing a gate. Gated and MAC-only handles refuse
+confirmation, and symmetric signing handles have no public key.
+
 ## 2. Sign, verify, and release
 
 ```elixir
-{:ok, signature} = RequestSeal.Custody.sign(handle, "exact bytes", timeout: 5_000)
+digest = :crypto.hash(:sha256, "exact bytes")
+{:ok, signature} = RequestSeal.Custody.sign(handle, "exact bytes", declared_digest: digest)
 RequestSeal.Custody.verify(handle, "exact bytes", signature, timeout: 5_000)
 # => :ok
 RequestSeal.Custody.verify(handle, "changed bytes", signature)
@@ -143,10 +151,17 @@ integrity alone does not establish sender identity or authorization.
 
 `RequestSeal.Custody.SSHAgent.new/4` takes a supported algorithm, an explicit absolute agent socket
 path, a trusted public key, and optional `timeout:`. It proves possession by signing and verifying
-before returning a handle. It never reads SSH_AUTH_SOCK, starts an agent, or loads private files.
+before returning a handle. The proof uses a fresh challenge as in `Custody.confirm/3`.
+It never reads SSH_AUTH_SOCK, starts an agent, or loads private files.
 You start and load your OpenSSH agent, then select its socket explicitly. Supported algorithms
 include HTTP Ed25519, RSA-v1_5-SHA256, P-256, and P-384, and their documented JWS selections; PSS
 and HMAC reject. See the module's cited SSH standards and public protocol.
+
+Add `RequestSeal.Custody.SSHAgent.Owner` to your supervision tree to manage named
+keys. Configure each key with its algorithm, socket path and trusted public key.
+The owner proves possession of all keys under one startup deadline. Fetch a fresh
+handle after a restart. Each key has its own holder, and `fetch/2` can return
+while an agent socket for another key is slow.
 
 ## Deadlines and secrets
 
@@ -192,8 +207,9 @@ PKCS #8 v2 containers. `:deadline_exceeded` stops the operation. Agent `:custodi
 describe a retryable pre-send connection failure; post-send `:custodian_protocol` is nonretryable because
 the signing request may already have reached the agent.
 
-`:custodian_rejected` means the agent does not hold the trusted key; `:unsupported_algorithm` means no
-implementation for that selection. Only `:deadline_exceeded` and `:custodian_unavailable` are retryable.
+`:custodian_rejected` means the agent refused or returned an invalid signature.
+`:unsupported_algorithm` means no implementation for that selection. See the
+[retry rules](errors.md#retry-rules) for custody and approval failures.
 Verification proves mathematical validity, not identity attribution or authority.
 
 ## Wrap and unwrap indexed items
@@ -248,6 +264,13 @@ holder for each valid Ed25519 seed. Fetching a handle does not transfer ownershi
 survives the fetching process's exit. This uses Ed25519 as defined by
 [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032.html), with encoding tags from
 [RFC 4648](https://www.rfc-editor.org/rfc/rfc4648.html).
+
+Set `issued_for:` on a seed descriptor to assign that key to a purpose. To
+generate one signing key per operation instead, enable `:reservation_capacity`
+and call `RequestSeal.Custody.Local.Owner.reserve/3` with the operation ID and a
+32-byte digest. The same pair returns the original live handle. A different
+digest conflicts even after release. Released IDs count toward capacity until
+the owner restarts.
 
 Provision a seed file separately, set its mode to 0600 or 0400, and configure
 `:my_app, :signing_seed_file` with its path. Prefer `{:file, ...}` in production;
@@ -353,7 +376,8 @@ Unknown abnormal reasons become `:owner_failure`; `:badarg`, `:badarith`, `:func
 and `:undef` remain recognizable. Normal and shutdown exits retain their lifecycle meaning.
 
 Module docs: `RequestSeal.Custody`, `RequestSeal.Custody.Local`, `RequestSeal.Custody.Local.Owner`,
-`RequestSeal.Custody.SSHAgent`, `RequestSeal.KeyHandle`, `RequestSeal.PublicKey`,
+`RequestSeal.Custody.SSHAgent`, `RequestSeal.Custody.SSHAgent.Owner`,
+`RequestSeal.KeyHandle`, `RequestSeal.PublicKey`,
 `RequestSeal.Custody.Error`.
 
 ## Bind a key purpose and approve exact covered values
@@ -378,6 +402,9 @@ use. Assigned verification requires `verify/5`. Without that callback, an assign
 supply an unassigned binding and the public key together through `binding/2`.
 
 A provider with neither assignment interface retains legacy behavior for unassigned operations.
+Pass `:declared_digest` to `Custody.sign/3` when signing bytes whose SHA-256 was
+computed earlier. A digest mismatch stops signing before the key is used or
+the approval is spent.
 
 ```elixir
 alias RequestSeal.{Custody, Message, SignatureBase}
@@ -406,14 +433,15 @@ config = %{
   tag: "build"
 }
 
-{_, seed} = :crypto.generate_key(:eddsa, :ed25519)
-{:ok, signer} = Gate.new("ed25519", {:ed25519, seed}, config, issued_for: :build)
+{:ok, inner} = Custody.Local.generate("ed25519", issued_for: :build)
+{:ok, signer} = Gate.wrap(inner, config)
 params = components <> ~s[;created=1700000000;expires=1700000030;nonce="build-1";tag="build"]
 {:ok, base} = SignatureBase.build(message, params)
 sign_opts = [issued_for: :build, operation: :http]
 {:ok, _signature} = Custody.sign(signer, base, sign_opts)
 {:error, %{reason: :gate_spent}} = Custody.sign(signer, base, sign_opts)
 :ok = Custody.release(signer)
+:ok = Custody.release(inner)
 :ok = GenServer.stop(store)
 ```
 
@@ -426,20 +454,24 @@ unassigned keys.
 An assigned key used for HTTP verification must use an HTTP algorithm, whether resolved as a handle or a
 public key. For an unassigned key, a policy may explicitly select a JWS algorithm for HTTP.
 
-The gate rejects malformed bases, including parameters of the wrong wire type and invalid HTTP derived
-values, before invoking the caller port. Verification with a gated key also validates the HTTP base,
-including when the key has no assigned purpose. The signing gate matches the approved component digest
-and optional nonce, then spends the decision through the configured store. With `:port_owned`, the port
-must perform the atomic spend itself. A failure after spending requires a new decision.
+The gate rejects malformed bases and missing coverage before invoking the port.
+`Gate.Request.lines` holds the ordered identifier and value pairs. The port
+returns `{:allow, admission}`, `:deny`, or `{:error, :unavailable}`.
+`Gate.commitment/3` defines the exact framing for approvals. A store claim uses
+`RequestSeal.Fingerprint.digest("request-seal signing-gate", [decision])`.
+With `:port_owned`, the port must atomically spend the decision before allowing it.
 
-Set `:record` to verify recording of the decision, base digest, and signature digest before releasing
-bytes. Use `:admission` on Local key generation to keep fresh private material inside custody from
-construction.
+The optional `:record` callback returns `:ok` or `{:error, reason}`. The gate
+checks the signature expiry before calling it and again before releasing the
+signature. A failure after spending requires a new decision. Local keys
+created with admission also validate the HTTP base on verification.
 
-Gate work follows the key creator's lifetime as well as the signing caller's.
-Either can cancel pending work. With a transferred handle, keep its creator
-alive until the operation returns. The store may already have received a
-request when cancellation occurs, and committed spends remain spent.
+Use `:admission` on Local generation to require approval from the moment the key
+is created. Use `Gate.wrap/2` for an existing HTTP signing handle. Whoever keeps
+the inner handle can bypass the gate. Release the wrapper with
+`Custody.release/1`. The inner handle stays usable. A stopped holder or missing
+SSH key found during the pre-admission check leaves the decision available.
+Key loss or cancellation after a successful claim leaves the decision spent.
 
 ## Check a seed against a public thumbprint
 
@@ -468,6 +500,11 @@ digest of ordered byte fields. To authenticate those bytes, generate a dedicated
 `RequestSeal.Custody.Local.generate("hmac-sha256", capabilities: [:mac])` and pass it to
 `RequestSeal.Custody.mac(handle, "example v1", ["ab", "c", <<0, 255>>])`. Release the handle with
 `RequestSeal.Custody.release/1` when finished.
+
+Bind a MAC-only key during generation, import, or construction with
+`issued_for: :ledger`. Pass the same option to `Custody.mac/4`. Omitting it
+selects an unassigned key. The purpose check leaves the framed MAC bytes
+unchanged.
 
 For that input, the framed byte string in hex is
 `6578616d706c6520763100000002616200000001630000000200ff`. SHA-256 gives

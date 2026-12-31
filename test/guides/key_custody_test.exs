@@ -11,6 +11,7 @@ defmodule RequestSeal.GuideKeyCustodyTest do
         {:ok, handle} = RequestSeal.Custody.Local.generate("ed25519", [])
         {:ok, key} = RequestSeal.Custody.public_key(handle)
         {:ok, thumbprint} = RequestSeal.PublicKey.thumbprint(key)
+        :ok = RequestSeal.Custody.confirm(handle, key)
         ''',
         binding,
         "documentation/topics/security/key-custody.md",
@@ -20,7 +21,8 @@ defmodule RequestSeal.GuideKeyCustodyTest do
     binding =
       E.eval(
         ~S'''
-        {:ok, signature} = RequestSeal.Custody.sign(handle, "exact bytes", timeout: 5_000)
+        digest = :crypto.hash(:sha256, "exact bytes")
+        {:ok, signature} = RequestSeal.Custody.sign(handle, "exact bytes", declared_digest: digest)
         RequestSeal.Custody.verify(handle, "exact bytes", signature, timeout: 5_000)
         # => :ok
         RequestSeal.Custody.verify(handle, "changed bytes", signature)
@@ -198,14 +200,15 @@ defmodule RequestSeal.GuideKeyCustodyTest do
           tag: "build"
         }
 
-        {_, seed} = :crypto.generate_key(:eddsa, :ed25519)
-        {:ok, signer} = Gate.new("ed25519", {:ed25519, seed}, config, issued_for: :build)
+        {:ok, inner} = Custody.Local.generate("ed25519", issued_for: :build)
+        {:ok, signer} = Gate.wrap(inner, config)
         params = components <> ~s[;created=1700000000;expires=1700000030;nonce="build-1";tag="build"]
         {:ok, base} = SignatureBase.build(message, params)
         sign_opts = [issued_for: :build, operation: :http]
         {:ok, _signature} = Custody.sign(signer, base, sign_opts)
         {:error, %{reason: :gate_spent}} = Custody.sign(signer, base, sign_opts)
         :ok = Custody.release(signer)
+        :ok = Custody.release(inner)
         :ok = GenServer.stop(store)
         ''',
         binding,
