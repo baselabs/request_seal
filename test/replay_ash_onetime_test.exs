@@ -207,7 +207,7 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
                FROM #{prefix}.ash_onetime_nonce_claims WHERE logical_partition = 'db-clock'
                """)
 
-      assert issued == DateTime.truncate(admitted, :second)
+      assert DateTime.compare(issued, DateTime.truncate(admitted, :second)) == :eq
       assert DateTime.compare(retention, admitted) == :gt
       assert DateTime.to_unix(retention) >= c.retain_until
       cleanup(prefix)
@@ -226,16 +226,22 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
 
         assert :claimed = Replay.claim(store, c, timeout: 5_000)
 
-        # Age the row as if PostgreSQL had advanced before cleanup. Advance the
-        # native bound through its routine to represent that cutoff after correction.
-        OwnedRepo.query!("""
-        UPDATE #{prefix}.ash_onetime_nonce_claims
-        SET issued_at = issued_at - interval '1 day',
-            admitted_at = admitted_at - interval '1 day',
-            retain_until = retain_until - interval '1 day',
-            inserted_at = inserted_at - interval '1 day'
-        WHERE logical_partition = 'native-bound'
-        """)
+        # Age the row as if PostgreSQL had advanced before cleanup. AshOnetime admits
+        # a claim update only from a trusted replication apply. Advance the native
+        # bound through its routine to represent that cutoff after correction.
+        assert {:ok, %{num_rows: 1}} =
+                 OwnedRepo.transaction(fn ->
+                   OwnedRepo.query!("SET LOCAL session_replication_role = replica")
+
+                   OwnedRepo.query!("""
+                   UPDATE #{prefix}.ash_onetime_nonce_claims
+                   SET issued_at = issued_at - interval '1 day',
+                       admitted_at = admitted_at - interval '1 day',
+                       retain_until = retain_until - interval '1 day',
+                       inserted_at = inserted_at - interval '1 day'
+                   WHERE logical_partition = 'native-bound'
+                   """)
+                 end)
 
         assert cleanup(prefix).nonce == 1
         assert fault_rows(prefix, "native-bound") == 0

@@ -992,7 +992,9 @@ defmodule RequestSeal.ClientAdaptersTest do
     assert :crypto in Application.spec(:request_seal, :applications)
     refute :req in Application.spec(:request_seal, :applications)
     refute :finch in Application.spec(:request_seal, :applications)
-    refute Enum.any?(Application.started_applications(), fn {a, _, _} -> a in [:req, :finch] end)
+
+    # Another integration (ash_hooks delivery) may start Req; RequestSeal itself must not require it.
+    refute Enum.any?(required_applications(:request_seal), &(&1 in [:req, :finch]))
   end
 
   test "verified delivery rejects framework paths that expose bodies before verification", %{
@@ -1860,5 +1862,15 @@ defmodule RequestSeal.ClientAdaptersTest do
     [_, inner] = String.split(value, "=", parts: 2)
     {:ok, input} = SignatureFields.inner(inner)
     SignatureFields.parameters(input)
+  end
+
+  defp required_applications(app, seen \\ MapSet.new()) do
+    optional = Application.spec(app, :optional_applications) || []
+
+    (Application.spec(app, :applications) || [])
+    |> Enum.reject(&(&1 in optional or MapSet.member?(seen, &1)))
+    |> Enum.reduce(seen, fn dependency, acc ->
+      required_applications(dependency, MapSet.put(acc, dependency))
+    end)
   end
 end
