@@ -187,8 +187,10 @@ defmodule RequestSeal.StoredRequestsPostgresTest do
     # Advance the stored lease without a wall-clock sleep.
     Postgrex.query!(ctx.pool, "UPDATE #{ctx.responses} SET in_progress_until = $1", [ctx.now])
     assert {:reserved, current} = Idempotency.reserve(other, record, @options)
+
     assert :not_reserved =
              Idempotency.store(ctx.response_store, first_token, @response, @write_options)
+
     assert :not_reserved = Idempotency.store(other, record, @response, @write_options)
     assert :stored = Idempotency.store(other, current, @response, @write_options)
     assert :not_reserved = Idempotency.store(other, current, @response, @write_options)
@@ -223,6 +225,7 @@ defmodule RequestSeal.StoredRequestsPostgresTest do
     assert entry.digest == row_digest
     assert entry.fields == [{"content-type", "text/plain"}]
     assert entry.body == "parcel"
+
     send_digest =
       Base.decode16!("9D724ED972795053B98A68D8D68DEDD154498A3DC1022DD0571F530A55F18084")
 
@@ -233,8 +236,10 @@ defmodule RequestSeal.StoredRequestsPostgresTest do
 
     {:ok, signer} = Custody.Local.generate("ed25519", [])
     on_exit(fn -> Custody.Local.release(signer) end)
+
     assert {:ok, signed} =
              Journal.reissue(ctx.journal_store, "shipping", @operation_key, signing(signer))
+
     assert {:ok, 2} = Journal.sent(ctx.journal_store, entry, signed, @options)
 
     Postgrex.query!(ctx.pool, "UPDATE #{ctx.journal} SET digest = $1", [<<0::256>>])
@@ -254,6 +259,7 @@ defmodule RequestSeal.StoredRequestsPostgresTest do
              keyid: "key-1",
              thumbprint: "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k"
            }
+
     assert Journal.Entry.encode_contents(pinned_entry) == pinned
   end
 
@@ -269,6 +275,7 @@ defmodule RequestSeal.StoredRequestsPostgresTest do
           end
         ] do
       first = journaled(ctx, "parcel")
+
       assert {:ok, signed} =
                Journal.reissue(other, first.namespace, @operation_key, signing(signer))
 

@@ -88,7 +88,8 @@ defmodule RequestSeal.Idempotency.ETS do
   defp valid_request?({:reserve, record}), do: Record.valid?(record)
 
   defp valid_request?({:store, reservation, response}),
-    do: Reservation.valid?(reservation) and match?({:ok, _}, Idempotency.decode_response(response))
+    do:
+      Reservation.valid?(reservation) and match?({:ok, _}, Idempotency.decode_response(response))
 
   defp valid_request?({:sweep, now}), do: is_integer(now) and now in 0..253_402_300_799
   defp valid_request?(_), do: false
@@ -113,6 +114,7 @@ defmodule RequestSeal.Idempotency.ETS do
 
   defp perform({:reserve, %Record{} = record}, %{table: table, max: max, now: now}) do
     key = Record.key(record)
+
     case live_row(table, key, now) do
       [{^key, retention, fingerprint, lease_end, value}] ->
         cond do
@@ -134,6 +136,7 @@ defmodule RequestSeal.Idempotency.ETS do
          %{table: table, now: now}
        ) do
     key = Record.key(record)
+
     case :ets.lookup(table, key) do
       [{^key, retention, fingerprint, lease_end, {:pending, ^token}}]
       when now < retention and now < lease_end ->

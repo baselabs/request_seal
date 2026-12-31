@@ -23,6 +23,7 @@ defmodule RequestSeal.OperationIdentityTest do
 
   test "a new signed attempt recovers the response and a changed body conflicts", ctx do
     journal = Journal.ETS.store(start_supervised!({Journal.ETS, max_entries: 2}))
+
     store =
       {Idempotency.ETS, max_entries: 2, clock: fn -> @now end}
       |> start_supervised!()
@@ -264,6 +265,7 @@ defmodule RequestSeal.OperationIdentityTest do
 
     for form <- [:error, :throw] do
       store = %Idempotency.Store{adapter: InvalidAdapter, ref: form}
+
       assert {:error, %Idempotency.Error{reason: :store_failed}} =
                Idempotency.reserve(store, record, timeout: 1000)
 

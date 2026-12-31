@@ -154,6 +154,7 @@ defmodule RequestSeal.JournalTest do
 
   test "send digest and attempts agree with an independent HMAC and framing vector", ctx do
     entry = record(ctx.journal, "parcel")
+
     assert Base.encode16(entry.digest) ==
              "18DE4C82B916F464A7F6E51F5BF56E546F746910D681771971727E7DD16B5123"
 
@@ -170,6 +171,7 @@ defmodule RequestSeal.JournalTest do
       {:ok, message} = Message.request("POST", @target, fields, "parcel", digest: ["sha-256"])
       spec = %{algorithm: "hmac-sha256", label: "sig", signature_input: input}
       assert {:ok, signed} = RequestSeal.sign(message, spec, handle, [])
+
       assert Enum.at(signed.fields, -1).value ==
                "sig=:yqLHvt4eg6oTICVwyg54jK5HB7tUIHJAczZ62M/BK+Q=:"
 

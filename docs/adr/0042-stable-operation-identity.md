@@ -29,9 +29,10 @@ wire spelling. The key and Content-Digest cannot have outer HTTP whitespace.
 Preparation requires signed method, target, checked Content-Digest and the
 key header, then claims a transport nonce before the response lookup. The key
 is scoped by trusted namespace and principal. The fingerprint uses covered
-method and target, raw Content-Digest and exact body bytes. Wire status mapping and key expiration policy remain
-application choices. For example, applications can use 409 for in-progress and
-422 for a fingerprint conflict, as the draft describes.
+method and target, raw Content-Digest and exact body bytes. Wire status mapping
+and key expiration policy remain application choices. For example, applications
+can use 409 for in-progress and 422 for a fingerprint conflict, as the draft
+describes.
 
 The local store samples its trusted clock under the operation deadline before
 the serialized transition. A stalled sample is canceled so the owner can

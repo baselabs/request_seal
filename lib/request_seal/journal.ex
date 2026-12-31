@@ -90,6 +90,7 @@ defmodule RequestSeal.Journal do
       credentials = credential_names!(Keyword.get(opts, :credential_fields, []))
 
       ensure(Entry.bounded?(namespace) and Entry.bounded?(operation_key), :invalid_options)
+
       ensure(
         Entry.clock?(now) and Entry.clock?(retain_until) and retain_until > now,
         :invalid_options
@@ -100,6 +101,7 @@ defmodule RequestSeal.Journal do
 
       fields = Enum.reject(pairs(message), &header_in?(&1, @signatures))
       ensure(not Enum.any?(fields, &header_in?(&1, credentials)), :credential_field)
+
       ensure(
         byte_size(message.method) <= 64 and length(fields) <= 256 and signing_space?(fields),
         :limit
@@ -180,6 +182,7 @@ defmodule RequestSeal.Journal do
       ensure(Entry.clock?(now), :invalid_options)
       ensure(Entry.valid?(entry), :invalid_entry)
       validate_intent!(entry, :invalid_entry)
+
       ensure(
         same_request?(signed, entry) and covers_fields?(signed, entry.fields),
         :invalid_message
@@ -284,6 +287,7 @@ defmodule RequestSeal.Journal do
     protect(fn ->
       context = context!(opts)
       key!(namespace, operation_key)
+
       ensure(
         Store.valid?(store) and function_exported?(store.adapter, :forget, 3),
         :invalid_store
