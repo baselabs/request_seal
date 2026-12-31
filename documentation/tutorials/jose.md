@@ -289,3 +289,62 @@ examples, including batch positions.
 
 For fresh keys use [generation and derivation](../topics/security/key-generation-and-derivation.md);
 for changed 1.x call shapes see [the 2.0 upgrade](../how-to/upgrading-to-2.0.md).
+
+## 3. Inspect, verify detached bytes, or require a quorum
+
+Use `JWS.peek/1` if you need an untrusted header to select a local policy.
+Only a successful verification authenticates the payload.
+
+```elixir
+{:unverified, peeked} = RequestSeal.JOSE.JWS.peek(token)
+peeked.header["alg"]
+# => "EdDSA"
+```
+
+For a detached signature, supply the exact bytes from the transport. This
+example removes the payload segment as described in
+[RFC 7515 Appendix F](https://www.rfc-editor.org/rfc/rfc7515.html#appendix-F).
+
+```elixir
+[protected, _payload, signature] = String.split(token, ".")
+detached = protected <> ".." <> signature
+
+{:ok, detached_result} =
+  RequestSeal.JOSE.JWS.verify_detached(detached, "signed payload", jws_policy)
+```
+
+Pin each signer's public key and exact algorithm under its protected `kid`.
+Every token must verify over the same payload. A signer with several IDs
+counts once, by [RFC 7638](https://www.rfc-editor.org/rfc/rfc7638.html) thumbprint.
+
+```elixir
+payload = "signed payload"
+{:ok, first_handle} = RequestSeal.Custody.Local.generate({:jws, "EdDSA"}, [])
+{:ok, second_handle} = RequestSeal.Custody.Local.generate({:jws, "EdDSA"}, [])
+{:ok, first_key} = RequestSeal.Custody.public_key(first_handle)
+{:ok, second_key} = RequestSeal.Custody.public_key(second_handle)
+
+{:ok, first_token} =
+  RequestSeal.JOSE.JWS.sign([{"alg", "EdDSA"}, {"kid", "first"}], payload, first_handle)
+
+{:ok, second_token} =
+  RequestSeal.JOSE.JWS.sign([{"alg", "EdDSA"}, {"kid", "second"}], payload, second_handle)
+
+{:ok, quorum_result} =
+  RequestSeal.JOSE.JWS.verify_quorum([first_token, second_token], %{
+    signers: %{
+      "first" => %{algorithm: "EdDSA", key: first_key},
+      "second" => %{algorithm: "EdDSA", key: second_key}
+    },
+    mode: {:threshold, 2},
+    protected: %{expected: %{}, permitted: [], embedded_key: :refuse},
+    timeout: 5_000
+  })
+
+:ok = RequestSeal.Custody.release(first_handle)
+:ok = RequestSeal.Custody.release(second_handle)
+```
+
+To require a particular protected type from
+[RFC 7515 Section 4.1.9](https://www.rfc-editor.org/rfc/rfc7515.html#section-4.1.9),
+set `protected.expected` to a map containing the exact `"typ"` value.

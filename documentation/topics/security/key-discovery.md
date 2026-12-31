@@ -98,6 +98,69 @@ RequestSeal.Discovery.Cache.resolve(cache, source, thumbprint, algorithms: ["ed2
 
 Use `Discovery.resolver({cache, source}, algorithms: [...])` for a generic policy backed by the cache. Cache misses/expiry may fetch under your source configuration; refresh, removal, and invalidation are explicit. Removal is a persistent thumbprint denial, including after refresh or invalidation. Removing a directory proof signer also removes keys authenticated by that proof, including from responses already in flight. The cache has no background timer and never serves expired keys after a failed refresh.
 
+## 3. Resolve without fetching
+
+Set `fetch: false` in `Cache.resolve/4` or in the resolver for a `{cache, source}`
+pair. A fresh snapshot is available during refresh. A missing or stale snapshot
+returns `:not_cached` from `Cache.resolve/4`, even after a failed fetch.
+Key expiry and removal still apply.
+
+```elixir
+{:ok, offline_cache} = RequestSeal.Discovery.Cache.start_link([])
+{:error, %{reason: :not_cached}} =
+  RequestSeal.Discovery.Cache.resolve(offline_cache, source, thumbprint, fetch: false)
+
+{:ok, _snapshot} = RequestSeal.Discovery.Cache.refresh(offline_cache, source)
+offline_resolver = RequestSeal.Discovery.resolver({offline_cache, source},
+  algorithms: ["ed25519"],
+  fetch: false
+)
+
+{:ok, %{key: offline_key}} = offline_resolver.(%{keyid: thumbprint})
+```
+
+## 4. Check a pinned key at a historical time
+
+Construct the directory from trusted key history. Each ID and RFC 7638
+thumbprint must be unique. The lower bound is inclusive, and the upper bound
+is exclusive. Use `:unbounded` for an open upper bound. Both ends of an
+uncertainty interval must lie within the window.
+
+```elixir
+{:ok, pinned} =
+  RequestSeal.Discovery.KeySet.pinned([
+    %{id: "retired", key: discovered_key, valid_from: 100, valid_before: 200}
+  ])
+
+{:ok, historical} =
+  RequestSeal.Discovery.KeySet.key_at(pinned, "retired", {150, 160}, algorithms: ["ed25519"])
+
+historical_resolver =
+  RequestSeal.Discovery.resolver(pinned, at: {150, 160}, algorithms: ["ed25519"])
+
+{:ok, %{key: historical_key}} = historical_resolver.(%{keyid: "retired"})
+```
+
+If you supply `embedded: key` to `KeySet.key_at/4`, the key and its
+restrictions must match the pin. Fix the evaluation time when constructing
+the resolver. The application establishes whether that time is trustworthy.
+
+## Select a deterministic HTTPS peer
+
+Use `Discovery.check_address/2` to check one IP tuple without dialing. Pass
+`permitted: [...]` for up to 16 exact exceptions. For fetches, the same list
+is configured with `permitted_addresses` on the source.
+
+Set `address_order: :lowest` on a source to connect to the lowest admitted
+address in Erlang tuple order. IPv4 precedes IPv6. Within a family addresses
+sort numerically. Every address returned by DNS must pass admission. If the
+selected address is unavailable, the fetch fails. TLS verifies the configured
+hostname.
+
+Only this mode records the textual peer address on the key set and each
+resolution. A conditional 304 updates the address to the responding peer
+while retaining the representation and SHA-256 revision.
+
 ## Source and key-ID options
 
 Choose `:directory`, `:jwks_uri`, or `:cimd`; each requires explicit HTTPS. A directory origin

@@ -104,6 +104,70 @@ defmodule RequestSeal.GuideJoseTest do
 
     assert is_list(binding)
 
-    E.assert_fences("documentation/tutorials/jose.md", 4)
+    binding =
+      E.eval(
+        ~S'''
+        {:unverified, peeked} = RequestSeal.JOSE.JWS.peek(token)
+        peeked.header["alg"]
+        # => "EdDSA"
+        ''',
+        binding,
+        "documentation/tutorials/jose.md",
+        5
+      )
+
+    binding =
+      E.eval(
+        ~S'''
+        [protected, _payload, signature] = String.split(token, ".")
+        detached = protected <> ".." <> signature
+
+        {:ok, detached_result} =
+          RequestSeal.JOSE.JWS.verify_detached(detached, "signed payload", jws_policy)
+        ''',
+        binding,
+        "documentation/tutorials/jose.md",
+        6
+      )
+
+    binding =
+      E.eval(
+        ~S'''
+        payload = "signed payload"
+        {:ok, first_handle} = RequestSeal.Custody.Local.generate({:jws, "EdDSA"}, [])
+        {:ok, second_handle} = RequestSeal.Custody.Local.generate({:jws, "EdDSA"}, [])
+        {:ok, first_key} = RequestSeal.Custody.public_key(first_handle)
+        {:ok, second_key} = RequestSeal.Custody.public_key(second_handle)
+
+        {:ok, first_token} =
+          RequestSeal.JOSE.JWS.sign([{"alg", "EdDSA"}, {"kid", "first"}], payload, first_handle)
+
+        {:ok, second_token} =
+          RequestSeal.JOSE.JWS.sign([{"alg", "EdDSA"}, {"kid", "second"}], payload, second_handle)
+
+        {:ok, quorum_result} =
+          RequestSeal.JOSE.JWS.verify_quorum([first_token, second_token], %{
+            signers: %{
+              "first" => %{algorithm: "EdDSA", key: first_key},
+              "second" => %{algorithm: "EdDSA", key: second_key}
+            },
+            mode: {:threshold, 2},
+            protected: %{expected: %{}, permitted: [], embedded_key: :refuse},
+            timeout: 5_000
+          })
+
+        :ok = RequestSeal.Custody.release(first_handle)
+        :ok = RequestSeal.Custody.release(second_handle)
+        ''',
+        binding,
+        "documentation/tutorials/jose.md",
+        7
+      )
+
+    assert Keyword.fetch!(binding, :peeked).trust == :unverified
+    assert Keyword.fetch!(binding, :detached_result).payload == "signed payload"
+    assert Keyword.fetch!(binding, :quorum_result).payload == "signed payload"
+    assert length(Keyword.fetch!(binding, :quorum_result).signer_thumbprints) == 2
+    E.assert_fences("documentation/tutorials/jose.md", 7)
   end
 end

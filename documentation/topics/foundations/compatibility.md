@@ -16,6 +16,12 @@ handle-only private operations, explicit protected maps, phase budgets, indexed 
 and committed derivation, and strict object content. For corpus and peer identity, see
 the [corpus reference](../conformance/corpus-format.md).
 
+The compact attached JWS entry point retains the nonempty payload requirement.
+See the [JOSE tutorial](../../tutorials/jose.md#3-inspect-verify-detached-bytes-or-require-a-quorum)
+for the separate detached and quorum entry points. Discovery keeps resolver order
+and allows fetching by default. See [key discovery](../security/key-discovery.md)
+for historical pins, cache-only reads, and single-address selection.
+
 ## What a major release line keeps stable
 
 Within a major release line, a release never removes or incompatibly changes:

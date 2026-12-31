@@ -120,7 +120,51 @@ defmodule RequestSeal.GuideKeyDiscoveryTest do
     example_result = Keyword.fetch!(binding, :example_result)
     assert {:error, %RequestSeal.Discovery.Error{reason: :revoked_key}} = example_result
     assert Keyword.fetch!(binding, :resolution).thumbprint == Keyword.fetch!(binding, :thumbprint)
-    E.assert_fences("documentation/topics/security/key-discovery.md", 3)
+    binding =
+      E.eval(
+        ~S'''
+        {:ok, offline_cache} = RequestSeal.Discovery.Cache.start_link([])
+        {:error, %{reason: :not_cached}} =
+          RequestSeal.Discovery.Cache.resolve(offline_cache, source, thumbprint, fetch: false)
+
+        {:ok, _snapshot} = RequestSeal.Discovery.Cache.refresh(offline_cache, source)
+        offline_resolver = RequestSeal.Discovery.resolver({offline_cache, source},
+          algorithms: ["ed25519"],
+          fetch: false
+        )
+
+        {:ok, %{key: offline_key}} = offline_resolver.(%{keyid: thumbprint})
+        ''',
+        binding,
+        "documentation/topics/security/key-discovery.md",
+        4
+      )
+
+    binding =
+      E.eval(
+        ~S'''
+        {:ok, pinned} =
+          RequestSeal.Discovery.KeySet.pinned([
+            %{id: "retired", key: discovered_key, valid_from: 100, valid_before: 200}
+          ])
+
+        {:ok, historical} =
+          RequestSeal.Discovery.KeySet.key_at(pinned, "retired", {150, 160}, algorithms: ["ed25519"])
+
+        historical_resolver =
+          RequestSeal.Discovery.resolver(pinned, at: {150, 160}, algorithms: ["ed25519"])
+
+        {:ok, %{key: historical_key}} = historical_resolver.(%{keyid: "retired"})
+        ''',
+        binding,
+        "documentation/topics/security/key-discovery.md",
+        5
+      )
+
+    assert Keyword.fetch!(binding, :offline_key) == key
+    assert Keyword.fetch!(binding, :historical_key) == key
+    assert Keyword.fetch!(binding, :historical).valid_before == 200
+    E.assert_fences("documentation/topics/security/key-discovery.md", 5)
     assert is_list(binding)
   end
 end

@@ -53,6 +53,13 @@ dependencies.
     `qualifying` slot and label pairs and their `signatures` as verification
     facts before applying your own authorization. See
     [verifying a signature quorum](documentation/topics/security/quorum.md).
+11. Treat `{:unverified, result}` from `JWS.peek/1` as untrusted input.
+    Supply the exact external bytes to `JWS.verify_detached/3`. Pin public
+    keys by protected `kid` when verifying a JWS quorum. See the
+    [JOSE tutorial](documentation/tutorials/jose.md).
+12. Use a caller-fixed `:at` for pinned key history and `fetch: false` on
+    cache-backed resolvers that must avoid network I/O. See
+    [key discovery](documentation/topics/security/key-discovery.md).
 
 See the [generated API documentation](https://request-seal.hexdocs.pm) for function signatures,
 options, and error types.
