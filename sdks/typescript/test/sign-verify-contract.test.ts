@@ -92,7 +92,7 @@ test("resolver errors cannot inject a replay reason", async () => {
     reason(await api.verify(x.signed, x.policy({keyResolver: () => ok(null)}), {label: "s"}), "unknown_key", "key");
   } finally {await x.h.release();}
 });
-test("resolver accepts exactly algorithm and key and rejects extra members", async () => {
+test("resolver accepts algorithm, key and a matching public identity and rejects other members", async () => {
   const x = await setup();
   try {
     const verifier = (a: api.SigningAlgorithm, b: Uint8Array, s: Uint8Array) => api.Crypto.verify(a, x.pub, s, b);
@@ -100,7 +100,8 @@ test("resolver accepts exactly algorithm and key and rejects extra members", asy
     for (const key of [x.pub, x.h, verifier]) {
       const binding = {algorithm: "ed25519", key};
       value(await api.verify(x.signed, x.policy({keyResolver: () => ok(binding)}), {label: "s"}));
-      for (const extra of [{identity}, {identity: undefined}, {extra: true}, {verify: verifier}])
+      if (key === x.pub) value(await api.verify(x.signed, x.policy({keyResolver: () => ok({...binding, identity})}), {label: "s"}));
+      for (const extra of [...(key === x.pub ? [] : [{identity}]), {identity: undefined}, {extra: true}, {verify: verifier}])
         reason(await api.verify(x.signed, x.policy({keyResolver: () => ok({...binding, ...extra})}), {label: "s"}), "key_resolver_failed", "key");
     }
   } finally {await x.h.release();}
