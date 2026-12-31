@@ -418,9 +418,7 @@ if Code.ensure_loaded?(AshHooks.Custody) and Code.ensure_loaded?(Ash.Resource) d
       case upsert_reservation(store, ref, tenant) do
         {:error, :ref_conflict} ->
           with {:ok, _} <-
-                 repo.query("ROLLBACK TO SAVEPOINT request_seal_custody_reserve", [],
-                   log: false
-                 ) do
+                 repo.query("ROLLBACK TO SAVEPOINT request_seal_custody_reserve", [], log: false) do
             case lock_reservation(store, ref, tenant) do
               {:ok, nil} -> {:error, :tenant_mismatch}
               result -> result
@@ -495,10 +493,7 @@ if Code.ensure_loaded?(AshHooks.Custody) and Code.ensure_loaded?(Ash.Resource) d
     defp ref_conflict?(store, %Changeset{errors: errors}),
       do: Enum.any?(errors, &ref_conflict?(store, &1))
 
-    defp ref_conflict?(store, %Ash.Error.Changes.InvalidAttribute{
-           field: :ref,
-           private_vars: vars
-         }) do
+    defp ref_conflict?(store, %Ash.Error.Changes.InvalidAttribute{field: :ref, private_vars: vars}) do
       Ash.Resource.Info.data_layer(store) == AshPostgres.DataLayer and
         vars[:constraint_type] == :unique
     end
