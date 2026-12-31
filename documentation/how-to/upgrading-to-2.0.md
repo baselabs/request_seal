@@ -358,7 +358,7 @@ RSA requires `:bits`; ECDH-ES requires `:curve`; optional `:capabilities` narrow
 Optional `:timeout` bounds startup and generation, default 5,000 ms; choose a longer budget for
 RSA-4096 on loaded hosts. Imports remain available for existing keys.
 
-- For deterministic children, import 32 to 64 IKM bytes into a `{:derive, "hkdf-sha256"}` parent and call
+For deterministic children, import 32 to 64 IKM bytes into a `{:derive, "hkdf-sha256"}` parent and call
 `Custody.derive/4` with target, 1 to 255 domain bytes, and required `timeout:`. Only acknowledged atomic
 commit returns a child. Custom derive-capable custodians implement `derive/3`, `commit/3`, and confirmed
 `release/2`. Handle `{:cleanup_required, cleanup, error}` by retaining the redacted capability and
