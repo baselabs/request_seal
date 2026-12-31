@@ -17,7 +17,8 @@ import json
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from release import (MARKDOWN_SUFFIXES, classify_destination, compare_errors, extract_destinations, first_party,
                      git_source_errors, install_requirement, page_ids,
-                     package_tag, parse_version, ref_exists, source_fragment_errors, verify_http_destinations)
+                     package_tag, parse_version, ref_exists, source_fragment_errors, tag_version,
+                     verify_http_destinations)
 from processes import install_signal_handlers, run, temporary_directory
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -438,7 +439,7 @@ def first_party_link_errors(root, relative, url, version, published, references)
                 inventory_key = ("package", name)
                 if inventory_key not in references:
                     try:
-                        references[inventory_key] = published_documents(root, name.removeprefix("v"))
+                        references[inventory_key] = published_documents(root, tag_version(name))
                     except (OSError, ValueError, subprocess.SubprocessError) as error:
                         references[inventory_key] = str(error)
                 documents = references[inventory_key]
