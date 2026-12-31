@@ -423,6 +423,7 @@ defmodule RequestSeal.JOSE.JWS do
           end
 
         ensure(algorithm == alg, :algorithm_mismatch, :key)
+
         public_verification(key, alg, protected <> "." <> payload_wire, signature, deny)
         |> check_verification!()
 

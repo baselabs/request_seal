@@ -197,6 +197,7 @@ defmodule RequestSeal.Discovery.KeySet do
 
   defp unix_second?(second),
     do: is_integer(second) and match?({:ok, _}, Freshness.interval(second))
+
   @doc """
   Find a fresh, nonrevoked key by its source-selected ID under an algorithm allowlist.
 
