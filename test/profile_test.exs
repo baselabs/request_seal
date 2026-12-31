@@ -379,9 +379,9 @@ defmodule RequestSeal.ProfileTest do
 
     # Independent field lengths and type bytes for this extension and its numeric revision.
     expected =
-      <<"request-seal replay framed v1", 7::32, "vectors", 54::32, "extension",
-        18::32, "example_signatures", 8::32, "receiver", 1::32, 0, 2::32, 3, "1",
-        24::32, "principal", 11::32, "principal-1", 21::32, "nonce", 12::32, "vector-nonce">>
+      <<"request-seal replay framed v1", 7::32, "vectors", 54::32, "extension", 18::32,
+        "example_signatures", 8::32, "receiver", 1::32, 0, 2::32, 3, "1", 24::32, "principal",
+        11::32, "principal-1", 21::32, "nonce", 12::32, "vector-nonce">>
 
     assert verification.replay.claim.key == expected
 

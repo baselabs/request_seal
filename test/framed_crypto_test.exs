@@ -14,7 +14,7 @@ defmodule RequestSeal.FramedCryptoTest do
 
     # Python hashlib over the 64-bit domain prelude and two big-endian frames.
     assert Base.encode16(digest) ==
-             ("C61B6D5E4B6DF2DB99D8B015BEC66F40" <> "800AA358EE467D953C48DAD7509DF497")
+             "C61B6D5E4B6DF2DB99D8B015BEC66F40" <> "800AA358EE467D953C48DAD7509DF497"
 
     assert {:error, :invalid_input} = Fingerprint.update(state, {4, ["data", "x"]}, [])
     assert {:error, :invalid_input} = Fingerprint.update(state, {4, ["da"]}, [])

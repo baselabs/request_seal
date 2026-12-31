@@ -57,6 +57,7 @@ defmodule RequestSeal.ReplayPostgresTest do
     # Python hashlib over the ordered RFC 9421 component lines framed as complete lines.
     key =
       Base.decode16!("D499D1CDB1F8496E2DA993575988D5C1" <> "AAF6B3A1B5AFC200729F4847FAED2B4B")
+
     now = System.system_time(:second)
     namespace = "operation"
     retain_until = now + 121
@@ -69,6 +70,7 @@ defmodule RequestSeal.ReplayPostgresTest do
              )
 
     attrs = Map.from_struct(policy)
+
     resolver = fn principal ->
       fn input ->
         {:ok, resolution} = attrs.key_resolver.(input)
@@ -96,7 +98,9 @@ defmodule RequestSeal.ReplayPostgresTest do
              RequestSeal.verify(signed, put_in(p.replay.namespace, "other"), label: "sig")
 
     assert {:ok, _} =
-             RequestSeal.verify(signed, %{p | key_resolver: resolver.("principal-2")}, label: "sig")
+             RequestSeal.verify(signed, %{p | key_resolver: resolver.("principal-2")},
+               label: "sig"
+             )
   end
 
   test "migration to PostgreSQL preserves retiring ETS claims", ctx do
@@ -712,7 +716,11 @@ defmodule RequestSeal.ReplayPostgresTest do
                RequestSeal.verify(signed, pending_policy, label: "sig")
 
       assert_raise RequestSeal.Adapter.Error, fn ->
-        RequestSeal.Plug.Verify.init(policy: pending_policy, label: "sig", on_reject: {:halt, 503})
+        RequestSeal.Plug.Verify.init(
+          policy: pending_policy,
+          label: "sig",
+          on_reject: {:halt, 503}
+        )
       end
 
       conn =

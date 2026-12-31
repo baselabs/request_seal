@@ -19,7 +19,9 @@ defmodule RequestSeal.ReplayTest do
   test "commitments reject invalid and duplicate identifiers and malformed scopes" do
     scope = {:principal, "principal"}
     profile = %{name: :rfc9421}
-    assert {:ok, _} = Commitment.key(profile, scope, {:operation, [{~s["@method"], "POST: parameter"}]})
+
+    assert {:ok, _} =
+             Commitment.key(profile, scope, {:operation, [{~s["@method"], "POST: parameter"}]})
 
     for pairs <- [
           [{~s["@method": POST], "parameter"}],
@@ -61,14 +63,17 @@ defmodule RequestSeal.ReplayTest do
     assert identity.salt == salt
 
     assert Base.encode16(identity.value) ==
-             ("3B5D139832B44581E2A24F889C4DD2D2" <> "A387B591CDFB11FB4BE61F5571F699C3")
+             "3B5D139832B44581E2A24F889C4DD2D2" <> "A387B591CDFB11FB4BE61F5571F699C3"
 
     for {profile, scope, expected} <- [
-          {generic, principal, ("9F2FEDB8A56F0132368C1CC1537E79BF" <> "35EFF2CF550B5B3A39183B09B2592577")},
-          {generic, credential, ("9348FF4F9FB5510103B43B8ED12AEFAA" <> "BFD6C10FC0829F6CD2D06A1C94A6B0E2")},
-          {extension, principal, ("B903287B1685D20E5B6CCCC5813CBC86" <> "70F321177D4DB7514237FFC3DB2FBC32")},
+          {generic, principal,
+           "9F2FEDB8A56F0132368C1CC1537E79BF" <> "35EFF2CF550B5B3A39183B09B2592577"},
+          {generic, credential,
+           "9348FF4F9FB5510103B43B8ED12AEFAA" <> "BFD6C10FC0829F6CD2D06A1C94A6B0E2"},
+          {extension, principal,
+           "B903287B1685D20E5B6CCCC5813CBC86" <> "70F321177D4DB7514237FFC3DB2FBC32"},
           {generic, {:key, identity},
-           ("3A0F6BAEE92BB18D0EFC9A97992F95ED" <> "A9FB14C5A867F07C0841E9A0494E6649")}
+           "3A0F6BAEE92BB18D0EFC9A97992F95ED" <> "A9FB14C5A867F07C0841E9A0494E6649"}
         ] do
       assert {:ok, digest} = Commitment.key(profile, scope, nonce)
       assert Base.encode16(digest) == expected
@@ -92,19 +97,18 @@ defmodule RequestSeal.ReplayTest do
     assert {:ok, digest} = Commitment.key(profile, {:key, public}, nonce)
 
     assert Base.encode16(digest) ==
-             ("0FAC128C20334A4ECD0EABB6921564A3" <> "6CEA94141A3992E48E4A228EFF1B9ECE")
+             "0FAC128C20334A4ECD0EABB6921564A3" <> "6CEA94141A3992E48E4A228EFF1B9ECE"
 
     assert {:ok, digest} = Commitment.key(profile, {:key, opaque}, nonce)
 
     assert Base.encode16(digest) ==
-             ("EBB38EB571F12493B3EF34672C66E809" <> "9FAA4158D11C3A8CF2EFE5EC9ECFD47A")
+             "EBB38EB571F12493B3EF34672C66E809" <> "9FAA4158D11C3A8CF2EFE5EC9ECFD47A"
 
     spki = <<0x30, 0x2A, 0x30, 5, 6, 3, 0x2B, 0x65, 0x70, 3, 0x21, 0, raw::binary>>
 
     framed =
-      <<"request-seal replay framed v1", 7::32, "vectors", 7::32, "rfc9421",
-        61::32, "key", 6::32, "public", 44::32, spki::binary, 21::32, "nonce",
-        12::32, "vector-nonce">>
+      <<"request-seal replay framed v1", 7::32, "vectors", 7::32, "rfc9421", 61::32, "key", 6::32,
+        "public", 44::32, spki::binary, 21::32, "nonce", 12::32, "vector-nonce">>
 
     assert {:ok, ^framed} = Commitment.key(profile, {:key, public}, nonce, :framed, "vectors")
     assert Commitment.framed_key?(framed, "vectors")
@@ -140,7 +144,13 @@ defmodule RequestSeal.ReplayTest do
       key_identity_salt: salt,
       freshness: %{clock: fn -> now end, max_age: 60, skew: 0, require_expires: true},
       content: :not_required,
-      replay: %{identifier: :nonce, scope: :key, namespace: "keys", store: ctx.store, timeout: 1000}
+      replay: %{
+        identifier: :nonce,
+        scope: :key,
+        namespace: "keys",
+        store: ctx.store,
+        timeout: 1000
+      }
     }
 
     {:ok, policy} = Policy.new(attrs)
@@ -163,9 +173,8 @@ defmodule RequestSeal.ReplayTest do
 
     # Independently written 32-bit frames for each byte string in the stored key.
     expected =
-      <<"request-seal replay framed v1", 7::32, "vectors", 7::32, "rfc9421", 24::32,
-        "principal", 11::32, "principal-1", 30::32, "operation", 9::32, "\"@method\"",
-        4::32, "POST">>
+      <<"request-seal replay framed v1", 7::32, "vectors", 7::32, "rfc9421", 24::32, "principal",
+        11::32, "principal-1", 30::32, "operation", 9::32, "\"@method\"", 4::32, "POST">>
 
     assert {:ok, ^expected} = Commitment.key(profile, scope, operation, :framed, "vectors")
 

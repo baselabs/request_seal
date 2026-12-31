@@ -754,6 +754,7 @@ defmodule RequestSeal.WebBotAuthTest do
 
   test "directory principal commitments preserve profile and principal bytes" do
     pid = start_supervised!({ETS, max_entries: 10})
+
     replay = %{
       identifier: :nonce,
       scope: :principal,
@@ -771,8 +772,10 @@ defmodule RequestSeal.WebBotAuthTest do
     # Python hashlib over the protocol revision, directory URL and published nonce.
     key =
       Base.decode16!("437C0046D3EBE0A9F538F8056DB79D22" <> "2A707304F9D23B69A4DFE53833D9836C")
+
     assert pending.claim.key == key
     [verification] = Map.values(signatures)
+
     assert {:ok, ^key} =
              RequestSeal.Replay.key(
                message,
@@ -869,6 +872,7 @@ defmodule RequestSeal.WebBotAuthTest do
     credential = %{replay | scope: :credential}
     attrs = Map.merge(policy_attrs(), %{components: p.components, replay: credential})
     assert {:ok, credential_policy} = Policy.new(attrs)
+
     assert_error(
       WebBotAuth.verify(directory, credential_policy),
       :ambiguous_replay_scope,

@@ -124,7 +124,7 @@ defmodule RequestSeal.QuorumTest do
 
     # Python hashlib over the rfc9421 domain and two separately framed principals.
     assert Base.encode16(pending.claim.key) ==
-             ("E072AB97CD2410178279161CEE27FA76" <> "D24B308350C0DF6A7C52755F0E02A9E5")
+             "E072AB97CD2410178279161CEE27FA76" <> "D24B308350C0DF6A7C52755F0E02A9E5"
   end
 
   test "aliases cannot count twice and a rejected threshold leaves the replay store empty", ctx do
