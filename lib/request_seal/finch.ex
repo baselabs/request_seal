@@ -11,11 +11,9 @@ if Code.ensure_loaded?(Finch) do
     ceiling (including empty chunks). Empty chunks are discarded; reaching the
     ceiling returns `:limit` before pulling again, so EOF must arrive sooner. Signing refuses unavailable
     body coverage, `host`, request `req`/`tr` components, conflicting digests, or
-    unfaithful required fields. Caller-supplied Host headers reject with
-    `:invalid_options`, case-insensitively and before body retention or signing;
-    Mint must derive Host from the same URL authority used by the signature
-    ([RFC 9112 Section 3.2](https://www.rfc-editor.org/rfc/rfc9112.html#section-3.2)).
-    Cover `@authority` instead of `host`.
+    unfaithful required fields. A caller-supplied Host must be the only Host
+    header and match the signed authority byte for byte. Cover `@authority`
+    as specified in [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html).
 
     Response helpers keep trailers separate from headers and associate the exact
     supplied request. Streaming callers withhold their own effects until the
@@ -77,13 +75,16 @@ if Code.ensure_loaded?(Finch) do
     evidence. Name-resolution and ALPN failures remain pre-send refusals;
     HTTP/2 background connection failures instead surface as pool errors.
     HTTP/2 receive timeouts measure idle time and still return `:unknown`.
-    Req 0.7.x discards Finch's phase, so its classifier cannot use this rule.
+    Ordinary Req transport discards Finch's phase. See `RequestSeal.Req.attach/2`
+    for the single-attempt mode that preserves it.
 
     ## Parameters
 
       * `result` - the return value of `Finch.request/3`, or any other term.
       * `request` - the exact `Finch.Request` passed to transport, including its
         finalized body. Any other value returns `:unknown`.
+      * `opts` - optional `unknown_statuses:` list of distinct integers in
+        100..599 to add to 502 and 504. Invalid options return `:unknown`.
 
     ## Examples
 
@@ -116,11 +117,13 @@ if Code.ensure_loaded?(Finch) do
         iex> RequestSeal.Finch.classify({:ok, %Finch.Response{status: 200}}, :not_a_request)
         :unknown
     """
-    @spec classify(term(), term()) :: :answered | :refused | :unknown
-    def classify(result, %Finch.Request{body: body}),
-      do: RequestSeal.Adapter.Delivery.classify(result, :finch, body == nil)
+    @spec classify(term(), term(), term()) :: :answered | :refused | :unknown
+    def classify(result, request, opts \\ [])
 
-    def classify(_, _), do: :unknown
+    def classify(result, %Finch.Request{body: body}, opts),
+      do: RequestSeal.Adapter.Delivery.classify(result, :finch, body == nil, opts)
+
+    def classify(_, _, _), do: :unknown
 
     @doc """
     Translates a built Finch request into a lossless `RequestSeal.Message` without signing it.
@@ -129,8 +132,9 @@ if Code.ensure_loaded?(Finch) do
     origin-form target, and an authority that preserves host case and omits the
     default port (80 for HTTP, 443 for HTTPS), matching Mint's Host or `:authority`
     bytes. `@target-uri` uses that spelling; `@authority` normalizes at derivation.
-    Headers keep their order and spelling. A caller-supplied Host header rejects with `:invalid_options`
-    before reading the body. Trailers are `:unavailable`. The request is not sent.
+    Headers keep their order and spelling. A caller Host that does not match
+    the authority or occurs more than once gives `:invalid_options` before
+    reading the body. Trailers are `:unavailable`.
 
     ## Parameters
 
@@ -160,7 +164,7 @@ if Code.ensure_loaded?(Finch) do
       * `{:ok, %RequestSeal.Message{kind: :request}}` - the translated message.
       * `{:error, %RequestSeal.Adapter.Error{stage: :sign}}` - reasons:
         `:invalid_options` (unknown, duplicate, or malformed option, or any
-        caller-supplied Host header),
+        mismatched or duplicate Host header),
         `:invalid_request` (not a Finch request; unsupported scheme, host, or
         port; non-list headers; unsupported body shape; or a value
         `RequestSeal.Message.new/1` rejects, kept as `source`),
@@ -212,8 +216,8 @@ if Code.ensure_loaded?(Finch) do
     metadata, and returned with its headers replaced by the signed field list:
     the original headers in order, then any generated `content-digest` and
     `content-length`, then `Signature-Input` and `Signature`. Iodata bodies become
-    a binary; a retained stream is replaced by its bytes. Caller-supplied Host
-    headers reject case-insensitively before retention or signing. Nothing is sent.
+    a binary; a retained stream is replaced by its bytes. The same Host check
+    as in `request_message/2` runs before retention or signing.
 
     ## Parameters
 
@@ -266,8 +270,8 @@ if Code.ensure_loaded?(Finch) do
 
       * `{:ok, %Finch.Request{}}` - the signed request.
       * `{:error, %RequestSeal.Adapter.Error{stage: :sign}}` - reasons:
-        `:invalid_options` (option, spec, signer, clock value, or caller-supplied
-        Host header; for a handle
+        `:invalid_options` (option, spec, signer, clock value, or mismatched or
+        duplicate Host header; for a handle
         bound to another algorithm, `source` is a `:signer_algorithm_mismatch`
         core error), `:invalid_request` (request translation as in
         `request_message/2`, or a covered `content-length` that disagrees with
@@ -539,16 +543,9 @@ if Code.ensure_loaded?(Finch) do
 
       Signing.ensure(is_list(request.headers), :invalid_request)
 
-      Signing.ensure(
-        not Enum.any?(request.headers, fn
-          {name, _} when is_binary(name) -> String.downcase(name, :ascii) == "host"
-          _ -> false
-        end),
-        :invalid_options
-      )
-
-      {body, snapshot} = Signing.body(request.body, option)
       authority = authority(request)
+      validate_host!(request.headers, authority)
+      {body, snapshot} = Signing.body(request.body, option)
 
       message =
         construct(%{
@@ -569,7 +566,18 @@ if Code.ensure_loaded?(Finch) do
 
     def prepare(_, _), do: Signing.fail(:invalid_request)
 
-    defp authority(request) do
+    @doc false
+    def validate_host!(headers, authority) do
+      values =
+        for {name, value} <- headers, is_binary(name), String.downcase(name, :ascii) == "host" do
+          value
+        end
+
+      Signing.ensure(values in [[], [authority]], :invalid_options)
+    end
+
+    @doc false
+    def authority(request) do
       # Mint 1.11.0: lib/mint/http1.ex:1346-1353 (default_host_header/1),
       # lib/mint/http2.ex:1227-1235, and lib/mint/core/util.ex:20-28 preserve
       # host case, bracket IPv6, and append only non-default ports. Match those

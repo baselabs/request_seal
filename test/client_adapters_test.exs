@@ -8,6 +8,7 @@ defmodule RequestSeal.ClientAdaptersTest do
 
   setup do
     h = Peer.handle()
+    on_exit(fn -> RequestSeal.Custody.release(h) end)
     start_supervised!({Finch, name: __MODULE__.Pool})
     %{handle: h}
   end
@@ -38,6 +39,157 @@ defmodule RequestSeal.ClientAdaptersTest do
       ]
       |> Keyword.merge(adapter_options)
     )
+  end
+
+  test "IPv6 peers verify signed authority in both Req transports and in Finch", %{handle: h} do
+    name = __MODULE__.IPv6Pool
+    start_supervised!(
+      {Finch, name: name, pools: %{default: [conn_opts: [transport_opts: [inet6: true]]]}}
+    )
+
+    {origin, peer} =
+      Peer.start(List.duplicate(%{}, 7), h, Peer.components(), ip: {0, 0, 0, 0, 0, 0, 0, 1})
+
+    authority = "[::1]:#{URI.parse(origin).port}"
+    headers = [{"accept", "text/plain"}, {"host", authority}]
+    adapter = &Req.Finch.run/1
+
+    into = fn {:data, chunk}, {req, response} ->
+      assert req.adapter == adapter
+      assert Req.Request.get_header(req, "host") == []
+      refute Map.has_key?(req.options, :inet6)
+      req = Req.Request.put_header(req, "x-callback", "seen")
+      {:cont, {req, %{response | body: response.body <> chunk}}}
+    end
+
+    for single <- [false, true], destination <- [nil, into, ""] do
+      assert {:ok, req} =
+               request(
+                 origin,
+                 h,
+                 [finch: [name: name], adapter: adapter, redirect: false, into: destination],
+                 single_attempt: single,
+                 verify: :none
+               )
+
+      assert {returned, %Req.Response{status: 200, body: body}} = Req.Request.run_request(req)
+      assert body == Peer.body()
+      assert returned.adapter == adapter
+      assert Req.Request.get_header(returned, "host") == []
+      refute Map.has_key?(returned.options, :inet6)
+
+      if destination == into do
+        assert Req.Request.get_header(returned, "x-callback") == ["seen"]
+      end
+
+      assert_receive {:wire_request, %{authority: ^authority}, {:ok, _}}, 5_000
+    end
+
+    finch = Finch.build(:get, origin <> "/foo?param=Value", headers)
+    assert {:ok, finch} = RequestSeal.Finch.sign(finch, Peer.spec(), h)
+    assert {:ok, %Finch.Response{status: 200}} = Finch.request(finch, name)
+    assert_receive {:wire_request, %{authority: ^authority}, {:ok, _}}, 5_000
+    Peer.finish(peer)
+  end
+
+  test "Req keeps caller IPv6 fields and rejects overrides of the signed destination",
+       %{handle: h} do
+    name = __MODULE__.IPv6HostPool
+    start_supervised!(
+      {Finch, name: name, pools: %{default: [conn_opts: [transport_opts: [inet6: true]]]}}
+    )
+
+    {origin, peer} = Peer.start([%{}, %{}], h, Peer.components(), ip: {0, 0, 0, 0, 0, 0, 0, 1})
+    port = URI.parse(origin).port
+    authority = "[::1]:#{port}"
+    test_pid = self()
+
+    for single <- [false, true] do
+      into = fn {:data, _chunk}, {req, response} ->
+        assert Req.Request.get_header(req, "host") == [authority]
+        assert req.options.inet6 == true
+        {:cont, {req, response}}
+      end
+
+      opts = [finch: [name: name], redirect: false, inet6: true, into: into]
+
+      assert {:ok, req} = request(origin, h, opts, single_attempt: single, verify: :none)
+
+      req = Req.Request.put_header(req, "host", authority)
+      assert {returned, %Req.Response{status: 200}} = Req.Request.run_request(req)
+      assert Req.Request.get_header(returned, "host") == [authority]
+      assert returned.options.inet6 == true
+      assert_receive {:wire_request, %{authority: ^authority}, {:ok, _}}, 5_000
+    end
+
+    Peer.finish(peer)
+
+    {origin, peer} = Peer.start([%{}], h, Peer.components(), ip: {0, 0, 0, 0, 0, 0, 0, 1})
+    port = URI.parse(origin).port
+    authority = "[::1]:#{port}"
+
+    producer = fn req ->
+      send(test_pid, :retained)
+      {:done, req}
+    end
+
+    clock = fn ->
+      send(test_pid, :signing)
+      System.system_time(:second)
+    end
+
+    for single <- [false, true],
+        {target, headers, ipv6} <- [
+          {origin, [authority, authority], true},
+          {origin, ["[::1]"], true},
+          {origin, [authority], false},
+          {"http://localhost:#{port}", ["LOCALHOST:#{port}"], true}
+        ] do
+      assert {:ok, req} =
+               request(
+                 target,
+                 h,
+                 [finch: [name: name], inet6: ipv6, redirect: false, body: producer],
+                 single_attempt: single,
+                 request_body: {:retain, 100},
+                 verify: :none,
+                 clock: clock
+               )
+
+      req = %{req | headers: Req.Fields.new(Enum.map(headers, &{"host", &1}))}
+      assert {:error, %Error{reason: :invalid_options, stage: :sign}} = Req.request(req)
+      refute_received :retained
+      refute_received :signing
+    end
+
+    assert_receive :no_connection, 1_500
+    Peer.finish(peer)
+  end
+
+  test "both Req transports consume an unretained enumerable once and send its exact bytes",
+       %{handle: h} do
+    components = ~s[("@method" "@target-uri" "@authority")]
+    {origin, peer} = Peer.start([%{}, %{}], h, components, verify_digest: false)
+    spec = %{Peer.spec(components) | digest: nil}
+    owner = self()
+
+    for single <- [false, true] do
+      body =
+        Stream.map(["first-", "second"], fn chunk ->
+          send(owner, {:enumerated, chunk})
+          chunk
+        end)
+
+      opts = [method: :post, body: body, headers: [{"content-length", "12"}], redirect: false]
+      assert {:ok, req} = request(origin, h, opts, single_attempt: single, sign: spec)
+      assert {:ok, %Req.Response{status: 200}} = Req.request(req)
+      assert_receive {:wire_request, %{body: %{bytes: "first-second"}}, {:ok, _}}, 5_000
+      assert_received {:enumerated, "first-"}
+      assert_received {:enumerated, "second"}
+      refute_received {:enumerated, _}
+    end
+
+    Peer.finish(peer)
   end
 
   test "Req and Finch forward denial to custody before dispatch", %{handle: response_signer} do
@@ -449,10 +601,10 @@ defmodule RequestSeal.ClientAdaptersTest do
     }
 
     for headers <- [
-          [{"host", "example.com"}],
           [{"Host", "elsewhere.example"}],
-          [{"hOsT", "example.com"}],
-          [{"HOST", "example.com"}, {"host", "elsewhere.example"}]
+          [{"hOsT", "Example.com"}],
+          [{"host", "example.com:443"}],
+          [{"HOST", "example.com"}, {"host", "example.com"}]
         ] do
       r = Finch.build(:post, "https://example.com/", headers, {:stream, producer})
 
@@ -465,8 +617,9 @@ defmodule RequestSeal.ClientAdaptersTest do
       assert :atomics.get(calls, 1) == 0
     end
 
-    r = Finch.build(:post, "https://example.com/", [], "body")
+    r = Finch.build(:post, "https://example.com/", [{"hOsT", "example.com"}], "body")
     assert {:ok, signed} = RequestSeal.Finch.sign(r, Peer.spec("()"), h)
+    assert [{"hOsT", "example.com"} | _] = signed.headers
     assert Enum.any?(signed.headers, fn {name, _} -> name == "Signature" end)
   end
 
@@ -1057,6 +1210,98 @@ defmodule RequestSeal.ClientAdaptersTest do
     assert {:error, %Error{reason: :unsupported_delivery}} = Req.request(req)
     assert_receive :no_connection, 1_500
     Peer.finish(task)
+  end
+
+  test "a retained body function cannot remove signing or enable another attempt", %{handle: h} do
+    {origin, peer} = Peer.start([%{}], h)
+    owner = self()
+
+    changes = [
+      {:not_final_step,
+       fn req ->
+         %{req | request_steps: Keyword.delete(req.request_steps, :request_seal_sign)}
+       end},
+      {:unsupported_delivery,
+       fn req ->
+         %{req | response_steps: Keyword.delete(req.response_steps, :request_seal_verify)}
+       end},
+      {:single_attempt_required, fn req -> put_in(req.options[:retry], :transient) end},
+      {:single_attempt_required, fn req -> put_in(req.options[:follow_redirects], true) end}
+    ]
+
+    for single <- [false, true], {reason, change} <- changes do
+      body = fn req ->
+        send(owner, :retained)
+        {:done, change.(req)}
+      end
+
+      assert {:ok, req} =
+               request(origin, h, [body: body, redirect: false],
+                 single_attempt: single,
+                 request_body: {:retain, 100},
+                 clock: fn -> send(owner, :signing) end,
+                 on_signed: fn _ -> send(owner, :callback) end
+               )
+
+      assert {:error, %Error{reason: ^reason, stage: :sign, attempt: 1}} = Req.request(req)
+      assert_received :retained
+      refute_received :signing
+      refute_received :callback
+    end
+
+    assert_receive :no_connection, 1_500
+    Peer.finish(peer)
+  end
+
+  test "Req revalidates the complete verification options before buffering and verification",
+       %{handle: h} do
+    {origin, peer} = Peer.start([%{}], h)
+    policy = Peer.policy(Peer.response_components(), h, :headers, self())
+    verify = %{policy: policy, label: "res", max_stream_bytes: 1}
+    owner = self()
+
+    for invalid <- [
+          %{verify | max_stream_bytes: :infinity},
+          %{verify | label: "INVALID"},
+          Map.put(verify, :unexpected, true),
+          %{verify | policy: :invalid}
+        ] do
+      assert {:ok, req} =
+               request(origin, h, [],
+                 verify: verify,
+                 clock: fn -> send(owner, :signing) end
+               )
+
+      mutate = fn req ->
+        put_in(req.private.request_seal.options[:verify], invalid)
+      end
+
+      steps = List.insert_at(req.request_steps, -2, {:mutate_verify, mutate})
+
+      assert {:error, %Error{reason: :invalid_options, stage: :sign}} =
+               Req.request(%{req | request_steps: steps})
+
+      refute_received :signing
+    end
+
+    assert_receive :no_connection, 1_500
+    Peer.finish(peer)
+
+    {origin, peer} = Peer.start([%{}], h)
+    assert {:ok, req} = request(origin, h, [], verify: :none)
+
+    req =
+      Req.Request.prepend_response_steps(req,
+        mutate_verify: fn {req, response} ->
+          verify = %{verify | max_stream_bytes: :infinity}
+          {put_in(req.private.request_seal.options[:verify], verify), response}
+        end
+      )
+
+    assert {:error, %Error{reason: :invalid_options, stage: :verify}} = Req.request(req)
+    assert_receive {:wire_request, _, {:ok, _}}, 5_000
+    refute_received :resolved
+    Peer.finish(peer)
   end
 
   test "retaining a body function cannot replace the signed transport", %{handle: h} do

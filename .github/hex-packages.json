@@ -156,6 +156,7 @@
       "lib/request_seal/replay/receipt.ex",
       "lib/request_seal/replay/store.ex",
       "lib/request_seal/req.ex",
+      "lib/request_seal/req/transport.ex",
       "lib/request_seal/signature_base.ex",
       "lib/request_seal/signature_base/error.ex",
       "lib/request_seal/signature_fields.ex",

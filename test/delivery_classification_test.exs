@@ -1,9 +1,12 @@
 Code.require_file("support/http_signature_peer_helper.exs", __DIR__)
+Code.require_file("support/discovery_peer_helper.exs", __DIR__)
 
 defmodule RequestSeal.DeliveryClassificationTest do
   use ExUnit.Case, async: false
+  alias RequestSeal.DiscoveryPeer, as: TLS
   alias RequestSeal.HTTPSignaturePeer, as: Peer
   alias RequestSeal.Adapter.Error
+  alias RequestSeal.{Journal, Message}
 
   setup do
     handle = Peer.handle()
@@ -21,6 +24,26 @@ defmodule RequestSeal.DeliveryClassificationTest do
       assert classify(client, result, request) ==
                if(status in [502, 504], do: :unknown, else: :answered)
 
+      assert classify(client, result, request, unknown_statuses: [503]) ==
+               if(status == 200, do: :answered, else: :unknown)
+
+      for opts <- [
+            [unknown_statuses: [503, 503]],
+            [unknown_statuses: [99]],
+            [unknown_statuses: [600]],
+            [unknown_statuses: [503.0]],
+            [unknown_statuses: [503 | 504]],
+            [unknown_statuses: :all],
+            [unknown_statuses: [], unknown_statuses: []],
+            [unrecognized: true],
+            %{unknown_statuses: [503]}
+          ] do
+        assert classify(client, result, request, opts) == :unknown
+      end
+
+      assert classify(client, result, request, unknown_statuses: Enum.to_list(100..599)) ==
+               :unknown
+
       assert_receive {:wire_request, _, {:ok, _}}
       Peer.finish(task)
     end
@@ -32,7 +55,7 @@ defmodule RequestSeal.DeliveryClassificationTest do
     {:ok, {_, port}} = :inet.sockname(listener)
     :ok = :gen_tcp.close(listener)
 
-    for client <- [:req, :finch], body <- [nil, "", Peer.body()] do
+    for client <- [:req, :single_req, :finch], body <- [nil, "", Peer.body()] do
       {result, request} =
         send_request(client, "http://127.0.0.1:#{port}", handle, [], __MODULE__.Pool, body)
 
@@ -40,6 +63,13 @@ defmodule RequestSeal.DeliveryClassificationTest do
         :finch ->
           assert {:error, %Finch.TransportError{reason: :econnrefused, phase: :connect}} = result
           assert classify(client, result, request) == :refused
+
+        :single_req ->
+          assert {:error, %Error{reason: :request_not_sent, stage: :transport, attempt: 1}} =
+                   result
+
+          assert classify(client, result, request) == :refused
+          assert classify(client, result, request, unknown_statuses: [503, 503]) == :unknown
 
         :req ->
           assert {:error, %Req.TransportError{reason: :econnrefused} = error} = result
@@ -50,13 +80,14 @@ defmodule RequestSeal.DeliveryClassificationTest do
   end
 
   # RFC 6761 Section 6.4: names under .invalid never resolve.
-  test "a name that cannot resolve refuses before any connection", %{handle: handle} do
-    for client <- [:req, :finch], body <- [nil, "", Peer.body()] do
+  test "name resolution refuses only with Finch evidence", %{handle: handle} do
+    for client <- [:req, :single_req, :finch], body <- [nil, "", Peer.body()] do
       {result, request} =
         send_request(client, "http://request-seal.invalid", handle, [], __MODULE__.Pool, body)
 
-      assert {:error, %{reason: :nxdomain}} = result
-      assert classify(client, result, request) == :refused
+      reason = if client == :single_req, do: :request_not_sent, else: :nxdomain
+      assert {:error, %{reason: ^reason}} = result
+      assert classify(client, result, request) == if(client == :req, do: :unknown, else: :refused)
     end
   end
 
@@ -100,11 +131,18 @@ defmodule RequestSeal.DeliveryClassificationTest do
                redirect: {:allow, [destination]}
              )
 
-    assert {:error, %Error{reason: :transport_failed, stage: :transport, attempt: 2}} =
-             result = Req.request(observe_errors(request))
+    owner = self()
 
-    assert {:error, %Error{source: nil, retryable: false}} = result
-    assert_receive {:attempt_error, 2, %Req.TransportError{reason: :nxdomain}}
+    request =
+      Req.Request.prepend_error_steps(request,
+        halt_on_error: fn {request, error} ->
+          send(owner, {:halted_at, request.private.request_seal.attempt})
+          Req.Request.halt(request, error)
+        end
+      )
+
+    assert {:error, %Req.TransportError{reason: :nxdomain}} = result = Req.request(request)
+    assert_receive {:halted_at, 2}
     assert_receive {:wire_request, %{method: "POST"}, {:ok, _}}
     assert RequestSeal.Req.classify(result) == :unknown
     Peer.finish(task)
@@ -160,7 +198,7 @@ defmodule RequestSeal.DeliveryClassificationTest do
           end
         )
 
-      assert {:error, %Error{reason: :transport_failed, stage: :transport, attempt: 2}} =
+      assert {:error, %Req.TransportError{reason: :nxdomain}} =
                result = Req.request(observe_errors(request))
 
       assert_receive {:attempt_error, 2, %Req.TransportError{reason: :nxdomain}}
@@ -195,19 +233,6 @@ defmodule RequestSeal.DeliveryClassificationTest do
     Peer.finish(task)
   end
 
-  test "removing the delivery error step refuses before transport", c do
-    {origin, task} = Peer.start([%{}], c.handle)
-    assert {:ok, request} = req_request(origin, c.handle)
-    steps = Keyword.delete(request.error_steps, :request_seal_delivery)
-
-    assert {:error, %Error{reason: :unsupported_delivery, stage: :sign, attempt: 1}} =
-             result = Req.request(%{request | error_steps: steps})
-
-    assert RequestSeal.Req.classify(result) == :refused
-    assert_receive :no_connection, 1_500
-    Peer.finish(task)
-  end
-
   test "an accepted signed request without a response has unknown delivery", %{handle: handle} do
     for client <- [:req, :finch] do
       {origin, task} = Peer.start([:hold], handle)
@@ -236,6 +261,170 @@ defmodule RequestSeal.DeliveryClassificationTest do
       assert_receive {:wire_request, %{body: %{bytes: body}}, {:ok, _}}
       assert body == Peer.body()
       Peer.finish(task)
+    end
+  end
+
+  test "signed callbacks require retries and redirects to be disabled", %{handle: handle} do
+    origin = "http://127.0.0.1"
+    callback = fn _signed -> :ok end
+
+    for opts <- [[retry: :transient], [redirect: true], [follow_redirects: true]] do
+      for seal_opts <- [[on_signed: callback], [single_attempt: true]] do
+        assert {:error, %Error{reason: :single_attempt_required, stage: :attach}} =
+                 req_request(origin, handle, opts, seal_opts)
+      end
+    end
+
+    for opts <- [[on_signed: nil], [on_signed: fn -> :ok end], [single_attempt: :yes]] do
+      assert {:error, %Error{reason: :invalid_options, stage: :attach}} =
+               req_request(origin, handle, [], opts)
+    end
+  end
+
+  test "callback failure sends no bytes and preserves only attempts that were recorded", c do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
+    on_exit(fn -> :gen_tcp.close(listener) end)
+    {:ok, {_, port}} = :inet.sockname(listener)
+    origin = "http://127.0.0.1:#{port}"
+    journal = start_supervised!({Journal.ETS, max_entries: 8}) |> Journal.ETS.store()
+    opts = [timeout: 1_000]
+    namespace = "orders"
+
+    failures = [
+      fn -> {:error, :journal_rejected} end,
+      fn -> raise "callback failed" end,
+      fn -> exit(:callback_failed) end,
+      fn -> throw({:adapter, :invalid_options, "callback failed"}) end
+    ]
+
+    for {fail, index} <- Enum.with_index(failures), written? <- [false, true] do
+      key = ~s["order-#{index}-#{written?}"]
+      headers = [{"idempotency-key", key}]
+      body = Peer.body()
+
+      {:ok, message} = Message.request("POST", origin <> "/foo?param=Value", headers, body)
+
+      assert {:ok, entry} =
+               Journal.entry(message,
+                 namespace: namespace,
+                 operation_key: key,
+                 retain_until: System.system_time(:second) + 60
+               )
+
+      assert :recorded = Journal.record(journal, entry, opts)
+      owner = self()
+
+      callback = fn signed ->
+        if written? do
+          send(owner, {:journal_write, Journal.sent(journal, entry, signed, opts)})
+        end
+
+        fail.()
+      end
+
+      assert {:ok, request} =
+               req_request(
+                 origin,
+                 c.handle,
+                 [method: :post, body: body, headers: headers ++ [{"accept", "text/plain"}]],
+                 on_signed: callback,
+                 single_attempt: written?
+               )
+
+      assert {:error, %Error{reason: :signing_failed, stage: :sign, attempt: 1, source: nil}} =
+               result = Req.request(request)
+
+      assert RequestSeal.Req.classify(result) == :refused
+      assert {:ok, loaded} = Journal.load(journal, namespace, key, opts)
+
+      if written? do
+        assert_received {:journal_write, {:ok, 1}}
+        assert [{1, _, _, nil}] = loaded.attempts
+        assert :classified = Journal.outcome(journal, entry, 1, :refused, opts)
+        assert {:ok, %{attempts: [{1, _, _, :refused}]}} =
+                 Journal.load(journal, namespace, key, opts)
+      else
+        assert loaded.attempts == []
+      end
+    end
+
+    assert {:error, :timeout} = :gen_tcp.accept(listener, 100)
+    :ok = :gen_tcp.close(listener)
+  end
+
+  test "single attempt preserves proof of a failed TLS handshake", %{handle: handle} do
+    owner = self()
+    peer = TLS.start(fn _, _ -> send(owner, :received_http) end)
+    origin = "https://127.0.0.1:#{peer.port}"
+
+    {result, request} = send_request(:finch, origin, handle)
+    assert {:error, %Finch.TransportError{reason: {:tls_alert, _}, phase: :connect}} = result
+    assert classify(:finch, result, request) == :refused
+
+    {result, request} = send_request(:req, origin, handle)
+    assert {:error, %Req.TransportError{reason: {:tls_alert, _}}} = result
+    assert classify(:req, result, request) == :unknown
+
+    {result, request} = send_request(:single_req, origin, handle)
+    assert {:error, %Error{reason: :request_not_sent, stage: :transport, source: nil}} = result
+    assert classify(:single_req, result, request) == :refused
+    refute_receive :received_http
+    TLS.stop(peer)
+  end
+
+  test "a peer that closes after reading part of the upload leaves both Req modes unknown", c do
+    for single <- [false, true] do
+      {:ok, listener} =
+        :gen_tcp.listen(0, [:binary, active: false, packet: :line, ip: {127, 0, 0, 1}])
+
+      {:ok, {_, port}} = :inet.sockname(listener)
+      on_exit(fn -> :gen_tcp.close(listener) end)
+
+      owner = self()
+      ref = make_ref()
+      prefix = "partial-body"
+      rest = String.duplicate("r", 128_000)
+
+      peer =
+        Task.async(fn ->
+          {:ok, conn} = :gen_tcp.accept(listener, 5_000)
+
+          try do
+            read_request_head(conn)
+            :ok = :inet.setopts(conn, packet: :raw)
+            assert {:ok, ^prefix} = :gen_tcp.recv(conn, byte_size(prefix), 5_000)
+            send(owner, {:partial_upload, ref})
+          after
+            :gen_tcp.close(conn)
+          end
+        end)
+
+      stream =
+        Stream.map([prefix, rest], fn
+          ^prefix ->
+            prefix
+
+          ^rest ->
+            assert_receive {:partial_upload, ^ref}, 5_000
+            Task.await(peer)
+            rest
+        end)
+
+      headers = [{"content-length", Integer.to_string(byte_size(prefix) + byte_size(rest))}]
+      spec = %{Peer.spec(~s[("@method" "@target-uri")]) | digest: nil}
+
+      assert {:ok, request} =
+               req_request(
+                 "http://127.0.0.1:#{port}",
+                 c.handle,
+                 [method: :post, body: stream, headers: headers],
+                 sign: spec,
+                 single_attempt: single
+               )
+
+      assert {:error, %Req.TransportError{}} = result = Req.request(request)
+      assert RequestSeal.Req.classify(result) == :unknown
+      :ok = :gen_tcp.close(listener)
     end
   end
 
@@ -269,18 +458,15 @@ defmodule RequestSeal.DeliveryClassificationTest do
       )
     )
 
-    for client <- [:req, :finch],
+    for client <- [:req, :single_req, :finch],
         frame <- [:rst_stream, :goaway],
         body <- [nil, "", Peer.body()] do
       {origin, task} = h2_peer(frame)
       {result, request} = send_request(client, origin, c.handle, [], __MODULE__.H2Pool, body)
       assert {:error, _} = result
       assert request.body == body
-      assert classify(client, result, request) == if(body == nil, do: :refused, else: :unknown)
-
-      if client == :req and body != nil do
-        assert {:error, %Error{reason: :transport_failed, stage: :transport, attempt: 1}} = result
-      end
+      verdict = if client != :req and body == nil, do: :refused, else: :unknown
+      assert classify(client, result, request) == verdict
 
       assert_receive {:h2_stream, stream_id} when stream_id > 0
       send(task.pid, :stop)
@@ -289,7 +475,11 @@ defmodule RequestSeal.DeliveryClassificationTest do
   end
 
   test "a hidden HTTP/2 rerun cannot erase the first partially sent request", c do
-    for {client, pool} <- [{:req, __MODULE__.ReqH2Pool}, {:finch, __MODULE__.FinchH2Pool}] do
+    for {client, pool} <- [
+          {:req, __MODULE__.ReqH2Pool},
+          {:single_req, __MODULE__.SingleReqH2Pool},
+          {:finch, __MODULE__.FinchH2Pool}
+        ] do
       {origin, task} = h2_rerun_peer()
 
       start_supervised!(
@@ -326,9 +516,12 @@ defmodule RequestSeal.DeliveryClassificationTest do
       assert classify(client, result, request) == :unknown
 
       case client do
-        :req ->
-          assert {:error, %Error{reason: :transport_failed, stage: :transport, attempt: 1}} =
-                   result
+        client when client in [:req, :single_req] ->
+          assert {:error,
+                  %Req.HTTPError{
+                    protocol: :http2,
+                    reason: {:server_closed_request, :refused_stream}
+                  }} = result
 
         :finch ->
           assert {:error,
@@ -376,7 +569,8 @@ defmodule RequestSeal.DeliveryClassificationTest do
       for reason <- [:nxdomain, :protocol_not_negotiated, {:bad_alpn_protocol, "other"}],
           body <- [nil, "", "body"] do
         result = {:error, struct!(transport, reason: reason)}
-        assert classify(client, result, %{request | body: body}) == :refused
+        verdict = if client == :finch, do: :refused, else: :unknown
+        assert classify(client, result, %{request | body: body}) == verdict
       end
 
       for reason <- [
@@ -418,7 +612,7 @@ defmodule RequestSeal.DeliveryClassificationTest do
           :connection_not_ready
         ] do
       result = {:error, %Req.HTTPError{protocol: :http2, reason: reason}}
-      assert RequestSeal.Req.classify(result) == :refused
+      assert RequestSeal.Req.classify(result) == :unknown
     end
 
     for type <- [Finch.HTTPError, Mint.HTTPError],
@@ -434,7 +628,7 @@ defmodule RequestSeal.DeliveryClassificationTest do
       assert RequestSeal.Finch.classify(result, request) == :unknown
     end
 
-    for reason <- [:disconnected, :connection_not_ready] do
+    for reason <- [:disconnected, :connection_not_ready, :pool_not_available] do
       result = {:error, Finch.Error.exception(reason)}
       assert RequestSeal.Finch.classify(result, request) == :refused
 
@@ -461,6 +655,8 @@ defmodule RequestSeal.DeliveryClassificationTest do
           {:ok, %{status: 200}},
           {:error, %{reason: :econnrefused}},
           {:error, Finch.Error.exception(:read_only)},
+          {:error, Finch.Error.exception(:could_not_connect)},
+          {:error, Error.new(:request_not_sent, :req, :transport, 2)},
           {:error,
            %Mint.HTTPError{
              module: Mint.HTTP2,
@@ -474,8 +670,13 @@ defmodule RequestSeal.DeliveryClassificationTest do
     end
   end
 
-  defp classify(:req, result, _request), do: RequestSeal.Req.classify(result)
-  defp classify(:finch, result, request), do: RequestSeal.Finch.classify(result, request)
+  defp classify(client, result, request, opts \\ [])
+
+  defp classify(client, result, _request, opts) when client in [:req, :single_req],
+    do: RequestSeal.Req.classify(result, opts)
+
+  defp classify(:finch, result, request, opts),
+    do: RequestSeal.Finch.classify(result, request, opts)
 
   defp send_request(client, origin, handle, opts \\ [], pool \\ __MODULE__.Pool, body \\ nil) do
     url = origin <> "/foo?param=Value"
@@ -483,8 +684,10 @@ defmodule RequestSeal.DeliveryClassificationTest do
     method = if body == nil, do: :get, else: :post
 
     case client do
-      :req ->
-        case req_request(origin, handle, finch: [name: pool], method: method, body: body) do
+      client when client in [:req, :single_req] ->
+        options = [finch: [name: pool], method: method, body: body]
+
+        case req_request(origin, handle, options, single_attempt: client == :single_req) do
           {:ok, request} -> {Req.request(request, opts), request}
           error -> {error, nil}
         end
@@ -532,6 +735,13 @@ defmodule RequestSeal.DeliveryClassificationTest do
         {request, error}
       end
     )
+  end
+
+  defp read_request_head(socket) do
+    case :gen_tcp.recv(socket, 0, 5_000) do
+      {:ok, "\r\n"} -> :ok
+      {:ok, _line} -> read_request_head(socket)
+    end
   end
 
   defp h2_rerun_peer do

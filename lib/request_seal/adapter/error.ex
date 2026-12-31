@@ -10,10 +10,10 @@ defmodule RequestSeal.Adapter.Error do
   `:unsupported_component` (transport cannot faithfully supply a component),
   `:body_unavailable` (required bytes not retained), `:digest_conflict` (caller
   digest disagrees), `:limit` (retention/resource bound), `:signing_failed`
-  (custody or signing rejection), `:transport_failed` (Req transport failed on
-  a later attempt, or an HTTP/2 refusal with a non-nil sent body left earlier
-  delivery unknown), and `:response_rejected`
-  (verification failed).
+  (custody, signing, or signed-message callback rejection),
+  `:single_attempt_required` (Req retries or redirects are enabled, or a
+  second signing attempt was requested), `:request_not_sent` (the peer did
+  not process the request), and `:response_rejected` (verification failed).
   Plug also reports `:not_captured`, `:already_verified`, `:parser_order`,
   `:untrusted_proxy`, and `:request_rejected` (with a bounded core source error).
   Scope reports `:unverified`, `:path_not_covered`, `:path_rewritten`,
@@ -35,14 +35,9 @@ defmodule RequestSeal.Adapter.Error do
   Plug uses zero for capture, request verification, and option errors, and one
   for response signing. Req attach errors use zero.
 
-  Req's error step reports transport failures on attempt two or later, or
-  HTTP/2 stream or pool refusals with a non-nil sent Finch body on any attempt,
-  as `:transport_failed` at stage `:transport`, with the final signing attempt
-  number and `source: nil`. Even an empty binary body is non-nil. These errors
-  retain no framework exception or transport details and classify as unknown
-  delivery: Finch may have discarded and rerun a partially sent HTTP/2 request
-  within one signing attempt. Other first-attempt transport errors keep Req's
-  own error shape. A later signing failure also classifies as unknown delivery.
+  Req reports `:request_not_sent` at stage `:transport`, attempt one, when
+  Finch supplies proof. For an HTTP/2 stream refusal the peer may have
+  received the headers before refusing to process the request.
   """
   @derive {Inspect, only: [:reason, :adapter, :stage, :attempt, :retryable, :correlation]}
   defexception [:reason, :adapter, :stage, :attempt, :source, :correlation, retryable: false]
@@ -58,7 +53,8 @@ defmodule RequestSeal.Adapter.Error do
           | :digest_conflict
           | :limit
           | :signing_failed
-          | :transport_failed
+          | :single_attempt_required
+          | :request_not_sent
           | :response_rejected
           | :not_captured
           | :already_verified

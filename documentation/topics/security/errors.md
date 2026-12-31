@@ -32,22 +32,16 @@ match `layer` first: it names the check that rejected the message (`:input`, `:f
 custody failure in `source`; an adapter's `:request_rejected` or `:response_rejected` keeps the
 core error in `source`.
 
-On Req attempt two or later, RequestSeal's final error step returns `{:error,
-%RequestSeal.Adapter.Error{reason: :transport_failed, adapter: :req, stage: :transport, attempt: n,
-source: nil}}`. It discards the framework exception and its details after Req has decided whether to
-retry. An HTTP/2 stream or pool refusal with a non-nil sent Finch body produces this error on any
-attempt, including attempt one: Finch can discard and rerun a partially sent body internally.
+On a single-attempt Req request, `:request_not_sent` at stage `:transport`
+means the peer did not process the request. An HTTP/2 stream refusal can have
+this result after the peer receives headers. Ordinary Req transport and HTTP
+errors give unknown delivery because they describe only the last attempt.
 
-Even `""` is non-nil; a nil body rules out that earlier send. Other first-attempt transport errors retain
-Req's own shape. A later signing refusal still has its original reason at stage `:sign` and its final
-attempt number. Both mean unknown delivery for the whole call: an earlier redirect or retry attempt may
-already have sent the operation. Use `RequestSeal.Req.classify/1` for delivery evidence before repeating
-an operation; the adapter error's `retryable: false` remains unchanged.
-
-For Finch, pass the result and the exact sent `Finch.Request` to `RequestSeal.Finch.classify/2`. It
-applies the same HTTP/2 body rule, and a non-request second argument returns unknown delivery. Raw DNS
-and ALPN failures remain pre-send refusals; HTTP/2 background connection failures surface as pool errors
-subject to the body rule.
+For journaled sends, `:single_attempt_required` means the Req retry or
+redirect settings permit another attempt, the legacy redirect option is
+present, or the call already ran a signing attempt. A callback refusal
+gives `:signing_failed` with `source: nil`. See
+[delivery classification](../../tutorials/req-and-finch.md#classify-delivery-before-retrying).
 
 ## Log safely
 
@@ -319,7 +313,7 @@ module's `reason` type. Each module documents their meanings.
 
 ### RequestSeal.Adapter.Error
 
-`:invalid_options`, `:invalid_request`, `:not_final_step`, `:cross_origin_redirect`, `:unsupported_delivery`, `:unsupported_component`, `:body_unavailable`, `:digest_conflict`, `:limit`, `:signing_failed`, `:transport_failed`, `:response_rejected`, `:not_captured`, `:already_verified`, `:parser_order`, `:untrusted_proxy`, `:request_rejected`, `:already_scoped`, `:ambiguous_path`, `:body_uninspected`, `:invalid_query`, `:invalid_scope`, `:path_not_covered`, `:path_rewritten`, `:scope_in_body`, `:scope_in_header`, `:scope_in_query`, `:template_mismatch`, `:tenant_lookup_timeout`, `:tenant_mismatch`, `:unverified`.
+`:invalid_options`, `:invalid_request`, `:not_final_step`, `:cross_origin_redirect`, `:unsupported_delivery`, `:unsupported_component`, `:body_unavailable`, `:digest_conflict`, `:limit`, `:signing_failed`, `:single_attempt_required`, `:request_not_sent`, `:response_rejected`, `:not_captured`, `:already_verified`, `:parser_order`, `:untrusted_proxy`, `:request_rejected`, `:already_scoped`, `:ambiguous_path`, `:body_uninspected`, `:invalid_query`, `:invalid_scope`, `:path_not_covered`, `:path_rewritten`, `:scope_in_body`, `:scope_in_header`, `:scope_in_query`, `:template_mismatch`, `:tenant_lookup_timeout`, `:tenant_mismatch`, `:unverified`.
 
 ### RequestSeal.Crypto.Error
 

@@ -1,10 +1,10 @@
 --- a/lib/request_seal/adapter/delivery.ex
 +++ b/lib/request_seal/adapter/delivery.ex
-@@ -69,6 +69,7 @@
-   # Mint 1.11.0 lib/mint/http2.ex HTTP2.negotiate/4:1369-1377 precedes requests.
+@@ -92,6 +92,7 @@
+   defp transport(:nxdomain), do: :refused
    defp transport(:protocol_not_negotiated), do: :refused
    defp transport({:bad_alpn_protocol, protocol}) when is_binary(protocol), do: :refused
 +  defp transport(reason) when reason in [:closed, :econnreset], do: :refused
    defp transport(_), do: :unknown
 
-   # Mint 1.11.0 lib/mint/http2.ex HTTP2.handle_rst_stream/3:2426 reports the
+   # Mint reports a stream reset's code, or :unprocessed above GOAWAY's

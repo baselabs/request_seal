@@ -1,11 +1,11 @@
 --- a/lib/request_seal/adapter/delivery.ex
 +++ b/lib/request_seal/adapter/delivery.ex
-@@ -26,7 +26,7 @@
-         adapter,
-         _bodyless?
-       ),
--      do: :refused
-+      do: :unknown
+@@ -44,7 +44,7 @@
+          _bodyless?,
+          _statuses
+        ),
+-       do: :refused
++       do: :unknown
 
-   # Finch 0.25.0 lib/finch/http1/conn.ex Conn.connect/2:53-68 sets :connect
-   # only after Mint.HTTP.connect/4 fails, before Pool.request/6 calls
+   defp evidence(
+          {:error,

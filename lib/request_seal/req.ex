@@ -9,8 +9,9 @@ if Code.ensure_loaded?(Req) do
       :into,
       :digest,
       :delivery_error,
+      :adapter,
       attempt: 0,
-      bodyless?: false,
+      transport_values?: false,
       appended: [],
       chunks: [],
       bytes: 0,
@@ -30,12 +31,6 @@ if Code.ensure_loaded?(Req) do
     rejects before transport. Only Req's Finch adapter is supported; framework
     hooks that can mutate transport bytes after signing reject. No pool, server,
     or background fetch starts.
-
-    A final error step records transport failures on later attempts, or HTTP/2
-    refusals with a non-nil sent body on any attempt, as a bounded
-    `RequestSeal.Adapter.Error` with reason `:transport_failed`, stage
-    `:transport`, and the final signing attempt number. These failures cannot
-    establish that earlier Req or internal Finch attempts sent nothing.
 
     Each signed attempt preserves host case and omits the scheme's default port
     through `RequestSeal.Finch`, matching Mint's Host or `:authority` bytes for
@@ -65,7 +60,7 @@ if Code.ensure_loaded?(Req) do
     """
     alias RequestSeal.{Digest, Policy, SignatureFields, Verification}
     alias RequestSeal.Adapter.{Error, Signing}
-    alias RequestSeal.Req.State
+    alias RequestSeal.Req.{State, Transport}
 
     @keys [
       :sign,
@@ -75,7 +70,9 @@ if Code.ensure_loaded?(Req) do
       :redirect,
       :request_body,
       :verify,
-      :credential_headers
+      :credential_headers,
+      :on_signed,
+      :single_attempt
     ]
     @req_options [
       :user_agent,
@@ -107,6 +104,7 @@ if Code.ensure_loaded?(Req) do
       :cache,
       :cache_dir,
       :finch,
+      :inet6,
       :request_timeout,
       :receive_timeout,
       :pool_timeout,
@@ -118,64 +116,45 @@ if Code.ensure_loaded?(Req) do
     @doc """
     Classify delivery evidence in a request result, for any term without raising.
 
-    `:answered` means an integer HTTP status was returned, except 502 and 504:
-    those gateway responses leave origin processing unknown (RFC 9110 Sections
-    15.6.3 and 15.6.5). `:refused` means a name-resolution failure (`:nxdomain`),
-    failed ALPN negotiation, an HTTP/2 stream explicitly left unprocessed
-    (RFC 9113 Section 8.7), a pool that rejected the request before sending it,
-    or this adapter's own attach/sign refusal before the first send.
-    A signing refusal on attempt two or later is `:unknown`. Later transport
-    failures, and HTTP/2 stream or pool refusals with a non-nil sent body on any
-    attempt, return this adapter's `:transport_failed` error and are also
-    `:unknown`: an earlier attempt may already have delivered the operation.
-    Only `:refused` is safe to retry automatically. `:unknown` requires the
-    application's own idempotency protection; `:answered` does not promise that
-    repeating the operation is safe or that its response was authenticated.
+    An HTTP response is `:answered` unless its status is 502, 504 or listed
+    in `unknown_statuses:`. That option accepts distinct integers in 100..599.
+    An invalid option or unrecognized result returns `:unknown`.
 
-    Req 0.7.x discards Finch 0.25's `TransportError.phase` in
-    [`Req.Finch.normalize_error/1`](https://github.com/wojtekmach/req/blob/v0.7.5/lib/req/finch.ex#L370-L372).
-    It reports socket errors from connect and from an open connection with
-    the same reason, so a refused connection, an unreachable host or network,
-    a socket timeout and a TLS alert all return `:unknown`:
-    each can also follow a sent request. Receive timeouts, closed connections,
-    response-verification failures, and unrecognized terms are `:unknown`.
-    No retry is performed, and the error struct's retry policy is not changed.
-
-    Attempt counts cover Req's request-step runs. Finch can rerun a partially
-    sent HTTP/2 request internally after `:read_only`. Only a nil Finch body
-    rules out that earlier send; `""` does not. The final error step applies
-    this body rule before returning the error. Raw name-resolution and ALPN
-    failures remain pre-send refusals: HTTP/2 background connection failures
-    instead surface as pool errors, which follow the body rule. HTTP/2
-    receive timeouts measure idle time and still return `:unknown`.
+    An attach refusal, a first-attempt signing refusal, or a first-attempt
+    `:request_not_sent` error is `:refused`. Req's own transport and HTTP
+    errors always return `:unknown`: the last attempt cannot establish what
+    an earlier redirect or retry delivered. Response verification failures
+    and later signing refusals also return `:unknown`. Use the receiver's
+    idempotency contract to recover an unknown outcome. An answer alone
+    does not establish that repeating the operation is safe.
 
     ## Examples
 
         iex> RequestSeal.Req.classify({:ok, %Req.Response{status: 200}})
         :answered
-        iex> RequestSeal.Req.classify({:ok, %Req.Response{status: 502}})
+        iex> RequestSeal.Req.classify({:ok, %Req.Response{status: 503}}, unknown_statuses: [503])
         :unknown
         iex> RequestSeal.Req.classify({:error, %Req.TransportError{reason: :nxdomain}})
+        :unknown
+        iex> error = RequestSeal.Adapter.Error.new(:request_not_sent, :req, :transport, 1)
+        iex> RequestSeal.Req.classify({:error, error})
         :refused
-        iex> RequestSeal.Req.classify({:error, %Req.TransportError{reason: :econnrefused}})
-        :unknown
-        iex> RequestSeal.Req.classify({:error, %Req.TransportError{reason: :timeout}})
-        :unknown
         iex> error = RequestSeal.Adapter.Error.new(:cross_origin_redirect, :req, :sign, 2)
         iex> RequestSeal.Req.classify({:error, error})
         :unknown
         iex> RequestSeal.Req.classify(:anything)
         :unknown
     """
-    @spec classify(term()) :: :answered | :refused | :unknown
-    def classify(result), do: RequestSeal.Adapter.Delivery.classify(result, :req)
+    @spec classify(term(), term()) :: :answered | :refused | :unknown
+    def classify(result, opts \\ []),
+      do: RequestSeal.Adapter.Delivery.classify(result, :req, false, opts)
 
     @doc """
     Attaches final-attempt signing and optional response verification to a Req request.
 
-    The returned request carries four added steps: an option check prepended
+    The returned request carries three added steps: an option check prepended
     to the request steps, a signing step appended as the last request step, and
-    a response step, plus an error step appended after Req's retry handling.
+    a response step.
     With a verification map the response step runs first;
     with `verify: :none` it runs just before Req's `:decompress_body` step and
     makes no verification claim. Nothing is sent and no process starts. Run the
@@ -195,16 +174,17 @@ if Code.ensure_loaded?(Req) do
         `http_errors`, `decode_body`, `decoders`, `decode_json`, `redirect`,
         `redirect_trusted`, `redirect_log_level`, `max_redirects`, `retry`,
         `retry_delay`, `retry_log_level`, `max_retries`, `cache`, `cache_dir`,
-        `finch`, `request_timeout`, `receive_timeout`, `pool_timeout`,
+        `finch`, `inet6`, `request_timeout`, `receive_timeout`, `pool_timeout`,
         `follow_redirects`, `location_trusted`, and `redact_auth`. These are
         checked at attachment, before the request steps, and at final signing.
         `finch` accepts only an explicit caller-owned atom `name` and optional
         `pool_timeout`, `receive_timeout`, and `request_timeout`; configure
         trusted pool connections when starting the caller-owned pool.
-        Caller-supplied Host, connection overrides, proxies, UNIX sockets, Finch
-        private metadata and pool options, IPv6 overrides, and Req's
-        `aws_sigv4` option reject with `:invalid_options`. `into: :self` and
-        `into: :legacy_self` reject.
+        A caller Host must occur once and equal the signed authority byte for
+        byte. Set `inet6: true` or let Req select IPv6 for an IPv6 literal. A named
+        Finch pool must enable IPv6 in its transport options. Connection overrides,
+        proxies, UNIX sockets, Finch private metadata and pool options, and Req's
+        `aws_sigv4` option reject. `into: :self` and `into: :legacy_self` reject.
       * `opts` - keyword list of the options below. Unknown or duplicate
         options reject.
 
@@ -255,6 +235,15 @@ if Code.ensure_loaded?(Req) do
       * `:credential_headers` - at most 64 HTTP header names of 1..256 token
         bytes, matched case insensitively, stripped on allowed cross-origin
         attempts. Default `[]`.
+      * `:single_attempt` - boolean, default false. With true, Req must set
+        `retry: false` and `redirect: false` and omit `follow_redirects`.
+        RequestSeal makes one signing attempt and calls Finch with the signed
+        request. Finch may still rerun a partially sent HTTP/2 request internally.
+      * `:on_signed` - arity-one function called with the signed
+        `RequestSeal.Message` before transport. Return `:ok` to send. Any
+        other result, exception, exit, or throw gives `:signing_failed` with
+        `source: nil`. The same Req retry and redirect settings are required.
+        Use this hook to record a journal attempt with `RequestSeal.Journal.sent/4`.
 
     ## Returns
 
@@ -262,6 +251,7 @@ if Code.ensure_loaded?(Req) do
       * `{:error, %RequestSeal.Adapter.Error{stage: :attach, attempt: 0}}` -
         reasons: `:invalid_options` (option, spec, signer, Req option, or
         Host value; a request already attached; or an unexpected exception),
+        `:single_attempt_required` (retry or redirect settings),
         `:invalid_request` (not a `Req.Request`), `:unsupported_component`
         (`host`, `tr`, or `req` components in the spec, or a streaming
         destination with representation hashing), `:unsupported_delivery`
@@ -274,21 +264,17 @@ if Code.ensure_loaded?(Req) do
     signing attempt (starting at 1). At stage `:sign`: `:not_final_step`,
     `:cross_origin_redirect`, `:invalid_options`, `:invalid_request`,
     `:unsupported_component`, `:unsupported_delivery`, `:body_unavailable`,
-    `:digest_conflict`, `:limit`, and `:signing_failed`, with the meanings of
-    `RequestSeal.Finch.sign/4` and the checks above. At stage `:verify`:
-    `:limit` (more than `max_stream_bytes`), `:invalid_request` (a response
+    `:digest_conflict`, `:limit`, `:signing_failed`, and `:single_attempt_required` as
+    described above and in `RequestSeal.Finch.sign/4`. At stage `:verify`:
+    `:limit` (more than `max_stream_bytes`), `:invalid_options` (invalid
+    verification settings), `:invalid_request` (a response
     `RequestSeal.Message.new/1` rejects), and `:response_rejected` (the core
     verifier rejected, with its bounded `source`, or an unexpected exception).
 
-    At stage `:transport`, `:transport_failed` means a `Req.TransportError` or
-    `Req.HTTPError` reached the final error step on attempt two or later, or an
-    HTTP/2 stream or pool refusal occurred with a non-nil sent Finch body on any
-    attempt. A nil body rules out a partially sent internal Finch rerun; even
-    `""` is non-nil. The original framework error is discarded (`source: nil`);
-    earlier delivery is unknown. Other first-attempt transport errors retain
-    Req's own shape. Keep the added error step last so it observes the final
-    transport outcome after Req's retry handling. Signing and verification
-    refusals halt directly and keep their original bounded errors.
+    At stage `:transport`, `:request_not_sent` means the peer did not process
+    the request. With `single_attempt: true`, it is returned only when
+    `RequestSeal.Finch.classify/3` sees refusal evidence for the exact sent
+    request. For HTTP/2 this can include a stream refused after sending headers.
 
     ## Examples
 
@@ -353,6 +339,13 @@ if Code.ensure_loaded?(Req) do
         )
 
         credential_headers!(Keyword.get(opts, :credential_headers, []))
+        Signing.ensure(is_boolean(Keyword.get(opts, :single_attempt, false)), :invalid_options)
+
+        if Keyword.has_key?(opts, :on_signed) do
+          Signing.ensure(is_function(opts[:on_signed], 1), :invalid_options)
+        end
+
+        single_attempt!(request, opts, 1)
         validate_verify(opts[:verify])
         validate_redirect(Keyword.get(opts, :redirect, :same_origin))
         Signing.ensure(not Map.has_key?(request.private, :request_seal), :invalid_options)
@@ -371,9 +364,6 @@ if Code.ensure_loaded?(Req) do
           Req.Request.prepend_request_steps(request,
             request_seal_options: &validate_attempt/1
           )
-
-        request =
-          Req.Request.append_error_steps(request, request_seal_delivery: &delivery_error/1)
 
         response_steps =
           if opts[:verify] == :none do
@@ -496,8 +486,8 @@ if Code.ensure_loaded?(Req) do
           Signing.fail(:invalid_options)
       end
 
-      # Mint supplies Host from the URL; a caller-supplied Host would override it.
-      Signing.ensure(Req.Request.get_header(r, "host") == [], :invalid_options)
+      Signing.ensure(length(Req.Request.get_header(r, "host")) <= 1, :invalid_options)
+      Signing.ensure(r.options[:inet6] in [nil, true, false], :invalid_options)
     end
 
     @doc false
@@ -506,6 +496,7 @@ if Code.ensure_loaded?(Req) do
 
       case Signing.protect(:req, :sign, state.attempt + 1, fn ->
              transport_options!(request)
+             single_attempt!(request, state.options, state.attempt + 1)
              # A failed stream returns the internal collector. Restore the caller's
              # destination before Req re-applies checksum and other request steps.
              request =
@@ -517,6 +508,17 @@ if Code.ensure_loaded?(Req) do
            end) do
         {:ok, r} -> r
         {:error, error} -> Req.Request.halt(request, error)
+      end
+    end
+
+    defp single_attempt!(request, opts, attempt) do
+      if opts[:single_attempt] == true or Keyword.has_key?(opts, :on_signed) do
+        Signing.ensure(
+          attempt == 1 and request.options[:retry] == false and
+            request.options[:redirect] == false and
+            not Map.has_key?(request.options, :follow_redirects),
+          :single_attempt_required
+        )
       end
     end
 
@@ -532,8 +534,7 @@ if Code.ensure_loaded?(Req) do
 
       if opts[:verify] != :none do
         Signing.ensure(
-          Map.get(r.options, :http_errors, :return) == :return and r.options[:cache] != true and
-            safe_response_prelude?(r) and opts[:verify].max_stream_bytes != nil,
+          Map.get(r.options, :http_errors, :return) == :return and r.options[:cache] != true,
           :unsupported_delivery
         )
       end
@@ -547,10 +548,7 @@ if Code.ensure_loaded?(Req) do
           :unsupported_component
         )
 
-        Signing.ensure(
-          opts[:verify].max_stream_bytes != nil and not Map.has_key?(r.options, :checksum),
-          :unsupported_delivery
-        )
+        Signing.ensure(not Map.has_key?(r.options, :checksum), :unsupported_delivery)
 
         Signing.ensure(
           is_function(into, 2) or Collectable.impl_for(into) != nil,
@@ -571,21 +569,9 @@ if Code.ensure_loaded?(Req) do
 
       result =
         Signing.protect(:req, :sign, attempt, fn ->
-          Signing.ensure(
-            List.last(request.request_steps) == {:request_seal_sign, &sign_attempt/1},
-            :not_final_step
-          )
-
-          Signing.ensure(ordered_verify?(request), :unsupported_delivery)
-
-          Signing.ensure(
-            List.last(request.error_steps) == {:request_seal_delivery, &delivery_error/1},
-            :unsupported_delivery
-          )
-
-          delivery!(request, state.options)
+          signing_request!(request, state.options, attempt)
           request = retain_function(request, Keyword.get(state.options, :request_body, :as_is))
-          delivery!(request, state.options)
+          signing_request!(request, state.options, attempt)
 
           state = %{
             state
@@ -593,7 +579,7 @@ if Code.ensure_loaded?(Req) do
           }
 
           request = remove_appended(request, state.appended)
-          finch = build(request)
+          finch = Transport.build(request)
           origin = {Atom.to_string(finch.scheme), String.downcase(finch.host), finch.port}
 
           request =
@@ -637,7 +623,6 @@ if Code.ensure_loaded?(Req) do
           state = %{
             state
             | attempt: attempt,
-              bodyless?: finch.body == nil,
               origin: state.origin || origin,
               sent: signed,
               appended: appended,
@@ -651,11 +636,24 @@ if Code.ensure_loaded?(Req) do
           request = %{
             request
             | headers: headers,
-              body: finch.body,
+              body: req_body(finch.body),
               private: Map.put(request.private, :request_seal, state)
           }
 
           request = buffer_delivery(request)
+
+          request =
+            if state.options[:single_attempt] == true or Transport.ipv6?(finch.host) do
+              request = put_in(request.private.request_seal.adapter, request.adapter)
+              %{request | adapter: Transport}
+            else
+              request
+            end
+
+          if callback = state.options[:on_signed] do
+            Signing.ensure(notify_signed(callback, signed), :signing_failed)
+          end
+
           {:ok, request}
         end)
 
@@ -665,26 +663,29 @@ if Code.ensure_loaded?(Req) do
       end
     end
 
-    @doc false
-    def delivery_error({request, error}) do
-      state = request.private.request_seal
-      transport? = is_struct(error, Req.TransportError) or is_struct(error, Req.HTTPError)
+    defp signing_request!(request, opts, attempt) do
+      Signing.ensure(
+        List.last(request.request_steps) == {:request_seal_sign, &sign_attempt/1} and
+          Keyword.get_values(request.request_steps, :request_seal_sign) == [&sign_attempt/1],
+        :not_final_step
+      )
 
-      http2_refusal? =
-        match?(%Req.HTTPError{protocol: :http2}, error) and
-          RequestSeal.Adapter.Delivery.classify({:error, error}, :req) == :refused
-
-      if transport? and (state.attempt > 1 or (not state.bodyless? and http2_refusal?)) do
-        {request, Error.new(:transport_failed, :req, :transport, state.attempt)}
-      else
-        {request, error}
-      end
+      validate_verify(opts[:verify])
+      Signing.ensure(ordered_verify?(request, opts[:verify]), :unsupported_delivery)
+      single_attempt!(request, opts, attempt)
+      delivery!(request, opts)
     end
 
-    defp ordered_verify?(request) do
+    defp notify_signed(callback, signed) do
+      callback.(signed) == :ok
+    catch
+      _, _ -> false
+    end
+
+    defp ordered_verify?(request, verify) do
       step = {:request_seal_verify, &verify_response/1}
 
-      if request.private.request_seal.options[:verify] == :none do
+      if verify == :none do
         index =
           Enum.find_index(request.response_steps, fn {name, _} -> name == :decompress_body end)
 
@@ -694,28 +695,11 @@ if Code.ensure_loaded?(Req) do
       end
     end
 
-    defp safe_response_prelude?(request) do
-      # During attachment there is no verification step yet. Once attached,
-      # no response hook may move ahead of verification.
-      not Enum.any?(request.response_steps, fn {name, _} -> name == :request_seal_verify end) or
-        ordered_verify?(request)
-    end
-
-    defp build(request) do
-      body =
-        case request.body do
-          nil -> nil
-          b when is_binary(b) or is_list(b) -> b
-          b when is_function(b, 1) -> Signing.fail(:body_unavailable)
-          enumerable -> {:stream, enumerable}
-        end
-
-      Finch.build(request.method, request.url, Req.Fields.get_list(request.headers), body)
-    rescue
-      _ -> Signing.fail(:invalid_request)
-    end
+    defp req_body({:stream, enumerable}), do: enumerable
+    defp req_body(body), do: body
 
     defp retain_function(%{body: fun} = request, {:retain, max}) when is_function(fun, 1) do
+      Transport.build(%{request | body: nil})
       Signing.retain_body(fn -> retain_function(request, fun, max, [], 0, 0) end)
     end
 
@@ -818,57 +802,59 @@ if Code.ensure_loaded?(Req) do
     def verify_response({request, response}) do
       state = request.private.request_seal
 
-      cond do
-        state.delivery_error != nil ->
-          Req.Request.halt(request, state.delivery_error)
+      result =
+        Signing.protect(:req, :verify, state.attempt, fn ->
+          verify = state.options[:verify]
+          validate_verify(verify)
 
-        state.options[:verify] == :none or
-            Map.get(response.private, :request_seal_verified, false) ->
-          {request, response}
-
-        true ->
-          result =
-            Signing.protect(:req, :verify, state.attempt, fn ->
-              chunks = Enum.reverse(state.chunks)
-              body = IO.iodata_to_binary(chunks)
-
-              finch = %Finch.Response{
-                status: response.status,
-                headers: Req.Fields.get_list(response.headers),
-                trailers: Req.Fields.get_list(response.trailers),
-                body: body
-              }
-
-              disposition = if state.digest, do: :consumed, else: :retained
-              message = RequestSeal.Finch.response_value(finch, state.sent, disposition)
-              opts = [label: state.options[:verify].label]
-              opts = if state.digest, do: opts ++ [digest_state: state.digest], else: opts
-
-              {:ok, verified} =
-                RequestSeal.Finch.verify_value(message, state.options[:verify].policy, opts)
-
-              response = %{
-                response
-                | body: body,
-                  private:
-                    Map.merge(response.private, %{
-                      request_seal: verified,
-                      request_seal_verified: true
-                    })
-              }
-
-              {request, response} = deliver(request, response, chunks)
-              request = %{request | into: state.into}
-              request = put_in(request.private.request_seal.chunks, [])
-              request = put_in(request.private.request_seal.digest, nil)
-              {:ok, {request, response}}
-            end)
-
-          case result do
-            {:ok, pair} -> pair
-            {:error, error} -> Req.Request.halt(request, error)
+          cond do
+            state.delivery_error != nil -> {:error, state.delivery_error}
+            verify == :none -> {:ok, {request, response}}
+            Map.get(response.private, :request_seal_verified, false) -> {:ok, {request, response}}
+            true -> {:ok, verify_and_deliver(request, response, state, verify)}
           end
+        end)
+
+      case result do
+        {:ok, pair} -> pair
+        {:error, error} -> Req.Request.halt(request, error)
       end
+    end
+
+    defp verify_and_deliver(request, response, state, verify) do
+      chunks = Enum.reverse(state.chunks)
+      body = IO.iodata_to_binary(chunks)
+
+      finch = %Finch.Response{
+        status: response.status,
+        headers: Req.Fields.get_list(response.headers),
+        trailers: Req.Fields.get_list(response.trailers),
+        body: body
+      }
+
+      disposition = if state.digest, do: :consumed, else: :retained
+      message = RequestSeal.Finch.response_value(finch, state.sent, disposition)
+      opts = [label: verify.label]
+      opts = if state.digest, do: opts ++ [digest_state: state.digest], else: opts
+
+      {:ok, verified} =
+        RequestSeal.Finch.verify_value(message, verify.policy, opts)
+
+      response = %{
+        response
+        | body: body,
+          private:
+            Map.merge(response.private, %{
+              request_seal: verified,
+              request_seal_verified: true
+            })
+      }
+
+      {request, response} = deliver(request, response, chunks)
+      request = %{request | into: state.into}
+      request = put_in(request.private.request_seal.chunks, [])
+      request = put_in(request.private.request_seal.digest, nil)
+      {request, response}
     end
 
     defp deliver(%{private: %{request_seal: %{into: nil}}} = r, s, _), do: {r, s}

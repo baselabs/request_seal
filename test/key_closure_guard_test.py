@@ -31,7 +31,8 @@ ALLOWED = {
     'lib/request_seal/plug/verify.ex': {'policy0': 1, 'function0': 1},
     'lib/request_seal/policy.ex': {'p.key_resolver1': 1, 'clock0': 1},
     'lib/request_seal/replay.ex': {'fun1': 1, 'pending_clock0': 1},  # Trusted freshness clock.
-    'lib/request_seal/req.ex': {'into2': 1, 'b1': 1, 'fun1': 1, 'fun2': 1},
+    'lib/request_seal/req.ex': {'into2': 1, 'fun1': 1, 'fun2': 1, 'opts[:on_signed]1': 1},
+    'lib/request_seal/req/transport.ex': {'body1': 1, 'request.into2': 1, 'into2': 1},
     'lib/request_seal/signing.ex': {'Keyword.get(opts,:clock,fn->System.system_time(:second)end)0': 1, 'enumerable': 1},
     'lib/request_seal/web_bot_auth/policy.ex': {'p.agents1': 1, 'fun1': 1},
 }

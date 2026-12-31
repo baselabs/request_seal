@@ -62,19 +62,24 @@ defmodule RequestSeal.HTTPSignaturePeer do
     }
   end
 
-  def start(actions, handle, components \\ @components) do
-    {:ok, socket} =
-      :gen_tcp.listen(0, [
-        :binary,
-        active: false,
-        packet: :line,
-        ip: {127, 0, 0, 1},
-        reuseaddr: true
-      ])
+  def start(actions, handle, components \\ @components, opts \\ []) do
+    ip = Keyword.get(opts, :ip, {127, 0, 0, 1})
+    family = if tuple_size(ip) == 8, do: [:inet6, ipv6_v6only: true], else: []
+
+    options = [:binary, active: false, packet: :line, ip: ip, reuseaddr: true]
+    {:ok, socket} = :gen_tcp.listen(0, family ++ options)
 
     {:ok, {_, port}} = :inet.sockname(socket)
-    origin = "http://127.0.0.1:#{port}"
+    host = :inet.ntoa(ip)
+    host = if family == [], do: host, else: "[#{host}]"
+    origin = "http://#{host}:#{port}"
     owner = self()
+    policy = policy(components, handle)
+
+    policy =
+      if Keyword.get(opts, :verify_digest, true),
+        do: policy,
+        else: %{policy | content: :not_required}
 
     task =
       Task.async(fn ->
@@ -84,6 +89,7 @@ defmodule RequestSeal.HTTPSignaturePeer do
               {:ok, line} = :gen_tcp.recv(conn, 0, 2_000)
               [method, target, "HTTP/1.1"] = String.split(String.trim(line), " ")
               headers = headers(conn, [])
+              [{"host", authority}] = Enum.filter(headers, &(elem(&1, 0) == "host"))
               :ok = :inet.setopts(conn, packet: :raw)
               content = read_body(conn, headers)
 
@@ -94,14 +100,14 @@ defmodule RequestSeal.HTTPSignaturePeer do
                   raw_target: target,
                   target_form: :origin,
                   scheme: "http",
-                  authority: "127.0.0.1:#{port}",
+                  authority: authority,
                   fields: fields(headers),
                   trailers: [],
                   body: retained(content),
                   transport: %TransportFacts{}
                 })
 
-              verified = RequestSeal.verify(message, policy(components, handle), label: "sig")
+              verified = RequestSeal.verify(message, policy, label: "sig")
               send(owner, {:wire_request, message, verified})
               respond(conn, message, action, handle, owner)
               :gen_tcp.close(conn)

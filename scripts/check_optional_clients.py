@@ -14,11 +14,11 @@ FLOOR_COVERAGE = {
     "ash": ("test/ash_test.exs", "test/support/ash"),
     "req": (
         "test/client_adapters_test.exs", "test/delivery_classification_test.exs",
-        "test/support/http_signature_peer_helper.exs",
+        "test/support/http_signature_peer_helper.exs", "test/support/discovery_peer_helper.exs",
     ),
     "finch": (
         "test/client_adapters_test.exs", "test/delivery_classification_test.exs",
-        "test/support/http_signature_peer_helper.exs",
+        "test/support/http_signature_peer_helper.exs", "test/support/discovery_peer_helper.exs",
     ),
     "plug": (
         "test/plug_transport_test.exs", "test/plug_phoenix_test.exs", "test/plug_target_fidelity_test.exs",
