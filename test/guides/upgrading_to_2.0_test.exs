@@ -15,12 +15,14 @@ defmodule RequestSeal.GuideUpgradingTo20Test do
         1
       )
 
+    binding = binding ++ [install: RequestSeal.OwnedReplayInstall, prefix: "replay"]
+
     binding =
       E.eval(
         ~S'''
         store_opts = [install: install, partition: "webhooks", prefix: prefix]
         ''',
-        binding ++ [install: RequestSeal.OwnedReplayInstall, prefix: "replay"],
+        binding,
         "documentation/how-to/upgrading-to-2.0.md",
         2
       )
