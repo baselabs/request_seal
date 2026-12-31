@@ -3,7 +3,7 @@
 Use this reference to compare the TypeScript error vocabulary with the
 pinned Elixir release. The baseline is Elixir `v1.0.0` (commit 511fed142044ccea28bdcbb317c091cb2c8a515d). The
 corpus has its own pin to the same release. This table includes the 2.0.0 fingerprint,
-signature-base parse, and replay outcomes used by this package.
+signature-base parse, replay, and trusted key purpose outcomes used by this package.
 
 The pins are independent ([ADR 0005](../adr/0005-shared-corpus-and-separate-pins.md)).
 Signature-base parsing returns `signature_base/limit` above 1,048,576 bytes.
@@ -247,3 +247,13 @@ Results are frozen on construction. `deepFreeze` returns a Result containing a s
 | replay |  | maintenance_unverified | replay/maintenance_unverified |
 | replay |  | maintenance_overdue | replay/maintenance_overdue |
 | replay |  | externally_managed | replay/externally_managed |
+| core | key | algorithm_mismatch | core/key.algorithm_mismatch |
+| core | key | key_issued_for_mismatch | core/key.key_issued_for_mismatch |
+| core | replay | ambiguous_replay_scope | core/replay.ambiguous_replay_scope |
+| core | replay | replay_identity_mismatch | core/replay.replay_identity_mismatch |
+| core | replay | limit | core/replay.limit |
+| core | replay | late_replay | core/replay.late_replay |
+| core | replay | maintenance_undeclared | core/replay.maintenance_undeclared |
+| core | replay | install_mismatch | core/replay.install_mismatch |
+| core | replay | maintenance_unverified | core/replay.maintenance_unverified |
+| core | replay | maintenance_overdue | core/replay.maintenance_overdue |

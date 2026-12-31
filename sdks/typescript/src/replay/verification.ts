@@ -2,7 +2,6 @@ import { snapshotOptions } from "../brand.ts";
 import { withDeadline, releaseContext, remainingMs, run, type Context } from "../context.ts";
 import { coreError } from "../errors/types.ts";
 import { readClock, checkFreshness, type FreshnessWindow } from "../freshness.ts";
-import type { ReplayPolicy } from "../policy.ts";
 import type { ReplayClaim, ReplayPending, ReplayReceipt, ReplayStore } from "../replay-port.ts";
 import { err, ok, type Result } from "../result.ts";
 import { emit, monotonicMs } from "../telemetry.ts";
@@ -10,12 +9,19 @@ import { boundedReplayBytes, createClaim } from "./claim.ts";
 import { createReceipt } from "./receipt.ts";
 import { claim as submitClaim } from "./store.ts";
 
-type ReplaySettings = Omit<ReplayPolicy, "commitment">;
+type ReplaySettings = Readonly<{
+  namespace: Uint8Array;
+  store: ReplayStore;
+  timeoutMs: number;
+  spend?: "verification" | "caller";
+}>;
+/** Derive the key bytes of one authenticated use under the replay deadline. */
+export type KeyDerivation = (context: Context) => Promise<Result<Uint8Array>>;
 type PendingSettings = Readonly<{
   store: ReplayStore;
   timeoutMs: number;
   clock: () => number;
-  freshness: FreshnessWindow;
+  windows: readonly FreshnessWindow[];
 }>;
 const pendingClaims = new WeakMap<ReplayPending, PendingSettings>();
 
@@ -35,51 +41,62 @@ function pending(claim: ReplayClaim, retainUntil: number, settings: PendingSetti
 /** Recheck signed freshness and atomically spend the exact claim returned by verification. */
 export async function spend(value: unknown): Promise<Result<ReplayReceipt>> {
   if (!isReplayPending(value)) return err(coreError("invalid_options", "input"));
-  const {store, clock, freshness, timeoutMs} = pendingClaims.get(value)!;
+  const {store, clock, windows, timeoutMs} = pendingClaims.get(value)!;
   return claimEvent(() =>
     runReplay(timeoutMs, undefined, async c => {
       const now = readClock(clock);
       if (!now.ok) return now;
-      const fresh = checkFreshness(freshness, now.value);
-      if (!fresh.ok) return fresh;
+      for (const window of windows) {
+        const fresh = checkFreshness(window, now.value);
+        if (!fresh.ok) return fresh;
+      }
       return submit(store, value.claim, value.retainUntil, c);
     })
   );
 }
 
-/** Shared derivation and store boundary for authenticated profile facts. */
-export async function completeReplay<F>(
+/** Derive a caller key. Failures and malformed or oversized keys expose no callback details. */
+export function callbackKey<F>(
+  policy: Readonly<{commitment: (facts: F, context: Context) => Result<Uint8Array> | Promise<Result<Uint8Array>>}>,
   facts: F,
+): KeyDerivation {
+  return async context => {
+    try {
+      const raw = await policy.commitment(facts, context);
+      const result = snapshotOptions(raw, ["ok", "value", "error"]);
+      if (result.ok && Object.keys(result.value).length === 2 &&
+          result.value.ok === true && boundedReplayBytes(result.value.value))
+        return ok(result.value.value);
+    } catch {
+      // The bounded failure below replaces the caller's exception.
+    }
+    return err(coreError("commitment_failed", "replay"));
+  };
+}
+
+/** Shared derivation and store boundary for authenticated profile facts. */
+export async function completeReplay(
+  deriveKey: KeyDerivation,
   retainUntil: number,
-  policy: ReplaySettings & {
-    commitment: (facts: F, context: Context) => Result<Uint8Array> | Promise<Result<Uint8Array>>;
-  },
+  policy: ReplaySettings,
   context: Context,
   clock: () => number,
-  freshness: FreshnessWindow,
+  windows: readonly FreshnessWindow[],
 ): Promise<ReplayReceipt | ReplayPending> {
   const derive = async (c: Context): Promise<Result<ReplayClaim>> => {
     if (remainingMs(c) <= 0) return err(coreError("store_timeout", "replay"));
-    try {
-      const raw = await policy.commitment(facts, c);
-      const result = snapshotOptions(raw, ["ok", "value", "error"]);
-      if (!result.ok || Object.keys(result.value).length !== 2 ||
-          result.value.ok !== true || !boundedReplayBytes(result.value.value))
-        return err(coreError("commitment_failed", "replay"));
-      if (remainingMs(c) <= 0) return err(coreError("store_timeout", "replay"));
-      const claim = createClaim({namespace: policy.namespace, key: result.value.value, retainUntil});
-      if (claim.ok) return claim;
-    } catch {
-      // A caller commitment failure exposes no callback details.
-    }
-    return err(coreError("commitment_failed", "replay"));
+    const key = await deriveKey(c);
+    if (!key.ok) return key;
+    if (remainingMs(c) <= 0) return err(coreError("store_timeout", "replay"));
+    const claim = createClaim({namespace: policy.namespace, key: key.value, retainUntil});
+    return claim.ok ? claim : err(coreError("commitment_failed", "replay"));
   };
 
   if (policy.spend === "caller") {
     const claim = await runReplay(policy.timeoutMs, context, derive);
     if (!claim.ok) throw claim.error;
     return pending(claim.value, retainUntil, {
-      store: policy.store, timeoutMs: policy.timeoutMs, clock, freshness,
+      store: policy.store, timeoutMs: policy.timeoutMs, clock, windows,
     });
   }
 
@@ -121,10 +138,19 @@ async function submit(
   try {
     const result = await submitClaim(store, claim, context);
     if (!result.ok) {
-      const reason = result.error.reason;
-      if (result.error.kind === "replay" &&
-          (reason === "store_indeterminate" || reason === "store_timeout" || reason === "store_unavailable"))
-        return err(coreError(reason, "replay"));
+      if (result.error.kind === "replay") {
+        const {reason} = result.error;
+        switch (reason) {
+          case "store_indeterminate":
+          case "store_timeout":
+          case "store_unavailable":
+          case "late_replay":
+          case "maintenance_undeclared":
+          case "install_mismatch":
+          case "maintenance_unverified":
+          case "maintenance_overdue": return err(coreError(reason, "replay"));
+        }
+      }
       return err(coreError("store_failed", "replay"));
     }
     if (result.value === "already_claimed") return err(coreError("replayed", "replay"));

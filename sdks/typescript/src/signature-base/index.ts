@@ -212,10 +212,15 @@ function rebuild(parts: SignatureBaseParts): string {
 }
 /** Build RFC 9421 bytes using the same derivation and bounds as components. */
 export function build(input: unknown, parameters: unknown, options: unknown = {}): Result<Uint8Array> {
+  const built = buildWithComponents(input, parameters, options);
+  return built.ok ? ok(built.value.bytes) : built;
+}
+/** Internal: the base bytes and the derived values they were built from. */
+export function buildWithComponents(input: unknown, parameters: unknown, options: unknown = {}): Result<Readonly<{bytes: Uint8Array; components: SignatureBaseParts['components']}>> {
   const parts = components(input, parameters, options);
   if (!parts.ok) return parts;
   const bytes = byteString(rebuild(parts.value));
-  return bytes.ok ? ok(bytes.value) : err(signatureBaseError('non_ascii'));
+  return bytes.ok ? ok({bytes: bytes.value, components: parts.value.components}) : err(signatureBaseError('non_ascii'));
 }
 /** Inspect build's ordered values and canonical parameters without authenticating them. */
 export function components(

@@ -10,12 +10,15 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
   assert.equal(fixture.entries.length, 217);
   assert.equal(fixture.modules.reduce((n: number, m: {reasons: string[]}) => n + m.reasons.length, 0), 216);
   const replayReasons = ['late_replay', 'maintenance_undeclared', 'install_mismatch', 'maintenance_unverified', 'maintenance_overdue', 'externally_managed'];
+  const coreRules = ['key.algorithm_mismatch', 'key.key_issued_for_mismatch', 'replay.ambiguous_replay_scope', 'replay.replay_identity_mismatch', 'replay.limit',
+    'replay.late_replay', 'replay.maintenance_undeclared', 'replay.install_mismatch', 'replay.maintenance_unverified', 'replay.maintenance_overdue'];
   const supplement = [
     {kind: 'core', layer: 'replay', reason: 'store_indeterminate', rule_id: 'core/replay.store_indeterminate'},
     {kind: 'replay', reason: 'store_indeterminate', rule_id: 'replay/store_indeterminate'},
     {kind: 'signature_base', reason: 'malformed', rule_id: 'signature_base/malformed'},
     {kind: 'fingerprint', reason: 'invalid_input', rule_id: 'fingerprint/invalid_input'},
     ...replayReasons.map(reason => ({kind: 'replay', reason, rule_id: `replay/${reason}`})),
+    ...coreRules.map(rule => ({kind: 'core', layer: rule.split('.')[0], reason: rule.split('.')[1], rule_id: `core/${rule}`})),
   ];
   // Elixir RequestSeal 2.0.0 is built from this commit. Read only the declarations
   // and adapter outcomes that supply the new vocabulary, independently of the generator.
@@ -24,12 +27,19 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
   assert.match(source('test/support/conformance/surfaces.ex'), /\{:error, :invalid_input\} -> \{:error, "fingerprint\/invalid_input"\}/);
   for (const reason of replayReasons.slice(0, -1)) assert.match(source('lib/request_seal/replay/error.ex'), new RegExp(`\\| :${reason}\\b`));
   assert.match(source('lib/request_seal/replay/pair.ex'), /sweep, \{:error, :externally_managed\}/);
+  // error.ex documents each core reason inside the paragraph of its layer.
+  const layers = source('lib/request_seal/error.ex').split(/^  \* (?:Web Bot Auth |AshOnetime )?`:/m);
+  for (const rule of coreRules) {
+    const [layer, reason] = rule.split('.') as [string, string];
+    assert.ok(layers.some(text => text.startsWith(`${layer}\``) && text.includes(`\`:${reason}\``)), rule);
+  }
   const rules = new Set(supplement.map(entry => entry.rule_id));
   assert.equal(new Set(ERROR_PARITY.map(e => e.rule_id)).size, fixture.entries.length + supplement.length);
   assert.deepEqual(ERROR_PARITY.filter(e => !rules.has(e.rule_id)), fixture.entries);
   assert.deepEqual(ERROR_PARITY.filter(e => rules.has(e.rule_id)), supplement);
   const retryable = Object.fromEntries(fixture.modules.map((m: {kind: string; retryable: {rules: Record<string, unknown>}}) => [m.kind, {...m.retryable.rules}]));
   for (const kind of ['core', 'replay']) retryable[kind].store_indeterminate = {kind: 'constant', value: false};
+  for (const rule of coreRules) retryable.core[rule.split('.')[1]!] = {kind: 'constant', value: false};
   for (const reason of replayReasons) retryable.replay[reason] = {kind: 'constant', value: false};
   assert.deepEqual(ERROR_RETRYABLE, retryable);
 });

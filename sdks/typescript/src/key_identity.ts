@@ -6,6 +6,12 @@ import {byteString} from './bytes.ts';
 import {isPublicKey, type PublicKey} from './public_key.ts';
 const identities = new WeakSet<object>();
 const classKeys = new WeakMap<KeyIdentity, string>();
+const values = new WeakMap<KeyIdentity, Uint8Array>();
+/** Internal copy of the canonical identity bytes; undefined for an unknown identity. */
+export function identityValue(identity: KeyIdentity): Uint8Array<ArrayBuffer> | undefined {
+  const value = values.get(identity);
+  return value && new Uint8Array(value);
+}
 /** Internal, nonserialized canonical equivalence key for scoped identity merging. */
 export function identityClassKey(identity: KeyIdentity): string | undefined { return classKeys.get(identity); }
 const token = Object.freeze({});
@@ -26,6 +32,7 @@ export class KeyIdentity {
     this.kind = kind;
     this.#bytes = bytes ? new Uint8Array(bytes) : undefined;
     if (this.#bytes) classKeys.set(this, kind + ":" + Array.from(this.#bytes, b => b.toString(16).padStart(2, "0")).join(""));
+    if (this.#bytes) values.set(this, this.#bytes);
     identities.add(this);
     Object.freeze(this);
   }

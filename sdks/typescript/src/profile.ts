@@ -3,8 +3,9 @@ import { isMessage, Message } from "./message/index.ts";
 import { isPolicy, normalizeFreshness } from "./policy.ts";
 import { withDeadline, releaseContext } from "./context.ts";
 import { SF_MAX_INTEGER, SIGNATURE_MAX_BYTES, STRUCTURED_FIELDS_LIMITS, PROFILE_MAX_ATOM_CODE_POINTS, PROFILE_MAX_MEMBERS, PROFILE_MAX_VALUE_BYTES } from "./constants.ts";
-import { dictionaries as parseDictionaries, validInner, inner, label, ensure } from "./signature-fields.ts";
+import { dictionaries as parseDictionaries, validInner, inner, label, ensure, boundedText } from "./signature-fields.ts";
 import { verifyLabel as authenticateLabel, authenticationPreflight } from "./verify.ts";
+import { RESERVED_PACKAGES } from "./replay/frame.ts";
 import { coreError, isRequestSealError } from "./errors/types.ts";
 import { ok, err, type Result } from "./result.ts";
 import { decimalSource, type Bare, type InnerList, type Item, type Member } from "./structured-fields/index.ts";
@@ -21,16 +22,6 @@ export type SignatureDictionaries = readonly [
   readonly (readonly [string, InnerList])[],
   Readonly<Record<string, Item>>,
 ];
-const reserved = new Set(["request_seal", "request-seal", "rfc9421", "web_bot_auth", "web-bot-auth"]);
-function stampString(value: string, max: number): boolean {
-  if (value.length > max * 2) return false;
-  let count = 0;
-  for (const point of value) {
-    const code = point.codePointAt(0)!;
-    if (code >= 0xd800 && code <= 0xdfff || ++count > max) return false;
-  }
-  return true;
-}
 function plain(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
   const prototype = Object.getPrototypeOf(value);
@@ -40,7 +31,7 @@ function plain(value: unknown): value is Record<string, unknown> {
 function snapshotStamp(value: unknown): ProfileStamp {
   ensure(plain(value), "invalid_profile", "input");
   const keys = Reflect.ownKeys(value);
-  ensure(keys.length <= PROFILE_MAX_MEMBERS && keys.includes("name") && keys.every(k => typeof k === "string" && stampString(k, PROFILE_MAX_ATOM_CODE_POINTS)), "invalid_profile", "input");
+  ensure(keys.length <= PROFILE_MAX_MEMBERS && keys.includes("name") && keys.every(k => typeof k === "string" && boundedText(k, PROFILE_MAX_ATOM_CODE_POINTS)), "invalid_profile", "input");
   const ordered = ["name", ...(keys as string[]).filter(k => k !== "name").sort()];
   const owned = Object.create(null) as Record<string, unknown>;
   for (const key of ordered) owned[key] = value[key];
@@ -49,13 +40,13 @@ function snapshotStamp(value: unknown): ProfileStamp {
   const nameKeys = Reflect.ownKeys(name);
   ensure(nameKeys.length === 3 && nameKeys.includes("length") && nameKeys.includes("0") && nameKeys.includes("1") && name.length === 2, "invalid_profile", "input");
   const packageName: unknown = name[0], kind: unknown = name[1];
-  ensure(typeof packageName === "string" && stampString(packageName, PROFILE_MAX_ATOM_CODE_POINTS) && typeof kind === "string" && stampString(kind, PROFILE_MAX_ATOM_CODE_POINTS) && !reserved.has(packageName), "invalid_profile", "input");
+  ensure(typeof packageName === "string" && boundedText(packageName, PROFILE_MAX_ATOM_CODE_POINTS) && typeof kind === "string" && boundedText(kind, PROFILE_MAX_ATOM_CODE_POINTS) && !RESERVED_PACKAGES.has(packageName), "invalid_profile", "input");
   for (const key of keys as string[]) {
     if (key === "name") continue;
     const v = owned[key];
     ensure(v === null || typeof v === "boolean" ||
       (typeof v === "number" && Number.isSafeInteger(v) && Math.abs(v) <= SF_MAX_INTEGER) ||
-      (typeof v === "string" && stampString(v, PROFILE_MAX_VALUE_BYTES) && encodeUtf8(v).length <= PROFILE_MAX_VALUE_BYTES), "invalid_profile", "input");
+      (typeof v === "string" && boundedText(v, PROFILE_MAX_VALUE_BYTES) && encodeUtf8(v).length <= PROFILE_MAX_VALUE_BYTES), "invalid_profile", "input");
     if (typeof v === "number" && Object.is(v, -0)) owned[key] = 0;
   }
   owned.name = Object.freeze([packageName, kind]);

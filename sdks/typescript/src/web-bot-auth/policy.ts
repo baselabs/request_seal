@@ -4,6 +4,7 @@ import {
   type Policy as GenericPolicy,
   type KeyResolver,
   type ReplayPolicy,
+  type ReplayKeyPolicy,
 } from "../policy.ts";
 import { isDiscoveryCache, type DiscoveryCache } from "../discovery/cache.ts";
 import type { DiscoverySource } from "../discovery/source.ts";
@@ -45,8 +46,9 @@ export type WebBotAuthReplayPolicy = Omit<ReplayPolicy, "commitment"> &
   }>;
 /**
  * A branded agent-trust policy for Web Bot Auth verification.
- * Required replay supplies the flat WebBotAuthReplayFacts described by
- * WebBotAuthReplayPolicy after the single selected signature succeeds.
+ * A callback replay policy receives the flat WebBotAuthReplayFacts described by
+ * WebBotAuthReplayPolicy after the single selected signature succeeds. A library
+ * replay policy admits several selected signatures that share one scope and one use.
  */
 export type WebBotAuthPolicy = Omit<
   GenericPolicy,
@@ -56,7 +58,7 @@ export type WebBotAuthPolicy = Omit<
     agents: AgentTrust;
     cache: DiscoveryCache | null;
     freshness: Exclude<GenericPolicy["freshness"], "not_evaluated">;
-    replay: "not_required" | WebBotAuthReplayPolicy;
+    replay: "not_required" | WebBotAuthReplayPolicy | ReplayKeyPolicy;
     maxLifetime: number;
     unresolved: "reject" | Readonly<{ heldKeys: KeyResolver }>;
     testKeys: "reject" | "allow";
@@ -83,6 +85,7 @@ export function createPolicy(input: unknown): Result<WebBotAuthPolicy> {
       "untagged",
       "maxSignatures",
       "fieldSchemas",
+      "requireIssuedFor",
     ]);
     ensure(r.ok, "invalid_policy", "input");
     const a = r.value;
@@ -123,6 +126,9 @@ export function createPolicy(input: unknown): Result<WebBotAuthPolicy> {
         : {}),
       ...(Object.hasOwn(a, "fieldSchemas")
         ? { fieldSchemas: a.fieldSchemas }
+        : {}),
+      ...(Object.hasOwn(a, "requireIssuedFor")
+        ? { requireIssuedFor: a.requireIssuedFor }
         : {}),
     });
     ensure(

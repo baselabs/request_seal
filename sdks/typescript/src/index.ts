@@ -21,7 +21,7 @@ export type {Bare, Parameters, Item, InnerList, Member, List, Dictionary, Value,
 export {Message, FieldOccurrence, Body, TransportFacts, createMessage, validateMessage, isMessage, isFieldOccurrence, isBody, isTransportFacts} from './message/index.ts';
 export {SignatureBase, build as buildSignatureBase, parseSignatureBase, components as signatureBaseComponents, type SignatureBaseParts, type ParsedSignatureBase} from './signature-base/index.ts';
 export {Policy,createPolicy,isPolicy} from './policy.ts';
-export type {Freshness,ContentPolicy,ReplayPolicy,KeyResolver,ResolvedKey,Verifier} from './policy.ts';
+export type {Freshness,ContentPolicy,ReplayPolicy,ReplayKeyPolicy,ReplayIdentifier,ReplayScope,KeyResolver,ResolvedKey,Verifier} from './policy.ts';
 export {Digest,DigestState,digest,parseDigest,serializeDigest,checkDigest,isDigestState} from './digest.ts';
 export type {DigestAlgorithm,DigestKind,DigestFacts,HashSession,IncrementalHasher} from './digest.ts';
 export {sign} from './sign.ts';

@@ -1225,6 +1225,66 @@ const entries = [
     "kind": "replay",
     "reason": "externally_managed",
     "rule_id": "replay/externally_managed"
+  },
+  {
+    "kind": "core",
+    "layer": "key",
+    "reason": "algorithm_mismatch",
+    "rule_id": "core/key.algorithm_mismatch"
+  },
+  {
+    "kind": "core",
+    "layer": "key",
+    "reason": "key_issued_for_mismatch",
+    "rule_id": "core/key.key_issued_for_mismatch"
+  },
+  {
+    "kind": "core",
+    "layer": "replay",
+    "reason": "ambiguous_replay_scope",
+    "rule_id": "core/replay.ambiguous_replay_scope"
+  },
+  {
+    "kind": "core",
+    "layer": "replay",
+    "reason": "replay_identity_mismatch",
+    "rule_id": "core/replay.replay_identity_mismatch"
+  },
+  {
+    "kind": "core",
+    "layer": "replay",
+    "reason": "limit",
+    "rule_id": "core/replay.limit"
+  },
+  {
+    "kind": "core",
+    "layer": "replay",
+    "reason": "late_replay",
+    "rule_id": "core/replay.late_replay"
+  },
+  {
+    "kind": "core",
+    "layer": "replay",
+    "reason": "maintenance_undeclared",
+    "rule_id": "core/replay.maintenance_undeclared"
+  },
+  {
+    "kind": "core",
+    "layer": "replay",
+    "reason": "install_mismatch",
+    "rule_id": "core/replay.install_mismatch"
+  },
+  {
+    "kind": "core",
+    "layer": "replay",
+    "reason": "maintenance_unverified",
+    "rule_id": "core/replay.maintenance_unverified"
+  },
+  {
+    "kind": "core",
+    "layer": "replay",
+    "reason": "maintenance_overdue",
+    "rule_id": "core/replay.maintenance_overdue"
   }
 ] as const;
 
@@ -1479,6 +1539,38 @@ const retryableRules = {
       "value": false
     },
     "store_indeterminate": {
+      "kind": "constant",
+      "value": false
+    },
+    "key_issued_for_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "ambiguous_replay_scope": {
+      "kind": "constant",
+      "value": false
+    },
+    "replay_identity_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "late_replay": {
+      "kind": "constant",
+      "value": false
+    },
+    "maintenance_undeclared": {
+      "kind": "constant",
+      "value": false
+    },
+    "install_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "maintenance_unverified": {
+      "kind": "constant",
+      "value": false
+    },
+    "maintenance_overdue": {
       "kind": "constant",
       "value": false
     }

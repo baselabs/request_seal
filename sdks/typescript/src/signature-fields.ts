@@ -55,6 +55,16 @@ export function envelope(e: unknown) {
     ? e
     : coreError("internal", "internal", faultClass(e));
 }
+/** Well-formed Unicode text of at most `max` code points. */
+export function boundedText(value: string, max: number): boolean {
+  if (value.length > max * 2) return false;
+  let count = 0;
+  for (const point of value) {
+    const code = point.codePointAt(0)!;
+    if (code >= 0xd800 && code <= 0xdfff || ++count > max) return false;
+  }
+  return true;
+}
 export function label(value: unknown): value is string {
   return (
     typeof value === "string" &&

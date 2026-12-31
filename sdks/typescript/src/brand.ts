@@ -45,6 +45,22 @@ export function deepFreeze<T>(value: T): Result<T> {
     return ok(snapshot);
   } catch { return err(coreError('invalid_options', 'input')); }
 }
+/** Snapshot a plain object's own data properties. Accessors, inherited members and unknown keys refuse. */
+export function snapshotData<K extends string>(input: unknown, knownKeys: readonly K[]): Result<Readonly<Partial<Record<K, unknown>>>> {
+  try {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return err(coreError('invalid_options', 'input'));
+    const prototype = Object.getPrototypeOf(input);
+    if (prototype !== Object.prototype && prototype !== null) return err(coreError('invalid_options', 'input'));
+    const allowed = new Set<string | symbol>(knownKeys);
+    const snapshot = Object.create(null) as Partial<Record<K, unknown>>;
+    for (const key of Reflect.ownKeys(input)) {
+      const descriptor = Object.getOwnPropertyDescriptor(input, key);
+      if (!allowed.has(key) || !descriptor || !Object.hasOwn(descriptor, 'value')) return err(coreError('invalid_options', 'input'));
+      snapshot[key as K] = descriptor.value;
+    }
+    return ok(Object.freeze(snapshot));
+  } catch { return err(coreError('invalid_options', 'input')); }
+}
 /** Read each allowed own property once. Inherited options never become choices. */
 export function snapshotOptions<K extends string>(input: unknown, knownKeys: readonly K[]): Result<Readonly<Partial<Record<K, unknown>>>> {
   try {

@@ -2,6 +2,7 @@ import { claim, sweep, createReplayStore } from './store.ts';
 import { retainUntil, claimRow } from './claim.ts';
 import { spend } from './verification.ts';
 import { pair } from './pair.ts';
+import { key } from './key.ts';
 export { Claim, createClaim, isReplayClaim } from './claim.ts';
 export { isReplayReceipt } from './receipt.ts';
 export { isReplayPending } from './verification.ts';
@@ -16,6 +17,8 @@ export const Replay = Object.freeze({
   sweep,
   /** Compose a destination and retiring replay store. */
   pair,
+  /** Build the library replay key of a verified message without claiming it. */
+  key,
   /** Compute the retention deadline from validated freshness facts. */
   retainUntil,
   /** Encode a branded claim as namespace, key, and retention database values. */

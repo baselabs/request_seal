@@ -1,4 +1,5 @@
-import { snapshotOptions } from "../brand.ts";
+import { snapshotData, snapshotOptions } from "../brand.ts";
+import { encodeUtf8 } from "../runtime.ts";
 import { ok, err, type Result } from "../result.ts";
 import {
   isContext,
@@ -14,7 +15,7 @@ import {
 } from "../message/index.ts";
 import { Policy } from "../policy.ts";
 import { verify } from "../verify.ts";
-import { completeReplay } from "../replay/verification.ts";
+import { callbackKey, completeReplay } from "../replay/verification.ts";
 import { completed } from "../verification.ts";
 import { isWebBotAuthPolicy, type WebBotAuthPolicy } from "./policy.ts";
 import {
@@ -40,7 +41,16 @@ import {
   envelope,
 } from "../signature-fields.ts";
 import { CLOCK_MAX_SECONDS } from "../constants.ts";
-import { retainUntil } from "../replay/claim.ts";
+import { claimRetention } from "../replay/claim.ts";
+import { identifierBytes, libraryKey, sameScope, type KeyScope, type UseIdentity } from "../replay/commitment.ts";
+import { validPurpose } from "../replay/frame.ts";
+import { signedLines } from "../replay/key.ts";
+import { KeyIdentity } from "../key_identity.ts";
+import type { PublicKey } from "../public_key.ts";
+import type { ReplayKeyPolicy } from "../policy.ts";
+import type { Message as HttpMessage } from "../message/index.ts";
+import type { InnerList } from "../structured-fields/index.ts";
+import type { FreshnessFacts } from "../verification.ts";
 import {
   agents,
   identifier,
@@ -122,10 +132,13 @@ async function associated(
     algorithm: Resolution["algorithm"];
     key: Resolution["key"];
     principal: AgentPrincipal;
+    credential: null;
   }>
 > {
   if (!agent) unresolved("missing_member");
   if (agent.type === "unsupported") unresolved("unsupported_type");
+  // Discovery states no purpose for a key, so it cannot meet a required one.
+  ensure(p.requireIssuedFor === null, "key_issued_for_mismatch", "key");
   if (agent.type === "directory" && !originAgent(agent.location))
     unresolved("not_an_origin");
   const id = identifier(agent);
@@ -212,7 +225,17 @@ async function associated(
         revision: r.revision,
       }),
     }),
+    credential: null,
   });
+}
+/** The trusted credential of a held key; its purpose is absent or a stated name. */
+function heldCredential(held: Readonly<Partial<Record<"issuedFor" | "credentialId", unknown>>>): KeyScope | null {
+  const purpose = Object.hasOwn(held, "issuedFor") ? held.issuedFor : null;
+  if (!validPurpose(purpose)) unresolved("unknown_key");
+  if (!Object.hasOwn(held, "credentialId")) return null;
+  const value = identifierBytes(held.credentialId);
+  if (!value || purpose === null && Object.hasOwn(held, "issuedFor")) unresolved("unknown_key");
+  return Object.freeze({ kind: "credential", purpose, value });
 }
 async function resolve(
   agent: Agent | undefined,
@@ -247,7 +270,8 @@ async function resolve(
           : ok(null),
       "unknown_key",
     );
-    const r = snapshotOptions(result, ["algorithm", "key"]);
+    // Held keys are public, so their identity is derived; identity and replayScope refuse.
+    const r = heldAnswer(result);
     if (
       !r.ok ||
       !isPublicKey(r.value.key) ||
@@ -263,15 +287,109 @@ async function resolve(
       unresolved("unknown_key");
     }
     if (thumb.value !== params.keyid) unresolved("unknown_key");
+    ensure(
+      p.requireIssuedFor === null || r.value.issuedFor === p.requireIssuedFor,
+      "key_issued_for_mismatch",
+      "key",
+    );
+    const credential = heldCredential(r.value);
     return {
       algorithm: r.value.algorithm as Resolution["algorithm"],
-      key: r.value.key,
+      key,
       principal: Object.freeze({
         kind: "key" as const,
         thumbprint: thumb.value,
       }),
+      credential,
     };
   }
+}
+function heldAnswer(value: unknown): Result<Readonly<Partial<Record<"algorithm" | "key" | "issuedFor" | "credentialId", unknown>>>> {
+  let trusted = false;
+  try {
+    trusted = typeof value === "object" && value !== null &&
+      (Object.hasOwn(value, "issuedFor") || Object.hasOwn(value, "credentialId"));
+  } catch {
+    unresolved("unknown_key");
+  }
+  return trusted
+    ? snapshotData(value, ["algorithm", "key", "issuedFor", "credentialId"])
+    : snapshotOptions(value, ["algorithm", "key"]);
+}
+type SignerFacts = Readonly<{ key: PublicKey; credential: KeyScope | null }>;
+function selectedScope(kind: ReplayKeyPolicy["scope"], signature: WebBotAuthSignature, signer: SignerFacts): KeyScope | null {
+  if (kind === "credential") return signer.credential;
+  if (kind === "key") {
+    const identity = KeyIdentity.fromPublic(signer.key);
+    return identity.ok ? { kind, identity: identity.value } : null;
+  }
+  const { principal } = signature;
+  return { kind, value: encodeUtf8(principal.kind === "key" ? principal.thumbprint : principal.identifier) };
+}
+function selectedUse(
+  policy: ReplayKeyPolicy, signature: WebBotAuthSignature, message: HttpMessage, input: InnerList,
+  fields: Parameters<typeof schemas>[0],
+): UseIdentity {
+  // The reference reports an absent use by scope; the two reasons trade places there.
+  const credential = policy.scope === "credential";
+  if (policy.identifier === "nonce") {
+    const nonce = parameters(input).nonce;
+    ensure(
+      typeof nonce === "string" && nonce.length > 0,
+      credential ? "missing_replay_identifier" : "replay_identity_mismatch",
+      "replay",
+    );
+    return { nonce };
+  }
+  const operation = signedLines(message, input, policy.identifier.operation, schemas(fields));
+  ensure(operation, credential ? "replay_identity_mismatch" : "missing_replay_identifier", "replay");
+  return { operation };
+}
+/** One scope and one use shared by every selected signature. */
+function sharedUse(
+  policy: ReplayKeyPolicy, message: HttpMessage, fields: Parameters<typeof schemas>[0],
+  signatures: readonly Readonly<{ signature: WebBotAuthSignature; input: InnerList; signer: SignerFacts }>[],
+): Readonly<{ scope: KeyScope; use: UseIdentity }> {
+  const scopes = signatures.map(s => selectedScope(policy.scope, s.signature, s.signer));
+  const scope = scopes[0];
+  ensure(scope && (scopes.length === 1 || scopes.every(other => sameScope(scope, other))), "ambiguous_replay_scope", "replay");
+  const uses = signatures.map(s => selectedUse(policy, s.signature, message, s.input, fields));
+  const use = uses[0]!;
+  ensure(uses.every(other => JSON.stringify(other) === JSON.stringify(use)), "replay_identity_mismatch", "replay");
+  return { scope, use };
+}
+function retained(bound: "signature" | "policy" | number, windows: readonly FreshnessFacts[], lifetime: number): number {
+  const end = claimRetention(bound, windows, lifetime);
+  if (!end.ok) throw end.error;
+  return end.value;
+}
+/** Flat facts of the single signature a callback commits to. */
+function callbackFacts(v: WebBotAuthSignature): WebBotAuthReplayFacts {
+  const params = Object.fromEntries(
+    v.signature.parameters.map(([k, b]) => [k, b.value]),
+  );
+  ensure(
+    typeof params.nonce === "string" && params.nonce.length > 0,
+    "missing_replay_identifier",
+    "replay",
+  );
+  const principal = v.principal;
+  const agent = principal.kind === "key" ? principal : Object.freeze({
+    kind: principal.kind,
+    identifier: principal.identifier,
+    type: principal.type,
+    origin: principal.origin,
+    thumbprint: principal.thumbprint,
+  });
+  return Object.freeze({
+    identifier: params.nonce,
+    algorithm: v.signature.algorithm,
+    keyid: params.keyid as string,
+    agent,
+    created: params.created as number,
+    expires: params.expires as number,
+    profile: WEB_BOT_AUTH_PROFILE,
+  });
 }
 export function verifyWebBotAuth(
   message: unknown,
@@ -350,6 +468,7 @@ async function verifyWebBotAuthSpanned(
         (f) => f.name.toLowerCase() === "signature-agent",
       );
     const results = Object.create(null) as Record<string, WebBotAuthSignature>;
+    const signers = new Map<string, SignerFacts>();
     for (const [label, input] of selected) {
       if (remainingMs(c) <= 0) unresolved("timeout");
       ensure(validInner(input), "invalid_signature_input", "fields");
@@ -444,49 +563,35 @@ async function verifyWebBotAuthSpanned(
       });
       if (!stamped.ok) throw stamped.error;
       results[label] = stamped.value as WebBotAuthSignature;
+      signers.set(label, { key: resolved.key, credential: resolved.credential });
     }
     const evidence = nested(selected, inputs);
     let replay: WebBotAuthVerification["replay"] = "not_required";
     if (p.replay !== "not_required") {
-      // RFC 9421 Section 7.2.5 leaves labels uncovered. A set of signatures
-      // also changes when captures are stripped or combined: claim one only.
-      ensure(selected.length === 1, "unexpected_signature", "policy");
-      const [label] = selected[0]!;
-      const v = results[label]!;
-      const params = Object.fromEntries(
-        v.signature.parameters.map(([k, b]) => [k, b.value]),
-      );
-      ensure(
-        typeof params.nonce === "string" && params.nonce.length > 0,
-        "missing_replay_identifier",
-        "replay",
-      );
-      ensure(v.freshness !== "not_evaluated", "invalid_policy", "input");
-      const f = v.freshness;
-      const end = retainUntil({ created: f.created, expires: f.expires,
-        maxAge: f.maxAge, skew: f.skew });
-      if (!end.ok) throw end.error;
-      const principal = v.principal;
-      const agent = principal.kind === "key" ? principal : Object.freeze({
-        kind: principal.kind,
-        identifier: principal.identifier,
-        type: principal.type,
-        origin: principal.origin,
-        thumbprint: principal.thumbprint,
+      const windows = selected.map(([label]) => {
+        const { freshness } = results[label]!;
+        ensure(freshness !== "not_evaluated", "invalid_policy", "input");
+        return freshness;
       });
-      const facts: WebBotAuthReplayFacts = Object.freeze({
-        identifier: params.nonce,
-        algorithm: v.signature.algorithm,
-        keyid: params.keyid as string,
-        agent,
-        created: params.created as number,
-        expires: params.expires as number,
-        profile: WEB_BOT_AUTH_PROFILE,
-      });
-      replay = await completeReplay(facts, end.value, p.replay, c, () => p.freshness.clock(), f);
-      const stamped = completed({ ...v, replay });
-      if (!stamped.ok) throw stamped.error;
-      results[label] = stamped.value as WebBotAuthSignature;
+      const clock = () => p.freshness.clock();
+      if ("scope" in p.replay) {
+        const { scope, use } = sharedUse(p.replay, m, p.fieldSchemas,
+          selected.map(([label, input]) => ({ signature: results[label]!, input, signer: signers.get(label)! })));
+        const end = retained(p.replay.retainUntil ?? "policy", windows, p.maxLifetime);
+        replay = await completeReplay(libraryKey(p.replay, WEB_BOT_AUTH_PROFILE, scope, use), end, p.replay, c, clock, windows);
+      } else {
+        // RFC 9421 Section 7.2.5 leaves labels uncovered. A set of signatures
+        // also changes when captures are stripped or combined: claim one only.
+        ensure(selected.length === 1, "unexpected_signature", "policy");
+        const facts = callbackFacts(results[selected[0]![0]]!);
+        const end = retained("signature", windows, p.maxLifetime);
+        replay = await completeReplay(callbackKey(p.replay, facts), end, p.replay, c, clock, windows);
+      }
+      for (const [label] of selected) {
+        const stamped = completed({ ...results[label]!, replay });
+        if (!stamped.ok) throw stamped.error;
+        results[label] = stamped.value as WebBotAuthSignature;
+      }
     }
     return completedEnvelope(results, evidence, ignored, replay);
   } catch (e) {

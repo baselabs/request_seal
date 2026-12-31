@@ -1,4 +1,4 @@
-import { snapshotOptions } from "./brand.ts";
+import { snapshotData, snapshotOptions } from "./brand.ts";
 import { isContext, withDeadline, run, remainingMs, releaseContext, type Context } from "./context.ts";
 import { SIGNATURE_MAX_BYTES } from "./constants.ts";
 import {
@@ -16,8 +16,9 @@ import {
 import { resolveAlgorithm, selection, type SigningAlgorithm } from "./crypto/algorithm.ts";
 import { Crypto } from "./crypto/index.ts";
 import { isKeyHandle } from "./key_handle.ts";
-import { isPublicKey } from "./public_key.ts";
-import { build } from "./signature-base/index.ts";
+import { isPublicKey, type PublicKey } from "./public_key.ts";
+import { KeyIdentity, isKeyIdentity } from "./key_identity.ts";
+import { buildWithComponents } from "./signature-base/index.ts";
 import { digestField, checkDigest, isDigestState } from "./digest.ts";
 import {
   label,
@@ -38,8 +39,10 @@ import {
 } from "./verification.ts";
 import type { InnerList, Item } from "./structured-fields/index.ts";
 import type { ReplayFacts } from "./replay-port.ts";
-import { retainUntil as retention } from "./replay/claim.ts";
-import { completeReplay } from "./replay/verification.ts";
+import { claimRetention } from "./replay/claim.ts";
+import { identifierBytes, libraryKey, operationLines, parseScope, sameScope, type KeyScope, type OperationLines } from "./replay/commitment.ts";
+import { validPurpose } from "./replay/frame.ts";
+import { callbackKey, completeReplay } from "./replay/verification.ts";
 import { readClock, checkFreshness } from "./freshness.ts";
 import { coreError, custodyError, isRequestSealError } from "./errors/types.ts";
 import { ok, err, type Result } from "./result.ts";
@@ -146,17 +149,19 @@ async function replay(
   policy: Policy,
   context: Context,
   profile: ReplayFacts["profile"],
+  signer: Readonly<{scope: KeyScope | null; identity: KeyIdentity | undefined; components: OperationLines}>,
 ): Promise<Verification["replay"]> {
   if (policy.replay === "not_required") return policy.replay;
+  const library = "scope" in policy.replay;
   ensure(
-    typeof params.nonce === "string" && params.nonce.length > 0,
+    library || typeof params.nonce === "string" && params.nonce.length > 0,
     "missing_replay_identifier",
     "replay",
   );
   ensure(fresh !== "not_evaluated" && policy.freshness !== "not_evaluated", "invalid_policy", "input");
   const freshnessPolicy = policy.freshness;
   const f = fresh as FreshnessFacts;
-  const retained = retention({created: f.created, expires: f.expires, maxAge: f.maxAge, skew: f.skew});
+  const retained = claimRetention("scope" in policy.replay ? policy.replay.retainUntil ?? "policy" : "signature", [f]);
   if (!retained.ok) {
     if (retained.error.kind === "core") throw retained.error;
     // Unreachable: branded Policy and authenticated freshness already validate
@@ -164,8 +169,16 @@ async function replay(
     fail("invalid_policy", "input");
   }
   const retainUntil = retained.value;
+  const clock = () => freshnessPolicy.clock();
+  if ("scope" in policy.replay) {
+    const {scope: kind, identifier} = policy.replay;
+    const scope: KeyScope | null = kind === "key" ? {kind, identity: signer.identity}
+      : signer.scope?.kind === kind ? signer.scope : null;
+    const use = identifier === "nonce" ? {nonce: params.nonce} : {operation: operationLines(identifier.operation, signer.components)};
+    return completeReplay(libraryKey(policy.replay, profile, scope, use), retainUntil, policy.replay, context, clock, [f]);
+  }
   const facts: ReplayFacts = Object.freeze({
-    identifier: params.nonce,
+    identifier: params.nonce as string,
     algorithm,
     keyid: (params.keyid ?? null) as string | null,
     tag: (params.tag ?? null) as string | null,
@@ -173,7 +186,80 @@ async function replay(
     expires: f.expires,
     profile,
   });
-  return completeReplay(facts, retainUntil, policy.replay, context, () => freshnessPolicy.clock(), f);
+  return completeReplay(callbackKey(policy.replay, facts), retainUntil, policy.replay, context, clock, [f]);
+}
+const TRUST_MEMBERS = ["issuedFor", "credentialId", "identity", "replayScope"] as const;
+type ResolverAnswer = Readonly<Partial<Record<"algorithm" | "key" | typeof TRUST_MEMBERS[number], unknown>>>;
+/** An answer that states trusted facts must hold them as plain own data. */
+function resolverAnswer(value: unknown): Readonly<{answer: ResolverAnswer; trusted: boolean}> {
+  let trusted: boolean;
+  try {
+    trusted = typeof value === "object" && value !== null && TRUST_MEMBERS.some(member => Object.hasOwn(value, member));
+  } catch {
+    return fail("key_resolver_failed", "key");
+  }
+  const r: Result<ResolverAnswer> = trusted
+    ? snapshotData(value, ["algorithm", "key", ...TRUST_MEMBERS])
+    : snapshotOptions(value, ["algorithm", "key"]);
+  ensure(r.ok, "key_resolver_failed", "key");
+  return {answer: r.value, trusted};
+}
+/** Check purpose, credential and scope against the policy and against each other. */
+function signerFacts(
+  answer: ResolverAnswer, trusted: boolean, algorithm: SigningAlgorithm, required: string | null,
+): Readonly<{scope: KeyScope | null; identity: KeyIdentity | undefined}> {
+  const key = answer.key, purpose = Object.hasOwn(answer, "issuedFor") ? answer.issuedFor : null;
+  ensure(validPurpose(purpose), "key_resolver_failed", "key");
+  if (trusted && isKeyHandle(key))
+    ensure(JSON.stringify(key.algorithm) === JSON.stringify(algorithm), "algorithm_mismatch", "key");
+  // Only a public key's resolver can assign a purpose: a handle carries none.
+  ensure(purpose === null || isPublicKey(key), "key_issued_for_mismatch", "key");
+  ensure(purpose === required, "key_issued_for_mismatch", "key");
+  ensure(purpose === null || typeof algorithm === "string", "algorithm_mismatch", "key");
+  const identity = answer.identity;
+  ensure(!Object.hasOwn(answer, "identity") || isKeyIdentity(identity), "key_resolver_failed", "key");
+  const stated = Object.hasOwn(answer, "replayScope") && answer.replayScope !== null;
+  let scope = stated ? parseScope(answer.replayScope) : null;
+  if (Object.hasOwn(answer, "credentialId")) {
+    const value = identifierBytes(answer.credentialId);
+    ensure(value, "key_resolver_failed", "key");
+    const credential: KeyScope = {kind: "credential", purpose, value};
+    ensure(!stated || sameScope(scope, credential), "key_resolver_failed", "key");
+    scope = credential;
+  }
+  return {scope, identity: identity as KeyIdentity | undefined};
+}
+/** Prove the key identity of a verified signature, or return undefined when custody cannot. */
+async function signerIdentity(
+  key: unknown, exported: PublicKey | undefined, symmetric: boolean, supplied: KeyIdentity | undefined, context: Context,
+): Promise<KeyIdentity | undefined> {
+  const agreed = (actual: KeyIdentity): KeyIdentity => {
+    if (supplied) {
+      const same = KeyIdentity.same(actual, supplied);
+      ensure(same.ok && same.value, "key_resolver_failed", "key");
+    }
+    return actual;
+  };
+  const publicKey = isPublicKey(key) ? key : exported;
+  if (publicKey) {
+    const actual = KeyIdentity.fromPublic(publicKey);
+    ensure(actual.ok, "key_resolver_failed", "key");
+    if (isKeyHandle(key)) {
+      const claimed = await key.identity(context);
+      const same = claimed.ok && KeyIdentity.same(claimed.value, actual.value);
+      if (!same || !same.ok || !same.value) return undefined;
+    }
+    return agreed(actual.value);
+  }
+  if (isKeyHandle(key) && symmetric) {
+    const actual = await key.identity(context);
+    if (!actual.ok) return undefined;
+    if (actual.value.kind !== "unknown" || !supplied) return agreed(actual.value);
+    ensure(supplied.kind === "symmetric", "key_resolver_failed", "key");
+    return supplied;
+  }
+  ensure(!supplied, "key_resolver_failed", "key");
+  return undefined;
 }
 type ParsedSignature = Readonly<{input: InnerList; signature: Item}>;
 export async function verifyLabel(
@@ -272,10 +358,8 @@ export async function verifyLabel(
     const resolved = snapshotOptions(resolution.value, ["ok", "value", "error"]);
     ensure(resolved.ok && resolved.value.ok === true && Object.hasOwn(resolved.value, "value"), "key_resolver_failed", "key");
     ensure(resolved.value.value !== null, "unknown_key", "key");
-    const r = snapshotOptions(resolved.value.value, ["algorithm", "key"]);
-    ensure(r.ok, "key_resolver_failed", "key");
-    const binding = r.value,
-      selected = resolveAlgorithm(binding.algorithm),
+    const {answer: binding, trusted} = resolverAnswer(resolved.value.value);
+    const selected = resolveAlgorithm(binding.algorithm),
       algorithm = selected.ok ? selection(selected.value) as SigningAlgorithm : null,
       key = binding.key;
     ensure(
@@ -287,6 +371,10 @@ export async function verifyLabel(
       "key",
     );
     ensure(selected.ok && (selected.value.family !== "hmac" || typeof key === "function" || isKeyHandle(key)), "key_resolver_failed", "key");
+    const signer = signerFacts(binding, trusted, algorithm, policy.requireIssuedFor);
+    const keyScoped = policy.replay !== "not_required" && "scope" in policy.replay && policy.replay.scope === "key";
+    const symmetric = selected.value.family === "hmac";
+    let exported: PublicKey | undefined;
     ensure(
       !Object.hasOwn(params, "alg") || (typeof algorithm === "string" && params.alg === algorithm),
       "algorithm_mismatch",
@@ -297,13 +385,13 @@ export async function verifyLabel(
       "algorithm_not_permitted",
       "policy",
     );
-    const base = build(m, input, { fieldSchemas: policy.fieldSchemas });
+    const base = buildWithComponents(m, input, { fieldSchemas: policy.fieldSchemas });
     if (!base.ok)
       fail("signature_base_failed", "crypto", base.error.reason as "limit");
     const checked = await run(c.value, async (context) => {
       try {
         const sig = new Uint8Array(signature.value.value as Uint8Array),
-          data = new Uint8Array(base.value);
+          data = new Uint8Array(base.value.bytes);
         const r =
           typeof key === "function"
             ? await (key as Verifier)(algorithm, data, sig, context)
@@ -321,7 +409,17 @@ export async function verifyLabel(
             if (v.ok === false && Object.hasOwn(v, "error")) return err(coreError("invalid_signature", "crypto"));
           }
         } else {
-          if (r && r.ok === true && r.value === true) return ok(true as const);
+          if (r && r.ok === true && r.value === true) {
+            if (!keyScoped || symmetric || !isKeyHandle(key)) return ok(true as const);
+            // The exported key identifies the signer only after it verifies the same signature.
+            const held = await key.publicKey(context);
+            const proof = held.ok ? await Crypto.verify(algorithm, held.value, sig, data) : held;
+            if (held.ok && proof.ok) {
+              exported = held.value;
+              return ok(true as const);
+            }
+            return err(coreError(!proof.ok && proof.error.kind === "crypto" && proof.error.reason === "invalid_signature" ? "invalid_signature" : "verifier_failed", "crypto"));
+          }
           if (r && r.ok === false && r.error && (r.error.kind === "crypto" || r.error.kind === "custody") && r.error.reason === "invalid_signature")
             return err(coreError("invalid_signature", "crypto"));
         }
@@ -344,7 +442,16 @@ export async function verifyLabel(
       if (contentResult.error.kind === "core") throw contentResult.error;
       fail("digest_unsupported", "content");
     }
-    const replayFacts = await replay(params, algorithm, fresh, policy, c.value, profile);
+    let identity: KeyIdentity | undefined;
+    if (keyScoped || signer.identity) {
+      const proven = await run(c.value, async context => {
+        try { return ok(await signerIdentity(key, exported, symmetric, signer.identity, context)); }
+        catch (e) { return err(bounded(e, "key_resolver_failed", "key")); }
+      });
+      if (!proven.ok) throw proven.error;
+      identity = proven.value;
+    }
+    const replayFacts = await replay(params, algorithm, fresh, policy, c.value, profile, {scope: signer.scope, identity, components: base.value.components});
     const result = completed({
       label: a.label as string,
       signature: {
