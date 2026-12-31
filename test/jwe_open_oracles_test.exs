@@ -716,11 +716,9 @@ defmodule RequestSeal.JWEOpenOraclesTest do
           hold_until_d(s)
 
           s =
-            Runtime.collect_until(s, fn current ->
-              Enum.any?(current.events, fn
-                {:trace_ts, _, :call, {Coordinator, ^function, _}, _} -> true
-                _ -> false
-              end)
+            Runtime.collect_event(s, fn
+              {:trace_ts, _, :call, {Coordinator, ^function, _}, _} -> true
+              _ -> false
             end)
 
           result = Runtime.trigger(s, :caller)
