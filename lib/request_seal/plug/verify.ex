@@ -299,14 +299,14 @@ if Code.ensure_loaded?(Plug.Conn) do
 
             true ->
               policy = resolve_policy(opts[:policy], opts[:label])
-              verify(state.capture.message, policy, opts[:label])
+              verify_policy(state.capture.message, policy, opts[:label])
           end
         end)
 
       apply_result(conn, %{state | verified_by: identity(opts)}, opts, result)
     end
 
-    defp verify(message, %Policy{} = policy, label) do
+    defp verify_policy(message, %Policy{} = policy, label) do
       if Target.verification_supported?(message, policy, label) do
         rejected(RequestSeal.verify(message, policy, label: label))
       else
@@ -314,10 +314,10 @@ if Code.ensure_loaded?(Plug.Conn) do
       end
     end
 
-    defp verify(message, %AuthorityPolicy{} = policy, _),
+    defp verify_policy(message, %AuthorityPolicy{} = policy, _),
       do: verify_profile(message, policy, Authority)
 
-    defp verify(message, %ServicePolicy{} = policy, _),
+    defp verify_policy(message, %ServicePolicy{} = policy, _),
       do: verify_profile(message, policy, Service)
 
     defp verify_profile(message, policy, profile) do
