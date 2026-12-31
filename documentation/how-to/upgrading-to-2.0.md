@@ -23,6 +23,10 @@ Run `mix deps.update request_seal`, review `mix.lock`, and commit it. See the
 [compatibility contract](../topics/foundations/compatibility.md) for supported
 versions and security maintenance.
 
+If you use ash_hooks, update its requirement to `>= 3.12.0 and < 5.0.0`.
+If you use Req, update its requirement to `~> 0.7.5`. Update both in the
+same dependency resolution when you use both integrations.
+
 Counterpart consumers must move their release tag, source commit, corpus index SHA-256, error vocabulary,
 and reciprocal peer together. Do not reuse a 1.x corpus pin with the 2.0 package. The corpus index's
 `elixir_release` must match the package version, including pre-release suffixes. Pin the actual release

@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 Follow this tutorial to sign outgoing JSON requests and verify signed responses with Req or Finch.
 
-Install Req (`~> 0.7.4`) and Finch (`>= 0.25.0 and < 0.26.0`), and run the receiver from
+Install Req (`~> 0.7.5`) and Finch (`>= 0.25.0 and < 0.26.0`), and run the receiver from
 [Phoenix and Plug](phoenix-and-plug.md) on Phoenix's development default port 4000 at
 `http://127.0.0.1:4000/webhooks`. These examples use
 [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html) and

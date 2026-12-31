@@ -47,6 +47,7 @@
 - **Breaking:** Replace single-key custody unwrap with indexed outcomes sent directly to a revocable sink. Accepted positions survive a later refusal or timeout.
 - **Breaking:** Require closed, decoded key-management parameters in `RequestSeal.JOSE.KeyManagement.unwrap/4`.
 - **Breaking:** Require AshOnetime 2.x and a caller-owned install for durable replay. Use `cleanup_handover_ddl/2` to transfer a legacy cutoff.
+- **Breaking:** Require ash_hooks `>= 3.12.0 and < 5.0.0` and Req `~> 0.7.5` for their optional integrations.
 - **Breaking:** Durable replay stores own the claim commit and can report `{:error, :indeterminate}`. Verification returns `:store_indeterminate` when the nonce might already be spent.
 - **Breaking:** Initialize existing Postgrex replay tables with `RequestSeal.Replay.Postgres.cutoff_ddl/2` and a trusted upper bound on prior sweeps.
 - **Breaking:** ETS replay stores require a local owner PID.

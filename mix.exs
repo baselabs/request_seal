@@ -170,7 +170,7 @@ defmodule RequestSeal.MixProject do
       {:simple_sat, "~> 0.1", only: :test},
       # Use stable Req; 0.8.0-rc.0 is a release candidate.
       # Consumers own client startup; importing this library starts no pool.
-      {:req, "~> 0.7.4", optional: true, runtime: false},
+      {:req, "~> 0.7.5", optional: true, runtime: false},
       {:finch, ">= 0.25.0 and < 0.26.0", optional: true, runtime: false},
       {:plug, ">= 1.21.0 and < 2.0.0", optional: true, runtime: false},
       {:bandit, ">= 1.15.0 and < 2.0.0", only: :test},
@@ -185,7 +185,7 @@ defmodule RequestSeal.MixProject do
     if Version.match?(System.version(), ">= 1.20.0") do
       [
         {:ash_onetime, ">= 2.0.0 and < 3.0.0", optional: true},
-        {:ash_hooks, ">= 3.0.0 and < 5.0.0", optional: true}
+        {:ash_hooks, ">= 3.12.0 and < 5.0.0", optional: true}
       ]
     else
       []

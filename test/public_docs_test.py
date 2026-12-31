@@ -676,14 +676,14 @@ class BuildContractsTest(unittest.TestCase):
         dependencies = clients.dependency_metadata(runtime_path)
         published = {name: dependency for name, dependency in dependencies.items() if dependency["published"]}
         self.assertEqual("0.25.0", published["finch"]["floor"])
-        self.assertEqual("0.7.4", published["req"]["floor"])
+        self.assertEqual("0.7.5", published["req"]["floor"])
         self.assertEqual("1.4.2", published["telemetry"]["floor"])
         self.assertEqual("3.43.0", published["ash"]["floor"])
         self.assertEqual("1.21.0", published["plug"]["floor"])
         self.assertEqual("0.23.1", published["postgrex"]["floor"])
         if "ash_onetime" in published:
             self.assertEqual("2.0.0", published["ash_onetime"]["floor"])
-            self.assertEqual("3.0.0", published["ash_hooks"]["floor"])
+            self.assertEqual("3.12.0", published["ash_hooks"]["floor"])
         self.assertFalse(dependencies["phoenix"]["published"])
         self.assertFalse(dependencies["dialyxir"]["published"])
         for name in published:
