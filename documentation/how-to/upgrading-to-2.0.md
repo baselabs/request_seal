@@ -62,8 +62,8 @@ verification](verifying-releases.md). Corpus assets are separate from the Hex pa
 
 ## Migrate replay stores
 
-Pause claim writers and cleanup before upgrading a replay store.
-Establish a trusted upper bound on all prior sweep or prune timestamps,
+Pause claim writers and cleanup before upgrading a replay store. For an existing
+Postgrex table or a live ETS owner, establish a trusted upper bound on prior sweep timestamps,
 including cleanup that removed zero entries. Keep admission closed if the
 bound is unknown. The current database clock alone cannot establish it
 after a clock rollback.
@@ -212,7 +212,7 @@ handle adds `:issued_for` and `:operation_family`. Rebuild application-created
 use a fresh deadline and live owner. Keep SSH handle creators alive for the lifetime
 of their handles, including handles transferred to another process.
 SSH agents must sign a fresh 69-byte challenge during construction. A signer
-that only accepts the empty possession probe from 1.x must accept the
+that accepts the empty possession probe from 1.0.0 must also accept the
 challenge described in `RequestSeal.Custody.confirm/3`.
 
 For assigned operations, implement `binding/2` to return the retained algorithm, public key and
@@ -225,7 +225,8 @@ when setting `require_issued_for:` in the policy.
 
 The 1.x JWS verification policy contained `algorithms`, `timeout`, and `key_resolver`. Add
 `protected:` with exactly `expected`, `permitted`, and `embedded_key`. JWE needs exactly
-`expected` and `permitted`.
+`expected` and `permitted`. When calling `RequestSeal.JOSE.Nested.verify/4`, update both supplied
+policies and explicitly admit the outer `cty`.
 
 ```elixir
 {:ok, jws_handle} = RequestSeal.Custody.Local.generate({:jws, "EdDSA"}, [])
@@ -394,6 +395,8 @@ for authenticated examples, batch results, and every rejection bound.
 | Ash reports `:evaluated` for any evaluated freshness facts. | Ash reports `:unbounded` when the policy actually checks no freshness bound. Use `:evaluated` only for a checked bound and `:not_evaluated` when policy skips freshness entirely. |
 | `RequestSeal.Ash.scope/2` checks verification before binding. | When both are invalid, it returns `:invalid_binding` first. A pending replay result instead gives `:invalid_options`. Pass accepted and fully spent verification results to Ash. |
 | HTTP signers can fail with `:signer_failed` when a signing callback fails. | Handle-operation failure is `:signing_failed`, with a bounded custody error in `source`. `:signer_failed` covers signature serialization. |
+| The `KeyIdentity` implementation has `kind` and `value`. | The identity can also hold a `salt`. Retrieve identities through custody and use `KeyIdentity.same?/2`. A comparison between tags derived under different salts cannot establish a match. |
+| HTTP policies and signing specs have no key-purpose or denial options. | Additive. Set `issued_for:` on an assigned signing spec and `require_issued_for:` in the policy for trusted purpose matching. Use `deny:` to retire public keys without changing their identifiers. |
 | Every telemetry event carries `:duration`. | Existing event names retain their measurement shape. Match new events by name before extracting fields. JWE content authentication has no measurements, batch decryption reports counts, and indexed custody unwrap reports `:duration` and `:items`. |
 
 Additive. `capture: true` gives accepted public-key results material for

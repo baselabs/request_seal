@@ -67,6 +67,9 @@ Use it to:
 - Turn a verified caller into an Ash actor and tenant, including tenant context from a signed Plug path.
 - Protect against replayed requests and migrate between replay stores.
 - Bind custody keys to a purpose and require single-use approval before signing.
+- Require [a quorum of signers](documentation/topics/security/quorum.md) and retain [public-key verification records](documentation/tutorials/signing-and-verifying.md#retain-a-public-key-verification-record).
+- [Recover a stored response](documentation/topics/security/idempotency.md) or [journal an uncertain send](documentation/how-to/journaled-requests.md).
+- [Seal webhook keys](documentation/how-to/webhook-key-custody.md) and [generate or derive keys inside custody](documentation/topics/security/key-generation-and-derivation.md).
 
 ## Installation
 
@@ -116,11 +119,13 @@ the scheme. See [coverage choices](documentation/tutorials/signing-and-verifying
 
 ## Documentation
 
-- Tutorials: [sign and verify HTTP messages](documentation/tutorials/signing-and-verifying.md), [integrate HTTP signatures](documentation/tutorials/integrating-http-signatures.md), and [run a Livebook](livebooks/overview.md).
-- Topics: [architecture](documentation/topics/foundations/architecture.md), [trust boundaries](documentation/topics/security/threat-model.md), and [the glossary](documentation/topics/foundations/glossary.md).
+- Tutorials: [sign and verify HTTP messages](documentation/tutorials/signing-and-verifying.md), [integrate HTTP signatures](documentation/tutorials/integrating-http-signatures.md), [work with JOSE](documentation/tutorials/jose.md), and [run a Livebook](livebooks/overview.md).
+- Integrations: [Plug and Phoenix](documentation/tutorials/phoenix-and-plug.md), [Req and Finch](documentation/tutorials/req-and-finch.md), [Ash](documentation/how-to/ash.md), [ash_hooks](documentation/how-to/ash-hooks.md), and [Web Bot Auth](documentation/tutorials/web-bot-auth.md).
+- Topics: [architecture](documentation/topics/foundations/architecture.md), [trust boundaries](documentation/topics/security/threat-model.md), [key discovery](documentation/topics/security/key-discovery.md), [key custody](documentation/topics/security/key-custody.md), [replay protection](documentation/topics/security/replay-protection.md), and [the glossary](documentation/topics/foundations/glossary.md).
 - How-to: [rotate a key](documentation/how-to/key-rotation.md), [test your integration](documentation/how-to/testing-your-integration.md), and [upgrade from 1.x](documentation/how-to/upgrading-to-2.0.md).
+- Application recipes: [keep keys in a credential proxy](documentation/how-to/credential-proxy.md) or [bind a signed decision to its request](documentation/how-to/decision-hook.md).
 - Bounded Authority: [sign requests and verify responses](documentation/how-to/bounded-authority.md) or [sign and verify service calls](documentation/how-to/service-profile.md).
-- Reference: [generated API documentation](https://request-seal.hexdocs.pm).
+- Reference: [generated API documentation](https://request-seal.hexdocs.pm), [standards and entry points](documentation/topics/foundations/standards.md), and [usage rules](usage-rules.md).
 
 See [compatibility and deprecation](documentation/topics/foundations/compatibility.md) for supported runtimes, dependencies, and release lines.
 

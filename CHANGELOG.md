@@ -4,16 +4,18 @@
 
 ### Added
 
-- Sign and verify Bounded Authority requests and related responses with Ed25519. Admit either request profile in Plug and map explicitly trusted profile stamps to Ash scopes.
+- Sign and verify Bounded Authority requests and related responses with Ed25519.
+- Sign and verify Bounded Authority service requests, including their body and idempotency key when required.
+- Admit both Bounded Authority request profiles in Plug and map explicitly trusted profile stamps to Ash scopes.
 - Verify a quorum of HTTP signatures with an optional replay claim and a verdict that identifies selected signatures, slots, and failed checks.
 - Verify HTTP, Web Bot Auth, and quorum signatures before spending the resulting replay claim with `RequestSeal.Replay.spend/1`.
 - Build digest or framed nonce and operation replay keys from verified scopes.
 - Derive salted symmetric key identity tags inside custody.
-- Hash large fields incrementally using bounded four- or eight-byte length frames.
+- Hash large fields incrementally using bounded four- or eight-byte length frames, and authenticate framed bytes with a purpose-bound, dedicated HMAC-SHA256 handle.
 - Reserve verified idempotency keys and replay stored responses from ETS or PostgreSQL.
 - Journal requests and classify send attempts in ETS or PostgreSQL. Reissue retained intent with fresh signatures and optional signer pins.
 - Require both replay stores to admit a claim during a storage migration.
-- Capture and independently check version 1 public-key HTTP verification records using canonical JSON.
+- Capture and reverify accepted public-key HTTP and Web Bot Auth signatures using canonical version 1 verification records. Symmetric verification has no portable public-key record.
 - Import public keys from a pinned certificate path evaluated at a supplied time.
 - Screen custody import, HTTP and JWS signing and verification, and JWE encryption with caller-owned deny sets.
 - Require a trusted held-key purpose in Web Bot Auth policies.
@@ -21,7 +23,6 @@
 - Check a caller-declared SHA-256 before signing or spending an approval.
 - Bind signing and verification to a caller-selected purpose. Require single-use admission for new or existing HTTP signing handles.
 - Supervise named OpenSSH signing handles and reserve local Ed25519 signing handles per operation.
-- Hash framed bytes with SHA-256 or authenticate them with a purpose-bound, dedicated HMAC-SHA256 handle.
 - Bind Plug tenant context to a signed path and pass it into Ash scope mapping.
 - Integrate RequestSeal key handles with AshOnetime token custody.
 - Support ash_hooks 4.x alongside 3.x.
@@ -48,39 +49,47 @@
 - **Breaking:** Require JWE admission/resolution, unwrap, and content-authentication budgets.
 - **Breaking:** Replace single-key custody unwrap with indexed outcomes sent directly to a revocable sink. Accepted positions survive a later refusal or timeout.
 - **Breaking:** Require closed, decoded key-management parameters in `RequestSeal.JOSE.KeyManagement.unwrap/4`.
-- **Breaking:** Require AshOnetime 2.x and a caller-owned install for durable replay. Use `cleanup_handover_ddl/2` to transfer a legacy cutoff.
-- **Breaking:** Require ash_hooks `>= 3.12.0 and < 5.0.0` and Req `~> 0.7.5` for their optional integrations.
+- **Breaking:** Require AshOnetime 2.x and a caller-owned install for durable replay. Include the install in the store reference and run AshOnetime's migrations and maintenance. Refuse claims inside a caller repo transaction and report expired claims and installation or maintenance failures explicitly.
+- **Breaking:** Raise the required telemetry floor and the optional ash_hooks, Req, and Finch floors. See the 2.0 upgrade guide for the old and new ranges.
 - **Breaking:** Durable replay stores own the claim commit and can report `{:error, :indeterminate}`. Verification returns `:store_indeterminate` when the nonce might already be spent.
-- **Breaking:** Initialize existing Postgrex replay tables with `RequestSeal.Replay.Postgres.cutoff_ddl/2` and a trusted upper bound on prior sweeps.
+- **Breaking:** Initialize existing Postgrex replay tables with `RequestSeal.Replay.Postgres.cutoff_ddl/2` and a trusted upper bound on prior sweeps. Use a connection or pool in place of a checked-out transaction reference.
+- **Breaking:** Custom replay stores enforce their cutoff atomically with claims and sweeps. Library-framed claim keys can be larger than the limit on custom callback keys.
 - **Breaking:** ETS replay stores require a local owner PID.
 - **Breaking:** Require a 400 to 599 status when Plug verification or response signing sends an error response.
-- **Breaking:** Require Finch `>= 0.25.0 and < 0.26.0`. An HTTP/1 connection failure with `phase: :connect` is refused. A failed HTTP/2 upload with a non-nil body remains unknown.
 - Accept one caller Host that equals the signed authority in Req and Finch. Req sends the authority including the port for IPv6 literals.
-- Accept trusted clock intervals for HTTP freshness. Check future creation, expiration and maximum age against the upper bound as applicable.
-- Report `:unbounded` in Ash scope when verification accepts a signature without a checked freshness bound.
-- Prove SSH key possession with a fresh challenge at construction. Retire SSH custody handles when their creator exits or releases them.
+- Accept trusted clock intervals for HTTP freshness and add `checked?` to evaluated freshness facts. Check future creation, expiration and maximum age against the upper bound.
+- **Breaking:** Report `:unbounded` in Ash scope when evaluation finds no freshness bound. Check the binding before verification validity when both are invalid.
+- **Breaking:** Prove SSH key possession with a fresh challenge at construction. Retire SSH custody handles when their creator exits or releases them.
+- **Breaking:** Rebuild custody contexts and handles that outlive a release. Provide a bound public key from `binding/2` for confirming, screening, or capturing assigned public keys.
+- **Breaking:** Bound JWE policies, protected expectations, and resolver handles, including closure environments. Return a bounded error when they are too large.
+- **Breaking:** Refuse a struct passed as the header to `RequestSeal.JOSE.KeyManagement.wrap/4`.
+- **Breaking:** Discover multiple candidate keys per ID and keep future keys in snapshots for lookup at the right time. Rebuild discovery sources and refresh old snapshots.
+- **Breaking:** Evaluate the discovery cache clock under its operation deadline. An invalid clock value can fail at first use instead of at startup.
 
 ### Removed
 
-- **Breaking:** Remove function signers, verification functions as key values, and raw-key JOSE callbacks. Use algorithm-bound key handles, and pass a list of handles to Accept-Signature fulfillment.
+- **Breaking:** Remove function signers from core HTTP, Req, Finch, Plug response signing, Web Bot Auth signing, and JWS. Replace generic HTTP and JWS verification functions and JWE wrap or unwrap functions with the relevant handles or public keys. Pass a list of handles to Accept-Signature fulfillment.
+- **Breaking:** Remove `RequestSeal.Policy.signer()`, `RequestSeal.Policy.verify_fun()`, `RequestSeal.WebBotAuth.Policy.signer()`, and `RequestSeal.Custody.unwrap_algorithm()`. Use the handle, public key, and current custody algorithm types.
 - **Breaking:** Remove AES-GCMKW and `dir` from JWE encryption and direct key wrapping. Decryption still accepts those algorithms.
 
 ### Fixed
 
-- Send unretained Req enumerable bodies once and revalidate response verification options after request steps.
-- Require repeated Plug verification to match the previous policy source, label, and name before reusing the result.
-- Verify the digest of bytes handed to Plug body readers, including when a reader later restores the replay buffer.
+- Send unretained Req enumerable bodies once.
+- **Breaking:** Revalidate Req request step ordering and response verification options after request steps and body retention.
+- **Breaking:** Require repeated Plug verification to match the previous policy source, label, and name before reusing the result.
+- **Breaking:** Verify the digest of bytes handed out by the Plug replay adapter, including when the replay buffer is later restored.
 - Enforce monotonic replay cleanup cutoffs and refuse claims whose retention already ended at the cutoff.
 - Recheck retained directory proof signers when selecting a key, including when cached responses are revalidated.
-- Merge matching 304 response metadata without extending the original key or proof lifetime.
-- Parse quoted Cache-Control arguments without treating embedded commas as directive separators.
-- Refuse a nonce longer than 1,024 bytes during signature-base construction and component inspection.
+- **Breaking:** Merge matching 304 response metadata without extending the original key or proof lifetime. Refetch when a 304 fails to identify the retained representation.
+- **Breaking:** Parse quoted Cache-Control arguments without treating embedded commas as directive separators. Refuse malformed quoting.
+- **Breaking:** Refuse a nonce longer than 1,024 bytes during signature-base construction and Web Bot Auth verification. Component inspection enforces the same cap.
+- **Breaking:** Report an invalid GCMKW IV width before reporting a wrong encrypted-key width.
 
 ### Security
 
-- Require Ash 3.43.0 or later within the supported range (EEF-CVE-2026-133554, EEF-CVE-2026-140865, EEF-CVE-2026-147603, EEF-CVE-2026-147785, EEF-CVE-2026-154312, EEF-CVE-2026-155842).
-- Require Plug 1.21.0 or later within the supported range (EEF-CVE-2026-130409, EEF-CVE-2026-135639, EEF-CVE-2026-155471). **Breaking:** Plug's default JSON body limit decreases to 1,000,000 bytes.
-- Require Postgrex 0.23.1 or later within the supported range (EEF-CVE-2026-139965).
+- **Breaking:** Require Ash 3.43.0 or later within the supported range (EEF-CVE-2026-133554, EEF-CVE-2026-140865, EEF-CVE-2026-147603, EEF-CVE-2026-147785, EEF-CVE-2026-154312, EEF-CVE-2026-155842).
+- **Breaking:** Require Plug 1.21.0 or later within the supported range (EEF-CVE-2026-130409, EEF-CVE-2026-135639, EEF-CVE-2026-155471). Plug's default JSON body limit decreases to 1,000,000 bytes.
+- **Breaking:** Require Postgrex 0.23.1 or later within the supported range (EEF-CVE-2026-139965).
 - Update the PostgreSQL integration lock to db_connection 2.10.3 (EEF-CVE-2026-133555).
 - Use Phoenix 1.8.18 or later for the controller example (EEF-CVE-2026-121807).
 - Use Bandit 1.15.0 or later for the example receiver (GHSA-j9wq-h5xx-5qx5). Disable compression when signing response body bytes.

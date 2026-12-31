@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # RequestSeal usage rules
 
-Follow these rules when writing Elixir code that signs or verifies HTTP messages with RequestSeal.
+Follow these rules when writing Elixir code that signs, verifies, or recovers messages with RequestSeal.
 See [compatibility](documentation/topics/foundations/compatibility.md) for supported runtimes and
 dependencies.
 
@@ -73,6 +73,54 @@ dependencies.
     trusted profile in `profiles:` when mapping to Ash. See the
     [Bounded Authority guide](documentation/how-to/bounded-authority.md) and
     [service guide](documentation/how-to/service-profile.md).
+15. Reserve idempotency after verification and application authorization, before the effect.
+    Use `RequestSeal.Idempotency.prepare(message, policy, "sig", opts)` with required nonce
+    replay, then `RequestSeal.Idempotency.reserve(store, record, timeout: 1_000)`. On
+    `{:reserved, reservation}`, commit under the same durable operation key before calling
+    `RequestSeal.Idempotency.store/4`. A `{:stored, response}` result serves the old response.
+    Never run the effect for `:in_progress`, `:conflict`, or a store error. See
+    [idempotency](documentation/topics/security/idempotency.md).
+16. Spend a caller-owned pending replay claim before allowing an effect. With `spend: :caller`,
+    call `RequestSeal.Replay.spend(verification.replay)` and require `{:ok, %RequestSeal.Replay.Receipt{}}`.
+    A pending value alone confirms no claim. Reconcile on `:store_indeterminate` or `:store_timeout`
+    before permitting a new signed attempt.
+17. Retain public-key evidence explicitly. Verify with `label: "sig", capture: true`, then use
+    `RequestSeal.VerificationRecord.from_verification/1`, `encode/1`, and later `decode/1` and
+    `reverify/1`. Keep the record or its digest in trusted storage. Do not treat a reverified record
+    as current authorization or use capture with HMAC. See
+    [verification records](documentation/tutorials/signing-and-verifying.md#retain-a-public-key-verification-record).
+18. Frame fields under a purpose-specific domain with
+    `RequestSeal.Fingerprint.digest("example intent v1", [method, target, body])`. Maintain the
+    domain and field order across callers. Concatenating variable-length fields loses their
+    boundaries. See [framed hashing and MAC](documentation/topics/security/key-custody.md).
+19. Keep replay identity stable during a store move. Use
+    `RequestSeal.Replay.Pair.store(destination, retiring)` with the existing namespace and commitment.
+    Retire the old store only after its claim window closes. Switching to a new key format or
+    silently ignoring a failed claim can reopen accepted requests.
+20. Construct messages from ordered fields and original body bytes. Pass `digest: ["sha-256"]`
+    to `RequestSeal.Message.request/5` when signing `content-digest`. Use the `RequestSeal.Digest`
+    state functions for a bounded stream and finish only at end of stream. A digest header is
+    untrusted until the signature covers it and the verifier checks the body against it.
+21. Apply a trusted clock and bounded freshness when a request expires. Pass a trusted `clock`
+    and explicit `max_age`, `skew`, and `require_expires` in the freshness policy. Treat
+    `%{checked?: false}` as unbounded. Never substitute a time supplied by the signed message
+    for the current clock or use freshness in place of replay protection.
+22. Fulfill an `Accept-Signature` request with `RequestSeal.AcceptSignature.fulfill/5` and
+    caller-owned handles selected by a trusted chooser. Check the expected coverage before using
+    the negotiated message. Do not let a challenge choose an untrusted key or authorize an action.
+23. Use `RequestSeal.JOSE.JWE.decrypt/2` with explicit protected expectations and budgets for
+    resolution, unwrap, and content authentication. Supply the expected type and context before
+    opening content. Match each item separately from `decrypt_many/2`; its outer success does
+    not establish item success or sender identity.
+24. Use `RequestSeal.WebBotAuth.verify/3` with `RequestSeal.WebBotAuth.Policy.new/1` and
+    configured directory or held-key trust. Reject unresolved agents unless your policy explicitly
+    trusts the selected held key. A label or directory URL from the request does not establish identity.
+25. Use `RequestSeal.Plug.Scope.ash_scope/2` to pass verified signed-path tenant context to Ash,
+    with a principal lookup that agrees with that tenant. Keep `authorize?: true`. Do not map
+    unsigned route or request parameters to an authorized tenant.
+26. Match measurements by event name when attaching handlers to `RequestSeal.Telemetry.events/0`.
+    Avoid a catch-all `%{duration: _}` pattern and avoid logging covered bytes, raw keys, or
+    caller-supplied label and key identifiers.
 
 See the [generated API documentation](https://request-seal.hexdocs.pm) for function signatures,
 options, and error types.

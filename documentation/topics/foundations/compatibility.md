@@ -12,9 +12,9 @@ is deprecated. Use it to choose a supported runtime and dependency set or plan a
 ## Move an application to 2.0
 
 The [2.0 upgrade guide](../../how-to/upgrading-to-2.0.md) maps the 1.x call and result changes:
-handle-only private operations, explicit protected maps, phase budgets, indexed unwrap, generation
-and committed derivation, and strict object content. For corpus and peer identity, see
-the [corpus reference](../conformance/corpus-format.md).
+handle-only private operations, explicit protected maps, phase budgets, indexed unwrap, replay store
+migrations, and adapter changes. For corpus and peer identity, see the
+[corpus reference](../conformance/corpus-format.md).
 
 The compact attached JWS entry point retains the nonempty payload requirement.
 See the [JOSE tutorial](../../tutorials/jose.md#inspect-verify-detached-bytes-or-require-a-quorum)
@@ -24,6 +24,23 @@ for historical pins, cache-only reads, and single-address selection.
 
 RequestSeal 2.0.0 adds the [Bounded Authority profiles](bounded-authority-profiles.md),
 Plug admission for both request profiles, and explicit named-profile admission in Ash.
+
+## Stored values and wire formats by major line
+
+| Contract | 1.0.0 | 2.0 |
+| --- | --- | --- |
+| [Replay keys](../security/replay-protection.md) | Stores the caller's namespace and callback commitment bytes. The AshOnetime adapter encodes both as unpadded Base64url. | Callback commitments use the same keys, including the same AshOnetime encoding and partition. Keep the old callback and namespace when migrating existing claims. Library digest and framed commitments use their own byte formats. Migrate cutoff state before admitting claims. |
+| [Idempotency](../security/idempotency.md) and [journal](../../how-to/journaled-requests.md) rows | No library-owned rows. | Keeps the PostgreSQL row formats, framed intent identity and the signed operation-key bytes, including quotes. ETS values live only with the owner process. |
+| [Retained verification records](../../tutorials/signing-and-verifying.md#retain-a-public-key-verification-record) | No record format. | Keeps version 1 canonical JSON, the digest over the `record` object, and re-verification of the retained signature and public key. |
+| [Custody commitments](../security/key-custody.md#bind-a-key-purpose-and-approve-exact-covered-values) | No gate commitments or spent decisions. | Keeps the versioned commitment and spent-decision domains and framing. Use the same policy and namespace when keeping spent decisions. |
+| [Sealed webhook keys](../../how-to/webhook-key-custody.md) | No sealed key envelope. | Keeps the version 1 envelope and its associated-data binding. A wrapping key rotation rewraps the key while preserving public webhook signature bytes. |
+| [Bounded Authority profiles](bounded-authority-profiles.md) | No built-in authority request, response, or service profile. | Keeps each explicit profile's covered components, identifiers, and wire serialization. The profile revisions stay selectable. |
+| [Corpus](../conformance/corpus-format.md) | Uses version 1 index, case, and batch envelopes. | Keeps canonical version 1 envelopes and adds surfaces, cases and result reasons. Use the 2.0 release's matching package, corpus pin and reciprocal peer. |
+
+Both lines use RFC 9421 signature bases, RFC 9651 Structured Fields with the selected schema,
+and the explicit Web Bot Auth protocol-00 stamp. Accepted JOSE algorithms keep their standard
+envelope bytes. 2.0 expands key selection, narrows some accepted inputs, and removes GCMKW and
+`dir` from encryption. See the upgrade guide for the acceptance and API changes.
 
 ## What a major release line keeps stable
 
@@ -62,18 +79,13 @@ the same promise. It also covers the documented Bounded Authority wire rules and
 - New telemetry events, measurement keys, and metadata keys.
 - New fields in result structs. Pattern-match the fields you use, not whole structs.
 
-## Req and Finch changes since 1.0.0
+## Req and Finch wire authority
 
 - Both adapters accept one caller Host equal to the signed authority byte
   for byte. Version 1.0.0 refused all caller Host headers. When the value
   matches, the wire authority is the same as when the transport supplies Host.
-- Req accepts IPv6 configuration and sends the signed authority, including
-  a non-default port, to an IPv6 literal. Both Req transports pass an unretained
-  enumerable through once. Verification settings are checked again after
-  Req request steps and before response verification.
-- `RequestSeal.Req.classify/2`, `RequestSeal.Finch.classify/3`, `on_signed:`
-  and `single_attempt:` add delivery evidence and a pre-send journal hook.
-  See [the Req and Finch tutorial](../../tutorials/req-and-finch.md).
+- Req accepts IPv6 configuration and sends the signed authority, including a non-default port,
+  to an IPv6 literal. See [the Req and Finch tutorial](../../tutorials/req-and-finch.md).
 
 ## Security fixes
 
@@ -115,7 +127,9 @@ in a subsequent major release.
 | `:ash_hooks` | `>= 3.12.0 and < 5.0.0` | 3.12.0 | Webhook signing, verification, and [sealed key custody](../../how-to/webhook-key-custody.md). Requires Elixir 1.20. |
 | `:postgrex` | `>= 0.23.1 and < 0.24.0` | 0.23.1 | PostgreSQL replay storage using a caller-owned connection. See [CVE-2026-139965](https://cna.erlef.org/cves/CVE-2026-139965.html). |
 | `:db_connection` (development lock) | Locked | 2.10.3 | Repository test dependency. See [CVE-2026-133555](https://cna.erlef.org/cves/CVE-2026-133555.html). |
-| `:jason` | `~> 1.4` | 1.4 | Decodes JSON in the webhook examples. |
+
+The webhook examples declare their JSON decoder in the host application. Jason is an example
+dependency and does not enter RequestSeal's package resolution.
 
 Raising the Elixir or OTP floor requires a minor release and a changelog entry. Commit your
 application's `mix.lock` for reproducible builds.
