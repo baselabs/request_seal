@@ -7,26 +7,22 @@ Status: Accepted
 [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html) defines independently
 verifiable signatures and dictionary labels. It leaves multi-signature
 acceptance to applications.
-The earlier threat analysis in commit
-`c2c4ad7311485e29593c7eb929de44e5d631a372` identifies relabeling, recombination,
-and subset changes as ways to bypass a commitment over signature facts.
 
 ## Decision
 
-Require a finite freshness policy and explicit trust resolution in each slot.
-All slots share one trusted clock function. After wire admission and before
-resolving keys, sample it once and apply each slot's freshness rules to the
-returned second or the upper endpoint of the returned interval. Two signatures
-with disjoint effective validity windows cannot fill
-one assignment. Verify every selector-eligible label against its complete slot policy. Build
-key identity classes from verified observations and merge known aliases.
-Only affirmative key identity evidence can fill a slot, including for
-principal and role verdicts. A failed custody lookup rejects that candidate.
-An assignment uses each label and identity
-class at most once. It meets required slots, bindings and distinct key,
-principal or role counting rules. Authorization remains unevaluated.
+Require explicit trust resolution in each slot and verify every selector-eligible
+label against its complete slot policy. Assignment uses each label and key
+identity class at most once. The verdict records selected labels and slots,
+independent signature evidence, failed slot checks and binding outcomes.
+Authorization remains unevaluated.
 
-Every successful quorum makes one atomic claim after assignment, binding, and
+The policy explicitly chooses whether to claim replay state. Composite claims
+require finite freshness in each slot. Without a claim, slots may also skip
+freshness or use a freshness policy without a finite lifetime. Sample each
+distinct configured clock once after wire admission and apply the freshness
+checks at the latest upper endpoint.
+
+When configured, derive one atomic claim after assignment, binding, and
 signature-negotiation checks. The commitment uses the configured namespace and optional set of
 configured trusted principals, plus one identity shared by every verified
 candidate. Shared-nonce mode requires one identical nonempty authenticated
@@ -62,21 +58,24 @@ boundary. The single post-verdict claim avoids both failure modes.
 
 ## Consequences
 
-Admission limits verification to 128 selector-eligible label-slot pairs.
-Construction checks whether a satisfying set of slots fits the budget. It
+Claim admission limits verification to 128 selector-eligible label-slot pairs.
+Construction checks whether a satisfying set of slots fits the claim budget. It
 accounts for required and bound slots, distinct counted units, fixed label
 collisions and tag bindings. Extra signatures on received messages can
-exhaust the budget of an otherwise valid policy.
+exhaust the budget of an otherwise valid policy. Verification without a claim
+admits up to 64 labels across 16 slots.
+
 Identical digest policies reuse one body check while each signature proves
 digest coverage independently. The 16,384-unit assignment budget covers
 identity traversal, search nodes, candidate scans, binding checks and role
-matching. A completed satisfying assignment may be returned at the work
-bound. If none has been found, the verdict fails closed.
+matching. Key, principal and shared-principal role counts use augmenting-path
+matching when there are no bindings. Other cases use bounded search. A completed
+satisfying assignment may be returned at the work bound. If none has been found,
+the verdict fails closed.
 
-When supplied, the absolute monotonic deadline bounds the evaluation worker,
-including caller callbacks. Refuse remaining intervals above the VM receive
-limit of 4,294,967,295 milliseconds before spawning the worker. A deadline
-expiry cancels and joins the worker before returning. The replay claim receives the earlier of the
-same deadline and the store timeout. A store timeout may leave a committed
-claim. Callers control clock agreement, safe sweep timing, and consistent
-policy across verifiers.
+The absolute monotonic deadline bounds the evaluation worker and caller callbacks.
+It defaults to the replay timeout for a claim and 5,000 milliseconds without
+one. Expiry cancels and joins the worker before returning. The replay claim uses
+the earlier of the evaluation deadline and the store timeout. A store timeout
+may leave a committed claim. Callers control clock agreement, safe sweep timing,
+and consistent policy across verifiers.

@@ -49,6 +49,10 @@ dependencies.
    verification, and encryption. When a leaf key arrives in a certificate,
    validate its path with `RequestSeal.PublicKey.from_certificate_chain/3`
    against a configured root and evaluation time.
+10. Choose the replay policy explicitly when building a quorum. Read the
+    `qualifying` slot and label pairs and their `signatures` as verification
+    facts before applying your own authorization. See
+    [verifying a signature quorum](documentation/topics/security/quorum.md).
 
 See the [generated API documentation](https://request-seal.hexdocs.pm) for function signatures,
 options, and error types.

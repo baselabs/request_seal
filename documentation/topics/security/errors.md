@@ -98,6 +98,19 @@ end
 
 Resource exhaustion is observable the same way: a `:limit` reason marks a documented bound. An `:internal` reason at layer `:internal` marks an unexpected internal fault, not a property of the input; its `detail` is the exception class, and the correlation token pairs it with your logs.
 
+## Understand a quorum refusal
+
+`:nonqualifying_signature` means an eligible label failed every matching slot
+under `invalid: :reject`. Its `detail` gives a bounded slot failure reason.
+`:quorum_not_met` means a required slot, count, or role rule failed.
+`:binding_unsatisfied` means the required slots can be filled but the bindings
+cannot. `:ambiguous_key_identity` means every verified candidate for a required
+slot was excluded by the [quorum's identity rules](quorum.md).
+
+Successful verdicts can contain `nonqualifying` entries with a slot, reason,
+and layer. An ignored label that matched no slot has a nil slot. A
+`:deadline` error at layer `:quorum` means the evaluation expired.
+
 ## Reproduce each rejection
 
 Sign one request with a covered body digest and an explicit policy. The policy requires replay protection, so the store is part of the setup:

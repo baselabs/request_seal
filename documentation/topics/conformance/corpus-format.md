@@ -361,8 +361,9 @@ spaces. The output is `fingerprint` as a byte tag.
 ### Quorum verdicts
 
 `quorum.verify/v1` takes an RFC 9421 `message` with captured Signature and Signature-Input fields,
-`components` (the mandatory Inner List), and `slots` with `id`, `keyid`, and `required`. A slot can
-include a `label` selector. The `keys` object references the public RFC 9421 HMAC fixture as `published`
+`components` (the mandatory Inner List), and `slots` with `id` and `required`. A slot can
+include a `label` selector and restrict its resolver to a `keyid`. The `keys` object
+references the public RFC 9421 HMAC fixture as `published`
 or derives a test-only key by SHA-256 of the fixture bytes and the UTF-8 key ID as `derived`. These keys
 all have explicit opaque equivalence identities equal to their fixture ID.
 
@@ -372,23 +373,33 @@ supplies a trusted `principal`. The `mode` is `all` or `{"threshold": tagged_int
 Signature-Input and Signature dictionary schemas. The outer signature must cover both dictionary members
 of the selected inner signature.
 
-Each slot verifies finite freshness with a 120-second maximum age, zero skew and required expiration. The
-fixture's `now` is the common decision instant for every slot. The replay namespace is `corpus`, the
-scope is `namespace`, and `identifier` is `shared_nonce` or `{"operation": [serialized_ids]}`. A tagged
-`sweep_before`, or a list of tagged values run in order, advances the local replay store's cutoff before
-the first claim. A claim whose retention end is at or before the greatest cutoff fails.
+Each slot verifies freshness at the fixture's `now` with a 120-second maximum age,
+zero skew, and required expiration. A slot may set `freshness` to `not_evaluated`
+when `identifier` is `not_required`. Set `unexpected` or `invalid` to `ignore`
+to keep evaluating after the corresponding refusal.
 
-Successful cases require tagged `count` and `retain_until`, sorted filled slot IDs, and a byte-tagged
-`commitment` from the actual claim. They require exactly one stored row. Use the replay v1 construction
-with profile `rfc9421` and scope bytes `namespace` for these cases. For a quorum scoped by trusted
-principals, scope bytes are ASCII `principals` followed by the individually framed principal bytes,
-including repeats, sorted lexicographically. A rejected case requires the specified rule ID and no stored
-claim.
+For claims, the replay namespace is `corpus`, the scope is `namespace`, and
+`identifier` is `shared_nonce` or `{"operation": [serialized_ids]}`. A tagged
+`sweep_before`, or a list of tagged values run in order, advances the local
+store's cutoff before the first claim. A retention end at or before the cutoff fails.
+
+Successful cases check the tagged `count`, sorted filled slot IDs, and
+`qualifying` label and slot pairs in configured slot order. `nonqualifying`
+entries carry the label, slot or null, reason, and layer. With a claim,
+the expected byte-tagged `commitment` and tagged `retain_until` come from
+the single stored row. Without a claim, `replay` is `not_required` and no row
+is stored. A rejected case checks the rule ID and absence of a stored claim.
+
+The claim cases use profile `rfc9421` and scope bytes `namespace`. For operation
+claims, frame each serialized signature-base line as one field. A quorum
+scoped by principals uses ASCII `principals` followed by the individually
+framed principal bytes, including repeats, in lexicographic order.
 
 A slot may declare `flags_schema` as `list` or `dictionary` over token and Boolean items for the `flags`
 field. All slots covering it as operation data must agree on the schema. A case with a `retry` message
-uses the same policy and store for both verdicts. Its expected `retry_rule_id` is checked alongside the
-first verdict and the unchanged single stored row.
+uses the same policy for both verdicts. Claim cases check `retry_rule_id` and the
+unchanged stored row. Cases without a claim expect `retry` to be `accepted` with
+the same verdict and no stored row.
 
 ## Publication and vendoring
 
