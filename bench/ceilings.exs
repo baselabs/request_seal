@@ -508,7 +508,7 @@ defmodule RequestSeal.Ceilings do
 
         gate =
           if name == "page_100",
-            do: if(median <= 4200, do: "PASS", else: "FAIL"),
+            do: if(median <= 5000, do: "PASS", else: "FAIL"),
             else: "diagnostic"
 
         IO.puts(

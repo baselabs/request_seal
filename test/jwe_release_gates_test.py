@@ -25,7 +25,7 @@ def process_stat(user, system, *, pid=123, ppid=1, waited=0, start=1234):
     return f"{pid} (beam ) smp) S {ppid} 2 3 0 -1 0 0 0 0 0 {user} {system} {waited} 0 20 0 8 0 {start}"
 
 
-def artifact(number=1, page=(4200, 4200), single=(43.75, 140), *,
+def artifact(number=1, page=(2800, 4900), single=(22.5, 180), *,
              reject=None, high_load=False, self_check=False):
     pairs, page_count, single_count = (1, 3, 10) if self_check else (3, 15, 2000)
     mode = "self-check" if self_check else "release"
@@ -94,16 +94,20 @@ class ReleaseGatesTest(unittest.TestCase):
         verdict = collect([artifact(i) for i in range(1, gate.ROUNDS + 1)])
         self.assertTrue(verdict["passed"], verdict)
         self.assertEqual(gate.ROUNDS, len(verdict["admitted_rounds"]))
-        self.assertEqual({"page_absolute_us": 4200, "page_relative": 1.0,
-                          "single_absolute_us": 140, "single_relative": 3.2},
+        self.assertEqual({"page_absolute_us": 4900, "page_relative": 1.75,
+                          "single_absolute_us": 180, "single_relative": 8.0},
                          {name: decision["value"] for name, decision in verdict["gates"].items()})
+        # No float baseline puts both page limits on their exact boundaries.
+        verdict = collect([artifact(i, page=(4000, 5000)) for i in range(1, gate.ROUNDS + 1)])
+        self.assertTrue(verdict["passed"], verdict)
+        self.assertEqual(5000, verdict["gates"]["page_absolute_us"]["value"])
 
     def test_each_gate_can_fail_in_isolation(self):
         for failed, settings in (
-            ("page_absolute_us", {"page": (4500, 4201)}),
-            ("page_relative", {"page": (4199, 4200)}),
-            ("single_absolute_us", {"single": (47, 141)}),
-            ("single_relative", {"single": (43, 140)}),
+            ("page_absolute_us", {"page": (4500, 5001)}),
+            ("page_relative", {"page": (2850, 5000)}),
+            ("single_absolute_us", {"single": (47, 181)}),
+            ("single_relative", {"single": (22, 180)}),
         ):
             with self.subTest(failed=failed):
                 verdict = collect([artifact(i, **settings) for i in range(1, gate.ROUNDS + 1)])

@@ -261,6 +261,17 @@ supplies no application trust, JWT claims checks, or complete DPoP verification.
 
 ## Split the JWE decryption budget and replace symmetric wrapping
 
+JWE decryption is slower than in 1.0.0. Medians on four-core GitHub-hosted runners, opening
+A256GCMKW tokens with a local handle in 2.0.0 and an unwrap function in 1.0.0:
+
+| Workload | 1.0.0 | 2.0.0 |
+| --- | --- | --- |
+| One 299-byte token | About 21 microseconds | About 150 microseconds |
+| 100 tokens of 1,299 bytes, decoded as JSON | About 2.7 milliseconds | About 4.1 milliseconds |
+
+Measure your own workload before upgrading if it opens many tokens. Use `decrypt_many/2` to open
+several tokens in one call.
+
 The 1.x `timeout:` bounded the whole open. Keep it and add required `resolve_timeout:` and
 `unwrap_timeout:`. Each is 1 to 300,000 ms, and their sum must be strictly below `timeout`.
 Resolution and admission end at call start plus `resolve_timeout`; each handle group's unwrap ends

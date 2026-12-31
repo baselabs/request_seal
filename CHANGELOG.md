@@ -45,6 +45,7 @@
 
 ### Changed
 
+- JWE decryption is slower than in 1.0.0. On four-core GitHub-hosted runners, the median time to open one small token rose from about 21 to 150 microseconds. Opening 100 JSON tokens rose from about 2.7 to 4.1 milliseconds. See the [upgrade guide](https://request-seal.hexdocs.pm/2.0.0/upgrading-to-2-0.html).
 - **Breaking:** Require an explicit protected-member policy for JWS verification and JWE decryption. Unexpected members and mismatched expectations have distinct refusals.
 - **Breaking:** Require JWE admission/resolution, unwrap, and content-authentication budgets.
 - **Breaking:** Replace single-key custody unwrap with indexed outcomes sent directly to a revocable sink. Accepted positions survive a later refusal or timeout.

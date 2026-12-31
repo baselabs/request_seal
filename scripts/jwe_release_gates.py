@@ -24,10 +24,10 @@ SIZES = {
     "self-check": {"pairs": 1, "page": 3, "single": 10},
 }
 GATES = {
-    "page_absolute_us": ("page", "candidate_us", 5, 4200),
-    "page_relative": ("page", "ratio", 20, 1.00),
-    "single_absolute_us": ("single", "candidate_us", 5, 140),
-    "single_relative": ("single", "ratio", 20, 3.2),
+    "page_absolute_us": ("page", "candidate_us", 5, 5000),
+    "page_relative": ("page", "ratio", 20, 1.75),
+    "single_absolute_us": ("single", "candidate_us", 5, 180),
+    "single_relative": ("single", "ratio", 20, 8.0),
 }
 
 
