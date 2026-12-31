@@ -1,6 +1,6 @@
 defmodule RequestSeal.ECDHTest do
   use ExUnit.Case, async: false
-  alias RequestSeal.{Custody, PublicKey}
+  alias RequestSeal.{Custody, DenySet, PublicKey}
   alias RequestSeal.Custody.Local
   alias RequestSeal.JOSE.{JWE, JWS, KeyManagement, Error}
   alias RequestSeal.JOSE.KeyManagement.Agreement
@@ -100,18 +100,22 @@ defmodule RequestSeal.ECDHTest do
         assert handle.capabilities == [:unwrap]
         assert {:ok, ^public} = Custody.public_key(handle)
 
-        assert {:ok, token} =
-                 JWE.encrypt(
-                   [
-                     {"alg", alg},
-                     {"enc", cipher},
-                     {"apu", enc("Alice")},
-                     {"apv", enc("Bob")},
-                     {"kid", "public-example"}
-                   ],
-                   "sealed",
-                   public
-                 )
+        header = [
+          {"alg", alg},
+          {"enc", cipher},
+          {"apu", enc("Alice")},
+          {"apv", enc("Bob")},
+          {"kid", "public-example"}
+        ]
+
+        {:ok, thumbprint} = PublicKey.thumbprint(public)
+        {:ok, denied} = DenySet.new([thumbprint])
+        {:ok, allowed} = DenySet.new([])
+
+        assert {:error, %Error{reason: :key_denied}} =
+                 JWE.encrypt(header, "sealed", public, deny: denied)
+
+        assert {:ok, token} = JWE.encrypt(header, "sealed", public, deny: allowed)
 
         assert {:ok, result} = JWE.decrypt(token, policy(alg, cipher, handle))
         assert result.plaintext == "sealed"

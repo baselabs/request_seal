@@ -1,7 +1,7 @@
 defmodule RequestSeal.CustodyGateTest do
   use ExUnit.Case, async: true
 
-  alias RequestSeal.{Crypto, Custody, Message, SignatureBase}
+  alias RequestSeal.{Crypto, Custody, DenySet, Message, PublicKey, SignatureBase}
   alias RequestSeal.Custody.{Context, Gate, Local}
   alias RequestSeal.Replay.ETS
 
@@ -118,6 +118,41 @@ defmodule RequestSeal.CustodyGateTest do
     assert record.base_sha256 == :crypto.hash(:sha256, ctx.base)
     assert record.signature_sha256 == :crypto.hash(:sha256, signature)
     refute inspect(record) =~ "decision-1"
+  end
+
+  test "a retired wrapped key refuses before the gate spends its decision", ctx do
+    owner = self()
+
+    config = %{
+      ctx.config
+      | port: fn _, _ ->
+          send(owner, :port_called)
+          {:allow, ctx.admission}
+        end
+    }
+
+    {:ok, inner} = Local.generate("ed25519", issued_for: :release)
+    {:ok, public} = Custody.public_key(inner)
+    {:ok, thumbprint} = PublicKey.thumbprint(public)
+    {:ok, denied} = DenySet.new([thumbprint])
+    {:ok, allowed} = DenySet.new([])
+    {:ok, wrapper} = Gate.wrap(inner, config)
+
+    spec = %{
+      label: "sig",
+      algorithm: "ed25519",
+      signature_input: @input,
+      issued_for: :release,
+      deny: denied
+    }
+
+    assert {:error, %{reason: :key_denied}} = RequestSeal.sign(ctx.message, spec, wrapper)
+    refute_received :port_called
+    assert {:ok, _} = RequestSeal.sign(ctx.message, %{spec | deny: allowed}, wrapper)
+    assert_received :port_called
+    assert {:ok, 1} = ETS.sweep(ctx.store, @now + 31)
+    assert :ok = Custody.release(wrapper)
+    assert :ok = Custody.release(inner)
   end
 
   test "malformed bases, wrong coverage, nonce, tag and key ID refuse before the port", ctx do
