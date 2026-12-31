@@ -10,10 +10,16 @@ if Code.ensure_loaded?(Plug.Conn) do
     they fetch empty body params. Wrapper transformations after a read remain
     caller-controlled and cannot be observed by the replay check. Captured Plug
     values do not establish exact target evidence, so target-dependent
-    components are refused (see `call/2`).
+    components are refused under a generic policy. The Bounded Authority and
+    service profiles verify the target rebuilt from the selected origin, path
+    and query. Plug represents both `/x?` and `/x` with an empty query string,
+    so the rebuilt target is `/x` for either request. Verification refuses a
+    signature over `/x?` and accepts a valid signature over `/x` for either spelling.
     """
     @behaviour Plug
-    alias RequestSeal.{Policy, SignatureFields}
+    alias RequestSeal.{Authority, Policy, Replay, Service, SignatureFields}
+    alias RequestSeal.Authority.Policy, as: AuthorityPolicy
+    alias RequestSeal.Service.Policy, as: ServicePolicy
     alias RequestSeal.Adapter.{Error, Signing}
     alias RequestSeal.Plug.{Delivery, State, Target}
 
@@ -27,13 +33,15 @@ if Code.ensure_loaded?(Plug.Conn) do
 
     ## Options
 
-      * `:policy` (required) - a valid `RequestSeal.Policy`, a zero-arity
-        function, or an exported `{module, function, args}`. A function or MFA
+      * `:policy` (required) - a valid `RequestSeal.Policy`, `RequestSeal.Authority.Policy`,
+        or `RequestSeal.Service.Policy`, a zero-arity function returning one of
+        these policies, or an exported `{module, function, args}` doing the same. A function or MFA
         returns a policy directly and runs once per eligible request, after the
         capture and parser checks, before key resolution. Resolution runs
         synchronously; callers own deadlines for external work. No callback
         diagnostics are retained. Policies with `spend: :caller` are invalid.
-      * `:label` (required) - the signature label to verify.
+      * `:label` (required) - the signature label to verify. Authority policies
+        require `"ba-authority"` and service policies require `"ba-management"`.
       * `:on_reject` (required) - `:continue`, or `{:halt, status}` with an
         HTTP error status in 400..599.
       * `:assign` - a non-Boolean atom or nil (default nil; Booleans reject).
@@ -71,6 +79,7 @@ if Code.ensure_loaded?(Plug.Conn) do
                :invalid_options
              )
 
+             Signing.ensure(policy_label?(opts[:policy], opts[:label]), :invalid_options)
              opts
            end) do
         {:error, error} -> raise %{error | stage: :verify}
@@ -78,7 +87,13 @@ if Code.ensure_loaded?(Plug.Conn) do
       end
     end
 
+    defp policy_label?(%ServicePolicy{}, label), do: label == "ba-management"
+    defp policy_label?(%AuthorityPolicy{}, label), do: label == "ba-authority"
+    defp policy_label?(_, _), do: true
+
+    defp policy_source?(%AuthorityPolicy{} = policy), do: verification_policy?(policy)
     defp policy_source?(%Policy{} = policy), do: verification_policy?(policy)
+    defp policy_source?(%ServicePolicy{} = policy), do: verification_policy?(policy)
     defp policy_source?(policy) when is_function(policy, 0), do: true
 
     defp policy_source?({module, function, args})
@@ -88,21 +103,37 @@ if Code.ensure_loaded?(Plug.Conn) do
 
     defp policy_source?(_), do: false
 
-    defp resolve_policy(%Policy{} = policy), do: policy
+    defp verification_policy?(%Policy{} = policy),
+      do: Policy.valid?(policy) and not Replay.caller_spend?(policy.replay)
 
-    defp resolve_policy(source) do
+    defp verification_policy?(%ServicePolicy{} = policy),
+      do: ServicePolicy.valid?(policy) and not Replay.caller_spend?(policy.replay)
+
+    defp verification_policy?(%AuthorityPolicy{} = policy),
+      do: AuthorityPolicy.valid?(policy) and not Replay.caller_spend?(policy.replay)
+
+    defp verification_policy?(_), do: false
+
+    defp resolve_policy(%type{} = policy, label)
+         when type in [Policy, ServicePolicy, AuthorityPolicy],
+         do: checked_policy(policy, label)
+
+    defp resolve_policy(source, label) do
       policy =
         case source do
           function when is_function(function, 0) -> function.()
           {module, function, args} -> apply(module, function, args)
         end
 
-      Signing.ensure(verification_policy?(policy), :invalid_options)
-      policy
+      checked_policy(policy, label)
     end
 
-    defp verification_policy?(policy),
-      do: Policy.valid?(policy) and not RequestSeal.Replay.caller_spend?(policy.replay)
+    defp checked_policy(policy, label) do
+      Signing.ensure(verification_policy?(policy), :invalid_options)
+      Signing.ensure(policy_label?(policy, label), :invalid_options)
+
+      policy
+    end
 
     defp assign?(assign), do: assign == nil or (is_atom(assign) and not is_boolean(assign))
 
@@ -132,7 +163,10 @@ if Code.ensure_loaded?(Plug.Conn) do
 
     Checks run in this order: a missing capture, the
     replay checks, policy resolution, target-dependent coverage, then
-    `RequestSeal.verify/3` with the label. The replay checks reject a replaced
+    verification with the label. With either named policy, Verify checks that
+    the selected capture origin equals the policy origin and then calls the
+    corresponding verifier. An unequal origin produces `:origin_mismatch`
+    at `:profile` in the rejection's source. The replay checks reject a replaced
     or rewrapped replay adapter, a RequestSeal reader call without a replay
     read, and a partially drained replay or a handed-out digest that differs
     from the full captured body. Every check before `RequestSeal.verify/3` runs
@@ -156,7 +190,8 @@ if Code.ensure_loaded?(Plug.Conn) do
         sent with that status and an empty body and halted. Reasons:
         `:not_captured` (no capture), `:parser_order` (replay checks above),
         `:invalid_options` (a policy function or MFA returned an invalid
-        policy), `:unsupported_component` (the policy requires, or the selected
+        policy or a profile for a different label), `:unsupported_component`
+        (a generic policy requires, or the selected
         Signature-Input covers, `@request-target`, `@target-uri`, or `@query`;
         unrelated labels impose nothing), `:request_rejected` (the core
         verifier rejected, with its bounded `RequestSeal.Error` as `source`),
@@ -263,24 +298,40 @@ if Code.ensure_loaded?(Plug.Conn) do
               {:error, Error.new(:parser_order, :plug, :verify, 0)}
 
             true ->
-              policy = resolve_policy(opts[:policy])
-
-              if Target.verification_supported?(state.capture.message, policy, opts[:label]) do
-                case RequestSeal.verify(state.capture.message, policy, label: opts[:label]) do
-                  {:ok, _} = result ->
-                    result
-
-                  {:error, source} ->
-                    {:error, Error.new(:request_rejected, :plug, :verify, 0, source)}
-                end
-              else
-                {:error, Error.new(:unsupported_component, :plug, :verify, 0)}
-              end
+              policy = resolve_policy(opts[:policy], opts[:label])
+              verify(state.capture.message, policy, opts[:label])
           end
         end)
 
       apply_result(conn, %{state | verified_by: identity(opts)}, opts, result)
     end
+
+    defp verify(message, %Policy{} = policy, label) do
+      if Target.verification_supported?(message, policy, label) do
+        rejected(RequestSeal.verify(message, policy, label: label))
+      else
+        {:error, Error.new(:unsupported_component, :plug, :verify, 0)}
+      end
+    end
+
+    defp verify(message, %AuthorityPolicy{} = policy, _),
+      do: verify_profile(message, policy, Authority)
+
+    defp verify(message, %ServicePolicy{} = policy, _),
+      do: verify_profile(message, policy, Service)
+
+    defp verify_profile(message, policy, profile) do
+      if message.scheme <> "://" <> message.authority == policy.origin do
+        rejected(profile.verify(message, policy))
+      else
+        rejected({:error, RequestSeal.Error.new(:origin_mismatch, :profile)})
+      end
+    end
+
+    defp rejected({:ok, _} = result), do: result
+
+    defp rejected({:error, source}),
+      do: {:error, Error.new(:request_rejected, :plug, :verify, 0, source)}
 
     defp apply_result(conn, state, opts, result) do
       assigns =

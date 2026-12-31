@@ -48,11 +48,12 @@ defmodule RequestSeal.Ash do
   [Ash scope protocol](https://hexdocs.pm/ash/3.37.2/Ash.Scope.ToOpts.html).
   """
 
-  alias RequestSeal.{Error, SignatureFields, Verification}
+  alias RequestSeal.{Error, Profile, SignatureFields, Verification}
   alias RequestSeal.Ash.Scope
   alias RequestSeal.Replay.{Pending, Receipt}
 
   @type binding :: %{
+          optional(:profiles) => [{atom(), atom()}],
           actor: (term() -> {:ok, term()} | :error),
           unattributed: :anonymous | :reject,
           tenant: :none | {:value, term()} | (term() -> {:ok, term()} | :error)
@@ -67,11 +68,10 @@ defmodule RequestSeal.Ash do
       verification code: generic `RequestSeal.verify/3`, or one entry of a Web
       Bot Auth result's `signatures`. It must report valid cryptography,
       `authorization: :not_evaluated`, a principal other than nil or `false`, a
-      valid label of at most 256 bytes, the `:rfc9421` or Web Bot Auth
-      protocol-00 profile, at most 256 nonempty covered identifiers totaling at
+      valid label of at most 256 bytes, an admitted profile, at most 256
+      nonempty covered identifiers totaling at
       most 65,536 bytes, and well-formed content, freshness, and replay facts.
-    * `binding` - a map containing exactly three required choices, with no
-      defaults or extra keys:
+    * `binding` - a map containing the following choices:
       * `:actor` - a one-argument function receiving only the opaque attributed
         principal. It must return `{:ok, actor}` with a non-nil actor, or
         `:error`. It never receives signature key identifiers, parameters, or
@@ -83,6 +83,10 @@ defmodule RequestSeal.Ash do
         for attributed principals; anonymous scopes otherwise have a nil
         tenant. An explicit value is caller-trusted: do not derive it from
         untrusted forwarded headers.
+      * `:profiles` - optional list of at most 16 `{package, kind}` atom pairs.
+        Each pair admits a well-formed stamp from a named verifier that you
+        trust. The `:rfc9421` and Web Bot Auth protocol-00 profiles are always
+        admitted.
 
   ## Returns
 
@@ -168,11 +172,11 @@ defmodule RequestSeal.Ash do
       match?(%Verification{replay: %Pending{}}, verification) ->
         {:error, Error.new(:invalid_options, :input)}
 
-      not valid_verification?(verification) ->
-        error(:invalid_verification)
-
       not valid_binding?(binding) ->
         error(:invalid_binding)
+
+      not valid_verification?(verification, Map.get(binding, :profiles, [])) ->
+        error(:invalid_verification)
 
       verification.principal == :unattributed and binding.unattributed == :reject ->
         error(:unattributed)
@@ -207,18 +211,21 @@ defmodule RequestSeal.Ash do
     end
   end
 
-  defp valid_verification?(%Verification{
-         signature: %{crypto: :valid, covered: covered},
-         authorization: :not_evaluated,
-         label: label,
-         profile: profile,
-         content: content,
-         freshness: freshness,
-         principal: principal,
-         replay: replay
-       }) do
+  defp valid_verification?(
+         %Verification{
+           signature: %{crypto: :valid, covered: covered},
+           authorization: :not_evaluated,
+           label: label,
+           profile: profile,
+           content: content,
+           freshness: freshness,
+           principal: principal,
+           replay: replay
+         },
+         allowed
+       ) do
     principal not in [nil, false] and
-      SignatureFields.label?(label) and profile?(profile) and
+      SignatureFields.label?(label) and profile?(profile, allowed) and
       covered?(covered, 0, 0) and
       (replay == :not_required or match?(%Receipt{}, replay)) and
       (content == :not_required or
@@ -230,7 +237,7 @@ defmodule RequestSeal.Ash do
       freshness_status(freshness) != nil
   end
 
-  defp valid_verification?(_), do: false
+  defp valid_verification?(_, _), do: false
 
   defp freshness_status(:not_evaluated), do: :not_evaluated
 
@@ -250,14 +257,18 @@ defmodule RequestSeal.Ash do
 
   defp freshness_status(_), do: nil
 
-  defp profile?(%{name: :rfc9421} = p), do: map_size(p) == 1
+  defp profile?(%{name: :rfc9421} = p, _), do: map_size(p) == 1
 
   defp profile?(
-         %{name: :web_bot_auth, revision: "draft-ietf-webbotauth-httpsig-protocol-00"} = p
+         %{name: :web_bot_auth, revision: "draft-ietf-webbotauth-httpsig-protocol-00"} = p,
+         _
        ),
        do: map_size(p) == 2
 
-  defp profile?(_), do: false
+  defp profile?(%{name: {_, _} = name} = profile, allowed),
+    do: name in allowed and Profile.stamp?(profile)
+
+  defp profile?(_, _), do: false
 
   defp covered?([], _, _), do: true
 
@@ -269,11 +280,22 @@ defmodule RequestSeal.Ash do
   defp covered?(_, _, _), do: false
 
   defp valid_binding?(%{actor: actor, unattributed: choice, tenant: tenant} = binding) do
-    map_size(binding) == 3 and is_function(actor, 1) and choice in [:anonymous, :reject] and
+    map_size(Map.delete(binding, :profiles)) == 3 and
+      profiles?(Map.get(binding, :profiles, [])) and
+      is_function(actor, 1) and choice in [:anonymous, :reject] and
       (tenant == :none or match?({:value, _}, tenant) or is_function(tenant, 1))
   end
 
   defp valid_binding?(_), do: false
+
+  defp profiles?(profiles) when is_list(profiles) and length(profiles) <= 16 do
+    Enum.all?(profiles, fn
+      {package, kind} -> is_atom(package) and is_atom(kind)
+      _ -> false
+    end)
+  end
+
+  defp profiles?(_), do: false
 
   defp actor(:unattributed, _), do: {:ok, nil}
 

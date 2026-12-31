@@ -33,19 +33,19 @@
   },
   {
     "file": "lib/request_seal/ash.ex",
-    "line": 301,
+    "line": 323,
     "expression": "reason",
     "kind": "core",
     "allows": [],
-    "comment": "lib/request_seal/ash.ex:301: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/ash.ex:323: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/ash.ex",
-    "line": 304,
+    "line": 326,
     "expression": "reason",
     "kind": "core",
     "allows": [],
-    "comment": "lib/request_seal/ash.ex:304: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/ash.ex:326: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/ash_onetime.ex",
@@ -143,6 +143,38 @@
     "kind": "core",
     "allows": [],
     "comment": "lib/request_seal/authentication.ex:897: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+  },
+  {
+    "file": "lib/request_seal/authority/wire.ex",
+    "line": 322,
+    "expression": "reason",
+    "kind": "core",
+    "allows": [],
+    "comment": "lib/request_seal/authority/wire.ex:322: Forwards only key_denied or key_fingerprint_unknown from DenySet.check/2."
+  },
+  {
+    "file": "lib/request_seal/authority/wire.ex",
+    "line": 460,
+    "expression": "reason",
+    "kind": "core",
+    "allows": [],
+    "comment": "lib/request_seal/authority/wire.ex:460: Forwards bounded construction errors. The caller can supply a body whose bytes are unavailable."
+  },
+  {
+    "file": "lib/request_seal/authority/wire.ex",
+    "line": 465,
+    "expression": "reason",
+    "kind": "core",
+    "allows": [],
+    "comment": "lib/request_seal/authority/wire.ex:465: Forwards the bounded reason selected by ensure/3 or ensure/4."
+  },
+  {
+    "file": "lib/request_seal/authority/wire.ex",
+    "line": 470,
+    "expression": "reason",
+    "kind": "core",
+    "allows": [],
+    "comment": "lib/request_seal/authority/wire.ex:470: Constructs the error with the bounded reason selected by the profile checks."
   },
   {
     "file": "lib/request_seal/crypto/support.ex",
@@ -695,19 +727,19 @@
   },
   {
     "file": "lib/request_seal/plug/scope.ex",
-    "line": 442,
+    "line": 453,
     "expression": "reason",
     "kind": "adapter",
     "allows": [],
-    "comment": "lib/request_seal/plug/scope.ex:442: Wraps the bounded scope refusal selected by the stage-specific call site."
+    "comment": "lib/request_seal/plug/scope.ex:453: Wraps the bounded scope refusal selected by the stage-specific call site."
   },
   {
     "file": "lib/request_seal/profile.ex",
-    "line": 360,
+    "line": 359,
     "expression": "reason",
     "kind": "core",
     "allows": [],
-    "comment": "lib/request_seal/profile.ex:360: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/profile.ex:359: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/quorum/evaluation.ex",

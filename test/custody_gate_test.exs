@@ -1,7 +1,7 @@
 defmodule RequestSeal.CustodyGateTest do
   use ExUnit.Case, async: true
 
-  alias RequestSeal.{Crypto, Custody, DenySet, Message, PublicKey, SignatureBase}
+  alias RequestSeal.{Crypto, Custody, DenySet, Message, PublicKey, Service, SignatureBase}
   alias RequestSeal.Custody.{Context, Gate, Local}
   alias RequestSeal.Replay.ETS
 
@@ -571,6 +571,49 @@ defmodule RequestSeal.CustodyGateTest do
       Gate.new({:jws, "EdDSA"}, {:ed25519, seed}, ctx.config),
       :unsupported_algorithm
     )
+  end
+
+  test "a service request reuses the declared digest and spends gated custody once", ctx do
+    origin = "https://example.test"
+    components = ~s[("@method" "@target-uri" "content-digest")]
+
+    {:ok, message} = Message.request("GET", origin <> "/items", [], "", digest: ["sha-256"])
+    {:ok, commitment} = Gate.commitment(message, components)
+    admission = %{ctx.admission | commitment: commitment}
+
+    config = %{
+      ctx.config
+      | required_components: [~s("@method"), ~s("@target-uri"), ~s("content-digest")],
+        tag: "ba-management",
+        port: fn _, _ -> {:allow, admission} end
+    }
+
+    {:ok, handle} = gated(config)
+    {:ok, key} = Custody.public_key(handle)
+    spec = %{origin: origin, keyid: "local", idempotency_key: nil, issued_for: :release}
+    options = [clock: fn -> @now end, lifetime: 30, nonce: "one"]
+
+    assert {:ok, signed} = Service.sign(message, spec, handle, options)
+    assert Enum.count(signed.fields, &(&1.name == "content-digest")) == 1
+
+    {:ok, policy} =
+      Service.Policy.new(%{
+        origin: origin,
+        key_resolver: fn %{keyid: "local"} ->
+          {:ok, %{key: key, principal: "operator", issued_for: :release}}
+        end,
+        require_issued_for: :release,
+        freshness: %{clock: fn -> @now end, skew: 0},
+        replay: :not_required,
+        test_keys: :reject
+      })
+
+    assert {:ok, _} = Service.verify(signed, policy)
+
+    assert {:error, %{reason: :signing_failed, layer: :crypto, source: %{reason: :gate_spent}}} =
+             Service.sign(message, spec, handle, options)
+
+    assert :ok = Custody.release(handle)
   end
 
   defp sign(handle, bytes),

@@ -4,12 +4,14 @@ if Code.ensure_loaded?(Plug.Conn) do
     Binds tenant context to a covered request path after successful verification.
 
     Place this plug after Capture, any configured body parsers, and Verify.
-    Use the returned tenant as context for the data layer's own authorization.
+    A generic signature covers the path with `"@path"`. Both Bounded Authority
+    request profiles cover it with `"@target-uri"` after Verify checks the
+    origin. Use the returned tenant as context for the data layer's own authorization.
     """
 
     @behaviour Plug
     alias RequestSeal.Adapter.Error
-    alias RequestSeal.Custody
+    alias RequestSeal.{Custody, Profile}
     alias RequestSeal.Custody.Context
     alias RequestSeal.Plug.{Delivery, State}
 
@@ -29,6 +31,7 @@ if Code.ensure_loaded?(Plug.Conn) do
     @type t :: %__MODULE__{}
     @type result :: %{tenant: binary(), captures: %{binary() => binary()}}
     @type ash_binding :: %{
+            optional(:profiles) => [{atom(), atom()}],
             actor: (term() -> {:ok, term()} | :error),
             unattributed: :anonymous | :reject
           }
@@ -146,7 +149,8 @@ if Code.ensure_loaded?(Plug.Conn) do
     @doc """
     Maps an accepted binding into an Ash scope using the captured tenant.
 
-    Pass the usual actor and unattributed choices. A tenant supplied separately
+    Pass the actor and unattributed choices and the optional `:profiles`
+    allowlist accepted by `RequestSeal.Ash.scope/2`. A tenant supplied separately
     in the binding returns `:invalid_binding`; a connection without an accepted
     scope returns `:scope_unbound`. Ash still authorizes the data operation.
     """
@@ -184,9 +188,16 @@ if Code.ensure_loaded?(Plug.Conn) do
 
     defp bind(_, _, _), do: reject(:unverified)
 
-    defp covered(%{signature: %{covered: components, crypto: :valid}}) do
-      if ~s("@path") in components, do: :ok, else: reject(:path_not_covered)
+    defp covered(%{profile: profile, signature: %{covered: components, crypto: :valid}})
+         when is_list(components) do
+      profile_target? =
+        ~s("@target-uri") in components and Profile.stamp?(profile) and
+          profile.name in [{:baselabs, :authority}, {:baselabs, :service}]
+
+      if ~s("@path") in components or profile_target?, do: :ok, else: reject(:path_not_covered)
     end
+
+    defp covered(_), do: reject(:path_not_covered)
 
     defp target(%{capture: %{message: %{raw_target: "/" <> _ = target}}}) do
       case :binary.split(target, "?") do

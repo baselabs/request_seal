@@ -52,6 +52,25 @@
     "function sign/4",
     "function verify/5"
   ],
+  "RequestSeal.Authority": [
+    "function sign/4",
+    "function verify/3",
+    "type spec/0"
+  ],
+  "RequestSeal.Authority.Policy": [
+    "function new/1",
+    "type t/0"
+  ],
+  "RequestSeal.Authority.Response": [
+    "function sign/4",
+    "function verify/3",
+    "type provenance/0",
+    "type spec/0"
+  ],
+  "RequestSeal.Authority.Response.Policy": [
+    "function new/1",
+    "type t/0"
+  ],
   "RequestSeal.Body": [
     "function new/1",
     "function validate/1",
@@ -514,6 +533,15 @@
     "function attach/2",
     "function classify/2",
     "function verification/1"
+  ],
+  "RequestSeal.Service": [
+    "function sign/4",
+    "function verify/3",
+    "type spec/0"
+  ],
+  "RequestSeal.Service.Policy": [
+    "function new/1",
+    "type t/0"
   ],
   "RequestSeal.SignatureBase": [
     "function build/3",

@@ -24,10 +24,10 @@ defmodule RequestSeal.Message do
   applies the same checks to directly constructed or modified structs. Success
   establishes a well-formed value, not HTTP framing, component availability,
   cryptographic validity, or authentication. Signature-base derivation is provided by `RequestSeal.SignatureBase`.
-  Generic signing and verification are provided by `RequestSeal`; optional Req/Finch
-  adapters, Plug integration (also used by Phoenix), Ash scope mapping, and Web Bot Auth protocol-00
-  are implemented. Other named application profiles use `RequestSeal.Profile`
-  in extension packages. This module starts no process and reads no stream.
+  `RequestSeal` provides generic signing and verification. Web Bot Auth and Bounded
+  Authority use the same message model through their named profiles. An extension
+  package can use `RequestSeal.Profile` for other providers. The model represents
+  caller-owned bytes and streams without starting processes.
   Default inspection is redacted.
   """
   alias RequestSeal.{Body, FieldOccurrence, TransportFacts}

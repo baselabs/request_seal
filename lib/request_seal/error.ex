@@ -56,8 +56,22 @@ defmodule RequestSeal.Error do
     the authoritative algorithm or accompanies JWS),
     `:missing_required_component` (exact identifier absent), `:unexpected_component`
     (extra identifier with rejection selected).
-  * `:profile`: extension packages document their own bounded reason atoms and
-    details for source-specific acceptance rules.
+  * Bounded Authority `:profile`: `:method_not_permitted` (method outside the
+    profile), `:target_mismatch` (request form or origin differs),
+    `:origin_mismatch` (Plug capture origin differs), `:unexpected_label`
+    (a different signature label), `:invalid_signature_params` (component or
+    parameter syntax, value or order), `:window_exceeded` (nonpositive or
+    excessive lifetime), `:body_not_empty` (read carries a body),
+    `:body_required` (empty response), `:idempotency_key_required` (mutation
+    needs a key), `:unexpected_idempotency_key` (read carries a key),
+    `:invalid_idempotency_key` (key fails the profile grammar),
+    `:unexpected_grant` (read carries a grant or proof), `:incomplete_grant`
+    (missing grant or proof), `:invalid_header` (a field is missing, repeated,
+    malformed, out of bounds or supplied as a trailer), `:invalid_nonce` and
+    `:invalid_keyid` (invalid signing values), `:invalid_related_request`
+    (response lacks a retained request with an authority signature), and
+    `:test_key_rejected` (published test key forbidden). `:invalid_header`
+    carries the field's atom as detail.
   * `:key`: `:key_issued_for_mismatch` (the trusted key's purpose differs),
     `:algorithm_mismatch` (the handle and resolver algorithms differ, or an
     assigned key does not use an HTTP algorithm during HTTP verification),
@@ -132,6 +146,8 @@ defmodule RequestSeal.Error do
           | :ambiguous_key_identity
           | :ambiguous_replay_scope
           | :binding_unsatisfied
+          | :body_not_empty
+          | :body_required
           | :body_unavailable
           | :commitment_failed
           | :created_in_future
@@ -142,23 +158,30 @@ defmodule RequestSeal.Error do
           | :duplicate_label
           | :duplicate_parameter
           | :expired
+          | :idempotency_key_required
           | :inapplicable_component
+          | :incomplete_grant
           | :install_mismatch
           | :internal
           | :invalid_accept_signature
           | :invalid_binding
           | :invalid_clock
+          | :invalid_header
+          | :invalid_idempotency_key
           | :invalid_keyid
           | :invalid_message
+          | :invalid_nonce
           | :invalid_options
           | :invalid_policy
           | :invalid_profile
           | :invalid_quorum
+          | :invalid_related_request
           | :invalid_request
           | :invalid_signature
           | :invalid_signature_agent
           | :invalid_signature_field
           | :invalid_signature_input
+          | :invalid_signature_params
           | :invalid_verification
           | :key_resolver_failed
           | :key_denied
@@ -172,6 +195,7 @@ defmodule RequestSeal.Error do
           | :maintenance_overdue
           | :maintenance_undeclared
           | :maintenance_unverified
+          | :method_not_permitted
           | :missing_created
           | :missing_expires
           | :missing_replay_identifier
@@ -183,6 +207,7 @@ defmodule RequestSeal.Error do
           | :nested_coverage_incomplete
           | :no_web_bot_auth_signature
           | :nonqualifying_signature
+          | :origin_mismatch
           | :quorum_not_met
           | :replay_identity_mismatch
           | :replayed
@@ -197,17 +222,22 @@ defmodule RequestSeal.Error do
           | :store_indeterminate
           | :store_timeout
           | :store_unavailable
+          | :target_mismatch
           | :tenant_unbound
           | :scope_unbound
           | :test_key_rejected
           | :too_old
           | :unattributed
           | :unexpected_component
+          | :unexpected_grant
+          | :unexpected_idempotency_key
+          | :unexpected_label
           | :unexpected_signature
           | :unknown_key
           | :unknown_label
           | :unsupported_component
           | :verifier_failed
+          | :window_exceeded
   @type t :: %__MODULE__{
           reason: reason(),
           layer:

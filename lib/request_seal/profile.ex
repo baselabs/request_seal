@@ -1,12 +1,11 @@
 defmodule RequestSeal.Profile do
   @moduledoc """
-  Shared HTTP signature pipeline for profiles owned by extension packages.
+  Shared HTTP signature pipeline for named profiles.
 
   This extension surface follows the same major-version compatibility promise
   as the rest of the public API; see the Compatibility and deprecation guide.
-  RequestSeal itself ships only the standards-derived RFC 9421 and Web Bot Auth
-  profiles; any other named profile lives in its own extension package, never in
-  RequestSeal.
+  RequestSeal ships RFC 9421, Web Bot Auth, and the Bounded Authority profiles.
+  Profiles for other providers live in separate extension packages.
 
   An extension selects its source-specific rules, then uses `dictionaries/2` to
   parse paired signature fields, `preflight/4` to check coverage and freshness
@@ -28,7 +27,7 @@ defmodule RequestSeal.Profile do
   consumers must allowlist trusted profiles and their verification code.
   Replay commitments receive the selected profile in authenticated facts;
   commitments must bind `facts.profile` to separate profile security scopes.
-  `RequestSeal.Ash.scope/2` accepts only its core profile allowlist.
+  `RequestSeal.Ash.scope/2` accepts named stamps through an explicit allowlist.
   """
   alias RequestSeal.{Authentication, Error, Message, Policy, SignatureFields, Verification}
   alias RequestSeal.StructuredFields.Value

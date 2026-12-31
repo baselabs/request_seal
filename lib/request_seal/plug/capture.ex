@@ -10,9 +10,10 @@ if Code.ensure_loaded?(Plug.Conn) do
     already normalized header names; HTTP/2 servers can join cookie crumbs.
     Request trailers are `:unavailable`; policies requiring them reject.
     The target is origin-form reconstructed from `request_path` and `query_string`.
-    It supports path derivation, not exact target evidence. Verify rejects required
-    or covered `@request-target`, `@target-uri`, and `@query` with
-    `:unsupported_component`; SignResponse also rejects those request components.
+    For generic verification and response signing, request-target components
+    `@request-target`, `@target-uri`, and `@query` reject with `:unsupported_component`.
+    The Bounded Authority request profiles admit the rebuilt `@target-uri` after
+    Verify checks the selected origin against the policy origin.
     See `RequestSeal.Plug` for the tested per-transport rule.
     OPTIONS `*` is retained.
 

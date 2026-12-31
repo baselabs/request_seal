@@ -68,15 +68,16 @@ if Code.ensure_loaded?(Plug.Conn) do
     * Phoenix on Bandit (HTTP/1.1 and h2c) and a TLS Bandit reverse proxy use
       those same lossy values; an explicit trusted origin does not restore them.
 
-    Capture retains a reconstructed origin-form target for path derivation only.
-    Verify refuses policies requiring or selected signatures covering
+    Capture retains a reconstructed origin-form target. For generic policies,
+    Verify refuses required or selected coverage of
     `@request-target`, `@target-uri`, or `@query` with the nonretryable
     `RequestSeal.Adapter.Error` reason `:unsupported_component`, before any
     resolver or replay callback. This rule applies even with a nonempty query
     and to other Plug transports without proven exact evidence. It reads the
     selected Signature-Input label; unrelated labels do not impose coverage.
-    Policies covering only `@path`, `@method`, `@authority`, fields, and retained
-    content remain usable. SignResponse likewise refuses target-dependent
+    The two Bounded Authority request profiles verify the rebuilt `@target-uri`
+    after requiring the capture origin to equal the policy origin. Plug rebuilds
+    `/x?` as `/x`. SignResponse refuses target-dependent
     request components selected with `req`. No forwarded field, private caller
     value, or reconstructed target is treated as raw transport evidence.
 

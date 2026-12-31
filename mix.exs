@@ -15,6 +15,7 @@ defmodule RequestSeal.MixProject do
     "IPR.md",
     "TRADEMARKS.md",
     "documentation/topics/foundations/architecture.md",
+    "documentation/topics/foundations/bounded-authority-profiles.md",
     "documentation/topics/security/threat-model.md",
     "documentation/tutorials/signing-and-verifying.md",
     "documentation/tutorials/integrating-http-signatures.md",
@@ -23,6 +24,7 @@ defmodule RequestSeal.MixProject do
     "documentation/tutorials/req-and-finch.md",
     "documentation/how-to/ash.md",
     "documentation/how-to/ash-hooks.md",
+    "documentation/how-to/bounded-authority.md",
     "documentation/how-to/webhook-key-custody.md",
     "documentation/how-to/decision-hook.md",
     "documentation/how-to/credential-proxy.md",
@@ -37,6 +39,7 @@ defmodule RequestSeal.MixProject do
     "documentation/how-to/json-object-content.md",
     "documentation/how-to/upgrading-to-2.0.md",
     "documentation/how-to/key-rotation.md",
+    "documentation/how-to/service-profile.md",
     "documentation/how-to/journaled-requests.md",
     "documentation/how-to/testing-your-integration.md",
     "documentation/how-to/verifying-releases.md",
@@ -150,7 +153,10 @@ defmodule RequestSeal.MixProject do
             RequestSeal.AshHooks,
             RequestSeal.AshHooks.Http
           ],
-          Profiles: [RequestSeal.Profile]
+          Profiles: [
+            RequestSeal.Profile,
+            ~r/^RequestSeal\.(Authority|Service)(\.|$)/
+          ]
         ]
       ]
     ]

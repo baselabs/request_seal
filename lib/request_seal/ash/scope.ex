@@ -23,7 +23,8 @@ defmodule RequestSeal.Ash.Scope do
               label: binary(),
               profile:
                 %{name: :rfc9421}
-                | %{name: :web_bot_auth, revision: binary()},
+                | %{name: :web_bot_auth, revision: binary()}
+                | RequestSeal.Profile.stamp(),
               principal: :attributed | :unattributed,
               covered: [binary()],
               content: :not_required | :checked,
