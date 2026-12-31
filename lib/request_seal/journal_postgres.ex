@@ -10,7 +10,7 @@ if Code.ensure_loaded?(Postgrex) do
     @behaviour RequestSeal.Journal
 
     alias RequestSeal.Custody.Context
-    alias RequestSeal.Journal
+    alias RequestSeal.{Fingerprint, Journal}
     alias RequestSeal.Journal.{Entry, Error, Store}
     alias RequestSeal.Replay.Postgres, as: Database
 
@@ -85,10 +85,14 @@ if Code.ensure_loaded?(Postgrex) do
           select = ~s(SELECT digest FROM "#{table}" WHERE namespace = $1 AND operation_key = $2)
 
           case Database.query(tx, select, [namespace, key], context) do
-            {:ok, %{rows: [[^digest]]}} -> :already_recorded
-            {:ok, %{rows: [[_]]}} -> :conflict
-            {:ok, %{rows: []}} -> insert_entry(tx, table, params, context)
-            {:error, _} = error -> error
+            {:ok, %{rows: [[stored]]}} ->
+              if Fingerprint.equal?(stored, digest), do: :already_recorded, else: :conflict
+
+            {:ok, %{rows: []}} ->
+              insert_entry(tx, table, params, context)
+
+            {:error, _} = error ->
+              error
           end
 
         {:error, _} = error ->
@@ -168,13 +172,13 @@ if Code.ensure_loaded?(Postgrex) do
           """
 
           case Database.query(tx, select, [namespace, key], context) do
-            {:ok, %{rows: [[^digest, bytes]]}} ->
-              case Entry.decode_attempts(bytes) do
-                {:ok, attempts} ->
-                  persist_attempts(tx, table, [namespace, key], change.(attempts), context)
-
-                :error ->
-                  {:error, :failure}
+            {:ok, %{rows: [[stored, bytes]]}} ->
+              with true <- Fingerprint.equal?(stored, digest),
+                   {:ok, attempts} <- Entry.decode_attempts(bytes) do
+                persist_attempts(tx, table, [namespace, key], change.(attempts), context)
+              else
+                false -> :not_found
+                :error -> {:error, :failure}
               end
 
             {:ok, %{rows: _}} ->

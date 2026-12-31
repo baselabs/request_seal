@@ -7,7 +7,7 @@ defmodule RequestSeal.Journal.ETS do
   @behaviour RequestSeal.Journal
 
   alias RequestSeal.Custody.Context
-  alias RequestSeal.Journal
+  alias RequestSeal.{Fingerprint, Journal}
   alias RequestSeal.Journal.{Entry, Store}
 
   @doc "Start a journal with `:max_entries` from 1 through 10,000,000."
@@ -63,7 +63,9 @@ defmodule RequestSeal.Journal.ETS do
 
       case :ets.lookup(table, key) do
         [{^key, _, stored}] ->
-          if stored.digest == entry.digest, do: :already_recorded, else: :conflict
+          if Fingerprint.equal?(stored.digest, entry.digest),
+            do: :already_recorded,
+            else: :conflict
 
         [] ->
           if :ets.info(table, :size) < max do
@@ -126,14 +128,14 @@ defmodule RequestSeal.Journal.ETS do
       key = {namespace, operation_key}
 
       case :ets.lookup(table, key) do
-        [{^key, retain_until, %Entry{digest: ^digest} = entry}] ->
-          case change.(entry.attempts) do
-            {result, attempts} when is_list(attempts) ->
-              :ets.insert(table, {key, retain_until, %{entry | attempts: attempts}})
-              result
-
-            result ->
-              result
+        [{^key, retain_until, entry}] ->
+          with true <- Fingerprint.equal?(entry.digest, digest),
+               {result, attempts} when is_list(attempts) <- change.(entry.attempts) do
+            :ets.insert(table, {key, retain_until, %{entry | attempts: attempts}})
+            result
+          else
+            false -> :not_found
+            result -> result
           end
 
         _ ->

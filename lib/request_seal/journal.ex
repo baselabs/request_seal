@@ -324,7 +324,7 @@ defmodule RequestSeal.Journal do
              entry.body,
              entry.signer
            ),
-         true <- digest == entry.digest do
+         true <- Fingerprint.equal?(digest, entry.digest) do
       :ok
     else
       _ -> fail(reason)

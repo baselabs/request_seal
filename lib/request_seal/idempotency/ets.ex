@@ -9,7 +9,7 @@ defmodule RequestSeal.Idempotency.ETS do
   @behaviour RequestSeal.Idempotency
 
   alias RequestSeal.Custody.Context
-  alias RequestSeal.Idempotency
+  alias RequestSeal.{Fingerprint, Idempotency}
   alias RequestSeal.Idempotency.{Record, Reservation, Store}
   alias RequestSeal.Replay
 
@@ -113,20 +113,14 @@ defmodule RequestSeal.Idempotency.ETS do
 
   defp perform({:reserve, %Record{} = record}, %{table: table, max: max, now: now}) do
     key = Record.key(record)
-    fingerprint = record.fingerprint
-
     case live_row(table, key, now) do
-      [{^key, _, other, _, _}] when other != fingerprint ->
-        :conflict
-
-      [{^key, _, ^fingerprint, _, {:stored, response}}] ->
-        {:stored, response}
-
-      [{^key, _, ^fingerprint, lease_end, _}] when lease_end > now ->
-        :in_progress
-
-      [{^key, retain_until, ^fingerprint, _, _}] ->
-        insert(table, record, key, max(retain_until, record.retain_until))
+      [{^key, retention, fingerprint, lease_end, value}] ->
+        cond do
+          not Fingerprint.equal?(fingerprint, record.fingerprint) -> :conflict
+          match?({:stored, _}, value) -> value
+          lease_end > now -> :in_progress
+          true -> insert(table, record, key, max(retention, record.retain_until))
+        end
 
       [] ->
         if :ets.info(table, :size) < max,
@@ -140,13 +134,15 @@ defmodule RequestSeal.Idempotency.ETS do
          %{table: table, now: now}
        ) do
     key = Record.key(record)
-    fingerprint = record.fingerprint
-
     case :ets.lookup(table, key) do
-      [{^key, retention, ^fingerprint, lease_end, {:pending, ^token}}]
+      [{^key, retention, fingerprint, lease_end, {:pending, ^token}}]
       when now < retention and now < lease_end ->
-        :ets.insert(table, {key, retention, fingerprint, lease_end, {:stored, response}})
-        :stored
+        if Fingerprint.equal?(fingerprint, record.fingerprint) do
+          :ets.insert(table, {key, retention, fingerprint, lease_end, {:stored, response}})
+          :stored
+        else
+          :not_reserved
+        end
 
       _ ->
         :not_reserved

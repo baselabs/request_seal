@@ -80,6 +80,10 @@ defmodule RequestSeal.Fingerprint do
 
   def digest(_, _), do: {:error, :invalid_input}
 
+  @doc false
+  def equal?(<<_::256>> = left, <<_::256>> = right), do: :crypto.hash_equals(left, right)
+  def equal?(_, _), do: false
+
   @doc """
   Start an incremental framed SHA-256 fingerprint.
 

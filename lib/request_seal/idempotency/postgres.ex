@@ -11,7 +11,7 @@ if Code.ensure_loaded?(Postgrex) do
     @behaviour RequestSeal.Idempotency
 
     alias RequestSeal.Custody.Context
-    alias RequestSeal.Idempotency
+    alias RequestSeal.{Fingerprint, Idempotency}
     alias RequestSeal.Idempotency.{Error, Record, Reservation, Store}
     alias RequestSeal.Replay.Postgres, as: Database
 
@@ -119,7 +119,7 @@ if Code.ensure_loaded?(Postgrex) do
       case Database.query(tx, sql, key, context) do
         {:ok, %{rows: [[fingerprint, response, live?]]}} ->
           cond do
-            fingerprint != record.fingerprint -> :conflict
+            not Fingerprint.equal?(fingerprint, record.fingerprint) -> :conflict
             is_binary(response) -> {:stored, response}
             live? -> :in_progress
             true -> renew(tx, table, key, record, context)
