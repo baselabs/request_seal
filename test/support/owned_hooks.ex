@@ -106,13 +106,44 @@ if Code.ensure_loaded?(AshHooks.Provider) do
       Repo.query!("""
       CREATE TABLE requestseal_hooks_deliveries (
         id uuid PRIMARY KEY, event_uuid text NOT NULL, event_type text NOT NULL, payload bytea NOT NULL,
-        endpoint_id uuid NOT NULL, subscription_id uuid, signing_mode text, status text NOT NULL DEFAULT 'pending',
+        fact_id text, payload_version bigint, endpoint_id uuid NOT NULL, subscription_id uuid,
+        signing_mode text, status text NOT NULL DEFAULT 'pending',
         attempts bigint NOT NULL DEFAULT 0, response_status bigint, response_snippet text, last_error text,
         next_attempt_at timestamptz, dispatch_source text NOT NULL DEFAULT 'v1:direct:unbound',
         dispatch_route text NOT NULL DEFAULT 'v1:route:unbound', attempt_token uuid,
         send_lease_expires_at timestamptz, enqueue_token uuid, enqueue_lease_expires_at timestamptz, endpoint_snapshot jsonb,
         UNIQUE (endpoint_id, event_uuid))
       """)
+    end
+
+    # Model an already admitted row, which both ash_hooks lines must send as
+    # saved. New rows on 4.x require the host's typed outbound declaration.
+    def saved_delivery(deliveries, endpoint, type, payload, tenant \\ nil) do
+      id = Ash.UUID.generate()
+      event_id = AshHooks.Signing.generate_msg_id()
+      table = AshPostgres.DataLayer.Info.table(deliveries)
+
+      {tenant_column, tenant_value, tenant_args} =
+        case tenant do
+          nil -> {"", "", []}
+          text -> {", tenant_id", ", $6", [String.to_integer(text)]}
+        end
+
+      Repo.query!(
+        """
+        INSERT INTO #{table} (
+          id, endpoint_id, event_uuid, event_type, payload, status, attempts,
+          dispatch_source, dispatch_route#{tenant_column}
+        )
+        VALUES (
+          $1, $2, $3, $4, $5, 'pending', 0, 'v1:direct:unbound', 'v1:route:unbound'#{tenant_value}
+        )
+        """,
+        [Ecto.UUID.dump!(id), Ecto.UUID.dump!(endpoint.id), event_id, type, payload] ++
+          tenant_args
+      )
+
+      Ash.get!(deliveries, id, authorize?: false, tenant: tenant)
     end
 
     def clear do

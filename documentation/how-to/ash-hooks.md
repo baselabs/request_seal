@@ -117,7 +117,10 @@ config = [
 ]
 ```
 
-With an existing pending `delivery` row, run the real driver:
+With an existing pending `delivery` row, run the delivery driver. When you move the host's outbound
+resources to ash_hooks 4, follow its [upgrade
+guide](https://hexdocs.pm/ash_hooks/4.0.0/upgrading.html#typed-outbound-cutover) for typed events and
+delivery storage. The adapter signs the bytes saved by ash_hooks.
 
 ```elixir
 :ok = AshHooks.Delivery.run(%{
@@ -154,12 +157,12 @@ when configuring their delivery policy.
 
 A consumer's `c:AshHooks.Provider.verify_signature/3` can call `RequestSeal.AshHooks.verify_signature/4`
 with its raw body, the provider context unchanged, a nonempty binary key reference, and a trusted policy
-source. With ash_hooks 3.0, have the provider's `signature_source/0` return `:request`, since the
+source. Have the provider's `signature_source/0` return `:request`, since the
 signature travels in the request headers, and give ingress the host's ordered `conn.req_headers` as its
 `:headers`.
 
 The provider context's `:header_list` then holds every header line in arrival order, and the helper
-verifies repeated covered headers exactly. A context without `:header_list` (ash_hooks 2.x) verifies from
+verifies repeated covered headers exactly. A context without `:header_list` verifies from
 the `:headers` map, which has already lost repeated lines and their order. For a received request whose
 exact `body`, header map `headers`, ordered header lines `header_lines`, and absolute `destination` are
 supplied, the context is:

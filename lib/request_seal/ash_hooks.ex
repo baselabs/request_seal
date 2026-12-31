@@ -8,12 +8,12 @@ if Code.ensure_loaded?(AshHooks.Provider) do
     interprets the provider's secret/key reference as key material or
     authorizes an application action.
 
-    ash_hooks 3.0 adds `:header_list` to the provider context: every header
-    line in arrival order, duplicates kept, when the host passes an ordered
-    list such as `conn.req_headers`. The helper rebuilds the message from it, so
-    repeated covered headers verify exactly. Without it (ash_hooks 2.x) the
-    helper uses the `:headers` map, which has already lost duplicate lines and
-    ordering. Either way it returns only the provider's `:ok`/error contract.
+    The provider context's `:header_list` preserves every header line in
+    arrival order when the host passes a list such as `conn.req_headers`.
+    The helper rebuilds the message from it so repeated covered headers
+    verify exactly. Without `:header_list` the helper uses the `:headers` map,
+    which has already lost duplicate lines and ordering. The helper returns
+    `:ok` or a provider signature error.
     Prefer `RequestSeal.Plug.Capture` and `RequestSeal.Plug.Verify` before
     ash_hooks ingress to retain verified facts or to reject before handling.
     The RequestSeal reader replays unchanged bytes to `AshHooks.BodyReader`.
@@ -31,8 +31,8 @@ if Code.ensure_loaded?(AshHooks.Provider) do
       * `body` - the exact raw request body bytes.
       * `context` - an `t:AshHooks.Provider.verify_context/0` map. Its `:method`,
         absolute `:request_uri`, and `:tenant` are used, with its ordered
-        `:header_list` of `{name, value}` binaries when the key is present
-        (ash_hooks 3.0), otherwise its `:headers` map. Other keys are ignored.
+        `:header_list` of `{name, value}` binaries when the key is present,
+        otherwise its `:headers` map. Other keys are ignored.
       * `reference` - the provider's nonempty binary secret/key reference. It is
         passed only to a policy function, never used as key material.
       * `opts` - keyword list of the options below. Unknown or duplicate
@@ -132,7 +132,7 @@ if Code.ensure_loaded?(AshHooks.Provider) do
       end
     end
 
-    # ash_hooks 3.0 keeps every line in arrival order; its headers map joins or
+    # ash_hooks keeps every line in arrival order; its headers map joins or
     # drops repeated lines. A present but malformed list fails closed.
     defp header_lines(%{header_list: lines}) when is_list(lines), do: {:ok, lines}
     defp header_lines(%{header_list: _}), do: :error

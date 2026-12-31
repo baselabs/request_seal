@@ -117,19 +117,14 @@ if Code.ensure_loaded?(AshHooks.Provider) do
           authorize?: false
         )
 
-      {:ok, event} = AshHooks.Event.new(type: :order_paid, payload: ~s({"order":1}))
+      payload = ~s({"order":1})
 
       delivery =
-        Ash.create!(
+        RequestSeal.HooksTestSupport.saved_delivery(
           RequestSeal.HooksDelivery,
-          %{
-            event_uuid: event.id,
-            event_type: "order_paid",
-            payload: event.payload,
-            endpoint_id: endpoint.id
-          },
-          action: :dispatch,
-          authorize?: false
+          endpoint,
+          "order_paid",
+          payload
         )
 
       secret = "whsec_" <> Base.encode64(:crypto.strong_rand_bytes(32))
@@ -183,8 +178,8 @@ if Code.ensure_loaded?(AshHooks.Provider) do
       assert_receive {:guide_hooks, {:ok, result}, body, header_lines}, 5_000
       headers = Map.new(header_lines)
       assert result.signature.crypto == :valid
-      assert body == event.payload
-      assert headers["webhook-id"] == event.id
+      assert body == payload
+      assert headers["webhook-id"] == delivery.event_uuid
       persisted = Ash.get!(RequestSeal.HooksDelivery, delivery.id, authorize?: false)
       assert persisted.status == :succeeded
       assert persisted.response_status == 204

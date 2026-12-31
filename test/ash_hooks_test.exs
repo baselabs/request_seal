@@ -60,6 +60,24 @@ if Code.ensure_loaded?(AshHooks.Provider) do
       assert {:ok, base} = SignatureBase.build(message, ~s[("@target-uri" "@authority")])
       assert base =~ ~s["@target-uri": #{url}\n"@authority": localhost:#{port}]
     end
+
+    test "a certificate pin refuses a plaintext destination before sending" do
+      {handle, key} = HooksTestSupport.key()
+      on_exit(fn -> RequestSeal.Custody.Local.release(handle) end)
+      url = HooksTestSupport.start_receiver(HooksTestSupport.policy(key), self())
+      headers = %{"content-type" => "application/json", "webhook-id" => "event-pinned"}
+
+      opts = [
+        request_seal: [spec: HooksTestSupport.spec(), signer: handle],
+        certificate_pin: {:sha256, <<0::256>>},
+        validate_destination: false
+      ]
+
+      assert {:error, :certificate_pin_requires_https} =
+               RequestSeal.AshHooks.Http.request(:post, url, headers, "{}", opts)
+
+      refute_received {:hooks_received, _, _, _, _}
+    end
   end
 
   defmodule RequestSeal.AshHooksTest do
@@ -95,25 +113,14 @@ if Code.ensure_loaded?(AshHooks.Provider) do
       endpoint =
         Ash.create!(HooksEndpoint, %{url: url, secret_ref: "standard-key"}, authorize?: false)
 
-      {:ok, event} = AshHooks.Event.new(type: :order_paid, payload: ~s({"order":1}))
-
-      row =
-        Ash.create!(
-          HooksDelivery,
-          %{
-            event_uuid: event.id,
-            event_type: "order_paid",
-            payload: event.payload,
-            endpoint_id: endpoint.id
-          },
-          action: :dispatch,
-          authorize?: false
-        )
+      payload = ~s({"order":1})
+      row = HooksTestSupport.saved_delivery(HooksDelivery, endpoint, "order_paid", payload)
 
       secret = "whsec_" <> Base.encode64(:crypto.strong_rand_bytes(32))
 
       assert :ok =
-               AshHooks.Delivery.run(%{"endpoint_id" => endpoint.id, "event_uuid" => event.id},
+               AshHooks.Delivery.run(
+                 %{"endpoint_id" => endpoint.id, "event_uuid" => row.event_uuid},
                  deliveries: HooksDelivery,
                  endpoints: HooksEndpoint,
                  secret_resolver: fn "standard-key" -> {:ok, secret} end,
@@ -127,8 +134,8 @@ if Code.ensure_loaded?(AshHooks.Provider) do
 
       assert_receive {:hooks_received, {:ok, verification}, :ok, bytes, headers}, 5_000
       assert verification.signature.crypto == :valid
-      assert bytes == event.payload
-      assert Map.new(headers)["webhook-id"] == event.id
+      assert bytes == payload
+      assert Map.new(headers)["webhook-id"] == row.event_uuid
       persisted = Ash.get!(HooksDelivery, row.id, authorize?: false)
       assert persisted.status == :succeeded
       assert persisted.attempts == 1
@@ -313,7 +320,7 @@ if Code.ensure_loaded?(AshHooks.Provider) do
       expected =
         observed.(fn -> AshHooks.Http.Bounded.request(:post, url, headers, "{}", transport) end)
 
-      assert match?({:raised, _}, expected) or match?({:exit, _}, expected)
+      assert match?({kind, _} when kind in [:error, :raised, :exit], expected)
 
       assert observed.(fn ->
                Http.request(
@@ -483,7 +490,7 @@ if Code.ensure_loaded?(AshHooks.Provider) do
 
     # RFC 9421 Section 2.1: a field sent on several lines is covered as its
     # trimmed values joined with ", ", or with ;bs as each line's own bytes.
-    # ash_hooks 3.0's :header_list keeps the lines; its :headers map joins them
+    # ash_hooks' :header_list keeps the lines; its :headers map joins them
     # with ", ", and a 2.x host map keeps only the last line.
     for {component, joined_map} <- [{~s["x-a"], :ok}, {~s["x-a";bs], :invalid}] do
       test "a repeated #{component} verifies from header_list and not from a lossy map" do
