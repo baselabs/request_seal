@@ -719,11 +719,11 @@
   },
   {
     "file": "lib/request_seal/quorum/evaluation.ex",
-    "line": 648,
+    "line": 651,
     "expression": "reason",
     "kind": "core",
     "allows": [],
-    "comment": "lib/request_seal/quorum/evaluation.ex:648: Wraps the bounded quorum reason from local call sites."
+    "comment": "lib/request_seal/quorum/evaluation.ex:651: Wraps the bounded quorum reason from local call sites."
   },
   {
     "file": "lib/request_seal/replay.ex",

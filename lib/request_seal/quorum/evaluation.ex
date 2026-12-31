@@ -645,5 +645,8 @@ defmodule RequestSeal.Quorum.Evaluation do
   defp unwrap({:error, %Error{} = error}), do: throw({:quorum, error})
   defp ensure(true, _, _), do: :ok
   defp ensure(_, reason, layer), do: fail(reason, layer)
+
+  @spec fail(atom(), atom()) :: no_return()
+  @spec fail(atom(), atom(), atom() | nil) :: no_return()
   defp fail(reason, layer, detail \\ nil), do: throw({:quorum, Error.new(reason, layer, detail)})
 end
