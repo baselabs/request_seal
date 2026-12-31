@@ -32,6 +32,7 @@ SOURCE_DOCUMENTS = {"AGENTS.md", "test/fixtures/web_bot_auth/PROVENANCE.md"} | {
         "native-derive", "rfc9180", "cross-jose", "rfc7518", "rfc7748", "rfc3394", "rfc9421", "rfc6979", "rfc8032", "rfc7515", "rfc7516", "rfc7520",
         "rfc7517", "rfc8037", "wycheproof", "httpwg-structured-fields",
         "web-bot-auth", "local-http",
+        "bounded-authority", "bounded-authority-service",
     )
 } | {"corpus/sources/web-bot-auth/upstream-PROVENANCE.md"} | {
     "docs/adr/" + record + ".md" for record in (
@@ -64,6 +65,8 @@ SOURCE_DOCUMENTS = {"AGENTS.md", "test/fixtures/web_bot_auth/PROVENANCE.md"} | {
         "0047-historical-and-offline-discovery",
         "0048-outbound-delivery-evidence",
         "0049-webhook-key-custody",
+        "0050-service-signature-profile", "0051-authority-request-and-response-profiles",
+        "0052-ash-named-profile-admission",
     )
 }
 GIT_INSTALL = re.compile(

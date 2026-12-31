@@ -143,11 +143,16 @@ end
 This ETS resource stores documents by tenant and permits reads by a reader actor. Replace it with your resource and your access rules.
 
 For a Plug connection with an accepted [signed-path binding](../tutorials/phoenix-and-plug.md),
-call `RequestSeal.Plug.Scope.ash_scope(conn, binding)` with the usual actor and unattributed
+call `RequestSeal.Plug.Scope.ash_scope(conn, binding)` with the actor and unattributed
 choices. The tenant comes from the bound path and still flows through the resource's multitenancy
-and policy checks. Tenant agreement does not create an attributed signer. For loaded records, use
+and policy checks. For loaded records, use
 `Scope.to_opts/1` or pass the bound tenant explicitly so record metadata cannot select a different
 tenant. Keep a resource policy that checks the original record's tenant.
+
+For a named profile that your application trusts, add `profiles:` to the binding.
+Supply up to 16 `{package, kind}` atom pairs. For example, admit an authority
+request with `profiles: [{:baselabs, :authority}]`. The option also works with
+`RequestSeal.Plug.Scope.ash_scope/2`. See [Bounded Authority signing](bounded-authority.md).
 
 ## 2. Map the trusted principal and run an authorized read
 
@@ -198,8 +203,8 @@ enabled policy-breakdown logs can expose your actor.
 | `:unattributed` | Select anonymous access explicitly or use trusted identity attribution. |
 | `:actor_unbound` | Your actor mapping rejected or returned a malformed/nil actor. |
 | `:tenant_unbound` | Your tenant mapping failed. |
-| `:invalid_binding` | Provide exactly actor, tenant, and unattributed choices. |
-| `:invalid_verification` | Pass a successful trusted core result with valid bounded facts. |
+| `:invalid_binding` | Supply actor, tenant and unattributed choices and a valid optional profile list. |
+| `:invalid_verification` | Pass a successful trusted verification with a well-formed admitted stamp and bounded facts. |
 
 These errors use the `:binding` layer and retain no callback text. `Ash.Error.Forbidden` is a separate authorization denial by your resource's policies.
 

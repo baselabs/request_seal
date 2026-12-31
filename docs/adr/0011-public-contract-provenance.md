@@ -23,7 +23,9 @@ custodian. RequestSeal never derives it. Existing distinct-key policy and redact
 requirements in ADRs 0004 and 0006 continue to apply.
 
 Every public profile, corpus case, notebook, and integration example derives from a
-cited public standard or public provider document.
+cited public standard or public provider document. The Bounded Authority profiles
+derive their encoding from the cited standards and document their own wire choices
+in the [profile reference](../../documentation/topics/foundations/bounded-authority-profiles.md).
 
 ### Verification scope
 

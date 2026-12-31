@@ -41,6 +41,7 @@ counterpart's supported wire format.
 | Capability | Module | Standard |
 | --- | --- | --- |
 | HTTP request/response signatures | `RequestSeal` | [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html) |
+| Bounded Authority request, response and service profiles | `RequestSeal.Authority`, `RequestSeal.Authority.Response`, `RequestSeal.Service` | [RequestSeal profile wire contracts](bounded-authority-profiles.md) over RFC 9421, RFC 9530 and RFC 8941 |
 | Retained public-key signature records | `RequestSeal.VerificationRecord` | [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html), [RFC 7638](https://www.rfc-editor.org/rfc/rfc7638.html) |
 | Framed SHA-256 and custody HMAC-SHA256 | `RequestSeal.Fingerprint`, `RequestSeal.Custody.mac/4` | [RFC 6234](https://www.rfc-editor.org/rfc/rfc6234.html) algorithms |
 | Public-key deny sets and seed thumbprint checks | `RequestSeal.DenySet`, `RequestSeal.Custody.Local` | [RFC 7638](https://www.rfc-editor.org/rfc/rfc7638.html) |
@@ -84,9 +85,9 @@ Sources include [RFC 9421 Sections 2.3, 2.5, 3.3.6, and
 3.1.2](https://www.rfc-editor.org/rfc/rfc8941.html), and [RFC 8037 Section
 3.1](https://www.rfc-editor.org/rfc/rfc8037.html#section-3.1).
 
-Application profiles live in extension packages through the bounded extension
-surface. When a published example conflicts with its standard, the core follows
-the standard.
+RequestSeal defines the Bounded Authority profiles over the cited standards.
+Their known answers check the profile bytes through independent construction.
+Profiles for other providers use the named-profile extension surface in their own packages.
 
 ## Provenance
 

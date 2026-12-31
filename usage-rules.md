@@ -67,6 +67,12 @@ dependencies.
     redirects. Use `RequestSeal.Req.classify/2` or pass the exact sent request
     to `RequestSeal.Finch.classify/3`. Treat `:unknown` as a possible effect.
     See [journaled requests](documentation/how-to/journaled-requests.md).
+14. Select `RequestSeal.Authority` or `RequestSeal.Service` for the corresponding Bounded
+    Authority request profile. Match the Plug policy label and capture origin to the profile.
+    Keep the signed request for `RequestSeal.Authority.Response.verify/3`, and name the
+    trusted profile in `profiles:` when mapping to Ash. See the
+    [Bounded Authority guide](documentation/how-to/bounded-authority.md) and
+    [service guide](documentation/how-to/service-profile.md).
 
 See the [generated API documentation](https://request-seal.hexdocs.pm) for function signatures,
 options, and error types.

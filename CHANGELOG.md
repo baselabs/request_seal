@@ -4,6 +4,7 @@
 
 ### Added
 
+- Sign and verify Bounded Authority requests and related responses with Ed25519. Admit either request profile in Plug and map explicitly trusted profile stamps to Ash scopes.
 - Verify a quorum of HTTP signatures with an optional replay claim and a verdict that identifies selected signatures, slots, and failed checks.
 - Verify HTTP, Web Bot Auth, and quorum signatures before spending the resulting replay claim with `RequestSeal.Replay.spend/1`.
 - Build digest or framed nonce and operation replay keys from verified scopes.

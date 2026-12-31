@@ -129,6 +129,8 @@ replies. No network discovery or PostgreSQL service is required by the corpus.
 | `signature_base.parse` | Serialized signature `base` bytes or source reference | Ordered `components` pairs of serialized identifier and byte-tagged value, and canonical `signature_params` byte tag; no authentication claim |
 | `sign` | Message, explicit or generated-metadata spec, clock/nonce options, source key | Exact appended field pairs for HMAC, Ed25519, RSA v1.5; `valid` after verification for ECDSA and RSA-PSS |
 | `verify` | Message, selected label and explicit policy | Canonical verification facts |
+| `authority.sign`, `authority-response.sign`, `service.sign` | Profile message, RFC 9421 Ed25519 source key, profile signing spec, tagged clock and lifetime, and request nonce | Exact appended field pairs |
+| `authority.verify`, `authority-response.verify`, `service.verify` | Signed message, profile policy and tagged clock or clock interval | Canonical verification facts or a core rule ID |
 | `accept_signature.parse` | Raw field bytes, explicit target kind | Canonical `bytes` |
 | `digest.content` | Exact body bytes, selected algorithms and field kind | Canonical digest `bytes` |
 | `crypto.verify` | Algorithm, public source key, data and signature bytes | `valid` |
@@ -319,14 +321,16 @@ arrays preserve base and wire order.
 
 `signature` contains `algorithm`, `covered` as identifier/ordered-parameter pairs, ordered decoded
 `parameters`, nullable `keyid` and `crypto: "valid"`. Profile names are `rfc9421`, `web_bot_auth` with
-the exact selected revision, or an extension package/kind pair. Content is `not_required` or digest facts
+the exact selected revision, or a package/kind pair. Profile metadata preserves booleans and tags
+integers. Content is `not_required` or digest facts
 (`kind`, `checked`, tagged `bytes`, `unsupported`). Freshness is `not_evaluated` or `now`, `created`,
 nullable `expires`/`max_age` and `skew`, with tagged integers.
 
 Replay is always `not_required` in canonical verification facts; successful required replay is exercised
 on the `replay.claim` surface (tagged retention end and optional stored row). Principal is `unattributed`
-or an object with `agent` (trusted origin), `source` (discovery type) and `thumbprint`. Authorization is
-always `not_evaluated`. Web Bot Auth groups those facts by label.
+or an object with `agent` (trusted origin), `source` (discovery type) and `thumbprint`. A Bounded
+Authority principal is an object with `kind` (a package/kind pair) and `value` (the resolved principal
+string). Authorization is always `not_evaluated`. Web Bot Auth groups those facts by label.
 
 Parameter order is recovered from the actual parsed wire input and checked against the successful API
 result; a host map's iteration order is not wire order.

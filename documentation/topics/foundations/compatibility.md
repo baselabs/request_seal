@@ -22,6 +22,9 @@ for the separate detached and quorum entry points. Discovery keeps resolver orde
 and allows fetching by default. See [key discovery](../security/key-discovery.md)
 for historical pins, cache-only reads, and single-address selection.
 
+RequestSeal 2.0.0 adds the [Bounded Authority profiles](bounded-authority-profiles.md),
+Plug admission for both request profiles, and explicit named-profile admission in Ash.
+
 ## What a major release line keeps stable
 
 Within a major release line, a release never removes or incompatibly changes:
@@ -47,8 +50,7 @@ Within a major release line, a release never removes or incompatibly changes:
   a separate, explicit selection; the default never changes silently.
 
 `RequestSeal.Profile`, the extension surface for profiles owned by other packages, is covered by
-the same promise. RequestSeal ships only standards-derived profiles; any other named profile lives
-in its own extension package.
+the same promise. It also covers the documented Bounded Authority wire rules and results.
 
 ## What a minor release may add
 

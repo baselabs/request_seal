@@ -247,7 +247,10 @@ default inspection hides them.
 | `:invalid_options` | Fix the signing specification or options. |
 | `:signer_failed`, `:signing_failed` | The custody handle failed; `:signing_failed` carries a bounded custody error in `source`, for example `:key_not_found`. |
 
-See [the public contract](../topics/foundations/architecture.md) for the separate representation, construction, cryptography, profile, trust, integrity, and replay layers. Named application profiles use `RequestSeal.Profile` in extension packages; that extension surface follows the [compatibility policy](../topics/foundations/compatibility.md) like the rest of the public API. Extensions must enforce their source-specific rules and trusted attribution; a profile stamp alone is no proof.
+See [the public contract](../topics/foundations/architecture.md) for the signature, trust and replay
+layers. Use the [Bounded Authority wire contracts](../topics/foundations/bounded-authority-profiles.md)
+for those profiles. Other providers can implement their own rules and trusted attribution through
+`RequestSeal.Profile` under the [compatibility policy](../topics/foundations/compatibility.md).
 
 Module docs: `RequestSeal`, `RequestSeal.Message`, `RequestSeal.SignatureBase`,
 `RequestSeal.Policy`, `RequestSeal.Verification`, `RequestSeal.Digest`, `RequestSeal.Profile`,

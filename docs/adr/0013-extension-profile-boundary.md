@@ -1,20 +1,21 @@
-# 0013: Keep named application profiles in extension packages
+# 0013: Share the named-profile verification pipeline
 
 Status: Accepted
 
 ## Context
 
 [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html) assigns application
-coverage, algorithm, freshness, and trust decisions to profiles. Named application
-profiles need that shared machinery without making application contracts part of
-the framework-independent core or allowing extensions to impersonate core names.
+coverage, algorithm, freshness, and trust decisions to profiles. Named profiles
+use the same verification machinery with distinct names and wire rules.
 
 ## Decision
 
 Named application profiles use `RequestSeal.Profile`: `valid_signature_input?/1`,
 `dictionaries/2`, `preflight/4`, and `verify_label/6`.
-Extensions enforce public source-specific predicates and trusted principal attribution;
-the core enforces the explicitly supplied generic policy.
+RequestSeal ships profiles from open standards and the Bounded Authority profiles,
+whose contract this repository defines. Profiles for other providers live in
+extension packages. Each named profile enforces its own rules and trusted principal
+attribution. The shared pipeline enforces the supplied generic policy.
 
 An extension profile map has at most eight atom keys and a required
 `name: {package, kind}` of atoms, with package distinct from
@@ -27,7 +28,7 @@ options with the same bounded error; named core profiles retain their predicates
 
 A profile stamp records selection rather than proof that source-specific rules ran.
 Consumers allowlist trusted profiles and verification implementations.
-Ash retains its closed core-profile allowlist.
+Ash admits the core profiles and requires an explicit allowlist for namespaced profiles.
 Replay commitments receive the selected profile for caller-defined scope.
 Cryptographic validity and attribution grant no authorization.
 

@@ -119,6 +119,7 @@ the scheme. See [coverage choices](documentation/tutorials/signing-and-verifying
 - Tutorials: [sign and verify HTTP messages](documentation/tutorials/signing-and-verifying.md), [integrate HTTP signatures](documentation/tutorials/integrating-http-signatures.md), and [run a Livebook](livebooks/overview.md).
 - Topics: [architecture](documentation/topics/foundations/architecture.md), [trust boundaries](documentation/topics/security/threat-model.md), and [the glossary](documentation/topics/foundations/glossary.md).
 - How-to: [rotate a key](documentation/how-to/key-rotation.md), [test your integration](documentation/how-to/testing-your-integration.md), and [upgrade from 1.x](documentation/how-to/upgrading-to-2.0.md).
+- Bounded Authority: [sign requests and verify responses](documentation/how-to/bounded-authority.md) or [sign and verify service calls](documentation/how-to/service-profile.md).
 - Reference: [generated API documentation](https://request-seal.hexdocs.pm).
 
 See [compatibility and deprecation](documentation/topics/foundations/compatibility.md) for supported runtimes, dependencies, and release lines.

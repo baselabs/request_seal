@@ -10,7 +10,8 @@ the library boundary, wire representation, verification policy, and caller owner
 application decisions.
 
 RequestSeal is a framework-independent Elixir library for signing and verifying HTTP messages and
-generic compact JOSE, with Web Bot Auth protocol-00 and an explicit named-profile extension surface.
+generic compact JOSE. It includes Web Bot Auth protocol-00 and the
+[Bounded Authority profiles](bounded-authority-profiles.md).
 `RequestSeal.Message`, `FieldOccurrence`, `Body`, and `TransportFacts` represent a message without
 losing field order, repeats or exact bytes.
 
@@ -47,7 +48,7 @@ The library owns five pieces of knowledge:
 
 1. Lossless HTTP message representation and RFC 9421 signature-base construction.
 2. RFC 9651 Structured Fields parsing/serialization under the field schema each standard actually references.
-3. Explicit policies for generic RFC 9421 and the named Web Bot Auth draft, with a bounded extension surface for application profiles.
+3. Explicit policies for generic RFC 9421, Web Bot Auth and Bounded Authority, with a named-profile extension surface for other providers.
 4. A layered verification result that separates valid cryptography, authenticated principal, content integrity, freshness/replay, and caller authorization.
 5. Independently sourced vectors and a portable conformance corpus with a shared cross-language format.
 
@@ -58,7 +59,7 @@ Req / Finch / Plug / Phoenix / Ash / ash_hooks
                          │ lossless adapter contract
                          ▼
               Profiles and policy evaluation
-    RFC 9421 │ WBA draft │ explicit application extensions
+      RFC 9421 │ Web Bot Auth │ Bounded Authority │ extensions
                          │
             Verification result and signed output
                          │
@@ -341,24 +342,24 @@ policy layer succeeds and contains one explicitly selected label:
 | `content` | `:not_required` or digest facts: `kind`, `checked`, `bytes`, and `unsupported`. |
 | `freshness` | `:not_evaluated` or `now`, `created`, `expires`, `max_age`, and `skew`. |
 | `replay` | `:not_required`, `RequestSeal.Replay.Receipt`, or `RequestSeal.Replay.Pending`. |
-| `principal` | Generic `:unattributed`, or a Web Bot Auth agent association from a trusted source or held-key thumbprint. |
+| `principal` | Generic `:unattributed`, a Web Bot Auth agent association, or a trusted Bounded Authority principal. |
 | `authorization` | Always `:not_evaluated` in RequestSeal. |
 
 `RequestSeal.WebBotAuth.Verification` maps independently validated labels to these per-signature facts
 and records nested coverage evidence. Callback replay accepts one selected signature and claims
 over its covered values after it succeeds; more than one selected signature rejects with
 `:unexpected_signature`. A directory agent identifier is the resolved well-known URL; origin remains a
-separate principal field. Other named application profiles compose the implemented extension surface in
-separate packages.
+separate principal field. Bounded Authority policies attribute the resolved principal and stamp the
+checked profile. The [wire reference](bounded-authority-profiles.md) defines their contracts.
 
 A policy rejection returns an error without a partial verification value. The versioned
 `RequestSeal.Telemetry` contract emits `:telemetry` stop events for single-label and Web Bot Auth
 verification, plus replay-claim and custody-signing events, carrying only low-cardinality
 outcome/reason/layer metadata and durations; the `:telemetry` package is the single required dependency.
 
-`RequestSeal.Ash.scope/2` maps successful verification through explicit caller actor/tenant bindings into
-bounded context and an authorization-enabled scope. Unattributed results require an explicit anonymous or
-rejection choice; caller authorization remains outside RequestSeal.
+`RequestSeal.Ash.scope/2` maps successful verification through explicit actor and tenant bindings into
+an authorization-enabled scope. The caller allowlists named profile stamps and chooses how to
+handle unattributed results. Ash policies make authorization decisions.
 
 ## Adapters
 

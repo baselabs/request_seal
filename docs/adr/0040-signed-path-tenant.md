@@ -10,8 +10,9 @@ that a tenant selector was covered by the verified signature.
 
 ## Decision
 
-After Plug verification, require unparameterized `@path`. Check that the
-captured path and Plug's segment split agree. Match the path in its original
+After Plug verification, require unparameterized `@path` or the two Bounded
+Authority request profiles' unparameterized `@target-uri` with a checked origin.
+Check that the captured path and Plug's segment split agree. Match the path in its original
 spelling using unreserved ASCII. Refuse percent escapes, empty segments and
 dot segments. Tenant captures use lowercase tokens or lowercase UUID text.
 [RFC 3986 Section 2](https://www.rfc-editor.org/rfc/rfc3986.html#section-2)

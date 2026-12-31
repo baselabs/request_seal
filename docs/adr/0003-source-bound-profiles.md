@@ -14,9 +14,9 @@ Generic signature validity alone establishes none of those profile predicates.
 ## Decision
 
 Every verification selects one exact source-bound profile before parsing
-profile-specific fields. Generic RFC 9421 uses explicit caller policy; Web Bot
-Auth selects the exact draft revision. Extension packages own other named
-application profiles through [ADR 0013](0013-extension-profile-boundary.md).
+profile-specific fields. Generic RFC 9421 uses explicit caller policy. Web Bot
+Auth selects the exact draft revision. RequestSeal defines the Bounded Authority
+profiles and supports other providers through [ADR 0013](0013-extension-profile-boundary.md).
 
 There is no legacy, generic, or closest-profile fallback. A profile records
 source anchors and its acceptance predicates. Conflicting source text or

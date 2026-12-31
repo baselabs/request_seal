@@ -23,9 +23,11 @@ Framework dependencies are optional and do not start with the base application. 
 ### Plug reader and response-cookie contract
 
 Plug reconstructs targets from `request_path` and `query_string`; exact target form
-and an empty query delimiter are unavailable. Required `@request-target`, `@target-uri`,
-and `@query` coverage, including request-bound response components, rejects with
-`:unsupported_component`. Request and response trailers are unavailable.
+and an empty query delimiter are unavailable. Generic verification and generic
+request-bound response signing refuse `@request-target`, `@target-uri`, and `@query`
+coverage with `:unsupported_component`. The Bounded Authority request profiles
+admit the rebuilt `@target-uri` after comparing Capture's origin with their policy.
+Request and response trailers are unavailable.
 Retained bytes replay through the Plug adapter, including multipart readers.
 Replay tracks offset, request-local identity, and a digest of handed-out bytes.
 Verification requires the captured replay adapter to remain installed unchanged.

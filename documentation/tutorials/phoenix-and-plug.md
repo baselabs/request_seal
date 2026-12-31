@@ -14,9 +14,9 @@ This is not a verifier for every vendor-specific webhook format.
 
 ## Bind a tenant from the signed path
 
-After Capture, the applicable body parsers, and Verify, apply a scope template to a route whose
-policy requires `"@path"`. The application supplies a tenant mapping backed by its trusted
-verification policy.
+After Capture, the applicable body parsers, and Verify, apply a scope template to a
+route that authenticates `"@path"` or uses a Bounded Authority request profile.
+The application supplies a tenant mapping backed by its trusted verification policy.
 
 ```elixir
 scope =
@@ -237,14 +237,15 @@ All three origin modes lowercase scheme and host and omit default ports per [RFC
 `http://example.com:80`, `https://example.com`, and `https://example.com:443` when other covered values
 match. Require `@scheme` whenever scheme matters.
 
-`@target-uri` also binds the scheme where exact target evidence is available; Plug cannot provide that
-evidence.
+For generic verification, cover `@method`, `@scheme`, `@authority`, `@path`,
+headers and retained content. Generic verification and request-bound response
+signing refuse `@request-target`, `@target-uri` and `@query`. Request trailers
+are unavailable.
 
-Cover `@method`, `@scheme`, `@authority`, `@path`, headers, and retained content. Plug cannot
-preserve the exact consumed request target: `@request-target`, `@target-uri`, and `@query` reject,
-including with a nonempty query. This also applies to response request components. Request trailers
-are unavailable. See `RequestSeal.Plug` for the measured Bandit HTTP/1 and HTTP/2 transport
-behavior.
+The [Bounded Authority profiles](../topics/foundations/bounded-authority-profiles.md#plug-targets-and-replay)
+admit the rebuilt target after checking the trusted origin. Plug rebuilds both
+`/x?` and `/x` as `/x`. A signature over `/x?` refuses and a signature over
+`/x` can verify for a request sent as `/x?`.
 
 ## Errors
 
