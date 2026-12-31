@@ -300,11 +300,8 @@ class ReleaseIdentityTest(unittest.TestCase):
         body = source.split("## 1.0.0 - 2026-11-11\n", 1)[1].split("\n## ", 1)[0].strip("\n") + "\n"
         self.assertEqual(body, release.release_notes(source, "1.0.0"))
         self.assertEqual(4, body.count("https://request-seal.hexdocs.pm/1.0.0/"))
-        finalized = source.replace("## Unreleased 2.0.0", "## 2.0.0 - 2026-11-17").replace(
-            "https://github.com/baselabs/request_seal/blob/main/documentation/how-to/verifying-releases.md",
-            "https://request-seal.hexdocs.pm/2.0.0/verifying-releases.html")
-        expected = finalized.split("## 2.0.0 - 2026-11-17\n", 1)[1].split("\n## ", 1)[0].strip("\n") + "\n"
-        self.assertEqual(expected, release.release_notes(finalized, "2.0.0"))
+        body = source.split("## 2.0.0 - 2026-12-31\n", 1)[1].split("\n## ", 1)[0].strip("\n") + "\n"
+        self.assertEqual(body, release.release_notes(source, "2.0.0"))
 
     def test_version_requires_one_semantic_attribute_and_no_inline_literal(self):
         for source in ('version: "2.3.4"', '@version "2.3.4"\n@version "2.3.5"\nversion: @version', '@version "2.3"\nversion: @version'):
@@ -654,7 +651,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
                 self.assertIn("but not with --notebooks-only, --gate, or --proofs", help_text)
 
     def test_changelog_states_verbatim_release_notes_and_versioned_documentation(self):
-        current = (ROOT / "CHANGELOG.md").read_text().split("## Unreleased 2.0.0", 1)[1].split("\n## ", 1)[0]
+        current = (ROOT / "CHANGELOG.md").read_text().split("## 2.0.0 - 2026-12-31\n", 1)[1].split("\n## ", 1)[0]
         contributing = (ROOT / "CONTRIBUTING.md").read_text()
         self.assertIn("section supplies the release notes verbatim", contributing)
         self.assertNotIn("CommonMark", current)

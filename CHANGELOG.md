@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased 2.0.0
+## 2.0.0 - 2026-12-31
 
 ### Added
 
@@ -41,7 +41,7 @@
 - Encrypt and decrypt JWE with RFC 3394 AES Key Wrap.
 - Encrypt and decrypt JWE with ECDH-ES, ECDH-ES+A128KW, and ECDH-ES+A256KW for P-256, P-384, and X25519.
 - Import and export X25519 public keys in JWK and raw formats.
-- Verify the Hex package, docs, corpus, and SBOM against the release attestations. See the [release verification guide](https://github.com/baselabs/request_seal/blob/main/documentation/how-to/verifying-releases.md).
+- Verify the Hex package, docs, corpus, and SBOM against the release attestations. See the [release verification guide](https://request-seal.hexdocs.pm/2.0.0/verifying-releases.html).
 
 ### Changed
 

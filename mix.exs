@@ -1,7 +1,7 @@
 defmodule RequestSeal.MixProject do
   use Mix.Project
 
-  @version "2.0.0-dev"
+  @version "2.0.0"
 
   # Reviewed public guides: one inventory for Hex and ExDoc. No directory exports.
   @public_documents [

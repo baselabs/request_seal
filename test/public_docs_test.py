@@ -58,7 +58,7 @@ class PublicDocsTest(unittest.TestCase):
         self.assertEqual([], self.errors())
 
     def test_cleanup_notes_describe_maintainer_guarantees_and_notebook_checks(self):
-        notes = (ROOT / "CHANGELOG.md").read_text().split("## Unreleased 2.0.0\n", 1)[1].split("\n## ", 1)[0]
+        notes = (ROOT / "CHANGELOG.md").read_text().split("## 2.0.0 - 2026-12-31\n", 1)[1].split("\n## ", 1)[0]
         for internal in ("manifest", "Python-owned", "Nested command runners", "ignored\n  hangups"):
             self.assertNotIn(internal, notes)
         overview = (ROOT / "livebooks/overview.md").read_text()
