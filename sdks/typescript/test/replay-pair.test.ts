@@ -105,12 +105,14 @@ test('a real connection setup failure stops at the destination and is indetermin
   });
 });
 
-for (const [position, duplicate, expected] of [
-  ['destination', false, 'store_indeterminate'], ['destination', true, 'already_claimed'], ['retiring', false, 'store_indeterminate'],
-] as const) test(`pair handles a lost ${position} acknowledgement with retiring duplicate ${duplicate}`, live, async () => {
+for (const [position, retiringOutcome, expected] of [
+  ['destination', 'fresh', 'store_indeterminate'], ['destination', 'duplicate', 'already_claimed'],
+  ['destination', 'failure', 'store_indeterminate'], ['retiring', 'fresh', 'store_indeterminate'],
+] as const) test(`pair handles a lost ${position} acknowledgement with retiring state ${retiringOutcome}`, live, async () => {
   await fixture(async (db, [left, right], make) => {
     const {pool, query} = await import('../interop/replay/pg.mjs');
-    if (duplicate) assert.equal(value(await Replay.claim(make(right), claim(7), context())), 'claimed');
+    if (retiringOutcome === 'duplicate') assert.equal(value(await Replay.claim(make(right), claim(7), context())), 'claimed');
+    if (retiringOutcome === 'failure') await db.query(`DELETE FROM "${right}" WHERE namespace = ''::bytea`);
     const locked = position === 'destination' ? left : right;
     const proxy = await loseAcknowledgement(url!, /^INSERT 0 1$/);
     const proxied = pool(proxy.url);
@@ -123,7 +125,7 @@ for (const [position, duplicate, expected] of [
       assert.equal(proxy.lost(), 1);
       assert.equal(statements, 1);
       assert.equal(await has(db, left, 7), true);
-      assert.equal(await has(db, right, 7), true);
+      assert.equal(await has(db, right, 7), retiringOutcome !== 'failure');
     } finally {try {await proxied.end();} finally {await proxy.close();}}
   });
 });
@@ -145,6 +147,8 @@ test('sweeps sum local deletions and preserve external ownership and destination
     await db.query(`DELETE FROM "${left}" WHERE namespace = ''::bytea`);
     assert.equal(reason(await Replay.sweep(value(Replay.pair(first, second)), 300, context())), 'store_failed');
     assert.equal((await db.query(`SELECT retain_until FROM "${right}" WHERE namespace = ''::bytea`)).rows[0]?.retain_until, '300');
+    assert.equal(reason(await Replay.sweep(value(Replay.pair(first, managed(second))), 400, context())), 'store_failed');
+    assert.equal(reason(await Replay.sweep(value(Replay.pair(managed(second), first)), 400, context())), 'store_failed');
   });
 });
 
@@ -175,5 +179,16 @@ test('a definite refusal stops at the destination or preserves the destination r
     assert.equal(reason(await Replay.claim(value(Replay.pair(first, second)), claim(9), context())), 'store_failed');
     assert.equal(await has(db, left, 9), true);
     assert.equal(await has(db, right, 9), false);
+  });
+});
+
+test('a full retiring memory store leaves the PostgreSQL claim spent', live, async () => {
+  await fixture(async (db, [left], make) => {
+    const retiring = value(createMemoryStore({maxEntries: 1}));
+    assert.equal(value(await Replay.claim(retiring, claim(10), context())), 'claimed');
+    const pair = value(Replay.pair(make(left), retiring));
+    assert.equal(reason(await Replay.claim(pair, claim(11), context())), 'store_full');
+    assert.equal(await has(db, left, 11), true);
+    assert.equal(value(await Replay.claim(pair, claim(11), context())), 'already_claimed');
   });
 });
