@@ -86,7 +86,7 @@ defmodule RequestSeal.WebBotAuth.Policy do
       (`origin/.well-known/http-message-signatures-directory`) or the normalized
       location. It returns `{:ok, %RequestSeal.Discovery.Source{}}`,
       `{:ok, %RequestSeal.Discovery.KeySet{}}`, or `:error`. A Source requires a
-      caller-started `:cache`. A KeySet must be fresh and associated with the
+      caller-started `:cache`. A fetched KeySet must be fresh and associated with the
       same URL and type. Sources must allow no redirects.
     * `:cache` - a `RequestSeal.Discovery.Cache` PID, or nil.
     * `:freshness` - map with `:clock` (arity zero, Unix second or ordered `{lower, upper}` interval),

@@ -30,6 +30,9 @@
 - Derive keys inside custody and expose a redacted cleanup capability when a failed commit cannot confirm destruction.
 - Decode bounded JSON objects with `RequestSeal.JOSE.decode_object/2` or request authenticated JWE object content.
 - Verify JWS with an embedded public key when the protected policy and resolver explicitly approve it.
+- Inspect compact JWS as unverified data, verify detached bytes, and require a quorum of distinct pinned signers.
+- Resolve caller-pinned public keys at a historical time and use fresh discovery cache entries without fetching.
+- Check literal discovery addresses and select a single deterministic HTTPS peer with recorded address provenance.
 - Open ordered JWE batches with aggregate limits and one indexed unwrap operation per recipient handle.
 - Encrypt and decrypt JWE with RFC 3394 AES Key Wrap.
 - Encrypt and decrypt JWE with ECDH-ES, ECDH-ES+A128KW, and ECDH-ES+A256KW for P-256, P-384, and X25519.

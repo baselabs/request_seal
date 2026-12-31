@@ -5,6 +5,73 @@ defmodule RequestSeal.DiscoveryTest do
   alias RequestSeal.{PublicKey, Discovery}
   alias RequestSeal.Discovery.{Source, Address}
 
+  test "permitted literal addresses require a proper list within sixteen cells" do
+    ip = {127, 0, 0, 1}
+
+    for permitted <- [[ip | :improper], List.duplicate(ip, 17), List.duplicate(ip, 100_000)] do
+      assert {:error, %{reason: :invalid_options}} =
+               Discovery.check_address(ip, permitted: permitted)
+    end
+
+    assert :ok = Discovery.check_address(ip, permitted: List.duplicate(ip, 16))
+  end
+
+  test "literal address checks use discovery's public address and exact exception rules" do
+    denied = [
+      {127, 0, 0, 1},
+      {10, 0, 0, 1},
+      {169, 254, 8, 8},
+      {172, 31, 255, 255},
+      {192, 168, 0, 1},
+      {0, 0, 0, 0, 0, 0, 0, 1},
+      {0xFC00, 0, 0, 0, 0, 0, 0, 1},
+      {0xFE80, 0, 0, 0, 0, 0, 0, 1},
+      {0, 0, 0, 0, 0, 0xFFFF, 0x7F00, 1}
+    ]
+
+    for ip <- denied do
+      assert {:error, %{reason: :address_denied, retryable: false}} =
+               Discovery.check_address(ip, [])
+
+      assert :ok = Discovery.check_address(ip, permitted: [ip])
+    end
+
+    for ip <- [
+          {172, 15, 255, 255},
+          {172, 32, 0, 0},
+          {8, 8, 8, 8},
+          {0x2606, 0x4700, 0, 0, 0, 0, 0, 0x1111},
+          {0, 0, 0, 0, 0, 0xFFFF, 0x0808, 0x0808}
+        ] do
+      assert :ok = Discovery.check_address(ip, [])
+    end
+
+    for input <- ["localhost", {:localhost}, {256, 0, 0, 1}, {1, 1, 1, 1.0}] do
+      assert {:error, %{reason: :address_denied}} = Discovery.check_address(input, [])
+    end
+
+    for opts <- [[permitted: ["localhost"]], [permitted: nil], [unexpected: true]] do
+      assert {:error, %{reason: :invalid_options}} =
+               Discovery.check_address({8, 8, 8, 8}, opts)
+    end
+  end
+
+  test "source admission uses the same bounded exception list" do
+    attrs = %{type: :jwks_uri, location: "https://example.com/keys"}
+    ip = {127, 0, 0, 1}
+
+    assert {:ok, %Source{address_order: :resolver}} = Source.new(attrs)
+    assert {:error, %{reason: :invalid_source}} =
+             Source.new(Map.put(attrs, :address_order, :first))
+
+    assert {:ok, _} = Source.new(Map.put(attrs, :permitted_addresses, List.duplicate(ip, 16)))
+
+    for list <- [[ip | :improper], List.duplicate(ip, 17), [ip, "localhost"]] do
+      assert {:error, %{reason: :invalid_source}} =
+               Source.new(Map.put(attrs, :permitted_addresses, list))
+    end
+  end
+
   test "published RFC thumbprints and RSA-PSS identity" do
     rsa =
       :json.decode(File.read!("test/fixtures/custody/rfc7517.json"))["keys"]

@@ -112,6 +112,8 @@ defmodule RequestSeal.Discovery.Cache do
     * `:clock` - arity-zero function returning a Unix second or ordered
       `{lower, upper}` interval within 0 through 253,402,300,799, used for this call's freshness checks and any fetch it
       starts. Default: the cache's clock.
+    * `:fetch` - boolean, default true. False resolves from a fresh snapshot
+      only, including during refresh.
 
   ## Returns
 
@@ -121,7 +123,8 @@ defmodule RequestSeal.Discovery.Cache do
       `:invalid_source`, `:invalid_options`, `:unknown_key` (malformed ID, or no
       fresh, compatible key with that ID), `:revoked_key`, `:source_unavailable`
       (negative freshness, invalidation, a failed fetcher, or a cache that is
-      not running), `:cache_overloaded`, `:deadline_exceeded`, and any error from
+      not running), `:not_cached` (no fresh snapshot with `fetch: false`),
+      `:cache_overloaded`, `:deadline_exceeded`, and any error from
       `RequestSeal.Discovery.fetch/2`. Meanings:
       `RequestSeal.Discovery.Error`.
 
@@ -154,7 +157,9 @@ defmodule RequestSeal.Discovery.Cache do
     Support.safe(
       fn ->
         Source.validate!(source)
-        Support.options(opts, [:algorithms, :timeout, :clock])
+        Support.options(opts, [:algorithms, :timeout, :clock, :fetch])
+        fetch = Keyword.get(opts, :fetch, true)
+        ensure(is_boolean(fetch), :invalid_options)
         algorithms = Keyword.get(opts, :algorithms, Crypto.algorithms())
 
         ensure(
@@ -171,7 +176,7 @@ defmodule RequestSeal.Discovery.Cache do
         Support.run(min(timeout, source.timeout), fn deadline ->
           clock = Keyword.get_lazy(opts, :clock, fn -> call(cache, :clock, :infinity) end)
           interval = Support.interval(clock, deadline)
-          request = {:resolve, source, keyid, algorithms, clock, deadline, interval}
+          request = {:resolve, source, keyid, algorithms, clock, deadline, interval, fetch}
 
           case call(cache, request, :infinity) do
             {:fresh, set, generation} ->
@@ -352,7 +357,7 @@ defmodule RequestSeal.Discovery.Cache do
   def handle_call(:clock, _, state), do: {:reply, state.clock, state}
 
   def handle_call(
-        {:resolve, source, keyid, algorithms, clock, deadline, interval},
+        {:resolve, source, keyid, algorithms, clock, deadline, interval, fetch},
         from,
         state
       ) do
@@ -364,20 +369,32 @@ defmodule RequestSeal.Discovery.Cache do
 
           snapshot =
             case Map.get(state.entries, source) do
-              {:positive, set} when now < set.expires_at -> set
-              _ -> nil
-            end
+              {:positive, %KeySet{source: :pinned}} ->
+                fail(:invalid_key_set)
 
-          if snapshot != nil and not KeySet.expired?(snapshot, keyid, lower) do
-            {:reply, lookup(snapshot, keyid, algorithms, interval), state}
-          else
-            case Map.get(state.failures, source) do
-              expires when is_integer(expires) and now < expires ->
-                {:reply, {:error, Error.new(:source_unavailable)}, state}
+              {:positive, %KeySet{source: %Source{}, expires_at: expires} = set}
+              when is_integer(expires) and now < expires ->
+                set
 
               _ ->
-                pending(source, :resolve, clock, deadline, now, from, state)
+                nil
             end
+
+          cond do
+            snapshot != nil and not KeySet.expired?(snapshot, keyid, lower) ->
+              {:reply, lookup(snapshot, keyid, algorithms, interval), state}
+
+            not fetch ->
+              {:reply, {:error, Error.new(:not_cached)}, state}
+
+            true ->
+              case Map.get(state.failures, source) do
+                expires when is_integer(expires) and now < expires ->
+                  {:reply, {:error, Error.new(:source_unavailable)}, state}
+
+                _ ->
+                  pending(source, :resolve, clock, deadline, now, from, state)
+              end
           end
         end,
         :source_unavailable
@@ -386,9 +403,12 @@ defmodule RequestSeal.Discovery.Cache do
     finish_call(result, state)
   end
 
-  def handle_call({:fresh, set, keyid, algorithms, interval, generation}, _, state) do
-    source = set.source
-
+  def handle_call(
+        {:fresh, %KeySet{source: %Source{} = source} = set, keyid, algorithms, interval,
+         generation},
+        _,
+        state
+      ) do
     result =
       Support.safe(
         fn ->
@@ -402,6 +422,9 @@ defmodule RequestSeal.Discovery.Cache do
 
     {:reply, result, state}
   end
+
+  def handle_call({:fresh, _, _, _, _, _}, _, state),
+    do: {:reply, {:error, Error.new(:invalid_key_set)}, state}
 
   def handle_call({:refresh, source, clock, deadline, {_, now}}, from, state) do
     result =
@@ -428,7 +451,10 @@ defmodule RequestSeal.Discovery.Cache do
 
               entries =
                 case Map.get(state.entries, source) do
-                  {:positive, set} ->
+                  {:positive, %KeySet{source: :pinned}} ->
+                    fail(:invalid_key_set)
+
+                  {:positive, %KeySet{source: %Source{}} = set} ->
                     Map.put(
                       state.entries,
                       source,
@@ -487,7 +513,10 @@ defmodule RequestSeal.Discovery.Cache do
         # unconditionally from the configured URI.
         {etag, freshness_fields} =
           case Map.get(state.entries, source) do
-            {:positive, set} when source.type != :cimd ->
+            {:positive, %KeySet{source: :pinned}} ->
+              fail(:invalid_key_set)
+
+            {:positive, %KeySet{source: %Source{}} = set} when source.type != :cimd ->
               fields = Map.get(set, :freshness_fields)
               uri = URI.to_string(Source.url!(source.location))
 
@@ -642,11 +671,14 @@ defmodule RequestSeal.Discovery.Cache do
     # resurrect a key removed after this fetch started.
     result =
       case {result, Map.get(state.entries, source)} do
-        {{:ok, {:not_modified, fresh}}, {:positive, stored}} ->
+        {{:ok, {:not_modified, fresh}}, {:positive, %KeySet{source: %Source{}} = stored}} ->
           # RFC 9111 Section 4.3.4: the stored representation stays; the 304's
           # own freshness directives and validator replace the stored ones. The
           # retained keys still carry their original validity intervals.
-          keys = reject_removed(stored.keys, Map.get(state.removed, source, MapSet.new()))
+          keys =
+            stored.keys
+            |> reject_removed(Map.get(state.removed, source, MapSet.new()))
+            |> KeySet.map_keys(&Map.put(&1, :address, fresh.address))
 
           {:ok,
            %{
@@ -655,6 +687,7 @@ defmodule RequestSeal.Discovery.Cache do
                fetched_at: fresh.fetched_at,
                expires_at: fresh.expires_at,
                freshness_fields: fresh.freshness_fields,
+               address: fresh.address,
                keys: keys
            }}
 
@@ -663,12 +696,15 @@ defmodule RequestSeal.Discovery.Cache do
           # raced the fetch); a 304 cannot reconstruct one.
           {:error, Error.new(:source_unavailable)}
 
-        {{:ok, set}, _} ->
+        {{:ok, %KeySet{source: %Source{}} = set}, _} ->
           {:ok,
            %{
              set
              | keys: reject_removed(set.keys, Map.get(state.removed, source, MapSet.new()))
            }}
+
+        {{:ok, _}, _} ->
+          {:error, Error.new(:invalid_key_set)}
 
         {other, _} ->
           other

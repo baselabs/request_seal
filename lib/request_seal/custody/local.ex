@@ -1048,7 +1048,7 @@ defmodule RequestSeal.Custody.Local do
     ensure(algorithm == bound, :key_mismatch)
     ensure(:verify in capabilities, :unsupported_operation)
     Support.signing_binding!(bound, purpose, context, admission != nil)
-    if purpose != nil or admission != nil, do: Support.signing_bytes!(bytes, bound)
+    if purpose != nil or admission != nil, do: Support.signature_bytes!(bytes, bound, :verify)
 
     Crypto.verify(algorithm, bytes, signature, public || material,
       max_bytes: Crypto.max_bytes_ceiling()

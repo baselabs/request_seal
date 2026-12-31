@@ -73,6 +73,92 @@ defmodule RequestSeal.DiscoveryCacheTest do
     {p, publisher, source, cache, kid}
   end
 
+  test "cache-only lookups stay independent of a live TLS refresh" do
+    owner = self()
+    {:ok, clock} = Agent.start_link(fn -> System.system_time(:second) end)
+
+    peer =
+      Peer.start(fn socket, _request ->
+        send(owner, {:refresh_entered, self()})
+
+        receive do
+          :release ->
+            Peer.reply(socket, Peer.directory(), [
+              {"Content-Type", "application/json"},
+              {"Cache-Control", "max-age=60"}
+            ])
+        after
+          5_000 -> :ok
+        end
+      end)
+
+    on_exit(fn -> Peer.stop(peer) end)
+
+    {:ok, source} =
+      Source.new(%{
+        type: :jwks_uri,
+        location: "https://localhost:#{peer.port}/keys",
+        cacerts: peer.cacerts,
+        permitted_addresses: [{127, 0, 0, 1}, {0, 0, 0, 0, 0, 0, 0, 1}]
+      })
+
+    cache = start_supervised!({Cache, clock: fn -> Agent.get(clock, & &1) end})
+    {:ok, public} = PublicKey.import(Peer.public_jwk(), :jwk)
+    {:ok, kid} = PublicKey.thumbprint(public)
+    resolver = Discovery.resolver({cache, source}, algorithms: ["ed25519"], fetch: false)
+    miss = {:error, %Discovery.Error{reason: :not_cached, retryable: false}}
+
+    assert Cache.resolve(cache, source, kid, fetch: false) == miss
+    assert resolver.(%{keyid: kid}) == :error
+    assert Discovery.resolver({cache, source}, algorithms: ["ed25519"], at: 0).(%{keyid: kid}) ==
+             :error
+
+    refute_receive {:accepted, _}
+
+    refresh = Task.async(fn -> Cache.refresh(cache, source) end)
+    assert_receive {:accepted, _}, 2_000
+    assert_receive {:refresh_entered, peer_worker}, 2_000
+    lookup = Task.async(fn -> Cache.resolve(cache, source, kid, fetch: false) end)
+    assert Task.await(lookup, 1_000) == miss
+    refute_receive {:accepted, _}
+    send(peer_worker, :release)
+    assert {:ok, set} = Task.await(refresh)
+
+    assert Discovery.resolver(set, algorithms: ["ed25519"], at: 0).(%{keyid: kid}) == :error
+
+    assert {:ok, %Discovery.Resolution{key: ^public} = resolution} =
+             Cache.resolve(cache, source, kid, fetch: false)
+
+    assert {:ok, ^resolution} = Cache.resolve(cache, source, kid)
+    assert {:ok, %{algorithm: "ed25519", key: ^public}} = resolver.(%{keyid: kid})
+    refute_receive {:accepted, _}
+    assert {:error, %{reason: :invalid_options}} = Cache.resolve(cache, source, kid, fetch: nil)
+
+    # A refresh blocked at the TLS peer leaves the existing snapshot usable.
+    refresh = Task.async(fn -> Cache.refresh(cache, source) end)
+    assert_receive {:accepted, _}, 2_000
+    assert_receive {:refresh_entered, peer_worker}, 2_000
+    assert {:ok, ^resolution} = Cache.resolve(cache, source, kid, fetch: false, timeout: 1_000)
+    refute_receive {:accepted, _}
+    send(peer_worker, :release)
+    assert {:ok, _} = Task.await(refresh)
+
+    Agent.update(clock, &(&1 + 61))
+    assert Cache.resolve(cache, source, kid, fetch: false) == miss
+    refute_receive {:accepted, _}
+
+    fetch = Task.async(fn -> Cache.resolve(cache, source, kid) end)
+    assert_receive {:accepted, _}, 2_000
+    assert_receive {:refresh_entered, peer_worker}, 2_000
+    send(peer_worker, :release)
+    assert {:ok, %{key: ^public}} = Task.await(fetch)
+    assert :ok = Cache.invalidate(cache, source)
+    assert Cache.resolve(cache, source, kid, fetch: false) == miss
+    assert :ok = Cache.remove(cache, source, kid)
+    assert {:error, %{reason: :revoked_key}} = Cache.resolve(cache, source, kid, fetch: false)
+    refute_receive {:accepted, _}
+  end
+
   test "an explicit wall clock bounds key validity despite a frozen cache clock" do
     now = System.system_time(:second)
     past = now - 3600
@@ -88,6 +174,11 @@ defmodule RequestSeal.DiscoveryCacheTest do
     # The cache's own clock intentionally still considers this key fresh.
     assert {:ok, resolution} = Cache.resolve(cache, source, kid, algorithms: ["ed25519"])
     assert resolution.expires_at == now - 1
+    assert accepts() == 0
+
+    assert {:error, %{reason: :not_cached}} =
+             Cache.resolve(cache, source, kid, fetch: false, clock: fn -> now end)
+
     assert accepts() == 0
 
     assert {:error, %{reason: :unknown_key}} =
@@ -260,6 +351,7 @@ defmodule RequestSeal.DiscoveryCacheTest do
 
     assert accepts() == 1
     assert {:error, %{reason: :source_unavailable}} = Cache.resolve(cache, source, kid, [])
+    assert {:error, %{reason: :not_cached}} = Cache.resolve(cache, source, kid, fetch: false)
     assert accepts() == 0
   end
 

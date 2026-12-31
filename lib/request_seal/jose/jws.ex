@@ -11,10 +11,12 @@ defmodule RequestSeal.JOSE.JWS do
   network permission. Cryptographic validity supplies no principal, claims
   validation, freshness, replay protection, or authorization.
   """
-  alias RequestSeal.KeyHandle
+  alias RequestSeal.{Crypto, DenySet, KeyHandle, PublicKey}
   alias RequestSeal.JOSE.{Header, Support}
-  alias RequestSeal.JOSE.JWS.Result
+  alias RequestSeal.JOSE.JWS.{QuorumResult, Result, Unverified}
   import Support
+
+  @max_quorum_entries 32
 
   @doc """
   Sign a nonempty payload into a compact JWS, serializing ordered header pairs.
@@ -192,6 +194,25 @@ defmodule RequestSeal.JOSE.JWS do
   end
 
   @doc """
+  Inspect the header and payload of an attached compact JWS without trusting either.
+
+  The compact, JSON and Base64url bounds from `verify/2` apply. A received
+  `jwk` is returned as header data. The operation neither selects a key nor
+  checks the signature. The unverified result has a distinct tag and hides
+  header and payload values during inspection.
+  """
+  @spec peek(binary()) :: {:unverified, Unverified.t()} | {:error, RequestSeal.JOSE.Error.t()}
+  def peek(compact) do
+    safe(fn ->
+      [protected, payload_wire, signature_wire] = compact(compact, 3)
+      header = Header.parse(protected, :inspect)
+      {payload, _} = verification_payload(:attached, payload_wire)
+      decode_signature(signature_wire)
+      {:unverified, %Unverified{header: header, untrusted_payload: payload}}
+    end)
+  end
+
+  @doc """
   Verify a compact JWS over its received protected and payload segments (RFC 7515).
 
   Set `:require_issued_for` in the policy to verify with an assigned handle.
@@ -278,6 +299,13 @@ defmodule RequestSeal.JOSE.JWS do
       iex> {:ok, result} = RequestSeal.JOSE.JWS.verify(token, policy)
       iex> result.payload
       "payload"
+      iex> {:unverified, inspected} = RequestSeal.JOSE.JWS.peek(token)
+      iex> inspected.untrusted_payload
+      "payload"
+      iex> [protected, _, signature] = String.split(token, ".")
+      iex> {:ok, detached} = RequestSeal.JOSE.JWS.verify_detached(protected <> ".." <> signature, "payload", policy)
+      iex> detached.payload
+      "payload"
       iex> RequestSeal.Custody.Local.release(handle)
       :ok
       iex> {:error, error} = RequestSeal.JOSE.JWS.verify(token, Map.put(policy, :extra, true))
@@ -288,24 +316,169 @@ defmodule RequestSeal.JOSE.JWS do
       :unknown_key
   """
   @spec verify(binary(), map()) :: {:ok, Result.t()} | {:error, RequestSeal.JOSE.Error.t()}
-  def verify(compact, policy) do
+  def verify(compact, policy), do: verify_with_payload(compact, :attached, policy)
+
+  @doc """
+  Verify a detached compact JWS using the caller's exact payload bytes (RFC 7515 Appendix F).
+
+  The middle segment must be empty, otherwise the call returns
+  `:unexpected_payload`. The external payload must be a binary and may be
+  empty. The received and reconstructed compact forms are each limited to
+  1,048,576 bytes. Policy, deadline and result follow `verify/2`.
+  """
+  @spec verify_detached(binary(), binary(), map()) ::
+          {:ok, Result.t()} | {:error, RequestSeal.JOSE.Error.t()}
+  def verify_detached(compact, payload, policy),
+    do: verify_with_payload(compact, {:detached, payload}, policy)
+
+  @doc """
+  Verify 1 to 32 attached compact JWS tokens over one payload.
+
+  The policy maps 1 to 32 nonempty protected `kid` strings in `:signers` to
+  `%{algorithm: wire_name, key: %RequestSeal.PublicKey{}}`. Give one `:timeout`
+  in milliseconds (1 to 300,000), optional `:deny`, and a `:protected` policy
+  as in `verify/2` with `embedded_key: :refuse`. The library reads `alg` and
+  `kid`. Neither belongs in `:expected` or `:permitted`. Up to 2,048 unique
+  permitted names may cover the batch. Each header retains its 64-member limit.
+  HS256 and X25519 pins are refused.
+
+  Set `:mode` to `:any`, `:all`, or `{:threshold, n}`. The threshold must
+  be between one and the number of distinct pinned keys. Every presented
+  token must verify and carry identical payload bytes. RFC 7638 thumbprints
+  count each key once, even with repeated tokens or multiple IDs.
+
+  Token count, aggregate compact bytes (1,048,576), and pin count are checked
+  before starting the worker. An unpinned or absent ID returns `:unknown_key`.
+  Different payloads return `:payload_mismatch`. Too few distinct signers
+  return `:quorum_not_met`. Failures include no payload or partial result.
+  """
+  @spec verify_quorum([binary()], map()) ::
+          {:ok, QuorumResult.t()} | {:error, RequestSeal.JOSE.Error.t()}
+  def verify_quorum(tokens, policy) do
     safe(fn ->
-      p = policy(policy, :jws)
-      worker(p.timeout, fn -> verify_internal(compact, p) end, :invalid_signature, :crypto)
+      validate_quorum_policy(policy)
+      check_quorum_bounds(tokens)
+
+      worker(
+        policy.timeout,
+        fn -> verify_quorum_internal(tokens, policy) end,
+        :invalid_signature,
+        :crypto
+      )
     end)
   end
 
-  defp verify_internal(compact, p) do
+  defp validate_quorum_policy(
+         %{signers: signers, mode: _, timeout: timeout, protected: p} = policy
+       ) do
+    ensure(
+      map_size(Map.delete(policy, :deny)) == 4 and
+        is_map(signers) and map_size(signers) in 1..@max_quorum_entries and
+        is_integer(timeout) and timeout in 1..300_000 and DenySet.valid?(Map.get(policy, :deny)),
+      :invalid_policy
+    )
+
+    Support.protected_policy!(p, :jws_quorum)
+  end
+
+  defp validate_quorum_policy(_), do: fail(:invalid_policy)
+
+  defp check_quorum_bounds([_ | _] = tokens),
+    do: check_quorum_bounds(tokens, @max_quorum_entries, 0)
+
+  defp check_quorum_bounds(_), do: fail(:invalid_serialization)
+
+  defp check_quorum_bounds([], _, _), do: :ok
+  defp check_quorum_bounds([_ | _], 0, _), do: fail(:limit)
+
+  defp check_quorum_bounds([token | rest], remaining, total) do
+    size = total + byte_size(bytes(token))
+    limit_bytes(size)
+    check_quorum_bounds(rest, remaining - 1, size)
+  end
+
+  defp check_quorum_bounds(_, _, _), do: fail(:invalid_serialization)
+
+  defp verify_quorum_internal(tokens, policy) do
+    pins = Map.new(policy.signers, &quorum_pin/1)
+    distinct = MapSet.new(pins, fn {_id, {_, _, thumbprint}} -> thumbprint end)
+    minimum = quorum_minimum(policy.mode, MapSet.size(distinct))
+    protected_policy = policy.protected
+    permitted = MapSet.new(protected_policy.permitted)
+    deny = Map.get(policy, :deny)
+
+    {payload, verified} =
+      Enum.reduce(tokens, {nil, MapSet.new()}, fn token, {common, verified} ->
+        [protected, payload_wire, signature_wire] = compact(token, 3)
+        header = Header.parse(protected)
+        alg = selected(header, :jws, algorithms(:jws))
+        protected!(header, protected_policy.expected, permitted, ~w(alg kid))
+        {payload, _} = verification_payload(:attached, payload_wire)
+        signature = decode_signature(signature_wire)
+
+        {algorithm, key, thumbprint} =
+          case Map.fetch(pins, header["kid"]) do
+            {:ok, pin} -> pin
+            :error -> fail(:unknown_key, :key)
+          end
+
+        ensure(algorithm == alg, :algorithm_mismatch, :key)
+        public_verification(key, alg, protected <> "." <> payload_wire, signature, deny)
+        |> check_verification!()
+
+        ensure(is_nil(common) or payload == common, :payload_mismatch)
+        {payload, MapSet.put(verified, thumbprint)}
+      end)
+
+    ensure(MapSet.size(verified) >= minimum, :quorum_not_met, :crypto)
+    {:ok, %QuorumResult{payload: payload, signer_thumbprints: Enum.sort(verified)}}
+  end
+
+  defp quorum_pin({kid, %{algorithm: alg, key: %PublicKey{} = key} = entry})
+       when map_size(entry) == 2 do
+    ensure(
+      is_binary(kid) and byte_size(kid) in 1..16_384 and String.valid?(kid) and
+        alg in algorithms(:jws) and alg != "HS256",
+      :invalid_policy
+    )
+
+    with :ok <- bind_public(key, alg), {:ok, thumbprint} <- PublicKey.thumbprint(key) do
+      {kid, {alg, key, thumbprint}}
+    else
+      _ -> fail(:invalid_policy)
+    end
+  end
+
+  defp quorum_pin(_), do: fail(:invalid_policy)
+
+  defp quorum_minimum(:any, _), do: 1
+  defp quorum_minimum(:all, count), do: count
+  defp quorum_minimum({:threshold, n}, count) when is_integer(n) and n in 1..count, do: n
+  defp quorum_minimum(_, _), do: fail(:invalid_policy)
+
+  defp verify_with_payload(compact, source, policy) do
+    safe(fn ->
+      p = policy(policy, :jws)
+
+      worker(
+        p.timeout,
+        fn -> verify_internal(compact, source, p) end,
+        :invalid_signature,
+        :crypto
+      )
+    end)
+  end
+
+  defp verify_internal(compact, source, p) do
     [protected, payload_wire, signature_wire] = compact(compact, 3)
     h = Header.parse(protected, p.protected.embedded_key)
     alg = selected(h, :jws, p.algorithms)
     read = if p.protected.embedded_key == :require, do: ~w(alg jwk), else: ~w(alg)
     protected!(h, p.protected.expected, p.protected.permitted, read)
     embedded = if p.protected.embedded_key == :require, do: embedded!(h["jwk"], alg), else: nil
-    ensure(payload_wire != "", :detached_payload)
-    payload = decode(payload_wire)
-    signature = decode(signature_wire)
-    ensure(signature != "", :invalid_signature, :crypto)
+    {payload, payload_wire} = verification_payload(source, payload_wire)
+    limit_bytes(byte_size(protected) + byte_size(payload_wire) + byte_size(signature_wire) + 2)
+    signature = decode_signature(signature_wire)
     request = %{algorithm: alg, header: h}
     request = if embedded, do: Map.put(request, :embedded_key, embedded), else: request
     entry = resolve(p.key_resolver, request)
@@ -341,11 +514,8 @@ defmodule RequestSeal.JOSE.JWS do
 
     result =
       case key do
-        %RequestSeal.PublicKey{} = key ->
-          ensure(not match?({:x25519, _}, key.material), :algorithm_mismatch, :key)
-
-          with :ok <- RequestSeal.DenySet.check(deny, key),
-               do: RequestSeal.Crypto.verify({:jws, alg}, base, signature, key)
+        %PublicKey{} = key ->
+          public_verification(key, alg, base, signature, deny)
 
         %RequestSeal.KeyHandle{} = handle ->
           ensure(handle.issued_for == purpose, :issued_for_mismatch, :key)
@@ -353,17 +523,44 @@ defmodule RequestSeal.JOSE.JWS do
           RequestSeal.Custody.verify(handle, base, signature, opts)
       end
 
-    case result do
-      {:error, :key_denied} -> fail(:key_denied, :key)
-      {:error, :key_fingerprint_unknown} -> fail(:key_fingerprint_unknown, :key)
-      {:error, %{reason: :key_denied}} -> fail(:key_denied, :key)
-      {:error, %{reason: :key_fingerprint_unknown}} -> fail(:key_fingerprint_unknown, :key)
-      _ -> :ok
-    end
-
-    ensure(result == :ok, :invalid_signature, :crypto)
+    check_verification!(result)
     {:ok, %Result{algorithm: alg, header: h, protected: protected, payload: payload}}
   end
+
+  defp verification_payload(:attached, payload_wire) do
+    ensure(payload_wire != "", :detached_payload)
+    {decode(payload_wire), payload_wire}
+  end
+
+  defp verification_payload({:detached, payload}, payload_wire) do
+    ensure(payload_wire == "", :unexpected_payload)
+    {payload, b64(bytes(payload))}
+  end
+
+  defp decode_signature(signature_wire) do
+    signature = decode(signature_wire)
+    ensure(signature != "", :invalid_signature, :crypto)
+    signature
+  end
+
+  defp public_verification(key, alg, base, signature, deny) do
+    ensure(not match?({:x25519, _}, key.material), :algorithm_mismatch, :key)
+
+    with :ok <- DenySet.check(deny, key),
+         do: Crypto.verify({:jws, alg}, base, signature, key)
+  end
+
+  defp check_verification!(:ok), do: :ok
+
+  defp check_verification!({:error, %{reason: reason}}) when is_atom(reason),
+    do: check_verification!({:error, reason})
+
+  defp check_verification!({:error, :key_denied}), do: fail(:key_denied, :key)
+
+  defp check_verification!({:error, :key_fingerprint_unknown}),
+    do: fail(:key_fingerprint_unknown, :key)
+
+  defp check_verification!(_), do: fail(:invalid_signature, :crypto)
 
   defp embedded!(jwk, alg) do
     ensure(is_map(jwk) and not is_struct(jwk), :invalid_header)
@@ -379,18 +576,19 @@ defmodule RequestSeal.JOSE.JWS do
     ensure(Enum.sort(Map.keys(jwk)) == keys, :invalid_header)
 
     key =
-      case RequestSeal.PublicKey.import(jwk, :jwk) do
+      case PublicKey.import(jwk, :jwk) do
         {:ok, key} -> key
         _ -> fail(:invalid_header)
       end
 
-    bound =
-      RequestSeal.Crypto.Support.safe(:key_mismatch, fn ->
-        RequestSeal.PublicKey.bind!(key, RequestSeal.Crypto.Algorithm.resolve({:jws, alg}))
-        :ok
-      end)
-
-    ensure(bound == :ok, :algorithm_mismatch, :key)
+    ensure(bind_public(key, alg) == :ok, :algorithm_mismatch, :key)
     key
+  end
+
+  defp bind_public(key, alg) do
+    RequestSeal.Crypto.Support.safe(:key_mismatch, fn ->
+      PublicKey.bind!(key, Crypto.Algorithm.resolve({:jws, alg}))
+      :ok
+    end)
   end
 end

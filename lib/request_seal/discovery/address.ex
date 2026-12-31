@@ -36,6 +36,15 @@ defmodule RequestSeal.Discovery.Address do
 
   def valid?(_), do: false
 
+  def permitted?(ips), do: permitted?(ips, 16)
+
+  defp permitted?([], _), do: true
+
+  defp permitted?([ip | tail], remaining) when remaining > 0,
+    do: valid?(ip) and permitted?(tail, remaining - 1)
+
+  defp permitted?(_, _), do: false
+
   def allowed?(ip, permitted) do
     valid?(ip) and (ip in permitted or public?(ip))
   end

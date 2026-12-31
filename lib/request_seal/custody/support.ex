@@ -130,14 +130,16 @@ defmodule RequestSeal.Custody.Support do
     end
   end
 
-  def signing_input!(bytes, _, _, %{operation: :confirm}), do: confirmation_bytes!(bytes)
+  def signing_input!(bytes, algorithm, purpose, context, action \\ :sign)
 
-  def signing_input!(bytes, algorithm, purpose, _) when purpose != nil,
-    do: signing_bytes!(bytes, algorithm)
+  def signing_input!(bytes, _, _, %{operation: :confirm}, _), do: confirmation_bytes!(bytes)
 
-  def signing_input!(_, _, _, _), do: :ok
+  def signing_input!(bytes, algorithm, purpose, _, action) when purpose != nil,
+    do: signature_bytes!(bytes, algorithm, action)
 
-  def signing_bytes!(bytes, algorithm) when is_binary(algorithm) do
+  def signing_input!(_, _, _, _, _), do: :ok
+
+  def signature_bytes!(bytes, algorithm, _) when is_binary(algorithm) do
     case RequestSeal.SignatureBase.parse(bytes) do
       {:ok, %{inner_list: input}} ->
         ensure(
@@ -150,12 +152,12 @@ defmodule RequestSeal.Custody.Support do
     end
   end
 
-  def signing_bytes!(bytes, {:jws, algorithm}) do
+  def signature_bytes!(bytes, {:jws, algorithm}, action) do
     result =
       RequestSeal.JOSE.Support.safe(fn ->
         [protected, payload] = RequestSeal.JOSE.Support.compact(bytes, 2)
         header = RequestSeal.JOSE.Header.parse(protected)
-        ensure(payload != "" and header["alg"] == algorithm, :invalid_data)
+        ensure((action == :verify or payload != "") and header["alg"] == algorithm, :invalid_data)
         _ = RequestSeal.JOSE.Support.decode(payload)
         :ok
       end)

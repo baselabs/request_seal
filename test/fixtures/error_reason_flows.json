@@ -316,27 +316,27 @@
   },
   {
     "file": "lib/request_seal/discovery.ex",
-    "line": 609,
+    "line": 672,
     "expression": "% Error { reason : :unexpected_status , retryable : code in 5 0 0 . . 5 9 9 }",
     "kind": "discovery",
     "allows": [],
-    "comment": "lib/request_seal/discovery.ex:609: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/discovery.ex:672: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/discovery/source.ex",
-    "line": 218,
+    "line": 221,
     "expression": "reason",
     "kind": "discovery",
     "allows": [],
-    "comment": "lib/request_seal/discovery/source.ex:218: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/discovery/source.ex:221: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/discovery/source.ex",
-    "line": 218,
+    "line": 221,
     "expression": "reason",
     "kind": "discovery",
     "allows": [],
-    "comment": "lib/request_seal/discovery/source.ex:218: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/discovery/source.ex:221: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/discovery/support.ex",
@@ -372,11 +372,11 @@
   },
   {
     "file": "lib/request_seal/discovery/transport.ex",
-    "line": 69,
+    "line": 70,
     "expression": "reason",
     "kind": "discovery",
     "allows": [],
-    "comment": "lib/request_seal/discovery/transport.ex:69: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/discovery/transport.ex:70: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/idempotency.ex",
@@ -583,35 +583,35 @@
   },
   {
     "file": "lib/request_seal/jose/support.ex",
-    "line": 309,
+    "line": 327,
     "expression": "fallback",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/support.ex:309: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/jose/support.ex:327: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/jose/support.ex",
-    "line": 312,
+    "line": 330,
     "expression": "fallback",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/support.ex:312: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/jose/support.ex:330: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/jose/support.ex",
-    "line": 320,
+    "line": 338,
     "expression": "fallback",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/support.ex:320: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/jose/support.ex:338: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/jose/support.ex",
-    "line": 322,
+    "line": 340,
     "expression": "fallback",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/support.ex:322: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/jose/support.ex:340: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/journal.ex",

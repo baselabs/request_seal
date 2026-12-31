@@ -449,6 +449,24 @@ defmodule RequestSeal.WebBotAuthTest do
              Policy.new(Map.put(policy_attrs(), :require_issued_for, true))
   end
 
+  test "pinned history cannot stand in for an authenticated discovery source" do
+    id = thumbprint("ed25519")
+    key = public("ed25519")
+
+    assert {:ok, set} =
+             KeySet.pinned([%{id: id, key: key, valid_from: 0, valid_before: :unbounded}])
+
+    assert {:ok, %{key: ^key}} = KeySet.key_at(set, id, @now, algorithms: ["ed25519"])
+    p = policy(agents: fn _ -> {:ok, set} end)
+
+    assert_error(
+      WebBotAuth.verify(request("directory"), p),
+      :agent_unresolved,
+      :key,
+      :source_mismatch
+    )
+  end
+
   test "directory-assigned IDs cannot misattribute the signing key" do
     wire_id = thumbprint("ed25519")
     actual_id = thumbprint("rsa-pss-sha512")

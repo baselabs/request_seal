@@ -49,6 +49,13 @@ defmodule RequestSeal.Discovery.Support do
     end
   end
 
+  def interval_at(time) do
+    case RequestSeal.Freshness.interval(time) do
+      {:ok, bounds} -> bounds
+      {:error, :invalid_clock} -> fail(:invalid_options)
+    end
+  end
+
   def remaining(deadline) do
     left = deadline - System.monotonic_time(:millisecond)
     ensure(left > 0, :deadline_exceeded)

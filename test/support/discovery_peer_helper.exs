@@ -4,8 +4,16 @@ defmodule RequestSeal.DiscoveryPeer do
   @moduledoc false
   alias RequestSeal.{Body, Message, FieldOccurrence, TransportFacts}
 
-  def start(handler, hostname \\ ~c"localhost") do
+  def start(handler, hostname \\ ~c"localhost", opts \\ []) do
+    {:ok, peer} = listen(handler, hostname, opts)
+    peer
+  end
+
+  def listen(handler, hostname, opts) do
     {:ok, _} = Application.ensure_all_started(:ssl)
+    ip = Keyword.get(opts, :ip, {127, 0, 0, 1})
+    family = if tuple_size(ip) == 8, do: [:inet6, ipv6_v6only: true], else: []
+    label = Keyword.get(opts, :label)
 
     data =
       :public_key.pkix_test_data(%{
@@ -35,27 +43,33 @@ defmodule RequestSeal.DiscoveryPeer do
 
     {:ok, pid} =
       Task.Supervisor.start_child(supervisor, fn ->
-        {:ok, listen} =
-          :ssl.listen(
-            0,
-            [ip: {127, 0, 0, 1}, active: false, mode: :binary, reuseaddr: true, log_level: :none] ++
-              data.server_config
-          )
+        options = [ip: ip, active: false, mode: :binary, reuseaddr: true, log_level: :none]
 
-        {:ok, {_, port}} = :ssl.sockname(listen)
-        send(owner, {ref, listen, port})
-        accept(listen, owner, handler, supervisor)
+        case :ssl.listen(Keyword.get(opts, :port, 0), family ++ options ++ data.server_config) do
+          {:ok, listen} ->
+            {:ok, {_, port}} = :ssl.sockname(listen)
+            send(owner, {ref, listen, port})
+            accept(listen, owner, handler, supervisor, label)
+
+          {:error, reason} ->
+            send(owner, {ref, :error, reason})
+        end
       end)
 
     receive do
+      {^ref, :error, reason} ->
+        Supervisor.stop(supervisor)
+        {:error, reason}
+
       {^ref, listen, port} ->
-        %{
-          pid: pid,
-          supervisor: supervisor,
-          listen: listen,
-          port: port,
-          cacerts: data.client_config[:cacerts]
-        }
+        {:ok,
+         %{
+           pid: pid,
+           supervisor: supervisor,
+           listen: listen,
+           port: port,
+           cacerts: data.client_config[:cacerts]
+         }}
     after
       5_000 -> raise "TLS publisher startup deadline"
     end
@@ -74,7 +88,7 @@ defmodule RequestSeal.DiscoveryPeer do
     :ok
   end
 
-  defp accept(listen, owner, handler, supervisor) do
+  defp accept(listen, owner, handler, supervisor, label) do
     case :ssl.transport_accept(listen) do
       {:ok, socket} ->
         {:ok, worker} =
@@ -84,6 +98,7 @@ defmodule RequestSeal.DiscoveryPeer do
                 case :ssl.handshake(socket, 5_000) do
                   {:ok, socket} ->
                     send(owner, {:accepted, self()})
+                    if label, do: send(owner, {:accepted_on, label})
                     {:ok, request} = headers(socket, "")
                     handler.(socket, request)
                     :ssl.close(socket)
@@ -96,7 +111,7 @@ defmodule RequestSeal.DiscoveryPeer do
 
         :ok = :ssl.controlling_process(socket, worker)
         send(worker, {:socket, socket})
-        accept(listen, owner, handler, supervisor)
+        accept(listen, owner, handler, supervisor, label)
 
       _ ->
         :ok

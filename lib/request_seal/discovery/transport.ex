@@ -39,6 +39,7 @@ defmodule RequestSeal.Discovery.Transport do
       depth: 10
     ]
 
+    addresses = if source.address_order == :lowest, do: [Enum.min(addresses)], else: addresses
     attempt(addresses, uri.port, opts, source, deadline, :connect_failed)
   end
 
@@ -81,7 +82,7 @@ defmodule RequestSeal.Discovery.Transport do
             :address_denied
           )
 
-          socket
+          {socket, peer}
         catch
           kind, error ->
             :ssl.close(socket)

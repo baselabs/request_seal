@@ -61,7 +61,7 @@ defmodule RequestSeal.JOSE.Header do
   defp reject(h, embedded \\ :refuse) do
     ensure(not Map.has_key?(h, "zip"), :compression_unsupported)
     ensure(not Map.has_key?(h, "crit"), :unsupported_critical_header)
-    refused = if embedded == :require, do: ~w(jku x5u b64), else: ~w(jku x5u jwk b64)
+    refused = if embedded in [:require, :inspect], do: ~w(jku x5u b64), else: ~w(jku x5u jwk b64)
     ensure(not Enum.any?(refused, &Map.has_key?(h, &1)), :unsupported_header)
     ensure(is_binary(h["alg"]), :invalid_header)
   end

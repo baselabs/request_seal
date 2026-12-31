@@ -38,6 +38,7 @@ defmodule RequestSeal.Discovery.Source do
     require_signed_directory: true,
     max_redirects: 0,
     redirect_scope: :same_origin,
+    address_order: :resolver,
     max_bytes: 65_536,
     max_decoded_bytes: 65_536,
     max_keys: 32,
@@ -57,6 +58,7 @@ defmodule RequestSeal.Discovery.Source do
           require_signed_directory: boolean(),
           max_redirects: non_neg_integer(),
           redirect_scope: :same_origin | :any_https,
+          address_order: :resolver | :lowest,
           max_bytes: pos_integer(),
           max_decoded_bytes: pos_integer(),
           max_keys: pos_integer(),
@@ -92,6 +94,10 @@ defmodule RequestSeal.Discovery.Source do
     * `:require_signed_directory` - boolean, default `true`.
     * `:max_redirects` - 0 (default) through 3.
     * `:redirect_scope` - `:same_origin` (default) or explicit `:any_https`.
+    * `:address_order` - `:resolver` (default) tries admitted addresses in
+      resolver order. `:lowest` tries only the minimum in Erlang tuple order
+      (IPv4 before IPv6, then numeric within the family). Every address in
+      the answer must pass admission. TLS still authenticates the hostname.
     * `:max_bytes` - response body bytes before content decoding, 1 through
       1,048,576; default 65,536.
     * `:max_decoded_bytes` - response body bytes after content decoding, same
@@ -173,15 +179,12 @@ defmodule RequestSeal.Discovery.Source do
         ensure(is_integer(s.negative_ttl) and s.negative_ttl in 0..300, :invalid_options)
 
         ensure(
-          s.min_ttl <= s.max_ttl and s.redirect_scope in [:same_origin, :any_https],
+          s.min_ttl <= s.max_ttl and s.redirect_scope in [:same_origin, :any_https] and
+            s.address_order in [:resolver, :lowest],
           :invalid_source
         )
 
-        ensure(
-          is_list(s.permitted_addresses) and length(s.permitted_addresses) <= 16 and
-            Enum.all?(s.permitted_addresses, &Address.valid?/1),
-          :invalid_source
-        )
+        ensure(Address.permitted?(s.permitted_addresses), :invalid_source)
 
         ensure(
           is_list(s.revoked) and length(s.revoked) <= 256 and Enum.all?(s.revoked, &thumbprint?/1),

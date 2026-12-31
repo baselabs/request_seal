@@ -223,7 +223,7 @@ defmodule RequestSeal.Custody.SSHAgent do
 
   defp operate({:sign, requested, bytes}, {algorithm, socket_path, public, issued_for}, context)
        when is_binary(bytes) and byte_size(bytes) <= @max_bytes_ceiling do
-    check_signing!(requested, algorithm, issued_for, bytes, context)
+    check_signing!(requested, algorithm, issued_for, bytes, context, :sign)
     Support.declared_digest!(bytes, context.declared_digest)
     sign_at(socket_path, public, algorithm, bytes, true, context)
   end
@@ -234,7 +234,7 @@ defmodule RequestSeal.Custody.SSHAgent do
          context
        )
        when is_binary(bytes) and byte_size(bytes) <= @max_bytes_ceiling do
-    check_signing!(requested, algorithm, issued_for, bytes, context)
+    check_signing!(requested, algorithm, issued_for, bytes, context, :verify)
     Crypto.verify(algorithm, bytes, signature, public, max_bytes: @max_bytes_ceiling)
   end
 
@@ -258,10 +258,10 @@ defmodule RequestSeal.Custody.SSHAgent do
     end
   end
 
-  defp check_signing!(requested, algorithm, issued_for, bytes, context) do
+  defp check_signing!(requested, algorithm, issued_for, bytes, context, action) do
     ensure(requested == algorithm, :key_mismatch)
     Support.signing_binding!(algorithm, issued_for, context, false)
-    Support.signing_input!(bytes, algorithm, issued_for, context)
+    Support.signing_input!(bytes, algorithm, issued_for, context, action)
   end
 
   defp connect(path, context) do

@@ -284,7 +284,7 @@ module's `reason` type. Each module documents their meanings.
 
 ### RequestSeal.JOSE.Error
 
-`:invalid_options`, `:invalid_policy`, `:limit`, `:invalid_serialization`, `:invalid_base64`, `:invalid_header`, `:duplicate_member`, `:unsupported_header`, `:unsupported_serialization`, `:compression_unsupported`, `:detached_payload`, `:algorithm_not_permitted`, `:algorithm_mismatch`, `:unsupported_critical_header`, `:unknown_key`, `:key_resolver_failed`, `:invalid_signature`, `:signer_failed`, `:invalid_iv`, `:invalid_tag`, `:decryption_failed`, `:entropy_failure`, `:deadline_exceeded`, `:nesting_depth`, `:content_type_mismatch`, `:unexpected_member`, `:protected_mismatch`, `:internal_failure`, `:issued_for_mismatch`, `:key_denied`, `:key_fingerprint_unknown`.
+`:invalid_options`, `:invalid_policy`, `:limit`, `:invalid_serialization`, `:invalid_base64`, `:invalid_header`, `:duplicate_member`, `:unsupported_header`, `:unsupported_serialization`, `:compression_unsupported`, `:detached_payload`, `:algorithm_not_permitted`, `:algorithm_mismatch`, `:unsupported_critical_header`, `:unknown_key`, `:key_resolver_failed`, `:invalid_signature`, `:signer_failed`, `:invalid_iv`, `:invalid_tag`, `:decryption_failed`, `:entropy_failure`, `:deadline_exceeded`, `:nesting_depth`, `:content_type_mismatch`, `:unexpected_member`, `:protected_mismatch`, `:internal_failure`, `:issued_for_mismatch`, `:key_denied`, `:key_fingerprint_unknown`, `:unexpected_payload`, `:payload_mismatch`, `:quorum_not_met`.
 
 ### RequestSeal.Custody.Error
 
@@ -303,7 +303,8 @@ module's `reason` type. Each module documents their meanings.
 `:redirect_denied`, `:redirect_limit`, `:unexpected_status`, `:unexpected_media_type`,
 `:limit`, `:invalid_response`, `:invalid_key_set`, `:client_id_mismatch`,
 `:ambiguous_key_source`, `:directory_unsigned`, `:directory_signature_invalid`, `:unknown_key`,
-`:revoked_key`, `:source_unavailable`, `:cache_overloaded`.
+`:revoked_key`, `:source_unavailable`, `:cache_overloaded`, `:key_not_valid_at`,
+`:embedded_key_mismatch`, `:not_cached`.
 
 ### RequestSeal.Digest.Error
 

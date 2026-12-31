@@ -47,6 +47,8 @@ defmodule RequestSeal.Conformance.Surfaces do
     "jose.decode_object/v1" => :decode_object,
     "jws.sign" => :jws_sign,
     "jws.verify" => :jws_verify,
+    "jws.verify_detached/v1" => :jws_verify_detached,
+    "jws.verify_quorum/v1" => :jws_verify_quorum,
     "jwe.decrypt" => :jwe_decrypt,
     "jwe.protected/v1" => :jwe_protected,
     "jwe.decrypt_many/v1" => :jwe_decrypt_many,
@@ -958,6 +960,45 @@ defmodule RequestSeal.Conformance.Surfaces do
 
       with {:ok, result} <- JWS.verify(C.bytes(i["compact"]), policy),
            do: {:ok, %{"valid" => true, "payload" => C.b64(result.payload)}}
+    end
+  end
+
+  def jws_verify_detached(root, %{"inputs" => inputs, "policy" => policy}) do
+    key = C.load(root, inputs["key"])
+    options = V.jws_policy(key, hd(policy["algorithms"]))
+    options = %{options | algorithms: policy["algorithms"], timeout: C.int(policy["timeout"])}
+
+    with {:ok, result} <-
+           JWS.verify_detached(C.bytes(inputs["compact"]), C.bytes(inputs["payload"]), options),
+         do: {:ok, %{"valid" => true, "payload" => C.b64(result.payload)}}
+  end
+
+  def jws_verify_quorum(root, %{"inputs" => inputs, "policy" => policy}) do
+    signers =
+      Map.new(inputs["signers"], fn {id, %{"algorithm" => algorithm, "key" => ref}} ->
+        {id, %{algorithm: algorithm, key: V.public(C.load(root, ref))}}
+      end)
+
+    mode =
+      case policy["mode"] do
+        "any" -> :any
+        "all" -> :all
+        %{"threshold" => threshold} -> {:threshold, C.int(threshold)}
+      end
+
+    options = %{
+      signers: signers,
+      mode: mode,
+      timeout: C.int(policy["timeout"]),
+      protected: %{expected: %{}, permitted: [], embedded_key: :refuse}
+    }
+
+    with {:ok, result} <- JWS.verify_quorum(Enum.map(inputs["tokens"], &C.bytes/1), options) do
+      {:ok,
+       %{
+         "payload" => C.b64(result.payload),
+         "signer_thumbprints" => result.signer_thumbprints
+       }}
     end
   end
 

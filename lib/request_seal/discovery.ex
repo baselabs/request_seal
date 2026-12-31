@@ -68,6 +68,7 @@ defmodule RequestSeal.Discovery do
   alias RequestSeal.Crypto.Algorithm
 
   alias RequestSeal.Discovery.{
+    Address,
     Source,
     Support,
     Transport,
@@ -79,6 +80,31 @@ defmodule RequestSeal.Discovery do
   }
 
   import Support, only: [fail: 1, ensure: 2]
+
+  @doc """
+  Apply the discovery address policy to a literal IP tuple without network I/O.
+
+  `:permitted` accepts at most 16 exact IPv4 or IPv6 tuples as exceptions.
+  An invalid or denied address returns `:address_denied`. Invalid options or
+  a malformed exception list return `:invalid_options`.
+
+      iex> RequestSeal.Discovery.check_address({127, 0, 0, 1}, [])
+      {:error, %RequestSeal.Discovery.Error{reason: :address_denied, retryable: false}}
+      iex> RequestSeal.Discovery.check_address({127, 0, 0, 1}, permitted: [{127, 0, 0, 1}])
+      :ok
+  """
+  @spec check_address(:inet.ip_address(), keyword()) :: :ok | {:error, Error.t()}
+  def check_address(ip, opts) do
+    Support.safe(
+      fn ->
+        Support.options(opts, [:permitted])
+        permitted = Keyword.get(opts, :permitted, [])
+        ensure(Address.permitted?(permitted), :invalid_options)
+        ensure(Address.allowed?(ip, permitted), :address_denied)
+      end,
+      :invalid_options
+    )
+  end
 
   @doc """
   Fetch a configured source once under a cancellable absolute deadline, with no cache.
@@ -167,6 +193,7 @@ defmodule RequestSeal.Discovery do
   @doc false
   def fetch_with_validators(source, etag, stored_fields, clock, deadline) do
     Support.safe(fn ->
+      ensure(is_struct(source, Source), :invalid_source)
       ensure(etag == nil or (etag?(etag) and is_list(stored_fields)), :invalid_options)
       fetch_source(source, clock, deadline, etag, stored_fields)
     end)
@@ -177,12 +204,9 @@ defmodule RequestSeal.Discovery do
 
   The returned function takes the resolver request map, uses only its `:keyid`
   (labels and tags are ignored), and returns `{:ok, %{key: key, algorithm: algorithm}}`
-  or `:error`. A `RequestSeal.Discovery.KeySet`
-  snapshot is resolved with `RequestSeal.Discovery.KeySet.lookup/3` at system
-  wall time. A `{cache, source}` pair is resolved with
-  `RequestSeal.Discovery.Cache.resolve/4`, whose freshness and key expiry use the
-  cache's configured clock, preserving the caller's explicit clock policy; a
-  miss or expiry fetches under the source's timeout.
+  or `:error`. Fetched snapshots use system wall time. Pinned sets use the
+  evaluation time specified when building the resolver. A `{cache, source}`
+  pair uses the cache's configured clock for freshness and key expiry.
 
   ## Parameters
 
@@ -192,10 +216,14 @@ defmodule RequestSeal.Discovery do
 
   ## Options
 
-    * `:algorithms` - required, and the only accepted option: 1 to 64 algorithm
+    * `:algorithms` - required: 1 to 64 algorithm
       identifiers accepted by a policy (the names in
       `RequestSeal.Crypto.algorithms/0` or `{:jws, name}` tuples). The first entry
       compatible with the key is selected.
+    * `:at` - required for a pinned set and refused for other inputs. Supply
+      a Unix second or an inclusive `{lower, upper}` interval.
+    * `:fetch` - accepted for a cache input only, default true. False uses
+      a fresh snapshot without starting or joining a fetch.
 
   ## Returns
 
@@ -249,7 +277,19 @@ defmodule RequestSeal.Discovery do
   def resolver(input, opts) do
     valid =
       Support.safe(fn ->
-        Support.options(opts, [:algorithms])
+        case input do
+          %KeySet{source: :pinned} ->
+            Support.options(opts, [:algorithms, :at])
+            Support.interval_at(Keyword.get(opts, :at))
+
+          {_cache, %Source{}} ->
+            Support.options(opts, [:algorithms, :fetch])
+            ensure(is_boolean(Keyword.get(opts, :fetch, true)), :invalid_options)
+
+          _ ->
+            Support.options(opts, [:algorithms])
+        end
+
         algorithms = Keyword.get(opts, :algorithms)
 
         ensure(
@@ -266,18 +306,24 @@ defmodule RequestSeal.Discovery do
         {:ok, algorithms} ->
           result =
             case {input, request} do
+              {%KeySet{source: :pinned} = set, %{keyid: keyid}} ->
+                KeySet.key_at(set, keyid, opts[:at], algorithms: algorithms)
+
               {%KeySet{} = set, %{keyid: keyid}} ->
                 KeySet.lookup(set, keyid, algorithms)
 
               {{cache, %Source{} = source}, %{keyid: keyid}} ->
-                Cache.resolve(cache, source, keyid, algorithms: algorithms)
+                Cache.resolve(cache, source, keyid,
+                  algorithms: algorithms,
+                  fetch: Keyword.get(opts, :fetch, true)
+                )
 
               _ ->
                 :error
             end
 
           case result do
-            {:ok, %Resolution{key: key, algorithm: algorithm}} ->
+            {:ok, %{key: key, algorithm: algorithm}} ->
               {:ok, %{key: key, algorithm: algorithm}}
 
             _ ->
@@ -305,7 +351,7 @@ defmodule RequestSeal.Discovery do
 
       ensure(is_binary(bytes), :invalid_response)
       ensure(byte_size(bytes) <= source.max_bytes, :limit)
-      interval = Support.interval(fn -> now end)
+      interval = Support.interval_at(now)
       document = body_document(bytes, source)
       origin = Source.origin(URI.parse(source.location))
       keys = keys(document, source, origin, source.location, interval)
@@ -342,7 +388,7 @@ defmodule RequestSeal.Discovery do
     {requested_at, _} = Support.interval(clock, deadline)
 
     case resource(uri, source, deadline, 0, etag) do
-      {:not_modified, fields} ->
+      {:not_modified, fields, address} ->
         case response_etag(fields) do
           ^etag ->
             {_, now} = interval = Support.interval(clock, deadline)
@@ -360,7 +406,8 @@ defmodule RequestSeal.Discovery do
                 etag: etag,
                 fetched_at: now,
                 expires_at: expiry(merged, source, requested_at, interval),
-                freshness_fields: merged
+                freshness_fields: merged,
+                address: recorded_address(source, address)
               }}}
 
           nil ->
@@ -370,10 +417,15 @@ defmodule RequestSeal.Discovery do
             fail(:invalid_response)
         end
 
-      {fields, message, location, decoded} ->
-        fetched_set(fields, message, location, decoded, source, clock, deadline, requested_at)
+      response ->
+        fetched_set(response, source, clock, deadline, requested_at)
     end
   end
+
+  defp recorded_address(%Source{address_order: :lowest}, address),
+    do: address |> :inet.ntoa() |> List.to_string()
+
+  defp recorded_address(_, _), do: nil
 
   defp response_etag(fields) do
     tag = HTTP1.value(fields, "etag")
@@ -456,11 +508,17 @@ defmodule RequestSeal.Discovery do
 
   defp cache_quoted(_, _), do: fail(:invalid_response)
 
-  defp fetched_set(fields, message, location, decoded, source, clock, deadline, requested_at) do
+  defp fetched_set(
+         {fields, message, location, decoded, address},
+         source,
+         clock,
+         deadline,
+         requested_at
+       ) do
     interval = Support.interval(clock, deadline)
     expires = expiry(fields, source, requested_at, interval)
 
-    {document, key_message, key_fields, location, expires, key_bytes, interval} =
+    {document, key_message, key_fields, location, expires, key_bytes, interval, served_by} =
       case source.type do
         :cimd ->
           doc = body_document(decoded, source)
@@ -473,7 +531,7 @@ defmodule RequestSeal.Discovery do
 
           cond do
             Map.has_key?(doc, "jwks") ->
-              {doc["jwks"], message, fields, location, expires, decoded, interval}
+              {doc["jwks"], message, fields, location, expires, decoded, interval, address}
 
             Map.has_key?(doc, "jwks_uri") ->
               nested = Source.url!(doc["jwks_uri"])
@@ -488,7 +546,7 @@ defmodule RequestSeal.Discovery do
               nested_source = %{source | type: :jwks_uri}
               {nested_requested_at, _} = Support.interval(clock, deadline)
 
-              {nested_fields, nested_message, nested_location, nested_bytes} =
+              {nested_fields, nested_message, nested_location, nested_bytes, nested_address} =
                 resource(nested, nested_source, deadline, 0, nil)
 
               nested_interval = Support.interval(clock, deadline)
@@ -496,14 +554,16 @@ defmodule RequestSeal.Discovery do
               nested_expires = expiry(nested_fields, source, nested_requested_at, nested_interval)
 
               {body_document(nested_bytes, nested_source), nested_message, nested_fields,
-               nested_location, min(expires, nested_expires), nested_bytes, nested_interval}
+               nested_location, min(expires, nested_expires), nested_bytes, nested_interval,
+               nested_address}
 
             true ->
               fail(:invalid_key_set)
           end
 
         _ ->
-          {body_document(decoded, source), message, fields, location, expires, decoded, interval}
+          {body_document(decoded, source), message, fields, location, expires, decoded, interval,
+           address}
       end
 
     {_, now} = interval
@@ -524,9 +584,11 @@ defmodule RequestSeal.Discovery do
     expires =
       Enum.reduce(proof_facts, expires, fn {_, _, _, deadline}, acc -> min(acc, deadline) end)
 
+    address = recorded_address(source, served_by)
+
     keys =
       KeySet.map_keys(keys, fn resolution ->
-        %{resolution | proof: proof, proof_signers: proof_signers}
+        %{resolution | proof: proof, proof_signers: proof_signers, address: address}
       end)
 
     Support.remaining(deadline)
@@ -547,12 +609,13 @@ defmodule RequestSeal.Discovery do
        proof: proof,
        proof_facts: proof_facts,
        etag: stored_etag,
-       validator_uri: if(stored_etag != nil, do: location)
+       validator_uri: if(stored_etag != nil, do: location),
+       address: address
      }}
   end
 
   defp resource(uri, source, deadline, redirects, etag) do
-    socket = Transport.connect(uri, source, deadline)
+    {socket, address} = Transport.connect(uri, source, deadline)
 
     response =
       try do
@@ -566,7 +629,7 @@ defmodule RequestSeal.Discovery do
       # conditional this client sent; unsolicited 304 falls through to the
       # unexpected-status rejection below.
       {304, fields, _, _} when etag != nil ->
-        {:not_modified, fields}
+        {:not_modified, fields, address}
 
       {200, fields, message, decoded} ->
         media = HTTP1.value(fields, "content-type")
@@ -583,7 +646,7 @@ defmodule RequestSeal.Discovery do
           end
 
         ensure(media in allowed, :unexpected_media_type)
-        {fields, message, URI.to_string(uri), decoded}
+        {fields, message, URI.to_string(uri), decoded, address}
 
       {code, fields, _, _} when code in [301, 302, 303, 307, 308] ->
         ensure(source.max_redirects > 0, :redirect_denied)

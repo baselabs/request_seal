@@ -68,6 +68,8 @@ defmodule RequestSeal.Replay.Commitment do
 
   def key_identity(%KeyHandle{} = key), do: Custody.identity(key)
 
+  def key_identity(_), do: {:error, :ambiguous_replay_scope}
+
   defp stable_component?(id) do
     not Enum.any?([~s["signature"], ~s["signature-input"]], fn name ->
       id == name or String.starts_with?(id, name <> ";")

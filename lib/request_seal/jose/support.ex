@@ -132,19 +132,29 @@ defmodule RequestSeal.JOSE.Support do
   def proper_list?([_ | tail]), do: proper_list?(tail)
   def proper_list?(_), do: false
 
-  defp protected_policy!(p, kind) do
+  def protected_policy!(p, kind) do
     keys =
       case kind do
-        :jws -> [:embedded_key, :expected, :permitted]
+        kind when kind in [:jws, :jws_quorum] -> [:embedded_key, :expected, :permitted]
         :jwe -> [:expected, :permitted]
         :batch -> [:permitted]
       end
 
     ensure(is_map(p) and Enum.sort(Map.keys(p)) == keys, :invalid_policy)
-    reserved = if kind == :jws, do: ~w(alg jwk), else: ~w(alg enc iv tag epk apu apv)
-    if kind == :jws, do: ensure(p.embedded_key in [:refuse, :require], :invalid_policy)
     expected = Map.get(p, :expected, %{})
-    expected!(expected, p.permitted, reserved)
+
+    case kind do
+      :jws ->
+        ensure(p.embedded_key in [:refuse, :require], :invalid_policy)
+        expected!(expected, p.permitted, ~w(alg jwk))
+
+      :jws_quorum ->
+        ensure(p.embedded_key == :refuse, :invalid_policy)
+        expected!(expected, p.permitted, ~w(alg kid jwk), nil, 2_048)
+
+      _ ->
+        expected!(expected, p.permitted)
+    end
   end
 
   # Shared by both JOSE policies and each batch item's public expectations.
@@ -152,13 +162,10 @@ defmodule RequestSeal.JOSE.Support do
         expected,
         permitted,
         reserved \\ ~w(alg enc iv tag epk apu apv),
-        encoded_size \\ nil
+        encoded_size \\ nil,
+        permitted_limit \\ 64
       ) do
-    ensure(
-      proper_list?(permitted) and length(permitted) <= 64 and Enum.uniq(permitted) == permitted and
-        Enum.all?(permitted, &(is_binary(&1) and String.valid?(&1))),
-      :invalid_policy
-    )
+    ensure(permitted_names?(permitted, permitted_limit, MapSet.new()), :invalid_policy)
 
     ensure(
       is_map(expected) and not is_struct(expected) and map_size(expected) <= 64,
@@ -184,6 +191,15 @@ defmodule RequestSeal.JOSE.Support do
       _ -> fail(:invalid_policy)
     end
   end
+
+  defp permitted_names?([], _, _), do: true
+
+  defp permitted_names?([name | rest], remaining, seen) when remaining > 0 and is_binary(name) do
+    String.valid?(name) and not MapSet.member?(seen, name) and
+      permitted_names?(rest, remaining - 1, MapSet.put(seen, name))
+  end
+
+  defp permitted_names?(_, _, _), do: false
 
   def json_encode(value), do: value |> json_null() |> :json.encode() |> IO.iodata_to_binary()
   defp json_null(nil), do: :null
@@ -224,9 +240,11 @@ defmodule RequestSeal.JOSE.Support do
 
   def bytes(bytes) do
     ensure(is_binary(bytes), :invalid_serialization)
-    ensure(byte_size(bytes) <= 1_048_576, :limit)
+    limit_bytes(byte_size(bytes))
     bytes
   end
+
+  def limit_bytes(size), do: ensure(size <= 1_048_576, :limit)
 
   def compact(bytes, count) do
     bytes(bytes)

@@ -1,6 +1,9 @@
 defmodule RequestSeal.Discovery.KeySet do
   @moduledoc """
-  Bounded source-bound public keys, freshness and directory proof status.
+  Eligible public keys from one discovery source or caller-pinned history.
+
+  A pinned set carries caller-supplied validity windows. It has no HTTP
+  freshness or directory proof.
 
   `revision` is SHA-256 over the fetched JSON bytes, not an origin-assigned sequence.
   Default IDs are computed RFC thumbprints; directory-assigned IDs never replace
@@ -13,9 +16,12 @@ defmodule RequestSeal.Discovery.KeySet do
   multiple candidates for an ID are kept together. `proof_facts` retains
   verified signature facts for interval-aware signer selection at lookup.
   """
-  alias RequestSeal.{PublicKey, SignatureFields}
+  alias RequestSeal.{Freshness, PublicKey, SignatureFields}
   alias RequestSeal.Crypto.Algorithm
-  alias RequestSeal.Discovery.{Source, Resolution}
+  alias RequestSeal.Discovery.{Error, PinnedResolution, Resolution, Source, Support}
+  import Support, only: [ensure: 2, fail: 1]
+
+  @max_pinned_entries 4_096
   @derive {Inspect, only: [:fetched_at, :expires_at, :proof]}
   defstruct [
     :source,
@@ -28,26 +34,174 @@ defmodule RequestSeal.Discovery.KeySet do
     :proof_facts,
     :etag,
     :validator_uri,
-    :freshness_fields
+    :freshness_fields,
+    :address
   ]
 
   @type t :: %__MODULE__{
-          source: Source.t(),
-          origin: binary(),
-          keys: %{binary() => Resolution.t() | [Resolution.t()]},
-          fetched_at: integer(),
-          expires_at: integer(),
-          revision: binary(),
+          source: Source.t() | :pinned,
+          origin: binary() | nil,
+          keys: %{binary() => Resolution.t() | [Resolution.t()] | pinned_resolution()},
+          fetched_at: integer() | nil,
+          expires_at: integer() | nil,
+          revision: binary() | nil,
           proof: :signed | :unsigned | :not_applicable,
           proof_facts: [{binary(), RequestSeal.Crypto.algorithm(), integer(), integer()}] | nil,
           etag: binary() | nil,
           validator_uri: binary() | nil,
-          freshness_fields: [RequestSeal.FieldOccurrence.t()] | nil
+          freshness_fields: [RequestSeal.FieldOccurrence.t()] | nil,
+          address: binary() | nil
         }
+
+  @typedoc "A caller-pinned public key with a half-open Unix-second validity window."
+  @type pinned_entry :: %{
+          id: binary(),
+          key: PublicKey.t(),
+          valid_from: non_neg_integer(),
+          valid_before: non_neg_integer() | :unbounded
+        }
+
+  @typedoc "The selected public key and its pinned validity window."
+  @type pinned_resolution :: PinnedResolution.t()
+
+  @typedoc "A Unix second or inclusive uncertainty interval over Unix seconds."
+  @type evaluation_time :: non_neg_integer() | {non_neg_integer(), non_neg_integer()}
+
+  @doc """
+  Build a directory of 1 to 4,096 caller-pinned public keys.
+
+  Each entry has exactly an `:id` of 1 to 256 printable ASCII bytes, a public
+  `:key`, an inclusive `:valid_from` and an exclusive `:valid_before`. Use
+  `:unbounded` for no upper bound. Duplicate IDs or RFC 7638 thumbprints and
+  malformed entries return `:invalid_key_set`. Excess entries return `:limit`.
+  """
+  @spec pinned([pinned_entry()]) :: {:ok, t()} | {:error, Error.t()}
+  def pinned(entries) do
+    Support.safe(
+      fn ->
+        ensure(is_list(entries) and entries != [], :invalid_key_set)
+        bounded = Enum.take(entries, @max_pinned_entries + 1)
+        ensure(length(bounded) <= @max_pinned_entries, :limit)
+
+        {keys, _} =
+          Enum.reduce(bounded, {%{}, MapSet.new()}, fn attrs, {keys, identities} ->
+            entry = pinned_entry!(attrs)
+            ensure(not Map.has_key?(keys, entry.key_id), :invalid_key_set)
+            ensure(not MapSet.member?(identities, entry.thumbprint), :invalid_key_set)
+            {Map.put(keys, entry.key_id, entry), MapSet.put(identities, entry.thumbprint)}
+          end)
+
+        {:ok, %__MODULE__{source: :pinned, keys: keys, proof: :not_applicable}}
+      end,
+      :invalid_key_set
+    )
+  end
+
+  @doc """
+  Resolve a pinned key at a Unix second or across an inclusive time interval.
+
+  Both ends must lie within the key's half-open validity window. Supply
+  `:algorithms` in preference order. An optional `:embedded` public key must match
+  the full pinned key, including its restrictions. The selected key, algorithm,
+  ID, thumbprint and window are returned on success.
+
+  Missing IDs and incompatible algorithms return `:unknown_key`. A time outside
+  the window returns `:key_not_valid_at`. A conflicting embedded key returns
+  `:embedded_key_mismatch`. The evaluation time comes from the caller.
+
+      iex> {public, _seed} = :crypto.generate_key(:eddsa, :ed25519)
+      iex> {:ok, key} = RequestSeal.PublicKey.import({:ed25519, public}, :raw)
+      iex> {:ok, set} = RequestSeal.Discovery.KeySet.pinned([
+      ...>   %{id: "retired", key: key, valid_from: 50, valid_before: 100}])
+      iex> opts = [algorithms: ["ed25519"]]
+      iex> {:ok, resolution} = RequestSeal.Discovery.KeySet.key_at(set, "retired", {50, 99}, opts)
+      iex> resolution.algorithm
+      "ed25519"
+      iex> {:error, error} = RequestSeal.Discovery.KeySet.key_at(set, "retired", {50, 100}, opts)
+      iex> error.reason
+      :key_not_valid_at
+  """
+  @spec key_at(t(), binary(), evaluation_time(), keyword()) ::
+          {:ok, pinned_resolution()} | {:error, Error.t()}
+  def key_at(set, keyid, time, opts) do
+    Support.safe(
+      fn ->
+        Support.options(opts, [:algorithms, :embedded])
+        {lower, upper} = Support.interval_at(time)
+        algorithms = opts[:algorithms]
+        embedded = Keyword.fetch(opts, :embedded)
+
+        ensure(
+          match?(%__MODULE__{source: :pinned, keys: keys} when is_map(keys), set) and
+            algorithms?(algorithms) and
+            (embedded == :error or match?({:ok, %PublicKey{}}, embedded)),
+          :invalid_options
+        )
+
+        ensure(Source.directory_id?(keyid), :unknown_key)
+
+        case Map.fetch(set.keys, keyid) do
+          {:ok,
+           %PinnedResolution{
+             key_id: ^keyid,
+             valid_from: from,
+             valid_before: before,
+             key: key,
+             thumbprint: thumbprint
+           } = entry} ->
+            ensure(window?(from, before), :invalid_key_set)
+            ensure(from <= lower and (before == :unbounded or upper < before), :key_not_valid_at)
+            ensure(PublicKey.thumbprint(key) == {:ok, thumbprint}, :invalid_key_set)
+            algorithm = Enum.find(algorithms, &compatible?(key, &1, nil))
+            ensure(algorithm != nil, :unknown_key)
+            ensure(embedded === :error or embedded === {:ok, key}, :embedded_key_mismatch)
+            {:ok, %{entry | algorithm: algorithm}}
+
+          {:ok, _} ->
+            fail(:invalid_key_set)
+
+          :error ->
+            fail(:unknown_key)
+        end
+      end,
+      :invalid_key_set
+    )
+  end
+
+  defp pinned_entry!(%{id: id, key: key, valid_from: from, valid_before: before} = attrs) do
+    ensure(
+      map_size(attrs) == 4 and Source.directory_id?(id) and window?(from, before),
+      :invalid_key_set
+    )
+
+    case PublicKey.thumbprint(key) do
+      {:ok, thumbprint} ->
+        %PinnedResolution{
+          key: key,
+          key_id: id,
+          thumbprint: thumbprint,
+          valid_from: from,
+          valid_before: before
+        }
+
+      {:error, _} ->
+        fail(:invalid_key_set)
+    end
+  end
+
+  defp pinned_entry!(_), do: fail(:invalid_key_set)
+
+  defp window?(from, before) do
+    unix_second?(from) and (before == :unbounded or (unix_second?(before) and before > from))
+  end
+
+  defp unix_second?(second),
+    do: is_integer(second) and match?({:ok, _}, Freshness.interval(second))
   @doc """
   Find a fresh, nonrevoked key by its source-selected ID under an algorithm allowlist.
 
-  Lookup uses system time. It revalidates the set's source, recomputes the key's
+  Lookup uses system time for a fetched set and returns `:error` for a pinned
+  set. It revalidates the set's source, recomputes the key's
   thumbprint, and rejects stale, revoked, incompatible or malformed entries.
 
   ## Parameters
@@ -119,20 +273,19 @@ defmodule RequestSeal.Discovery.KeySet do
     do: lookup_at(set, keyid, algorithms, System.system_time(:second))
 
   @doc false
-  def lookup_at(%__MODULE__{} = set, keyid, algorithms, now) do
+  def lookup_at(%__MODULE__{source: %Source{}} = set, keyid, algorithms, now) do
     Source.validate!(set.source)
 
     with true <- Source.key_id?(set.source, keyid),
-         true <-
-           is_list(algorithms) and length(algorithms) in 1..64 and
-             Enum.all?(algorithms, &SignatureFields.algorithm?/1),
-         {:ok, {lower, upper}} <- RequestSeal.Freshness.interval(now),
+         true <- algorithms?(algorithms),
+         {:ok, {lower, upper}} <- Freshness.interval(now),
          true <- is_integer(set.expires_at) and upper < set.expires_at,
          {:ok, entry} <- select(set.keys[keyid], set.source, keyid, {lower, upper}),
          {:ok, entry} <- check_proofs(set, entry, {lower, upper}),
          {:ok, thumbprint} <- PublicKey.thumbprint(entry.key),
          true <- thumbprint == entry.thumbprint,
-         algorithm when algorithm != nil <- Enum.find(algorithms, &compatible?(entry, &1)) do
+         algorithm when algorithm != nil <-
+           Enum.find(algorithms, &compatible?(entry.key, &1, entry.asserted_algorithm)) do
       {:ok, %{entry | algorithm: algorithm, revision: set.revision}}
     else
       _ -> :error
@@ -153,7 +306,7 @@ defmodule RequestSeal.Discovery.KeySet do
                true <- is_integer(expires) and upper < expires,
                {:ok, signer} <- select(set.keys[id], set.source, id, interval),
                {:ok, ^id} <- PublicKey.thumbprint(signer.key),
-               true <- compatible?(signer, algorithm) do
+               true <- compatible?(signer.key, algorithm, signer.asserted_algorithm) do
             start = max(created, Map.get(signer, :not_before) || signer.fetched_at)
 
             bounded =
@@ -175,10 +328,11 @@ defmodule RequestSeal.Discovery.KeySet do
   defp check_proofs(_, entry, _), do: {:ok, entry}
 
   @doc false
-  def select(entries, source, keyid, {lower, upper}) do
+  def select(entries, %Source{} = source, keyid, {lower, upper}) do
     possible =
       Enum.filter(List.wrap(entries), fn entry ->
-        identity?(source, entry, keyid) and within?(entry, upper, lower) and
+        is_struct(entry, Resolution) and identity?(source, entry, keyid) and
+          within?(entry, upper, lower) and
           not revoked?(entry, source.revoked)
       end)
 
@@ -194,6 +348,8 @@ defmodule RequestSeal.Discovery.KeySet do
     end
   end
 
+  def select(_, _, _, _), do: :unavailable
+
   defp within?(entry, start_check, expiry_check) do
     # Earlier snapshots establish validity only from their original observation.
     start = Map.get(entry, :not_before) || entry.fetched_at
@@ -203,7 +359,9 @@ defmodule RequestSeal.Discovery.KeySet do
   end
 
   @doc false
-  def expired?(set, keyid, now) do
+  def expired?(%__MODULE__{source: :pinned}, _, _), do: true
+
+  def expired?(%__MODULE__{} = set, keyid, now) do
     case List.wrap(set.keys[keyid]) do
       [] ->
         false
@@ -242,14 +400,18 @@ defmodule RequestSeal.Discovery.KeySet do
 
   defp identity?(%Source{key_id: :directory}, entry, keyid), do: entry.key_id == keyid
 
-  defp compatible?(entry, algorithm) do
-    PublicKey.bind!(entry.key, Algorithm.resolve(algorithm))
+  defp algorithms?(algorithms) do
+    is_list(algorithms) and length(algorithms) in 1..64 and
+      Enum.all?(algorithms, &SignatureFields.algorithm?/1)
+  end
+
+  defp compatible?(key, algorithm, asserted) do
+    PublicKey.bind!(key, Algorithm.resolve(algorithm))
 
     # Either allowlist spelling matches the source's normalized assertion; the
     # JOSE name comparison is total, including algorithms without an HTTP
     # identifier (PS256, PS384).
-    entry.asserted_algorithm == nil or
-      Algorithm.jose_id(entry.asserted_algorithm) == Algorithm.jose_id(algorithm)
+    asserted == nil or Algorithm.jose_id(asserted) == Algorithm.jose_id(algorithm)
   catch
     _, _ -> false
   end
