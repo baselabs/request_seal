@@ -345,6 +345,56 @@ defmodule RequestSeal.CustodySSHAgentTest do
     assert :ok = Supervisor.stop(supervisor)
   end
 
+  test "each SSH startup asks OpenSSH to sign a distinct confirmation challenge", ctx do
+    file = write_rfc_key(ctx.dir)
+    add_key(ctx.env, file)
+    key = public_file(file)
+    blob = Wire.key_blob(key)
+    path = Path.join(ctx.dir, "proof")
+
+    assert {:ok, listener} =
+             :gen_tcp.listen(0, [:binary, active: false, packet: 4, ifaddr: {:local, path}])
+
+    relay =
+      Task.async(fn ->
+        for _ <- 1..6 do
+          assert {:ok, client} = :gen_tcp.accept(listener, 2_000)
+
+          try do
+            assert {:ok, <<13, fields::binary>>} = :gen_tcp.recv(client, 0, 1_000)
+            assert {^blob, challenge_field} = string(fields)
+            assert {challenge, <<0::32>>} = string(challenge_field)
+            assert <<"request-seal custody confirmation v1", 0, nonce::256>> = challenge
+            reply = captured_reply(ctx.socket, blob, challenge)
+            assert :ok = :gen_tcp.send(client, reply)
+            nonce
+          after
+            :gen_tcp.close(client)
+          end
+        end
+      end)
+
+    try do
+      for _ <- 1..2 do
+        assert {:ok, handle} = SSHAgent.new("ed25519", path, key)
+        assert :ok = Custody.release(handle)
+      end
+
+      keys = [http: {"ed25519", {path, key}}, jws: {{:jws, "EdDSA"}, {path, key}}]
+
+      for _ <- 1..2 do
+        assert {:ok, owner} = Owner.start_link(keys: keys)
+        assert :ok = GenServer.stop(owner)
+      end
+
+      challenges = Task.await(relay)
+      assert length(Enum.uniq(challenges)) == 6
+    after
+      Task.shutdown(relay, :brutal_kill)
+      :gen_tcp.close(listener)
+    end
+  end
+
   test "a slow socket leaves another supervised key available", ctx do
     file = write_rfc_key(ctx.dir)
     add_key(ctx.env, file)
