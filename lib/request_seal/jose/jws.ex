@@ -454,7 +454,7 @@ defmodule RequestSeal.JOSE.JWS do
 
   defp quorum_minimum(:any, _), do: 1
   defp quorum_minimum(:all, count), do: count
-  defp quorum_minimum({:threshold, n}, count) when is_integer(n) and n in 1..count, do: n
+  defp quorum_minimum({:threshold, n}, count) when is_integer(n) and n in 1..count//1, do: n
   defp quorum_minimum(_, _), do: fail(:invalid_policy)
 
   defp verify_with_payload(compact, source, policy) do
