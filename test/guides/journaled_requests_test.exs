@@ -141,6 +141,7 @@ defmodule RequestSeal.GuideJournaledRequestsTest do
 
     assert_receive {:wire_request, %{body: %{bytes: bytes}}, {:ok, _}}, 5_000
     assert bytes == Peer.body()
+
     assert {:ok, %{attempts: [{1, _, _, :answered}]}} =
              Journal.load(journal, "shipping", key, opts)
 

@@ -43,6 +43,7 @@ defmodule RequestSeal.ClientAdaptersTest do
 
   test "IPv6 peers verify signed authority in both Req transports and in Finch", %{handle: h} do
     name = __MODULE__.IPv6Pool
+
     start_supervised!(
       {Finch, name: name, pools: %{default: [conn_opts: [transport_opts: [inet6: true]]]}}
     )
@@ -95,6 +96,7 @@ defmodule RequestSeal.ClientAdaptersTest do
   test "Req keeps caller IPv6 fields and rejects overrides of the signed destination",
        %{handle: h} do
     name = __MODULE__.IPv6HostPool
+
     start_supervised!(
       {Finch, name: name, pools: %{default: [conn_opts: [transport_opts: [inet6: true]]]}}
     )

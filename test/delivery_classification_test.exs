@@ -341,6 +341,7 @@ defmodule RequestSeal.DeliveryClassificationTest do
         assert_received {:journal_write, {:ok, 1}}
         assert [{1, _, _, nil}] = loaded.attempts
         assert :classified = Journal.outcome(journal, entry, 1, :refused, opts)
+
         assert {:ok, %{attempts: [{1, _, _, :refused}]}} =
                  Journal.load(journal, namespace, key, opts)
       else
