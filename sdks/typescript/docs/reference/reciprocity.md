@@ -136,4 +136,14 @@ It creates a PostgreSQL table with each library's DDL, exchanges byte-identical
 claim inputs, contends for one claim per nonce, and checks that each library
 refuses replays after the other's sweep. See [RFC 9421 §7.2.2][rfc-replay].
 
+Signed requests also cross in both directions. For each scope (`key`, `principal`, `credential`),
+each identifier (nonce and operation), and each encoding (digest and framed), one library accepts a
+request and the other refuses it as `replayed`. The test compares the namespace and key bytes that
+each library claims. It repeats this for a Web Bot Auth request and for an extension profile with a
+string revision, and shows that an Elixir atom revision builds another key. It also sends one
+request to both libraries at the same time: one accepts it.
+
+The published `replay.commitment/v1` corpus cases use quorum verification. This package does not
+implement quorum, so its conformance report does not include that surface.
+
 [rfc-replay]: https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2.2

@@ -55,16 +55,36 @@ a retained body (otherwise `body_unavailable` at `content`), and adds
 are exact tokens from `Crypto.algorithms()`. JWS selections use `{jws: name}`
 for RS256, PS256, PS384, PS512, HS256, ES256, ES384, or EdDSA; sender `alg`
 must be absent for these selections. A resolver receives `{keyid, label,
-tag}` and Context, and returns a Result containing exactly `{algorithm, key}`;
-`null` means unknown key. `key` is a PublicKey, KeyHandle, or verification callback. A verification callback receives
+tag}` and Context, and returns a Result containing `{algorithm, key}` and optional
+[trusted key facts](#trusted-key-facts); `null` means unknown key. `key` is a PublicKey, KeyHandle, or verification callback. A verification callback receives
 `(algorithm, base, signature, context)` and returns `Result<boolean>`; true succeeds, false or an error rejects the signature.
 Malformed callback results map to `verifier_failed`. Every non-ok resolver
 result, malformed binding, or resolver exception maps to `key_resolver_failed`
 at the key layer; `ok(null)` maps to `unknown_key`. Callback errors never pass
 through as resolver reasons. HMAC keys must be verification functions or
 KeyHandles; public keys reject at resolution.
-The resolver's algorithm is authoritative. Any extra result member, including
-`identity` or `verify`, rejects as `key_resolver_failed` at `key`.
+The resolver's algorithm is authoritative. An unknown result member, including `verify`,
+rejects as `key_resolver_failed` at `key`.
+
+### Trusted key facts
+
+A resolver answer can state what your key records say about the signer. Policy decisions use these
+members; none comes from the request. An answer that has one must be a plain object with own data
+properties.
+
+| Member | Meaning |
+| --- | --- |
+| `issuedFor` | The purpose the key was issued for, or null. Only a public key can carry it, with an HTTP algorithm. It must equal the policy's `requireIssuedFor`, which defaults to null. |
+| `credentialId` | The credential that holds the key: 1 to 256 bytes, or text of that size in UTF-8. With `issuedFor`, it forms the credential scope. |
+| `identity` | The KeyIdentity you expect. It must equal the identity of the returned key. For a symmetric handle with an unknown identity, it supplies the identity. |
+| `replayScope` | `{principal}` or `{credential, purpose?}`, or null. It must agree with `credentialId` when both are present. |
+
+A purpose is a name of at most 255 characters other than `nil`, `true`, and `false`, which Elixir
+reserves. A different purpose returns `key_issued_for_mismatch` at `key`. A handle whose algorithm
+differs from the answer returns `algorithm_mismatch` at `key` when the answer has a trusted member.
+A malformed or contradictory member returns `key_resolver_failed`.
+
+### Policy and verification bounds
 
 Freshness is `"not_evaluated"` or `{clock, maxAge, skew, requireExpires}`.
 `maxAge` is null or a positive integer through 253,402,300,799 seconds; skew is
@@ -74,6 +94,7 @@ Content is `"not_required"` or `{kind, algorithms, section}`, where kind is
 `"content"` or `"representation"`, algorithms select SHA-256/SHA-512, and section
 is `"headers"` or `"trailers"`. Optional `extraComponents` is `"allow"` (the default)
 or `"reject"`, which requires exact coverage; `maxSignatures` defaults to 16 and may be 1 through 64.
+`requireIssuedFor` is a purpose name or null, the default.
 `fieldSchemas` supplies explicit Structured Fields schemas by lowercase field name.
 
 `verify(message, policy, {label, context?, representation?, digestState?})`
@@ -112,16 +133,19 @@ at the caller's direction. Only incremental hashing permits a larger explicit
 work budget. `createNodeHasher()` from `@request-seal/core/node-hasher` supplies the
 Node-compatible SHA-2 port.
 
-Replay is `"not_required"` or `{identifier: "nonce", namespace, commitment,
-store, timeoutMs}`, with a namespace of 1 to 256 bytes and `timeoutMs` from 1 through
-300,000. It needs bounded freshness: `requireExpires: true` or a non-null `maxAge`.
-A signature without a nonce returns `missing_replay_identifier` at `replay`. The caller-owned ReplayStore port
+Replay is `"not_required"`, a library key policy such as `{scope: "key", identifier: "nonce",
+namespace, store, timeoutMs}`, or a callback policy `{identifier: "nonce", namespace, commitment,
+store, timeoutMs}`. The [replay reference](replay.md) lists both forms. Replay needs bounded
+freshness: `requireExpires: true` or a non-null `maxAge`. A signature without the nonce or
+operation component returns `missing_replay_identifier` at `replay`.
+
+The caller-owned ReplayStore port
 reads `claim`, `sweep`, and optional `identity` by own property; prototype
 methods must be explicitly bound to own properties. `identity` is a public
 ASCII adapter name (1 through 256 visible characters), defaulting to `"caller"`
 for unnamed implementations. The port provides atomic `claim(claim, context)` and `sweep(now, context)` operations.
 A claim returns a Result containing `"claimed"` or `"already_claimed"`.
-Commitment receives authenticated facts without the label and returns 1 through
+A commitment callback receives authenticated facts without the label and returns 1 through
 256 key bytes. One claim runs strictly after cryptography and required content
 checks. The receipt carries only `store` (the public adapter identity) and
 `retainUntil`; it exposes neither namespace nor commitment key. Cancellation

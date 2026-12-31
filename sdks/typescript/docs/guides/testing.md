@@ -75,8 +75,7 @@ test("rejects a signature that has expired", async () => {
 test("rejects the second use of a signed request", async () => {
   const store = must(createMemoryStore({ maxEntries: 100 }));
   const replaying = policy({
-    identifier: "nonce", namespace: new TextEncoder().encode("test"), store, timeoutMs: 1000,
-    commitment: async (facts: { identifier: string }) => ok(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(facts.identifier)))),
+    scope: "key", identifier: "nonce", namespace: new TextEncoder().encode("test"), store, timeoutMs: 1000,
   });
   const request = await signed();
   assert.equal(reasonOf(await verify(request, replaying, { label: "sig" })), "accepted");

@@ -20,13 +20,12 @@ count, and lets each signature work once. `createMemoryStore` is per process; us
 ```ts
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { Custody, Message, Policy, PublicKey, createMemoryStore, ok, sign, verify, type KeyResolver, type ReplayFacts, type Result } from "@request-seal/core";
+import { Custody, Message, Policy, PublicKey, createMemoryStore, ok, sign, verify, type KeyResolver, type Result } from "@request-seal/core";
 
 const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
 const pair = generateKeyPairSync("ed25519");
 const trusted = must(await PublicKey.import(pair.publicKey.export({ format: "jwk" })));
 const keyResolver: KeyResolver = ({ keyid }) => ok(keyid === "partner-1" ? { algorithm: "ed25519", key: trusted } : null); // Your configured keys only.
-const sha256 = async (text: string) => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
 
 // Strict generic RFC 9421 policy: copy this and change the key resolver.
 const components = '("@method" "@scheme" "@authority" "@path" "@query" "content-digest")';
@@ -39,9 +38,9 @@ const policy = must(Policy.create({
   freshness: { clock: () => Math.floor(Date.now() / 1000), maxAge: 300, skew: 5, requireExpires: true },
   content: { kind: "content", algorithms: ["sha-256"], section: "headers" },  // Recompute the body digest.
   replay: {                                                   // Each signature works once.
-    identifier: "nonce", namespace: new TextEncoder().encode("partner-api"), timeoutMs: 1000,
+    scope: "key", identifier: "nonce",                        // One nonce per verified key.
+    namespace: new TextEncoder().encode("partner-api"), timeoutMs: 1000,
     store: must(createMemoryStore({ maxEntries: 100_000 })),
-    commitment: async (facts: ReplayFacts) => ok(await sha256(JSON.stringify([facts.keyid, facts.identifier]))),
   },
 }));
 
@@ -63,11 +62,10 @@ nonce once. `createMemoryStore` is per process; use the
 ```ts
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { Custody, Discovery, DiscoverySource, Message, PublicKey, WebBotAuth, createMemoryStore, ok, type AgentRequest, type Result, type WebBotAuthReplayFacts } from "@request-seal/core";
+import { Custody, Discovery, DiscoverySource, Message, PublicKey, WebBotAuth, createMemoryStore, ok, type AgentRequest, type Result } from "@request-seal/core";
 
 const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
 const now = () => Math.floor(Date.now() / 1000);
-const sha256 = async (text: string) => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
 const agent = generateKeyPairSync("ed25519");
 const jwk = agent.publicKey.export({ format: "jwk" });
 // Test-only unsigned snapshot; use the signed-directory default in production.
@@ -86,9 +84,9 @@ const policy = must(WebBotAuth.Policy.create({
   testKeys: "reject",                                       // Refuse published example keys (this is the default).
   content: "not_required",
   replay: {                                                 // One use per nonce, across every selected signature.
-    identifier: "nonce", namespace: new TextEncoder().encode("crawlers"), timeoutMs: 1000,
+    scope: "principal", identifier: "nonce",                // One nonce per verified agent.
+    namespace: new TextEncoder().encode("crawlers"), timeoutMs: 1000,
     store: must(createMemoryStore({ maxEntries: 100_000 })),
-    commitment: async (facts: WebBotAuthReplayFacts) => ok(await sha256(JSON.stringify([facts.profile, facts.identifier, facts.keyid, facts.agent.kind === "agent" ? facts.agent.identifier : null]))),
   },
 }));
 

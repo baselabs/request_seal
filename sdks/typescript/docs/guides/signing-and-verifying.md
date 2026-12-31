@@ -92,12 +92,13 @@ Cover `@scheme` as well as `@authority` when the scheme matters. RFC 9421 omits 
 | `keyResolver` | Which key a `keyid`, label, and tag select. Return `ok(null)` for an unknown key. The resolver's algorithm is authoritative. |
 | `freshness` | `"not_evaluated"`, or a clock, `maxAge`, `skew`, and whether `expires` is required. |
 | `content` | `"not_required"`, or which digest algorithms you accept. Every SHA-256 or SHA-512 digest the message carries must be one you listed, at least one must be present, and each is recomputed. |
-| `replay` | `"not_required"`, or a nonce commitment and a store. See [replay protection](replay-protection.md). |
+| `replay` | `"not_required"`, or a signer scope, a use identifier, and a store. See [replay protection](replay-protection.md). |
 
 On NTP-synchronized hosts, a few seconds of `skew` accommodates small clock differences; a wider window accepts older signatures.
 
 Optional members are `extraComponents` (`"allow"`, the default, or `"reject"` ), `maxSignatures` (1
-to 64, default 16), and `fieldSchemas` for Structured Fields you cover.
+to 64, default 16), `fieldSchemas` for Structured Fields you cover, and `requireIssuedFor`, the purpose
+your resolver must state for the key.
 
 `verify(message, policy, { label })` checks exactly the signature you name. It does not try every label and accept the first that passes. It returns a frozen `Verification` only after the cryptography, coverage, freshness, content, and replay layers all succeed. Calling `serializeVerification` gives the ordered, language-neutral facts if you need to log or compare them; the default JSON form hides parameters and key identifiers.
 
@@ -190,7 +191,9 @@ const exceptions: Record<string, number> = {
   "core/fields.label_in_use": 500, "core/freshness.invalid_clock": 500,
   "core/input.invalid_message": 400, "core/input.invalid_request": 400, "core/input.limit": 400, "core/input.unsupported_component": 400,
   "core/key.key_resolver_failed": 500, "core/policy.test_key_rejected": 403,
-  "core/internal.internal": 500, "core/replay.commitment_failed": 500,
+  "core/internal.internal": 500, "core/key.algorithm_mismatch": 500, "core/replay.commitment_failed": 500, "core/replay.ambiguous_replay_scope": 500,
+  "core/replay.limit": 400, "core/replay.maintenance_undeclared": 500, "core/replay.install_mismatch": 500,
+  "core/replay.maintenance_unverified": 503, "core/replay.maintenance_overdue": 503,
   "core/replay.store_failed": 503, "core/replay.store_indeterminate": 503, "core/replay.store_timeout": 503, "core/replay.store_unavailable": 503,
   "crypto/invalid_signature": 401, "crypto/invalid_data": 400, "custody/invalid_signature": 401, "custody/decryption_failed": 401,
   "discovery/revoked_key": 403, "discovery/invalid_options": 500, "discovery/invalid_source": 500, "discovery/domain_not_found": 500, "discovery/ambiguous_key_source": 500, "discovery/transport_unavailable": 500,
@@ -246,11 +249,11 @@ optional alternative to 400.
 
 | Status | Reasons |
 | --- | --- |
-| 400 | `core/fields.*`, `core/negotiation.*`, `message/*`, `structured_fields/*`, `signature_base/*`, `digest/*`, `jose/input.*`, `jose/nesting.*`, `core/content.body_unavailable`, `core/content.digest_unsupported`, `core/crypto.signature_base_failed`, `core/input.invalid_message`, `core/input.invalid_request`, `core/input.limit`, `core/input.unsupported_component`, `crypto/invalid_data`, `adapter/invalid_request`, `adapter/limit`, `adapter/body_unavailable`, `adapter/digest_conflict`, `adapter/untrusted_proxy` |
+| 400 | `core/fields.*`, `core/negotiation.*`, `message/*`, `structured_fields/*`, `signature_base/*`, `digest/*`, `jose/input.*`, `jose/nesting.*`, `core/content.body_unavailable`, `core/content.digest_unsupported`, `core/crypto.signature_base_failed`, `core/input.invalid_message`, `core/input.invalid_request`, `core/input.limit`, `core/input.unsupported_component`, `core/replay.limit`, `crypto/invalid_data`, `adapter/invalid_request`, `adapter/limit`, `adapter/body_unavailable`, `adapter/digest_conflict`, `adapter/untrusted_proxy` |
 | 401 | `core/content.*`, `core/freshness.*`, `core/key.*`, `core/policy.*`, `core/replay.*`, `discovery/*`, `jose/crypto.*`, `jose/key.*`, `core/crypto.invalid_signature`, `core/fields.missing_signature`, `core/fields.missing_signature_input`, `core/fields.no_web_bot_auth_signature`, `core/fields.unknown_label`, `crypto/invalid_signature`, `custody/invalid_signature`, `custody/decryption_failed`, `adapter/request_rejected`, `adapter/response_rejected`, `replay/late_replay` |
 | 403 | `core/binding.*`, `core/policy.test_key_rejected`, `discovery/revoked_key` |
-| 500 | `core/crypto.*`, `core/input.*`, `crypto/*`, `custody/*`, `fingerprint/*`, `adapter/*`, `core/binding.invalid_binding`, `core/binding.invalid_verification`, `core/fields.label_in_use`, `core/freshness.invalid_clock`, `core/key.key_resolver_failed`, `core/internal.internal`, `core/replay.commitment_failed`, `discovery/invalid_options`, `discovery/invalid_source`, `discovery/domain_not_found`, `discovery/ambiguous_key_source`, `discovery/transport_unavailable`, `jose/crypto.entropy_failure`, `jose/crypto.signer_failed`, `jose/input.invalid_options`, `jose/input.invalid_policy`, `jose/key.key_resolver_failed`, `replay/invalid_claim`, `replay/invalid_options`, `replay/invalid_store`, `replay/maintenance_undeclared`, `replay/install_mismatch`, `replay/externally_managed` |
-| 503 | `replay/*`, `core/replay.store_failed`, `core/replay.store_indeterminate`, `core/replay.store_timeout`, `core/replay.store_unavailable` |
+| 500 | `core/crypto.*`, `core/input.*`, `crypto/*`, `custody/*`, `fingerprint/*`, `adapter/*`, `core/binding.invalid_binding`, `core/binding.invalid_verification`, `core/fields.label_in_use`, `core/freshness.invalid_clock`, `core/key.key_resolver_failed`, `core/key.algorithm_mismatch`, `core/internal.internal`, `core/replay.commitment_failed`, `core/replay.ambiguous_replay_scope`, `core/replay.maintenance_undeclared`, `core/replay.install_mismatch`, `discovery/invalid_options`, `discovery/invalid_source`, `discovery/domain_not_found`, `discovery/ambiguous_key_source`, `discovery/transport_unavailable`, `jose/crypto.entropy_failure`, `jose/crypto.signer_failed`, `jose/input.invalid_options`, `jose/input.invalid_policy`, `jose/key.key_resolver_failed`, `replay/invalid_claim`, `replay/invalid_options`, `replay/invalid_store`, `replay/maintenance_undeclared`, `replay/install_mismatch`, `replay/externally_managed` |
+| 503 | `replay/*`, `core/replay.maintenance_unverified`, `core/replay.maintenance_overdue`, `core/replay.store_failed`, `core/replay.store_indeterminate`, `core/replay.store_timeout`, `core/replay.store_unavailable` |
 
 For core `agent_unresolved`, `timeout` and `source_unavailable` map to 503; `untrusted_agent` and
 `revoked_key` map to 403; other details map to 401.

@@ -24,8 +24,9 @@ Look up the HTTP, custody, verification and replay terms used in the SDK.
 | PublicKey | A branded, validated public key used for verification and encryption. | [Key custody](../guides/key-custody.md) |
 | Context | A deadline and cancellation signal created with `withDeadline` and passed through an operation. | [Key custody](../guides/key-custody.md#deadlines-and-cancellation) |
 | Result | Every fallible operation returns `{ ok: true, value }` or `{ ok: false, error }`. Errors carry a bounded `kind`, `reason`, and, for some kinds, `layer`. | [Error vocabulary](error-parity.md) |
-| Replay claim | One atomic record in a replay store, keyed by your namespace and commitment, that lets a signature be accepted once. | [Replay protection](../guides/replay-protection.md) |
-| Commitment | Your callback that turns authenticated facts into the 1 to 256 bytes that identify "the same request" for replay. | [Replay protection](../guides/replay-protection.md#how-it-works) |
+| Replay claim | One atomic record in a replay store, keyed by your namespace and a library or caller key, that lets a signature be accepted once. | [Replay protection](../guides/replay-protection.md) |
+| Commitment | Your callback that turns authenticated facts into the 1 to 256 bytes that identify "the same request" for replay. It replaces the library key. | [Caller keys](replay.md#caller-keys) |
+| Replay scope | The verified signer that a library replay key belongs to: a key, a principal, or a credential. | [Signer scope](replay.md#signer-scope) |
 | Replay store | A caller-owned port with atomic `claim` and `sweep`; `createMemoryStore` and the PostgreSQL `createStore` provide two. | [Replay](replay.md) |
 | Discovery source | A described location of public keys: a key directory, a JWKS URI, or a client metadata document. | [Key discovery](../guides/key-discovery.md#sources-and-key-sets) |
 | Key set | The validated keys from one discovery response, looked up by RFC 7638 thumbprint for the algorithms you allow. | [Key discovery](../guides/key-discovery.md#sources-and-key-sets) |

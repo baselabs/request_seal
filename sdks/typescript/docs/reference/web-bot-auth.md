@@ -18,6 +18,13 @@ default or explicit `"allow"` for published test material), `untagged`
 resolver receives `({label, keyid, tag}, context)` and returns a Result containing
 `{algorithm, key}` or null; the algorithm must equal one of the policy's algorithms,
 or the signature is `agent_unresolved` with detail `unknown_key`.
+
+The answer can add `issuedFor` and `credentialId` for a credential replay scope. An `issuedFor` of
+null with a `credentialId`, and any other member, are `unknown_key`. `requireIssuedFor` in the policy
+names the purpose that a held key must state; without it, a stated purpose is accepted and still
+separates credential claims. Discovery states no purpose, so a required one returns
+`key_issued_for_mismatch` at `key` for every discovered key.
+
 Construction invokes no callbacks. Each own option value is read once.
 
 Trust receives `{identifier, location, type}` and returns a Result containing a
@@ -88,10 +95,18 @@ Nested evidence records coverage only. An inner label listed in evidence may be
 untagged or unverified. Callers intersect the evidence labels with the `signatures`
 map before relying on them as verified signatures.
 
-Required replay accepts exactly one selected signature, otherwise returning
-`unexpected_signature` at `policy` after verification and before commitment or
-storage. Nested envelopes require `replay: "not_required"`. A claim runs after
-the signature, content, and nested-coverage checks succeed. The commitment callback receives one frozen
+Required replay claims once, after the signature, content, and nested-coverage checks succeed.
+A [library key policy](replay.md#library-keys) accepts several selected signatures when they share
+one signer scope and one nonce or operation. They spend one claim, kept to the greatest retention
+bound of the signatures and `maxLifetime`. Different scopes return `ambiguous_replay_scope`, and
+different uses return `replay_identity_mismatch`, both at `replay` before storage.
+
+An absent nonce returns `missing_replay_identifier` for the credential scope and
+`replay_identity_mismatch` for the others. An absent operation component returns the other reason of
+the two. This matches the reference.
+
+A policy with a `commitment` accepts exactly one selected signature and returns
+`unexpected_signature` at `policy` for more, before commitment or storage. The callback receives one frozen
 facts map: `identifier` (nonce), `algorithm`, `keyid`, `agent`, `created`,
 `expires`, and `profile: {name: "web_bot_auth", revision}`. This is the generic
 verification shape with `agent` in place of `tag`; one commitment function can
@@ -108,7 +123,7 @@ namespace or commitment output with the profile; a nonce-only commitment in a
 shared namespace collides across profiles, matching the reference. Use distinct
 caller namespaces or the [profile-aware commitment recipe](replay.md).
 The uncovered label is never included (RFC 9421 Section 7.2.5), so relabeling a
-capture cannot change its claim. Refusing multiple selected signatures prevents
+capture cannot change its claim. Refusing multiple selected signatures in the callback form prevents
 stripped or recombined captures from producing new set commitments. Hash the
 encoded facts and return a Result containing 1 to 256 commitment bytes. Retention
 is the signature's acceptance end, bounded by the clock ceiling. See [replay](replay.md).

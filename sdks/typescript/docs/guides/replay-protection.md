@@ -2,23 +2,26 @@
 
 A valid signature stays valid until it expires. Anyone who captures a signed request can send it again, and the signature still verifies. Replay protection closes that gap: each signed request is accepted once, and a second arrival is refused.
 
-You choose it per policy. RequestSeal does the cryptography and the ordering; you choose what counts as "the same request" and where claims are stored. The [replay reference](../reference/replay.md) lists every bound.
+You choose it per policy. RequestSeal does the cryptography, the claim key, and the ordering; you choose what counts as "the same request" and where claims are stored. The [replay reference](../reference/replay.md) lists every bound.
 
 ## How it works
 
-A required replay policy has five parts: `identifier: "nonce"`, a `namespace`, a `commitment` function, a `store`, and a `timeoutMs`. Verification does this, in order:
+A required replay policy names a signer `scope`, a use `identifier`, a `namespace`, a `store`, and a `timeoutMs`. Verification does this, in order:
 
 1. It checks the signature, covered components, freshness, and any required content digest. Nothing touches the store until all of those pass, so an attacker cannot fill your store with unauthenticated junk.
-2. It calls your `commitment` once with the authenticated facts: the nonce, the algorithm, the `keyid`, the tag, the created and expires times, and the profile. You return 1 to 256 bytes, usually a hash; anything else, or a throw, fails with `commitment_failed`. Together with the namespace, that is the key of the claim.
+2. It builds the claim key from the profile, the verified signer, and the nonce or operation. Neither the uncovered label nor an unverified header enters the key.
 3. It makes one atomic claim in the store. `"claimed"` means this is the first use. `"already_claimed"` becomes the error `replayed`.
 
-The claim is kept until no verifier could still accept the signature: the earlier of `expires + skew` and `created + maxAge + skew + 1`. Expiration is exclusive and the maximum age includes its last second, so those bounds leave no gap. A policy that requires replay protection must therefore set `requireExpires` or a `maxAge`, so a claim never has to live forever.
+The claim is kept as long as your policy could still accept the same use: `created + maxAge + skew + 1`. Set a `maxAge`, or a fixed `retainUntil`. With only `requireExpires`, claims are never swept.
 
-Three design choices are yours, and they matter.
+Four design choices are yours, and they matter.
 
-- **The commitment is your scope.** A nonce-only commitment treats two different keys that happen to choose the same nonce as one request. Include the `keyid` as well, as the example does, or any other authenticated fact that defines uniqueness for your service.
+- **Who the signer is.** `"key"` follows the key that verified. `"principal"` and `"credential"` follow identities your resolver returns, so a rotated key can share one history. See [trusted key facts](../reference/sign-and-verify.md#trusted-key-facts).
+- **What one use is.** `"nonce"` admits each signed attempt once. `{ operation: [...] }` admits each combination of covered values once, even when the sender signs it again with a new nonce. Include the content digest when the body defines the operation.
 - **One namespace, one freshness bound.** Repeated claims never extend a claim's retention, so mixing policies with different lifetimes in one namespace lets an old claim expire early. Use a namespace per freshness bound.
-- **A request with no nonce cannot be tracked.** A policy that requires replay protection refuses a signature without a nonce and returns `missing_replay_identifier`. Signatures from `sign` carry a random nonce by default; `WebBotAuth.sign` takes an explicit `nonce`.
+- **One namespace, one key form.** The digest encoding, the framed encoding, and your own keys never match each other. Before you change the form, stop the old verifiers and [wait for their claims to end](../reference/replay.md#change-the-key-form).
+
+A policy that requires a nonce refuses a signature without one and returns `missing_replay_identifier`. Signatures from `sign` carry a random nonce by default; `WebBotAuth.sign` takes an explicit `nonce`.
 
 ## In-process store
 
@@ -29,7 +32,7 @@ The program races twenty verifiers against one signed request: exactly one wins 
 ```ts
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { Custody, Message, Policy, PublicKey, Replay, createMemoryStore, ok, sign, verify, withDeadline, type KeyResolver, type ReplayFacts, type Result } from "@request-seal/core";
+import { Custody, Message, Policy, PublicKey, Replay, createMemoryStore, ok, sign, verify, withDeadline, type KeyResolver, type Result } from "@request-seal/core";
 
 const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
 const pair = generateKeyPairSync("ed25519");
@@ -41,14 +44,13 @@ const store = must(createMemoryStore({ maxEntries: 10_000 }));
 const components = '("@method" "@authority" "@path")';
 // Resolve the accepted key ID.
 const keyResolver: KeyResolver = () => ok({ algorithm: "ed25519", key: trusted });
-// The commitment decides what "the same request" means. Here: the same key and the same nonce.
-const commitment = async (facts: ReplayFacts) => ok(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([facts.profile, facts.keyid, facts.identifier])))));
 const clock = () => Math.floor(Date.now() / 1000);
 const policy = must(Policy.create({
   algorithms: ["ed25519"], components, keyResolver,
   freshness: { clock, maxAge: 60, skew: 5, requireExpires: true },
   content: "not_required",
-  replay: { identifier: "nonce", namespace: new TextEncoder().encode("jobs-api"), commitment, store, timeoutMs: 1000 },
+  // "The same request" means the same verified key and the same nonce.
+  replay: { scope: "key", identifier: "nonce", namespace: new TextEncoder().encode("jobs-api"), store, timeoutMs: 1000 },
 }));
 
 const request = must(await Message.request("GET", "https://api.example.com/jobs", [], ""));
@@ -68,6 +70,48 @@ assert.ok(!untracked.ok && untracked.error.kind === "core" && untracked.error.re
 // Claims are kept until their signatures can no longer verify. Sweep reclaims them afterward.
 assert.equal(must(await Replay.sweep(store, clock(), must(withDeadline()))), 0);
 assert.equal(must(await Replay.sweep(store, clock() + 3600, must(withDeadline()))), 1);
+```
+
+## Admit an operation once
+
+Name the covered components that define the operation. The program accepts one payment for a customer and refuses the same payment signed again with a new nonce. The resolver states the principal, so the history survives a key change. `Replay.key` returns the claimed bytes for support tools without making a claim.
+
+```ts
+import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { Custody, Message, Policy, PublicKey, Replay, createMemoryStore, ok, sign, verify, type KeyResolver, type Result } from "@request-seal/core";
+
+const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
+const pair = generateKeyPairSync("ed25519");
+const signer = must(await Custody.local("ed25519", pair.privateKey.export({ type: "pkcs8", format: "pem" }) as string));
+const trusted = must(await PublicKey.import(pair.publicKey.export({ format: "jwk" })));
+const components = '("@method" "@authority" "@path" "content-digest")';
+// Your key records say which customer owns the key.
+const keyResolver: KeyResolver = ({ keyid }) => ok(keyid === "client-1" ? { algorithm: "ed25519", key: trusted, replayScope: { principal: "customer-42" } } : null);
+const operation = ['"@method"', '"@authority"', '"@path"', '"content-digest"'];
+const policy = must(Policy.create({
+  algorithms: ["ed25519"], components, keyResolver,
+  freshness: { clock: () => Math.floor(Date.now() / 1000), maxAge: 60, skew: 5, requireExpires: true },
+  content: { kind: "content", algorithms: ["sha-256"], section: "headers" },
+  replay: {
+    scope: "principal", identifier: { operation }, namespace: new TextEncoder().encode("payments"),
+    store: must(createMemoryStore({ maxEntries: 10_000 })), timeoutMs: 1000,
+  },
+}));
+
+const pay = async (body: string) => {
+  const request = must(await Message.request("POST", "https://api.example.com/payments/7", [], body, { digest: ["sha-256"] }));
+  return must(await sign(request, { label: "sig", components, algorithm: "ed25519", expiresIn: 60, keyid: "client-1", digest: ["sha-256"] }, signer));
+};
+const first = await pay('{"amount":5}');
+const accepted = must(await verify(first, policy, { label: "sig" }));
+// A second signature has another nonce, but it is the same operation.
+const again = await verify(await pay('{"amount":5}'), policy, { label: "sig" });
+assert.ok(!again.ok && again.error.reason === "replayed");
+must(await verify(await pay('{"amount":6}'), policy, { label: "sig" }));
+
+const key = must(await Replay.key(first, accepted, { principal: "customer-42" }, { operation }));
+assert.equal(key.length, 32);
 ```
 
 ## PostgreSQL store
@@ -150,9 +194,20 @@ another memory store in the same isolate.
 
 ### Failure behavior
 
-A store failure never lets a request through. During verification it becomes the `core` replay error `store_unavailable`, `store_indeterminate`, `store_timeout`, or `store_failed` (a full store and any other store error report `store_failed`), and none is marked retryable. Retrying inside the library could hide a claim that did commit: an indeterminate or timed-out claim may have landed. The right response is to answer with a transient error (see [the status mapping](../guides/signing-and-verifying.md#reason-to-http-status-recommendation)) and have the client sign again.
+A store failure never lets a request through. During verification it becomes the `core` replay error `store_unavailable`, `store_indeterminate`, `store_timeout`, or `store_failed` (a full store and any other store error report `store_failed`; a store with a maintenance policy can also report the [reasons it returns](../reference/errors.md#core)), and none is marked retryable. Retrying inside the library could hide a claim that did commit: an indeterminate or timed-out claim may have landed. The right response is to answer with a transient error (see [the status mapping](../guides/signing-and-verifying.md#reason-to-http-status-recommendation)) and have the client sign again.
 
 The replay deadline is capped by the caller's `Context`. If the caller aborts during the replay stage, the error is the nonretryable `store_timeout`, because the claim may already have committed; an abort earlier in verification is the retryable `custody/deadline_exceeded`.
+
+## Share claims with Elixir
+
+A TypeScript and an Elixir service that accept the same requests must spend one claim. Give both
+the same PostgreSQL table, namespace bytes, `scope`, `identifier`, `encoding`, and freshness bound,
+and state the same principal or credential for a signer. A request that one service accepted is
+then `replayed` in the other. Use RequestSeal for Elixir 2.0.0 or later.
+
+A service that already uses a `commitment` has other keys in its table. Follow
+[change the key form](../reference/replay.md#change-the-key-form) before you switch it. The
+[replay reference](../reference/replay.md#key-bytes) lists the exact bytes.
 
 ## Several nodes
 
@@ -160,12 +215,14 @@ Sweep with a trusted clock that agrees with your verifiers. With more than one n
 
 ## Web Bot Auth
 
-Required Web Bot Auth replay accepts exactly one selected signature and returns `unexpected_signature` at `policy` for more, after verification and before any claim. Nested envelopes require `replay: "not_required"`. Your commitment receives one flat map containing `identifier` (nonce), `algorithm`, `keyid`, `agent`, `created`, `expires`, and `profile`, without the uncovered label (RFC 9421 Section 7.2.5). Generic verification uses `tag` in place of `agent`. Commit to the nonce, key ID, and agent identifier; held keys have no agent identifier. The library does not add the profile to your namespace or your commitment, so put the profile into the commitment yourself: a nonce-only commitment in a namespace shared by generic and Web Bot Auth verification lets one profile's nonce consume the other's. The program signs with a held key, verifies once, and sees the second use refused.
+The same policy form works with `WebBotAuth.Policy.create`. `scope: "principal"` uses the verified agent identifier, or the thumbprint of a held key. Several selected signatures, such as a nested envelope, spend one claim when they share one signer scope and one nonce or operation. The profile is part of the key, so a nonce used in generic verification does not consume a Web Bot Auth nonce in the same namespace.
+
+A `commitment` callback accepts one selected signature and returns `unexpected_signature` at `policy` for more. The [reference](../reference/web-bot-auth.md) lists its facts. The program signs with a held key, verifies once, and sees the second use refused.
 
 ```ts
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { Custody, Message, PublicKey, WebBotAuth, createMemoryStore, ok, type KeyResolver, type Result, type WebBotAuthReplayFacts } from "@request-seal/core";
+import { Custody, Message, PublicKey, WebBotAuth, createMemoryStore, ok, type KeyResolver, type Result } from "@request-seal/core";
 
 const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
 const now = Math.floor(Date.now() / 1000);
@@ -179,12 +236,9 @@ const policy = must(WebBotAuth.Policy.create({
   algorithms: ["ed25519"], agents: () => ok(null), unresolved: { heldKeys }, cache: null,
   freshness: { clock: () => now, maxAge: 60, skew: 5 }, content: "not_required",
   replay: {
+    scope: "principal",
     identifier: "nonce",
     namespace: new TextEncoder().encode("crawlers"),
-    // Required replay supplies one signature without its uncovered label. Put the profile in the commitment
-    // so an identical nonce under another profile in the same namespace never collides with this one.
-    commitment: async (facts: WebBotAuthReplayFacts) => ok(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(
-      JSON.stringify([facts.profile, facts.identifier, facts.keyid, facts.agent.kind === "agent" ? facts.agent.identifier : null]))))),
     store: must(createMemoryStore({ maxEntries: 10_000 })),
     timeoutMs: 1000,
   },

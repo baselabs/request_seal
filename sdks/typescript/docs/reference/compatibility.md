@@ -30,6 +30,7 @@ each 0.x minor line until 1.0; they do not imply compatibility across all 0.x mi
 - Published work, size and time ceilings, and the ability to lower configurable
   ceilings. Raising a ceiling must preserve existing behavior and security;
   lowering an accepted bound requires a compatibility boundary or security fix.
+- Library replay key bytes for the same profile, scope, identifier, encoding, and namespace.
 - Wire bytes for a given input, algorithm tokens, canonicalization, and the inputs
   verification accepts or rejects, subject to security fixes below.
 - The `Custodian`, `ReplayStore`, context, cancellation and timeout interfaces,
@@ -100,7 +101,7 @@ caller-built message under an explicit policy independently of the Fetch adapter
 | PostgreSQL replay store, with `pg` 8.23.1 | `@request-seal/core/replay-postgres` | A real PostgreSQL 18 server in CI. |
 | OpenSSH agent custody | `@request-seal/core/custody-ssh-agent` | A real `ssh-agent`, with signatures checked by OpenSSL. |
 | RequestSeal for Elixir 1.0.0 | HTTP and JWS algorithms, JWE, Web Bot Auth directories, replay claims | A [two-way exchange](../reference/reciprocity.md) in CI. |
-| RequestSeal for Elixir 2.0.0 | Shared PostgreSQL replay table | [Table creation, claims, and sweeps](reciprocity.md#shared-replay-table) in both directions. |
+| RequestSeal for Elixir 2.0.0 | Shared PostgreSQL replay table and library replay keys | [Table creation, claims, sweeps, and signed requests](reciprocity.md#shared-replay-table) in both directions. |
 | `http-message-signatures` 1.0.6 | RFC 9421 wire format | The [migration guide](../guides/migrating-from-http-message-signatures.md) tests. |
 
 ## Supported versions

@@ -107,7 +107,8 @@ diagnostics; unexpected boundary faults become `invalid_policy` at `input`.
 
 Successful verification carries the stamp in `Verification.profile` and in replay
 commitment `facts.profile`. Commitments must bind the whole stamp to distinguish
-security scopes. Default JSON and inspection include public profile metadata along
+security scopes. Library replay keys use the name and the `revision`, and the framed form adds
+`kind`; see [extension profiles shared with Elixir](replay.md#extension-profiles-shared-with-elixir). Default JSON and inspection include public profile metadata along
 with label, replay, and authorization; signature parameters require explicit access.
 `serializeVerification` uses `{name: [package, kind], ...metadata}` for extension
 facts as UTF-8 canonical JSON, preserves metadata spelling and integers, and encodes

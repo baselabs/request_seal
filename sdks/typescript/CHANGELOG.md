@@ -6,6 +6,10 @@
 
 - Let callers verify RFC 9421 and Web Bot Auth signatures before atomically spending the derived replay claim with `Replay.spend`.
 - Add `Fingerprint.digest` for one-shot framed SHA-256 and `Fingerprint.init`, `update`, and `finish` for reusable incremental states. The `node-hasher` entry point adds `createNodeFingerprintHasher` for the incremental port.
+- Build replay keys in the library. A replay policy with `scope` (`"key"`, `"principal"`, or `"credential"`) and `identifier` (`"nonce"` or `{operation: [...]}`) needs no `commitment` and claims the key bytes that RequestSeal for Elixir 2.0.0 builds. `encoding` selects a 32-byte digest or a framed key; `retainUntil` fixes the retention end. [Key bytes and rules](docs/reference/replay.md#library-keys)
+- Add `Replay.key` to build the same key from a verified message without a claim.
+- Resolver answers accept the trusted facts `issuedFor`, `credentialId`, `identity`, and `replayScope`, and policies accept `requireIssuedFor`. [Trusted key facts](docs/reference/sign-and-verify.md#trusted-key-facts)
+- Web Bot Auth accepts several selected signatures with a library replay key when they share one signer and one use. They spend one claim.
 - Add `Replay.pair` to migrate a replay policy between two stores under one deadline. A `replayPair` event reports each consulted store by position. Sweep callbacks can report `externally_managed`.
 
 ### Changed
@@ -13,6 +17,13 @@
 - PostgreSQL replay stores use a permanent cutoff row shared with RequestSeal for Elixir 2.0.0. Stop legacy writers and sweepers, migrate existing tables with `cutoffDdl`, and return the number of rows selected by follow-up reads from your autocommit `Query` function. [Migration steps](docs/guides/replay-protection.md#migrate-an-existing-postgresql-table)
 - Memory stores refuse retention ends at or below any successful sweep, including a sweep that removed zero claims. Use a fresh authenticated request with a retention end later than the cutoff.
 - `parseSignatureBase` checks covered values and their compatibility and reports `signature_base/malformed` for invalid wire input. Update matches for the previous parse reason. Oversized inputs still return `signature_base/limit`.
+- `Policy.replay` and `WebBotAuthPolicy.replay` are a union of the callback policy and `ReplayKeyPolicy`. If you read a branded policy's `commitment`, check `"commitment" in policy.replay` first. Existing callback policies keep their keys, facts, and retention.
+- `Policy` has a `requireIssuedFor` member, null by default. Add it if you compare or build that type.
+- Resolver answers with `identity` are checked instead of refused as an unknown member. Return a KeyIdentity that equals the key's identity, or omit it.
+- Verification reports `core/replay.late_replay`, `maintenance_undeclared`, `install_mismatch`, `maintenance_unverified`, and `maintenance_overdue` when a store returns them. These were `core/replay.store_failed`. Update handlers and exhaustive matches; the [status mapping](docs/guides/signing-and-verifying.md#reason-to-http-status-recommendation) lists each one.
+- The error vocabulary adds `core/key.algorithm_mismatch`, `core/key.key_issued_for_mismatch`, `core/replay.ambiguous_replay_scope`, `core/replay.replay_identity_mismatch`, and `core/replay.limit` for library keys and trusted key facts.
+- `Claim.create` and caller stores can receive a framed key of up to 1,536 bytes. If your store column or port limits keys to 256 bytes, raise the limit before you select `encoding: "framed"`.
+- A shared namespace uses one key form. To move a `commitment` policy to a library key, stop the old verifiers and wait for their claims to end. [Steps](docs/reference/replay.md#change-the-key-form)
 - `TelemetryEvent` discriminates events by name. `replayPair` events include `operation` and `position`. Account for the new event if your subscriber exhaustively handles event names.
 
 ## 0.6.0 - 2026-11-30

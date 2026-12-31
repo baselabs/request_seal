@@ -59,7 +59,9 @@ Returned by `sign`, `verify`, Web Bot Auth, Accept-Signature, and policy constru
 | `core/internal.internal` | An unexpected fault inside the library; `detail` names the bounded exception class. Not marked retryable. | Report it; the same input is not retried blindly. |
 | `core/input.unsupported_component` | Signing would cover a component it refuses (`host`, `;tr`, or `;req` on a request), or a generated base cannot be built. | Cover `@authority` instead of `host`, or fix the components. |
 | `core/key.agent_unresolved` | Web Bot Auth trust could not connect the signature to a key; `detail` says why. | See [Web Bot Auth errors](../guides/web-bot-auth.md#errors-you-will-see). |
-| `core/key.key_resolver_failed` | Your key resolver threw, returned an error, or returned a malformed entry. | Fix the resolver; return `ok(null)` for unknown keys. |
+| `core/key.algorithm_mismatch` | The resolver answer states trusted facts, and its algorithm differs from the handle's algorithm or names a purpose for a JOSE selection. | Return the algorithm of the key you resolved. |
+| `core/key.key_issued_for_mismatch` | The resolved key's `issuedFor` differs from the policy's `requireIssuedFor`, or the answer states a purpose without a public key. | Reject the request, or correct the purpose in your key records. |
+| `core/key.key_resolver_failed` | Your key resolver threw, returned an error, or returned a malformed entry; or its `identity` or `replayScope` contradicts the key or the `credentialId`. | Fix the resolver; return `ok(null)` for unknown keys. |
 | `core/key.unknown_key` | The resolver returned `ok(null)`. | Reject the request. |
 | `core/negotiation.inapplicable_component` | An Accept-Signature request names a component that cannot apply to its target. | Reject the Accept-Signature field. |
 | `core/negotiation.invalid_accept_signature` | An Accept-Signature value is malformed. | Reject the field or fix the option. |
@@ -71,11 +73,19 @@ Returned by `sign`, `verify`, Web Bot Auth, Accept-Signature, and policy constru
 | `core/policy.nested_coverage_incomplete` | An outer Web Bot Auth signature does not cover the inner signature it vouches for. | Reject the request. |
 | `core/policy.test_key_rejected` | The key is a published example key. | Reject; allow only with `testKeys: "allow"` in tests. |
 | `core/policy.unexpected_component` | The signature covers a component that `extraComponents: "reject"` refuses. | Reject unexpected coverage; change the policy only when the integration contract changes. |
-| `core/policy.unexpected_signature` | A signature lacks the `web-bot-auth` tag under `untagged: "reject"`, or required replay has more than one selected signature. | Required replay needs exactly one selected signature. Verify nested envelopes with `replay: "not_required"`. |
+| `core/policy.unexpected_signature` | A signature lacks the `web-bot-auth` tag under `untagged: "reject"`, or a replay policy with a `commitment` has more than one selected signature. | A `commitment` needs exactly one selected signature. Use a library replay key for nested envelopes. |
+| `core/replay.ambiguous_replay_scope` | The policy or `Replay.key` needs a signer scope that is absent or unusable, or the selected Web Bot Auth signatures have different scopes. | Return `replayScope`, `credentialId`, or an identifiable key from the resolver, as the policy scope requires. |
 | `core/replay.commitment_failed` | Your commitment threw or returned anything but 1 to 256 bytes. | Fix the commitment. |
-| `core/replay.missing_replay_identifier` | Replay protection is required and the signature has no nonce. | The sender adds a nonce. |
+| `core/replay.install_mismatch` | The store reports that its target belongs to another install or lacks a required database object. | Fix the store's installation. |
+| `core/replay.late_replay` | The store refused a claim whose retention window has ended. | Reject the request; the sender can sign again. |
+| `core/replay.limit` | A framed replay key would exceed 1,536 bytes. | Use the digest encoding, or name fewer or shorter operation components. |
+| `core/replay.maintenance_overdue` | The store reports that its maintenance is overdue. | Run the store's maintenance, then accept new claims. |
+| `core/replay.maintenance_undeclared` | The store reports that no live maintenance registration exists. | Register the store's maintenance. |
+| `core/replay.maintenance_unverified` | The store reports that its maintenance lacks a current verified result. | Verify the store's maintenance. |
+| `core/replay.missing_replay_identifier` | Replay protection is required and the signature has no nonce, or a component of the operation identity is absent. | The sender adds a nonce, or covers and sends every operation component. |
+| `core/replay.replay_identity_mismatch` | Selected Web Bot Auth signatures name different uses, or one lacks the nonce or operation value the scope requires. | The sender signs every selected signature with one nonce and one operation. |
 | `core/replay.replayed` | The signature was already used. | Reject the request. |
-| `core/replay.retention_exceeded` | The claim would have to be kept past the largest supported time (253,402,300,799), during verification or from `Replay.retainUntil`. | Reject; the signature's window is too long. |
+| `core/replay.retention_exceeded` | The claim would have to be kept past the largest supported time (253,402,300,799), or the policy's `retainUntil` ends before the signature does. | Reject; shorten the signature window or move `retainUntil` later. |
 | `core/replay.store_failed` | The replay store failed or is full; the claim may or may not have landed. | Answer with a transient error; the sender signs again. |
 | `core/replay.store_indeterminate` | The replay claim result was lost; it may have committed. | Answer with a transient error; the sender signs again. |
 | `core/replay.store_timeout` | The replay claim ran out of time; it may have committed. | Answer with a transient error; the sender signs again. |

@@ -1,16 +1,120 @@
 # Replay protection
 
-Required replay is an explicit Policy choice: `{identifier: "nonce", namespace,
-commitment, store, timeoutMs}` with bounded freshness. Verification authenticates
-all required layers before calling commitment once and claiming once by default.
-Commitment receives frozen `{identifier, algorithm, keyid, tag, created, expires,
-profile}` without the signature label. Return `Result<Uint8Array>` with 1 to 256
-bytes. Namespace also contains 1 to 256 bytes. A namespace must use one freshness
-bound; duplicate claims never extend retention. The caller defines security scope
-and uniqueness. For interoperability, independently encode the same exact UTF-8
-identifier and SHA-256 it in both languages, with identical namespace bytes. This
-recipe suits only callers whose authenticated identifier defines their entire
-uniqueness scope; include additional authenticated facts when their scope needs them.
+Look up the replay policy forms, key bytes, retention, stores, and refusals. The
+[replay guide](../guides/replay-protection.md) shows complete programs.
+
+Required replay needs bounded freshness: `requireExpires: true` or a `maxAge`. Verification
+authenticates every required layer, builds one key, and claims it once by default. The key is
+either built by the library or returned by your `commitment` callback. A policy holds one form.
+
+## Library keys
+
+`{scope, identifier, namespace, store, timeoutMs, encoding?, spend?, retainUntil?}` selects a
+library key. RequestSeal for Elixir 2.0.0 builds the same bytes from the same facts, so services
+in both languages can share one table. The policy must be a plain object with own data
+properties: an accessor, an inherited member, or an unknown member returns `invalid_policy`.
+
+| Member | Values |
+| --- | --- |
+| `scope` | `"key"`: the key that verified the signature. `"principal"` or `"credential"`: the trusted identity your resolver returns. |
+| `identifier` | `"nonce"`, or `{operation: [...]}` with 1 to 64 distinct canonical component identifiers such as `'"@method"'`. The policy's `components` must include each one. `"signature"` and `"signature-input"` are refused in every form. |
+| `namespace` | 1 to 256 bytes that name the trust boundary. |
+| `store`, `timeoutMs` | The claim store, and 1 to 300,000 milliseconds for the key and the claim together. |
+| `encoding` | `"digest"` (default) or `"framed"`. |
+| `spend` | `"verification"` (default) or `"caller"`. |
+| `retainUntil` | A fixed exclusive retention end, 1 to 253,402,300,799 Unix seconds. |
+
+A nonce holds 1 to 1,024 bytes. An operation identity is the ordered list of components with the
+values that the signature covers, so another order is another operation. A covered body needs its
+digest field in the operation and a required content check.
+
+### Signer scope
+
+`"key"` identifies a public key by its RFC 7638 members and a symmetric handle by the identity its
+custodian states. A handle with an asymmetric key must export its public key, and that key must
+verify the same signature. A verifier function and a handle with an unknown identity have no key
+scope, so they return `ambiguous_replay_scope`.
+
+`"principal"` and `"credential"` come from the [resolver answer](sign-and-verify.md#trusted-key-facts).
+Strings are encoded as UTF-8, the encoding of Elixir string literals. Web Bot Auth takes the
+principal from the verified agent identifier or the held key's thumbprint, and the credential from
+the held-key answer.
+
+### Key bytes
+
+`LP(x)` is the byte length of `x` as a four-byte big-endian integer, followed by `x`.
+
+```text
+digest = SHA-256("request-seal replay v1" || LP(profile) || LP(scope) || LP(identity))
+framed = "request-seal replay framed v1" || LP(namespace) || LP(profile) || LP(scope) || LP(identity)
+```
+
+| Part | Digest | Framed |
+| --- | --- | --- |
+| RFC 9421 profile | `rfc9421` | The same |
+| Web Bot Auth profile | `web_bot_auth/` and the revision | `web_bot_auth`, `LP(revision)` |
+| Extension profile | `package/name`, then `/` and `revision` when it is a string | `extension`, `LP(package)`, `LP(name)`, `LP(member kind)`, `LP(member revision)` |
+| Public key scope | `key`, `LP("public")`, `LP(RFC 7638 thumbprint)` | `key`, `LP("public")`, `LP(SPKI DER)` |
+| Symmetric key scope | `key`, `LP("symmetric")`, `LP(identity)` | The same |
+| Principal scope | `principal`, `LP(principal)` | The same |
+| Credential scope | `credential`, `LP(purpose)`, `LP(credential)` | The same |
+| Nonce identity | `nonce`, `LP(nonce)` | The same |
+| Operation identity | `operation`, then `LP(identifier ": " value)` for each component | `operation`, then `LP(identifier)`, `LP(value)` for each component |
+
+An absent purpose is the byte `00`; a purpose is `01` followed by its name. A framed member is `00`
+when absent or null, `01` and the name for a boolean, `02` and the bytes for a string, and `03` and
+the decimal digits for an integer. A digest key holds 32 bytes and does not contain the namespace,
+which the store holds beside it. A framed key holds at most 1,536 bytes; a longer one returns
+`core/replay.limit`.
+
+### Extension profiles shared with Elixir
+
+A string `kind` or `revision` in a TypeScript stamp equals an Elixir binary. Elixir treats an atom
+differently: a framed key tags it as a name, and a digest key leaves it out. An extension that
+stores `revision: :v1` there therefore builds another key than `revision: "v1"` here. Use binaries
+for both members in an Elixir extension that shares a table.
+
+The digest form reads only a string `revision`. Stamps that differ in an integer revision or in
+`kind` share one digest key; use the framed form to separate them.
+
+### Build a key without a claim
+
+`Replay.key(message, verification, scope, identifier, {encoding?, namespace?, fieldSchemas?})`
+returns the key bytes for a message you verified. It verifies nothing and claims nothing. `scope`
+is `{principal}`, `{credential, purpose?}`, or `"namespace"`. The last one needs the framed
+encoding and a namespace. A digest key takes no `namespace`.
+
+Pass the same `fieldSchemas` as the policy. Malformed arguments return `core/input.invalid_options`.
+An unusable scope value returns `ambiguous_replay_scope`, and an absent nonce or component returns
+`missing_replay_identifier`, both at `replay`.
+
+### Retention of library keys
+
+A library key is kept to the policy bound, because a sender can sign one operation again with a
+later expiration. The end is `created + maxAge + skew + 1`; Web Bot Auth also applies
+`created + maxLifetime + skew` and keeps the earlier one. A policy with neither bound keeps the claim
+until 253,402,300,799, so sweeps never remove it. Set `maxAge` or `retainUntil` to let claims expire.
+
+`retainUntil` replaces that end. A signature that stays valid past it returns `retention_exceeded`
+before any store call.
+
+### Change the key form
+
+Use one key form in a namespace: one encoding, or one callback recipe. The forms never match each
+other, so a request spent under one form is new under another. To change the form, scope, or
+namespace, stop every verifier that uses the old one, then wait until its last claim has reached its
+retention end before you admit requests again. For a callback key that is at most
+`maxAge + skew + 1` seconds, or the latest accepted `expires` plus `skew` without a `maxAge`.
+
+## Caller keys
+
+`{identifier: "nonce", namespace, commitment, store, timeoutMs, spend?}` calls your function for
+the key. Use it to keep an existing table's keys or to build a key the library does not define.
+Commitment receives frozen `{identifier, algorithm, keyid, tag, created, expires, profile}` without
+the signature label. Return `Result<Uint8Array>` with 1 to 256 bytes.
+
+The caller defines security scope and uniqueness. A namespace must use one freshness bound:
+duplicate claims never extend retention. A caller key is kept until its signature ends.
 
 ## Spend a claim after checking the request
 
@@ -32,12 +136,11 @@ retention; `Replay.retainUntil`, `Replay.sweep`, and `createMemoryStore` return
 when the end is past 253,402,300,799; `createReplayStore`, the PostgreSQL `createStore`, and `ddl` return
 `replay/invalid_store` for a malformed port or table name; stores return `store_unavailable`, `store_indeterminate`, `store_timeout`,
 `store_failed`, or `store_full`. During verification, a commitment that throws or
-returns anything but 1 to 256 bytes is `core/replay.commitment_failed`, a repeat is
-`core/replay.replayed`, and store errors become `core/replay.store_unavailable`,
-`store_indeterminate`, `store_timeout`, or `store_failed`. The [error vocabulary](error-parity.md) lists all of them.
+returns unusable bytes is `core/replay.commitment_failed`, a repeat is
+`core/replay.replayed`, and store errors become `core/replay` reasons. The [error vocabulary](error-parity.md) lists all of them.
 
 The library passes the profile to commitment but does not prefix the namespace
-or commitment output. This matches the reference: a nonce-only commitment in a
+or commitment output. Library keys include the profile without this step. This matches the reference: a nonce-only commitment in a
 shared namespace collides across generic verification and Web Bot Auth. Separate
 profiles with distinct caller namespaces or encode the whole stamp inside the
 commitment, including every extension metadata key and value. Name and revision
@@ -69,13 +172,14 @@ values from the authenticated stamp, rather than the conversion in
 Include stable authenticated key and agent identities in that encoding when they
 define the caller's uniqueness scope. Use the same encoding and namespace for
 every verifier of that scope. A profile-aware claim still rejects repeats within
-its own profile. Required Web Bot Auth replay accepts exactly one selected signature and omits its
+its own profile. With a callback, Web Bot Auth accepts exactly one selected signature and omits its
 uncovered label; multiple selected signatures return `unexpected_signature` at
-`policy` after verification, before commitment or storage. Nested envelopes require
-`replay: "not_required"`. See [Web Bot Auth](web-bot-auth.md) for the facts.
+`policy` after verification, before commitment or storage. See [Web Bot Auth](web-bot-auth.md) for the facts.
 
 `Claim.create({namespace, key, retainUntil})` returns a frozen, privately branded
-claim with copied byte getters. Retention is integer Unix seconds from
+claim with copied byte getters. A key holds 1 to 256 bytes. A longer key, up to 1,536 bytes, must
+be a complete framed library key that carries the claim's own namespace; anything else returns
+`invalid_claim`. Retention is integer Unix seconds from
 −9,223,372,036,854,775,808 through 253,402,300,799, matching the reference claim
 domain. Use safe integer numbers or bigint for exact ends outside the safe number
 range. Negative ends are valid already-expired claims. `Replay.retainUntil({created, expires, maxAge, skew})` computes
@@ -98,13 +202,13 @@ bigint end arrives only from a direct `Claim.create`; the ReplayStore type remai
 "timeout" | "full" | "failure"}`; claim and sweep map these to `store_unavailable`,
 `store_indeterminate`, `store_timeout`, `store_full`, and `store_failed`. Library replay errors remain
 accepted; all other error values map to `store_failed`. Required verification
-preserves unavailable, indeterminate, and timeout; full and other store failures become
-`core/replay.store_failed`. All these errors are nonretryable.
+preserves unavailable, indeterminate, timeout, and the refusals below; full and other store failures
+become `core/replay.store_failed`. All these errors are nonretryable.
 
 Claim callbacks can also return `late_replay`, `maintenance_undeclared`,
 `install_mismatch`, `maintenance_unverified`, or `maintenance_overdue`. Direct
-claims and pairs preserve these reasons from a store with a separate admission
-or maintenance policy.
+claims, pairs, and verification preserve these reasons from a store with a separate
+admission or maintenance policy.
 
 `Replay.pair(destination, retiring)` returns an atomic replay port for a store
 transition. A claim must be new in both stores under one deadline. The destination

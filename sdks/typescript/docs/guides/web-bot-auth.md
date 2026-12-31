@@ -132,12 +132,13 @@ assert.ok(!refused.ok && refused.error.kind === "core" && refused.error.reason =
 | `agents` | Callback `({ identifier, location, type }) => Result` returning a `DiscoverySource`, a fresh `KeySet`, or `null` to refuse. |
 | `cache` | A caller-owned discovery cache, or `null` when `agents` returns key sets. |
 | `freshness` | `{ clock, maxAge, skew }`. Expiry is always required. |
-| `content`, `replay` | As for generic policies. Required replay accepts exactly one selected signature and claims its covered facts, without the label. More selected signatures return `unexpected_signature` at `policy` after verification; nested envelopes require `replay: "not_required"`. See [replay protection](replay-protection.md). |
+| `content`, `replay` | As for generic policies. Several selected signatures spend one claim when they share one signer and one use. A `commitment` callback accepts one selected signature. See [replay protection](replay-protection.md). |
 | `components` | Extra coverage to require. Default `"()"`; authority or target URI coverage is always required. |
 | `maxLifetime` | 1 to 604,800 seconds, default 86,400. |
 | `testKeys` | `"reject"` (default) refuses published example keys; `"allow"` is for tests. |
 | `untagged` | `"ignore"` (default) records labels that are not Web Bot Auth in `ignored`; `"reject"` refuses them. |
-| `unresolved` | `"reject"` (default), or `{ heldKeys }` to pin keys: a resolver called with `{ label, keyid, tag }` and the Context that returns `{ algorithm, key }` with an `algorithm` from `algorithms`, or `null`. |
+| `unresolved` | `"reject"` (default), or `{ heldKeys }` to pin keys: a resolver called with `{ label, keyid, tag }` and the Context that returns `{ algorithm, key }` with an `algorithm` from `algorithms`, or `null`. The answer can add `issuedFor` and `credentialId`. |
+| `requireIssuedFor` | The purpose a held key must state. Default null. Discovered keys state none, so a purpose refuses them. |
 | `maxSignatures` | 1 to 64 signatures per message, default 16. |
 | `fieldSchemas` | Structured Fields schemas for covered fields, by lowercase name. |
 
@@ -145,24 +146,19 @@ assert.ok(!refused.ok && refused.error.kind === "core" && refused.error.reason =
 
 ### Required replay
 
-The commitment receives one flat facts map: `identifier` (the nonce), `algorithm`,
-`keyid`, `agent`, `created`, `expires`, and `profile`. Generic verification uses
-the same shape with `tag` in place of `agent`. Agent facts contain `kind`,
-`identifier`, `type`, `origin`, and `thumbprint`; held keys contain only `kind`
-and `thumbprint`, with no agent identifier. Within your namespace, commit to
-the nonce, key ID, and agent identifier. Excluding provenance, fetch time and
-cache revision keeps a claim stable across directory refreshes. The label never
-enters the facts (RFC 9421 Section 7.2.5).
+Name the signer with `scope` and the use with `identifier`; the library builds the key and claims it
+once. `scope: "principal"` uses the verified agent identifier, or the thumbprint of a held key. The
+key contains the profile, so an equal nonce under generic verification is a separate claim in the
+same namespace. Changing the uncovered label does not change the claim (RFC 9421 Section 7.2.5).
 
-This program uses one commitment function for generic and Web Bot Auth verification.
-The profile separates their claims in the shared namespace. The explicit held-key
-policy trusts only its pinned public key and does not attribute an agent URL.
+This program verifies one request once, then accepts the same nonce under the generic profile. The
+explicit held-key policy trusts only its pinned public key and does not attribute an agent URL. For
+custom key bytes, see [caller keys](../reference/replay.md#caller-keys).
 
 ```ts
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { Custody, Message, Policy, PublicKey, WebBotAuth, createMemoryStore, ok, sign, verify,
-  type ReplayFacts, type WebBotAuthReplayFacts, type Result } from "@request-seal/core";
+import { Custody, Message, Policy, PublicKey, WebBotAuth, createMemoryStore, ok, sign, verify, type Result } from "@request-seal/core";
 
 const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
 const pair = generateKeyPairSync("ed25519");
@@ -170,12 +166,7 @@ const key = must(await PublicKey.import(pair.publicKey.export({ format: "jwk" })
 const keyid = must(await key.thumbprint());
 const signer = must(await Custody.local("ed25519", pair.privateKey.export({ type: "pkcs8", format: "pem" }) as string));
 const now = Math.floor(Date.now() / 1000);
-const commitment = async (facts: ReplayFacts | WebBotAuthReplayFacts) => {
-  const agentIdentifier = "agent" in facts && facts.agent.kind === "agent" ? facts.agent.identifier : null;
-  const encoded = JSON.stringify([facts.profile, facts.identifier, facts.keyid, agentIdentifier]);
-  return ok(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(encoded))));
-};
-const replay = { identifier: "nonce", namespace: new TextEncoder().encode("agents"), commitment,
+const replay = { scope: "key", identifier: "nonce", namespace: new TextEncoder().encode("agents"),
   store: must(createMemoryStore({ maxEntries: 10_000 })), timeoutMs: 1000 };
 const keyResolver = ({ keyid: id }: { keyid: string | null }) => ok(id === keyid ? { algorithm: "ed25519" as const, key } : null);
 const freshness = { clock: () => now, maxAge: 60, skew: 5 };
@@ -209,7 +200,7 @@ try {
 
 `WebBotAuth.sign(message, spec, signer, options)` takes a request message and a spec with `label`, `agent: { location, type }`, the agent's public `key`, `algorithm`, explicit `created` and `expires` times, a `nonce` (1 to 1,024 characters, or `null`), and optional extra `components`. Options are `fieldSchemas` and `context`. The signer is a key handle or a signing function. Signing derives the key ID from the key, adds the `Signature-Agent` member, covers `@authority` and that label's `signature-agent` member, and stamps the parameters in the order the draft expects. Lifetimes are positive and at most 86,400 seconds. A conflicting existing `Signature-Agent` member is refused before the signing key is touched.
 
-Include a fresh `nonce` whenever the site may require replay protection; a `null` nonce signs without one and a site that requires replay refuses it with `missing_replay_identifier`.
+Include a fresh `nonce` whenever the site may require replay protection; a `null` nonce signs without one and a site that requires a nonce refuses it with `replay_identity_mismatch` or `missing_replay_identifier`.
 
 ## Errors you will see
 
@@ -219,7 +210,8 @@ Include a fresh `nonce` whenever the site may require replay protection; a `null
 | `invalid_signature_agent` | The `Signature-Agent` field breaks the draft's dictionary rules. The detail is `invalid_dictionary`, `invalid_member`, `duplicate_member`, or `legacy_string` (the old string form). |
 | `invalid_keyid` | The `keyid` is not an RFC 7638 thumbprint. |
 | `missing_required_component` | The signature covers neither `@authority` nor `@target-uri`, or omits its own `signature-agent` member. |
-| `unexpected_signature` | The policy sets `untagged: "reject"` and a signature lacks the `web-bot-auth` tag, or required replay found more than one selected signature. |
+| `unexpected_signature` | The policy sets `untagged: "reject"` and a signature lacks the `web-bot-auth` tag, or a policy with a `commitment` found more than one selected signature. |
+| `ambiguous_replay_scope`, `replay_identity_mismatch` | The selected signatures name different signers or different uses. |
 | `lifetime_exceeded` | `expires` minus `created` is longer than `maxLifetime`. |
 | `nested_coverage_incomplete` | An outer signature does not cover the inner signature and its components. |
 | `test_key_rejected` | The key is a published example key. |
