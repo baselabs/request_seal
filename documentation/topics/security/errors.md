@@ -13,7 +13,9 @@ request. Install RequestSeal to run them.
 
 ## Read an error
 
-Every failure is a bounded struct with a closed `reason` atom. No error carries request bytes, key material, key IDs, URLs, or exception text, so you can log the fields below without redaction.
+These error structs have a closed `reason` atom. They omit request bytes, key material, key IDs,
+URLs, and exception text. Check the operation's contract for other results, such as
+`VerificationRecord.decode/1` returning `{:error, :invalid_record}`.
 
 | Struct | Returned by | Fields to use | Retryable |
 | --- | --- | --- | --- |
@@ -28,7 +30,7 @@ Every failure is a bounded struct with a closed `reason` atom. No error carries 
 Each struct's module documentation lists every reason with its meaning. For `RequestSeal.Error`,
 match `layer` first: it names the check that rejected the message (`:input`, `:fields`, `:policy`,
 `:key`, `:crypto`, `:content`, `:freshness`, `:replay`, `:negotiation`, `:binding`,
-`:profile`, or `:internal` ), and `reason` names the rule. A `:signing_failed` error keeps the
+`:profile`, `:quorum`, or `:internal`), and `reason` names the rule. A `:signing_failed` error keeps the
 custody failure in `source`; an adapter's `:request_rejected` or `:response_rejected` keeps the
 core error in `source`.
 
@@ -69,12 +71,10 @@ default inspection already hides them.
 
 ## Observe with telemetry
 
-RequestSeal emits a versioned `:telemetry` contract (`RequestSeal.Telemetry` documents every event
-name and key): a stop event for `RequestSeal.verify/3` and Web Bot Auth verification with `outcome`,
-`reason`, `layer`, and `detail`, plus a claim event for every replay commitment and a stop
-event for the shared custody signing path. Metadata carries only closed reason and layer atoms,
-never labels, key IDs, URLs, or bytes, so a handler can record it unredacted. Attach a named module
-function; `:telemetry` warns that anonymous handlers carry a performance penalty:
+`RequestSeal.Telemetry` documents the event names, event-specific measurements, and bounded metadata.
+A verification stop event carries `outcome`, `reason`, `layer`, and `detail`. Replay, idempotency,
+custody, and JOSE events have their own fields. Match the event name before extracting its
+measurements. Attach a named module function to avoid the anonymous handler overhead:
 
 ```elixir
 defmodule MyApp.RequestSealTelemetry do

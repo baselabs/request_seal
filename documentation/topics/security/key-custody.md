@@ -170,10 +170,10 @@ while an agent socket for another key is slow.
 
 `Custody.sign/3`, `verify/4`, and `unwrap/3` bound work with `timeout:` (1 to 300,000 ms, default
 5,000). Monitored workers terminate on deadlines and caller cancellation; cancellation cannot revoke
-external work already accepted by a peer. HMAC secret verification stays inside custody; key
-equivalence for shared secrets is an explicit nonsecret custodian value, never derived by
-RequestSeal. Public-key resolution does not expose private material. Custodians are trusted code and
-must propagate deadlines and keep secrets out of logs.
+external work already accepted by a peer. HMAC secret verification stays inside custody. For key
+equivalence, use a custodian-supplied identity or ask custody for a tagged identity under a trusted
+salt. Public-key resolution does not expose private material. Custodians must propagate deadlines
+and keep secrets out of logs.
 
 Signing and verification also accept per-call `max_bytes:`: an integer from 1 through 16,777,216, with
 the existing 1,048,576-byte default. Bytes over the selected value return `:invalid_data` before the
