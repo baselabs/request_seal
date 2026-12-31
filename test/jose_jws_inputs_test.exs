@@ -171,7 +171,8 @@ defmodule RequestSeal.JOSE.JWSInputsTest do
     payload = <<0, 255, 46, 10>>
     policy = ed25519_policy(public)
     {observed, ref} = observe_resolution(policy)
-    expected = put_in(observed.protected.expected, %{"typ" => "JOSE"})
+    protected = %{expected: %{"typ" => "JOSE"}, permitted: ["kid"], embedded_key: :refuse}
+    expected = %{observed | protected: protected}
     matching = sign_ed25519(seed, ~s({"alg":"EdDSA","typ":"JOSE"}), payload)
 
     assert {:ok, %Result{payload: ^payload}} = JWS.verify(matching, expected)
