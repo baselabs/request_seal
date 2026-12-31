@@ -10,11 +10,11 @@ defmodule RequestSeal.Idempotency.ETS do
 
   alias RequestSeal.Custody.Context
   alias RequestSeal.Idempotency
-  alias RequestSeal.Idempotency.{Record, Reservation}
+  alias RequestSeal.Idempotency.{Record, Reservation, Store}
   alias RequestSeal.Replay
 
   @doc """
-  Start a local store with required `:max_entries` capacity (1 to 10,000).
+  Start a local store with required `:max_entries` capacity (1 to 10,000,000).
   The optional zero-arity `:clock` returns trusted Unix seconds from
   0 through 253,402,300,799. It defaults to the system Unix clock. The
   store uses its latest observed time if the clock moves backward. The clock
@@ -25,7 +25,7 @@ defmodule RequestSeal.Idempotency.ETS do
     with true <- Keyword.keyword?(opts),
          keys = Enum.sort(Keyword.keys(opts)),
          true <- keys in [[:max_entries], [:clock, :max_entries]],
-         max when is_integer(max) and max in 1..10_000 <- opts[:max_entries],
+         max when is_integer(max) and max in 1..10_000_000 <- opts[:max_entries],
          clock when is_function(clock, 0) <- Keyword.get(opts, :clock, &system_clock/0) do
       GenServer.start_link(__MODULE__, {max, clock})
     else
@@ -38,8 +38,9 @@ defmodule RequestSeal.Idempotency.ETS do
   defp system_clock, do: System.system_time(:second)
 
   @doc "Build the store reference for `RequestSeal.Idempotency`."
-  @spec store(pid()) :: RequestSeal.Idempotency.store()
-  def store(pid) when is_pid(pid), do: {__MODULE__, pid}
+  @spec store(pid()) :: Store.t()
+  def store(pid) when is_pid(pid) and node(pid) == node(),
+    do: %Store{adapter: __MODULE__, ref: pid}
 
   @impl RequestSeal.Idempotency
   def reserve(pid, record, context) do
@@ -49,8 +50,10 @@ defmodule RequestSeal.Idempotency.ETS do
   end
 
   @impl RequestSeal.Idempotency
+  def store(_pid, %Record{}, _response, _context), do: :not_reserved
+
   def store(pid, reservation, response, context) do
-    if Idempotency.valid_reservation?(reservation) and Idempotency.response?(response),
+    if Reservation.valid?(reservation) and is_binary(response),
       do: call(pid, {:store, reservation, response}, context),
       else: {:error, :failure}
   end
@@ -85,7 +88,7 @@ defmodule RequestSeal.Idempotency.ETS do
   defp valid_request?({:reserve, record}), do: Record.valid?(record)
 
   defp valid_request?({:store, reservation, response}),
-    do: Idempotency.valid_reservation?(reservation) and Idempotency.response?(response)
+    do: Reservation.valid?(reservation) and match?({:ok, _}, Idempotency.decode_response(response))
 
   defp valid_request?({:sweep, now}), do: is_integer(now) and now in 0..253_402_300_799
   defp valid_request?(_), do: false
@@ -105,7 +108,7 @@ defmodule RequestSeal.Idempotency.ETS do
   end
 
   defp perform({:reserve, record}, %{now: now})
-       when record.now > now or record.lease_until <= now or record.retain_until <= now,
+       when record.now > now or record.in_progress_until <= now or record.retain_until <= now,
        do: :expired
 
   defp perform({:reserve, %Record{} = record}, %{table: table, max: max, now: now}) do
@@ -173,7 +176,7 @@ defmodule RequestSeal.Idempotency.ETS do
 
     :ets.insert(
       table,
-      {key, retention, record.fingerprint, record.lease_until, {:pending, token}}
+      {key, retention, record.fingerprint, record.in_progress_until, {:pending, token}}
     )
 
     {:reserved, token}

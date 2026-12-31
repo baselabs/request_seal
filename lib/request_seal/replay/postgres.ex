@@ -371,7 +371,8 @@ if Code.ensure_loaded?(Postgrex) do
       end
     end
 
-    defp transaction(conn, context, operation) do
+    @doc false
+    def transaction(conn, context, operation) do
       case Context.remaining(context) do
         0 -> {:error, :timeout}
         remaining -> transaction(conn, context, operation, remaining, :atomics.new(1, []))
@@ -429,7 +430,8 @@ if Code.ensure_loaded?(Postgrex) do
       _, _ -> {:error, :failure}
     end
 
-    defp query(conn, sql, params, context) do
+    @doc false
+    def query(conn, sql, params, context) do
       case Context.remaining(context) do
         0 ->
           {:error, :timeout}

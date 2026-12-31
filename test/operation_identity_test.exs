@@ -4,6 +4,13 @@ defmodule RequestSeal.OperationIdentityTest do
   alias RequestSeal.{Custody.Local, Idempotency, Journal, Message, Policy, Replay}
 
   @now 1_760_000_000
+  @journal_options [
+    namespace: "orders",
+    operation_key: ~s["create-1"],
+    retain_until: @now + 120,
+    now: @now
+  ]
+  @timeout [timeout: 1_000]
   @components ~s[("@method" "@target-uri" "content-digest" "idempotency-key")]
 
   setup do
@@ -15,37 +22,38 @@ defmodule RequestSeal.OperationIdentityTest do
   end
 
   test "a new signed attempt recovers the response and a changed body conflicts", ctx do
-    journal = start_supervised!({Journal, max_entries: 2})
-    store = start_supervised!({Idempotency.ETS, max_entries: 2, clock: fn -> @now end})
+    journal = Journal.ETS.store(start_supervised!({Journal.ETS, max_entries: 2}))
+    store =
+      {Idempotency.ETS, max_entries: 2, clock: fn -> @now end}
+      |> start_supervised!()
+      |> Idempotency.ETS.store()
     replay = start_supervised!({Replay.ETS, max_entries: 8})
     opts = [namespace: "orders", principal: "account", now: @now, retention: 120]
 
-    assert :recorded = Journal.record(journal, "orders", message("first"))
-    assert :already_recorded = Journal.record(journal, "orders", message("first"))
-    assert :conflict = Journal.record(journal, "orders", message("different"))
+    assert {:ok, entry} = Journal.entry(message("first"), @journal_options)
+    assert {:ok, different} = Journal.entry(message("different"), @journal_options)
+    assert :recorded = Journal.record(journal, entry, @timeout)
+    assert :already_recorded = Journal.record(journal, entry, @timeout)
+    assert :conflict = Journal.record(journal, different, @timeout)
 
     assert {:ok, first} =
-             Journal.reissue(journal, "orders", "create-1", spec("primary"), ctx.signer,
-               clock: fn -> @now end
-             )
+             Journal.reissue(journal, "orders", entry.operation_key, signing(ctx, "primary"))
 
     assert {:ok, retry} =
-             Journal.reissue(journal, "orders", "create-1", spec("alias"), ctx.signer,
-               clock: fn -> @now end
-             )
+             Journal.reissue(journal, "orders", entry.operation_key, signing(ctx, "alias"))
 
     refute first.fields == retry.fields
 
     policy = policy(ctx.key, replay, :nonce)
     caller = put_in(policy.replay[:spend], :caller)
-    assert {:error, %{reason: :invalid_policy}} = Idempotency.prepare(first, caller, "sig", opts)
+    assert {:error, %{reason: :invalid_options}} = Idempotency.prepare(first, caller, "sig", opts)
     assert {:ok, record} = Idempotency.prepare(first, policy, "sig", opts)
     assert {:error, %{reason: :replayed}} = Idempotency.prepare(first, policy, "sig", opts)
 
     assert {:reserved, reservation} =
-             Idempotency.reserve({Idempotency.ETS, store}, record, timeout: 1000)
+             Idempotency.reserve(store, record, timeout: 1000)
 
-    assert :in_progress = Idempotency.reserve({Idempotency.ETS, store}, record, timeout: 1000)
+    assert :in_progress = Idempotency.reserve(store, record, timeout: 1000)
 
     response = %{
       status: 201,
@@ -54,7 +62,7 @@ defmodule RequestSeal.OperationIdentityTest do
     }
 
     assert :stored =
-             Idempotency.store({Idempotency.ETS, store}, reservation, response,
+             Idempotency.store(store, reservation, response,
                timeout: 1000,
                allow_headers: ["content-type", "set-cookie"]
              )
@@ -63,7 +71,7 @@ defmodule RequestSeal.OperationIdentityTest do
     assert same.fingerprint == record.fingerprint
 
     assert {:stored, %{body: "created", status: 201, headers: [{"content-type", "text/plain"}]}} =
-             Idempotency.reserve({Idempotency.ETS, store}, same, timeout: 1000)
+             Idempotency.reserve(store, same, timeout: 1000)
 
     assert {:ok, changed} =
              RequestSeal.sign(message("different"), spec("primary"), ctx.signer,
@@ -71,12 +79,42 @@ defmodule RequestSeal.OperationIdentityTest do
              )
 
     assert {:ok, conflict} = Idempotency.prepare(changed, policy, "sig", opts)
-    assert :conflict = Idempotency.reserve({Idempotency.ETS, store}, conflict, timeout: 1000)
+    assert :conflict = Idempotency.reserve(store, conflict, timeout: 1000)
 
     assert {:reserved, _} =
-             Idempotency.reserve({Idempotency.ETS, store}, %{same | principal: "another"},
+             Idempotency.reserve(store, %{same | principal: "another"},
                timeout: 1000
              )
+  end
+
+  test "outer whitespace refuses idempotency before spending the nonce", ctx do
+    replay = start_supervised!({Replay.ETS, max_entries: 8})
+    policy = policy(ctx.key, replay, :nonce)
+    opts = [namespace: "orders", principal: "account", now: @now, retention: 120]
+
+    for {name, reason} <- [
+          {"idempotency-key", :invalid_idempotency_key},
+          {"content-digest", :content_not_checked}
+        ] do
+      for put_ows <- [&(" " <> &1), &(&1 <> "\t")] do
+        assert {:ok, signed} =
+                 RequestSeal.sign(message("first"), spec("primary"), ctx.signer,
+                   clock: fn -> @now end
+                 )
+
+        fields =
+          Enum.map(signed.fields, fn field ->
+            if field.name == name, do: %{field | value: put_ows.(field.value)}, else: field
+          end)
+
+        padded = %{signed | fields: fields}
+
+        assert {:error, %{reason: ^reason}} = Idempotency.prepare(padded, policy, "sig", opts)
+        assert {:ok, verification} = RequestSeal.verify(signed, policy, label: "sig")
+        assert {:error, %{reason: ^reason}} = Idempotency.facts(padded, verification, opts)
+        assert {:ok, %{key: ~s["create-1"]}} = Idempotency.facts(signed, verification, opts)
+      end
+    end
   end
 
   test "operation commitment survives key rotation and fresh transport parameters", ctx do
@@ -114,7 +152,7 @@ defmodule RequestSeal.OperationIdentityTest do
 
     assert {:reserved, first} = Idempotency.reserve(store, record, timeout: 1000)
     :ok = :atomics.put(clock, 1, @now + 5)
-    renewed = %{record | now: @now + 5, lease_until: @now + 10}
+    renewed = %{record | now: @now + 5, in_progress_until: @now + 10}
     assert {:reserved, second} = Idempotency.reserve(store, renewed, timeout: 1000)
     opts = [timeout: 1000, allow_headers: []]
 
@@ -131,23 +169,13 @@ defmodule RequestSeal.OperationIdentityTest do
     assert {:ok, 1} = Idempotency.sweep(store, @now + 120, timeout: 1000)
   end
 
-  test "the journal rejects credential fields and caller nonce overrides", ctx do
-    signed_intent = message("first")
-    {:ok, entry} = Journal.entry("orders", signed_intent)
+  test "the journal rejects a credential field and a request whose stored body was changed" do
+    request = message("first")
+    assert {:ok, entry} = Journal.entry(request, @journal_options)
+    journal = Journal.ETS.store(start_supervised!({Journal.ETS, max_entries: 2}))
 
-    assert {:error, :invalid_options} =
-             Journal.reissue(entry, spec("primary"), ctx.signer, nonce: <<0::256>>)
-
-    assert {:error, :invalid_intent} =
-             Journal.reissue(%{entry | body: "different"}, spec("primary"), ctx.signer, [])
-
-    adds_length = %{
-      spec("primary")
-      | components:
-          ~s[("@method" "@target-uri" "content-digest" "idempotency-key" "content-length")]
-    }
-
-    assert {:error, :invalid_intent} = Journal.reissue(entry, adds_length, ctx.signer, [])
+    assert {:error, %{reason: :invalid_entry}} =
+             Journal.record(journal, %{entry | body: "different"}, @timeout)
 
     {:ok, field} =
       RequestSeal.FieldOccurrence.new(%{
@@ -156,8 +184,8 @@ defmodule RequestSeal.OperationIdentityTest do
         section: :headers
       })
 
-    assert {:error, :invalid_intent} =
-             Journal.entry("orders", %{signed_intent | fields: signed_intent.fields ++ [field]})
+    assert {:error, %{reason: :credential_field}} =
+             Journal.entry(%{request | fields: request.fields ++ [field]}, @journal_options)
   end
 
   test "late admission, renewal, completion, and sweep share the store clock" do
@@ -181,14 +209,13 @@ defmodule RequestSeal.OperationIdentityTest do
     assert {:ok, 0} = Idempotency.sweep(store, @now, opts)
     :ok = :atomics.put(clock, 1, @now + 5)
 
-    assert {:error, %Idempotency.Error{reason: :record_expired}} =
-             Idempotency.reserve(store, %{record | key: "late-new-key"}, opts)
+    assert :expired = Idempotency.reserve(store, %{record | key: "late-new-key"}, opts)
 
     # Produce a token for the other key with a live lease before renewal.
     original = record(@now + 5, @now + 6, @now + 10)
     assert {:reserved, previous} = Idempotency.reserve(store, %{original | key: "race"}, opts)
     :ok = :atomics.put(clock, 1, @now + 6)
-    renewed = %{original | key: "race", now: @now + 6, lease_until: @now + 9}
+    renewed = %{original | key: "race", now: @now + 6, in_progress_until: @now + 9}
 
     assert [{:reserved, current}, :not_reserved, {:ok, 0}] =
              concurrently([
@@ -198,7 +225,7 @@ defmodule RequestSeal.OperationIdentityTest do
              ])
 
     :ok = :atomics.put(clock, 1, @now + 10)
-    fresh = %{renewed | now: @now + 10, lease_until: @now + 13, retain_until: @now + 20}
+    fresh = %{renewed | now: @now + 10, in_progress_until: @now + 13, retain_until: @now + 20}
 
     assert [{:reserved, next}, :not_reserved, {:ok, swept}] =
              concurrently([
@@ -218,6 +245,8 @@ defmodule RequestSeal.OperationIdentityTest do
     end
 
     def reserve(:throw, _, _), do: throw({:replay_error, :store_timeout})
+    def store(_, _, _, _), do: :not_reserved
+    def sweep(_, _, _), do: {:ok, 0}
   end
 
   test "undeclared adapter returns cannot set the caller error or telemetry reason" do
@@ -234,8 +263,9 @@ defmodule RequestSeal.OperationIdentityTest do
     record = record(@now, @now + 5, @now + 10)
 
     for form <- [:error, :throw] do
+      store = %Idempotency.Store{adapter: InvalidAdapter, ref: form}
       assert {:error, %Idempotency.Error{reason: :store_failed}} =
-               Idempotency.reserve({InvalidAdapter, form}, record, timeout: 1000)
+               Idempotency.reserve(store, record, timeout: 1000)
 
       assert_received {^event, %{outcome: :error, reason: :store_failed}}
       refute_received {^event, _}
@@ -246,7 +276,7 @@ defmodule RequestSeal.OperationIdentityTest do
     original = message("first")
     captured = %{original | scheme: "ftp"}
     assert :ok = Message.validate(captured)
-    assert {:error, :invalid_intent} = Journal.entry("orders", captured)
+    assert {:error, %{reason: :invalid_message}} = Journal.entry(captured, @journal_options)
   end
 
   test "a blocked clock times out and the owner accepts the next operation" do
@@ -278,45 +308,10 @@ defmodule RequestSeal.OperationIdentityTest do
     assert :atomics.get(reads, 1) == 2
   end
 
-  defmodule ResponseStore do
-    alias RequestSeal.Idempotency.Record
-
-    def reserve(pid, record, _) do
-      Agent.get_and_update(pid, fn rows ->
-        key = Record.key(record)
-
-        case Map.fetch(rows, key) do
-          {:ok, {:stored, _} = result} ->
-            {result, rows}
-
-          {:ok, {:pending, _}} ->
-            {:in_progress, rows}
-
-          :error ->
-            token = :crypto.strong_rand_bytes(16)
-            {{:reserved, token}, Map.put(rows, key, {:pending, token})}
-        end
-      end)
-    end
-
-    def store(pid, reservation, response, _) do
-      Agent.get_and_update(pid, fn rows ->
-        key = Record.key(reservation.record)
-        token = reservation.token
-
-        case Map.fetch(rows, key) do
-          {:ok, {:pending, ^token}} -> {:stored, Map.put(rows, key, {:stored, response})}
-          _ -> {:not_reserved, rows}
-        end
-      end)
-    end
-  end
-
-  test "response authentication fields are excluded at storage and rejected on legacy readback" do
-    pid = start_supervised!({Agent, fn -> %{} end})
-    store = {ResponseStore, pid}
+  test "response authentication fields are excluded even when allowlisted" do
+    {store, _} = timed_store()
     record = record(@now, @now + 5, @now + 10)
-    assert {:reserved, reservation} = Idempotency.reserve(store, record, timeout: 1000)
+    assert {:reserved, reservation} = Idempotency.reserve(store, record, @timeout)
 
     transient = [
       {"authentication-info", "nextnonce=example"},
@@ -325,65 +320,57 @@ defmodule RequestSeal.OperationIdentityTest do
 
     clean = %{status: 200, headers: [{"content-type", "text/plain"}], body: "accepted"}
     dirty = %{clean | headers: clean.headers ++ transient}
-    allow = Enum.map(dirty.headers, &elem(&1, 0))
 
     assert :stored =
-             Idempotency.store(store, reservation, dirty, timeout: 1000, allow_headers: allow)
+             Idempotency.store(store, reservation, dirty,
+               timeout: 1_000,
+               allow_headers: Enum.map(dirty.headers, &elem(&1, 0))
+             )
 
-    assert {:stored, ^clean} = Idempotency.reserve(store, record, timeout: 1000)
-    key = Idempotency.Record.key(record)
-    assert Agent.get(pid, &Map.fetch!(&1, key)) == {:stored, clean}
-
-    for field <- transient do
-      legacy = %{clean | headers: [field | clean.headers]}
-      :ok = Agent.update(pid, &Map.put(&1, key, {:stored, legacy}))
-
-      assert {:error, %{reason: :store_failed}} =
-               Idempotency.reserve(store, record, timeout: 1000)
-    end
+    assert {:stored, ^clean} = Idempotency.reserve(store, record, @timeout)
   end
 
-  test "a partial journal snapshot is rejected before signing", ctx do
-    assert {:ok, entry} = Journal.entry("orders", message("first"))
-    owner = self()
+  test "a partial journal snapshot is rejected before it can be reissued", ctx do
+    journal = Journal.ETS.store(start_supervised!({Journal.ETS, max_entries: 2}))
+    assert {:ok, entry} = Journal.entry(message("first"), @journal_options)
 
-    clock = fn ->
-      send(owner, :signing)
-      @now
-    end
+    fields = [:namespace, :operation_key, :method, :target, :fields, :body, :digest, :signer]
 
-    for field <- [:namespace, :key, :method, :target, :fields, :body, :digest] do
+    for field <- fields do
       partial = Map.delete(entry, field)
       forged = Map.put(partial, :unknown, nil)
 
       for snapshot <- [partial, forged] do
-        assert {:error, :invalid_intent} =
-                 Journal.reissue(snapshot, spec("primary"), ctx.signer, clock: clock)
+        assert {:error, %{reason: :invalid_entry}} = Journal.record(journal, snapshot, @timeout)
       end
     end
 
-    refute_received :signing
-    assert {:ok, _} = Journal.reissue(entry, spec("primary"), ctx.signer, clock: clock)
-    assert_received :signing
+    signing = signing(ctx, "primary")
+    assert :not_found = Journal.reissue(journal, entry.namespace, entry.operation_key, signing)
+    assert :recorded = Journal.record(journal, entry, @timeout)
+    assert {:ok, _} = Journal.reissue(journal, entry.namespace, entry.operation_key, signing)
   end
 
   test "misrouted and malformed calls leave both stores and their records intact" do
-    {{Idempotency.ETS, store_pid} = store, _} = timed_store()
-    journal = start_supervised!({Journal, max_entries: 2})
-    request = message("first")
+    {%Idempotency.Store{ref: store_pid} = store, _} = timed_store()
+    journal_pid = start_supervised!({Journal.ETS, max_entries: 2})
+    journal = Journal.ETS.store(journal_pid)
     record = record(@now, @now + 5, @now + 10)
-    assert {:ok, entry} = Journal.entry("orders", request)
-    assert :recorded = Journal.record(journal, "orders", request)
-    assert {:reserved, reservation} = Idempotency.reserve(store, record, timeout: 1000)
+    assert {:ok, entry} = Journal.entry(message("first"), @journal_options)
+    assert :recorded = Journal.record(journal, entry, @timeout)
+    assert {:reserved, reservation} = Idempotency.reserve(store, record, @timeout)
 
-    assert {:error, :journal_unavailable} = Journal.load(store_pid, "orders", "create-1")
+    misrouted = Journal.ETS.store(store_pid)
 
     assert {:error, %{reason: :store_failed}} =
-             Idempotency.reserve(Idempotency.ETS.store(journal), record, timeout: 1000)
+             Journal.load(misrouted, entry.namespace, entry.operation_key, @timeout)
+
+    assert {:error, %{reason: :store_failed}} =
+             Idempotency.reserve(Idempotency.ETS.store(journal_pid), record, @timeout)
 
     context = %RequestSeal.Custody.Context{
       owner: self(),
-      deadline: System.monotonic_time(:millisecond) + 1000
+      deadline: System.monotonic_time(:millisecond) + 1_000
     }
 
     assert {:error, :failure} = GenServer.call(store_pid, {{:reserve, :invalid}, context})
@@ -391,17 +378,17 @@ defmodule RequestSeal.OperationIdentityTest do
 
     malformed_record = record |> Map.delete(:now) |> Map.put(:unknown, @now)
     assert {:error, :failure} = GenServer.call(store_pid, {{:reserve, malformed_record}, context})
-    assert {:error, :invalid_intent} = GenServer.call(journal, {:record, "orders", :invalid})
-    assert {:error, :invalid_options} = GenServer.call(journal, {:forget, {"orders", nil}})
+    assert {:error, :failure} = GenServer.call(journal_pid, {{:record, :invalid}, context})
+    assert {:error, :failure} = GenServer.call(journal_pid, {{:forget, {"orders", nil}}, context})
     assert Process.alive?(store_pid)
-    assert Process.alive?(journal)
-    assert :in_progress = Idempotency.reserve(store, record, timeout: 1000)
-    assert {:ok, ^entry} = Journal.load(journal, "orders", "create-1")
+    assert Process.alive?(journal_pid)
+    assert :in_progress = Idempotency.reserve(store, record, @timeout)
+    assert {:ok, ^entry} = Journal.load(journal, entry.namespace, entry.operation_key, @timeout)
 
     response = %{status: 200, headers: [], body: "accepted"}
 
     assert :stored =
-             Idempotency.store(store, reservation, response, timeout: 1000, allow_headers: [])
+             Idempotency.store(store, reservation, response, timeout: 1_000, allow_headers: [])
   end
 
   test "journal admission reserves the complete signed field budget", ctx do
@@ -413,13 +400,14 @@ defmodule RequestSeal.OperationIdentityTest do
     full = pad_fields(original, 1_048_576)
 
     assert :ok = Message.validate(full)
-    assert {:ok, entry} = Journal.entry("orders", at_limit)
-    assert {:error, :invalid_intent} = Journal.entry("orders", above_limit)
-    assert {:error, :invalid_intent} = Journal.entry("orders", full)
+    assert {:ok, entry} = Journal.entry(at_limit, @journal_options)
+    assert {:error, %{reason: :limit}} = Journal.entry(above_limit, @journal_options)
+    assert {:error, %{reason: :limit}} = Journal.entry(full, @journal_options)
+    journal = Journal.ETS.store(start_supervised!({Journal.ETS, max_entries: 1}))
+    assert :recorded = Journal.record(journal, entry, @timeout)
 
-    assert {:ok, signed} =
-             Journal.reissue(entry, spec("primary"), ctx.signer, clock: fn -> @now end)
-
+    signing = signing(ctx, "primary")
+    assert {:ok, signed} = Journal.reissue(journal, entry.namespace, entry.operation_key, signing)
     assert :ok = Message.validate(signed)
     assert Enum.take(signed.fields, length(at_limit.fields)) == at_limit.fields
   end
@@ -453,14 +441,14 @@ defmodule RequestSeal.OperationIdentityTest do
     {Idempotency.ETS.store(pid), clock}
   end
 
-  defp record(now, lease_until, retain_until) do
+  defp record(now, in_progress_until, retain_until) do
     %Idempotency.Record{
       namespace: "orders",
       principal: "account",
       key: "request",
       fingerprint: <<0::256>>,
       now: now,
-      lease_until: lease_until,
+      in_progress_until: in_progress_until,
       retain_until: retain_until
     }
   end
@@ -500,6 +488,10 @@ defmodule RequestSeal.OperationIdentityTest do
       )
 
     request
+  end
+
+  defp signing(ctx, keyid) do
+    %{sign: &RequestSeal.sign(&1, spec(keyid), ctx.signer, clock: fn -> @now end), timeout: 1_000}
   end
 
   defp spec(keyid),

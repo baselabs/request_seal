@@ -380,11 +380,22 @@
   },
   {
     "file": "lib/request_seal/idempotency.ex",
-    "line": 411,
+    "line": 151,
+    "expression": "reason",
+    "kind": "idempotency",
+    "allows": [
+      "method_not_covered",
+      "target_not_covered"
+    ],
+    "comment": "lib/request_seal/idempotency.ex:151: Wraps the bounded idempotency reason from local call sites."
+  },
+  {
+    "file": "lib/request_seal/idempotency.ex",
+    "line": 509,
     "expression": "reason",
     "kind": "idempotency",
     "allows": [],
-    "comment": "lib/request_seal/idempotency.ex:411: Wraps the bounded recovery reason from local call sites."
+    "comment": "lib/request_seal/idempotency.ex:509: Wraps the bounded idempotency reason from local call sites."
   },
   {
     "file": "lib/request_seal/jose/jwe.ex",
@@ -601,6 +612,62 @@
     "kind": "jose",
     "allows": [],
     "comment": "lib/request_seal/jose/support.ex:322: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+  },
+  {
+    "file": "lib/request_seal/journal.ex",
+    "line": 311,
+    "expression": "reason",
+    "kind": "journal",
+    "allows": [],
+    "comment": "lib/request_seal/journal.ex:311: Forwards the journal entry or store reason selected by local call sites."
+  },
+  {
+    "file": "lib/request_seal/journal.ex",
+    "line": 312,
+    "expression": "reason",
+    "kind": "journal",
+    "allows": [],
+    "comment": "lib/request_seal/journal.ex:312: Forwards the journal entry or store reason selected by local call sites."
+  },
+  {
+    "file": "lib/request_seal/journal.ex",
+    "line": 313,
+    "expression": "reason",
+    "kind": "journal",
+    "allows": [],
+    "comment": "lib/request_seal/journal.ex:313: Forwards the journal entry or store reason selected by local call sites."
+  },
+  {
+    "file": "lib/request_seal/journal.ex",
+    "line": 314,
+    "expression": "reason",
+    "kind": "journal",
+    "allows": [],
+    "comment": "lib/request_seal/journal.ex:314: Forwards the journal entry or store reason selected by local call sites."
+  },
+  {
+    "file": "lib/request_seal/journal.ex",
+    "line": 330,
+    "expression": "reason",
+    "kind": "journal",
+    "allows": [],
+    "comment": "lib/request_seal/journal.ex:330: Forwards the journal entry or store reason selected by local call sites."
+  },
+  {
+    "file": "lib/request_seal/journal.ex",
+    "line": 586,
+    "expression": "reason",
+    "kind": "journal",
+    "allows": [],
+    "comment": "lib/request_seal/journal.ex:586: Forwards the journal entry or store reason selected by local call sites."
+  },
+  {
+    "file": "lib/request_seal/journal.ex",
+    "line": 594,
+    "expression": "reason",
+    "kind": "journal",
+    "allows": [],
+    "comment": "lib/request_seal/journal.ex:594: Forwards the journal entry or store reason selected by local call sites."
   },
   {
     "file": "lib/request_seal/message/validation.ex",

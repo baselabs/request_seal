@@ -7,11 +7,10 @@ defmodule RequestSeal.GuideIdempotencyTest do
 
     E.eval(
       ~S'''
-      alias RequestSeal.{Custody, Idempotency, Journal, Message, Policy, Replay}
+      alias RequestSeal.{Custody, Idempotency, Message, Policy, Replay}
 
       {:ok, signer} = Custody.Local.generate("ed25519", [])
       {:ok, key} = Custody.public_key(signer)
-      {:ok, journal} = Journal.start_link(max_entries: 100)
       {:ok, nonce_pid} = Replay.ETS.start_link(max_entries: 100)
       {:ok, response_pid} = Idempotency.ETS.start_link(max_entries: 100)
       responses = Idempotency.ETS.store(response_pid)
@@ -28,9 +27,8 @@ defmodule RequestSeal.GuideIdempotencyTest do
           digest: ["sha-256"]
         )
 
-      :recorded = Journal.record(journal, "orders", request)
       spec = %{label: "sig", algorithm: "ed25519", components: components, expires_in: 60}
-      {:ok, first} = Journal.reissue(journal, "orders", "order-7", spec, signer, clock: clock)
+      {:ok, first} = RequestSeal.sign(request, spec, signer, clock: clock)
 
       {:ok, policy} =
         Policy.new(%{
@@ -63,11 +61,10 @@ defmodule RequestSeal.GuideIdempotencyTest do
           allow_headers: ["content-type"]
         )
 
-      {:ok, retry} = Journal.reissue(journal, "orders", "order-7", spec, signer, clock: clock)
+      {:ok, retry} = RequestSeal.sign(request, spec, signer, clock: clock)
       {:ok, record} = Idempotency.prepare(retry, policy, "sig", intent)
       {:stored, ^response} = Idempotency.reserve(responses, record, timeout: 1_000)
       :ok = Custody.Local.release(signer)
-      :ok = GenServer.stop(journal)
       :ok = GenServer.stop(nonce_pid)
       :ok = GenServer.stop(response_pid)
       ''',

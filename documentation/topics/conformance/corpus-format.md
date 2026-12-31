@@ -355,7 +355,8 @@ policy order. RFC 9421 identifiers are canonical and unique, including equivalen
 
 `idempotency.fingerprint/v1` takes four byte tags `method`, `target`, `content_digest`, and
 `body`. SHA-256 covers ASCII `request-seal idempotency v1` followed by those four length-prefixed
-entries. The output is `fingerprint` as a byte tag.
+entries. The Content-Digest tag carries the raw header value, including interior
+spaces. The output is `fingerprint` as a byte tag.
 
 ### Quorum verdicts
 

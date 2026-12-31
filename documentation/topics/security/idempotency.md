@@ -5,20 +5,15 @@ SPDX-License-Identifier: Apache-2.0
 
 # Recovering the response to a signed request
 
-Use stored-response recovery when your client may lose the response to a
-request that changed application state. The client records the operation once
-and makes a fresh signed attempt for each send. The server claims each nonce,
-then checks the operation key against the earlier result.
-
-The following example records a request, verifies the first attempt, stores
-the response, and retrieves it on a freshly signed retry.
+Use stored-response recovery in a service whose clients can lose a response
+after an operation commits. The example verifies the first signed request,
+stores its response, and retrieves it on a freshly signed retry.
 
 ```elixir
-alias RequestSeal.{Custody, Idempotency, Journal, Message, Policy, Replay}
+alias RequestSeal.{Custody, Idempotency, Message, Policy, Replay}
 
 {:ok, signer} = Custody.Local.generate("ed25519", [])
 {:ok, key} = Custody.public_key(signer)
-{:ok, journal} = Journal.start_link(max_entries: 100)
 {:ok, nonce_pid} = Replay.ETS.start_link(max_entries: 100)
 {:ok, response_pid} = Idempotency.ETS.start_link(max_entries: 100)
 responses = Idempotency.ETS.store(response_pid)
@@ -35,9 +30,8 @@ components = ~s[("@method" "@target-uri" "content-digest" "idempotency-key")]
     digest: ["sha-256"]
   )
 
-:recorded = Journal.record(journal, "orders", request)
 spec = %{label: "sig", algorithm: "ed25519", components: components, expires_in: 60}
-{:ok, first} = Journal.reissue(journal, "orders", "order-7", spec, signer, clock: clock)
+{:ok, first} = RequestSeal.sign(request, spec, signer, clock: clock)
 
 {:ok, policy} =
   Policy.new(%{
@@ -70,11 +64,10 @@ response = %{status: 201, headers: [{"content-type", "text/plain"}], body: "crea
     allow_headers: ["content-type"]
   )
 
-{:ok, retry} = Journal.reissue(journal, "orders", "order-7", spec, signer, clock: clock)
+{:ok, retry} = RequestSeal.sign(request, spec, signer, clock: clock)
 {:ok, record} = Idempotency.prepare(retry, policy, "sig", intent)
 {:stored, ^response} = Idempotency.reserve(responses, record, timeout: 1_000)
 :ok = Custody.Local.release(signer)
-:ok = GenServer.stop(journal)
 :ok = GenServer.stop(nonce_pid)
 :ok = GenServer.stop(response_pid)
 ```
@@ -90,23 +83,24 @@ negotiation. The [Idempotency-Key Internet-Draft, revision
 09](https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header-09) describes retry
 outcomes and recommended HTTP status codes.
 
-A live reservation yields `:in_progress`. At admission the store checks the prepared lease and
-retention bounds against its trusted clock. A delayed record outside that window returns
-`:record_expired`. Prepare a new authenticated attempt before retrying admission. An expired
-matching lease may be renewed while its row is retained. Renewal invalidates the old token, and
-completion requires the current token and an unexpired stored lease and retention window. A
-different fingerprint conflicts while the row is retained, including after completion.
+A live reservation yields `:in_progress`. ETS checks the prepared lease and retention against
+its clock. PostgreSQL starts the requested lease on the database clock and caps it at the
+retention end. When a lease can no longer begin, the store returns `:expired`.
+Prepare a new authenticated attempt before retrying admission.
 
-A timeout may have committed a store operation. Reconcile the effect and response before repeating
-the effect. Use consistent clocks and retention settings across nodes. ETS defaults to the system
-Unix clock and accepts an explicit `:clock`. Each clock read runs under the operation deadline, so
-a stalled callback times out before any transition. Pass a cutoff at or before the store's current
-time to `Idempotency.sweep/3`.
+An expired matching lease may be renewed while its row is retained. Renewal invalidates the old
+token. Completion requires the current token, a live lease, and a live retention window. A different
+fingerprint conflicts while the row is retained, including after completion.
+
+A timeout or `:store_indeterminate` may mean the store operation committed. Reconcile the effect
+and response before repeating the effect. Use consistent clocks and retention settings across nodes.
+ETS defaults to the system Unix clock and accepts an explicit `:clock`. Each clock read runs under
+the operation deadline. Pass a cutoff at or before the store's current time to `Idempotency.sweep/3`.
 
 Reserve after authentication and authorization, then enforce the same unique operation key in the
 transaction or service that commits the effect. If that effect already committed, recover its outcome
-there and finish the response record. The local ETS store loses state on restart. A durable adapter
-implements the same atomic reserve, token-fenced completion and sweep callbacks. Keep responses in
+there and finish the response record. The local ETS store loses state on restart.
+Durable stores provide atomic reserve, token-fenced completion and sweep. Keep responses in
 storage only when repeating them to the same principal is safe.
 
 The API accepts complete terminal responses with retained bodies up to 1 MiB. It filters hop-by-hop
@@ -115,11 +109,19 @@ Proxy-Authentication-Info, and refuses stored responses containing these exchang
 explicit allowlist for the other end-to-end headers. Generate transport-specific response fields and any
 new response signature at delivery.
 
-For durable client recovery, persist the `Journal.entry/2` snapshot under its unique namespace and key
-before sending. Before recording, it reconstructs the HTTP(S) request and checks the captured method,
-target, and retained body. It preserves the ordered field values and reserves enough room in the message
-field budget to append both signature fields. Reissue checks the complete snapshot and its digest before
-signing. Protect the journal against unauthorized reads and writes.
+The default key field is `idempotency-key`. To use a different covered
+header, pass its lowercase name in `:field`. Lookup preserves the field
+value's quotes and interior bytes. A key or Content-Digest value with outer
+space or horizontal tab is refused before verification spends the nonce.
+Reconcile a previously retained padded key with its application effect
+before accepting retries under a different key spelling.
 
-Keep custom credential headers out of persisted intent. The caller controls retries and records send
-outcomes where needed.
+For durable storage, start a Postgrex pool and use
+`RequestSeal.Idempotency.Postgres.store/2`. Execute `ddl/1` and `ddl_index/1`
+for a new table. For an existing table without a token column, stop older
+writers and execute `token_ddl/1`. Completed rows retain their response
+bytes. An unfinished lease without a token is eligible for renewal after
+its lease expires. Schedule `Idempotency.sweep/3` with a trusted cutoff.
+
+Use [the request journal](../../how-to/journaled-requests.md) on the sending
+side to retain intent and recover an ambiguous send.

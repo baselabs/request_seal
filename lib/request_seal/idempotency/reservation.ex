@@ -8,5 +8,11 @@ defmodule RequestSeal.Idempotency.Reservation do
   @derive {Inspect, only: []}
   @enforce_keys [:record, :token]
   defstruct @enforce_keys
-  @type t :: %__MODULE__{record: Record.t(), token: <<_::128>>}
+  @opaque t :: %__MODULE__{record: Record.t(), token: <<_::128>>}
+
+  @doc false
+  def valid?(%__MODULE__{record: record, token: <<_::128>>} = reservation),
+    do: map_size(reservation) == 3 and Record.valid?(record)
+
+  def valid?(_), do: false
 end

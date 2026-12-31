@@ -36,6 +36,7 @@ defmodule RequestSeal.MixProject do
     "documentation/how-to/json-object-content.md",
     "documentation/how-to/upgrading-to-2.0.md",
     "documentation/how-to/key-rotation.md",
+    "documentation/how-to/journaled-requests.md",
     "documentation/how-to/testing-your-integration.md",
     "documentation/how-to/verifying-releases.md",
     "documentation/topics/foundations/compatibility.md",

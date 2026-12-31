@@ -24,12 +24,12 @@ encoding length-prefixes each identifier and value separately.
 [Idempotency-Key draft-ietf-httpapi-idempotency-key-header-09](https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header-09)
 defines an RFC 9651 String, opaque key equality, fingerprint-based mismatch
 detection, and distinct completed and concurrent retry outcomes. RequestSeal
-requires one header occurrence with a nonempty parameter-free value of at most
-256 bytes. It requires signed method, target, header Content-Digest and
-Idempotency-Key, verifies retained content under RFC 9530, and claims a
-transport nonce before the response lookup. The key is scoped by the trusted
-namespace and principal. The fingerprint uses exact body and covered method,
-target and digest bytes. Wire status mapping and key expiration policy remain
+accepts a single covered key header of 1 to 256 bytes and preserves its
+wire spelling. The key and Content-Digest cannot have outer HTTP whitespace.
+Preparation requires signed method, target, checked Content-Digest and the
+key header, then claims a transport nonce before the response lookup. The key
+is scoped by trusted namespace and principal. The fingerprint uses covered
+method and target, raw Content-Digest and exact body bytes. Wire status mapping and key expiration policy remain
 application choices. For example, applications can use 409 for in-progress and
 422 for a fingerprint conflict, as the draft describes.
 
@@ -50,9 +50,9 @@ The client journal rebuilds each captured HTTP(S) intent before recording it,
 checking that method, target and retained content survive reconstruction.
 The unsigned fields must leave room in the HTTP message field budget for the
 largest supported Signature-Input and Signature occurrences. On reissue it
-validates the complete snapshot before signing, generates a fresh nonce, and
-uses caller-owned custody. The in-process journal
-and idempotency store validate their call arguments before accessing stored
+validates the complete snapshot before calling the signer, requires nonce
+and time parameters, and preserves caller-owned custody. The signer draws a
+fresh nonce. Both local stores validate their call arguments before accessing stored
 records, and reject unsupported calls without terminating the state owner.
 
 ### Reasons

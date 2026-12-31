@@ -32,6 +32,11 @@
   "RequestSeal.AshHooks.Http": [
     "function request/5"
   ],
+  "RequestSeal.AshOnetime.Custody": [
+    "function algorithms/0",
+    "function sign/4",
+    "function verify/5"
+  ],
   "RequestSeal.Body": [
     "function new/1",
     "function validate/1",
@@ -47,11 +52,6 @@
   "RequestSeal.Crypto.Error": [
     "type reason/0",
     "type t/0"
-  ],
-  "RequestSeal.AshOnetime.Custody": [
-    "function algorithms/0",
-    "function sign/4",
-    "function verify/5"
   ],
   "RequestSeal.Custody": [
     "callback binding/2",
@@ -227,14 +227,12 @@
     "callback reserve/3",
     "callback store/4",
     "callback sweep/3",
-    "function fingerprint/4",
-    "function key/1",
+    "function facts/3",
     "function prepare/4",
     "function reserve/3",
     "function store/4",
     "function sweep/3",
     "type response/0",
-    "type store/0",
     "type store_fault/0"
   ],
   "RequestSeal.Idempotency.ETS": [
@@ -246,10 +244,20 @@
     "type reason/0",
     "type t/0"
   ],
+  "RequestSeal.Idempotency.Postgres": [
+    "function ddl/1",
+    "function ddl_index/1",
+    "function store/2",
+    "function token_ddl/1"
+  ],
   "RequestSeal.Idempotency.Record": [
+    "function valid?/1",
     "type t/0"
   ],
   "RequestSeal.Idempotency.Reservation": [
+    "type t/0"
+  ],
+  "RequestSeal.Idempotency.Store": [
     "type t/0"
   ],
   "RequestSeal.JOSE": [
@@ -288,15 +296,47 @@
     "function verify/4"
   ],
   "RequestSeal.Journal": [
-    "function child_spec/1",
+    "callback forget/3",
+    "callback load/3",
+    "callback outcome/5",
+    "callback record/3",
+    "callback sent/4",
+    "callback sweep/3",
     "function entry/2",
-    "function forget/3",
-    "function load/3",
+    "function forget/4",
+    "function load/4",
+    "function outcome/5",
     "function record/3",
     "function reissue/4",
-    "function reissue/6",
+    "function sent/4",
+    "function sweep/3",
+    "type entry_reference/0",
+    "type key/0",
+    "type outcome/0",
+    "type signing/0",
+    "type store_fault/0"
+  ],
+  "RequestSeal.Journal.ETS": [
+    "function child_spec/1",
     "function start_link/1",
-    "type error/0",
+    "function store/1"
+  ],
+  "RequestSeal.Journal.Entry": [
+    "function valid?/1",
+    "type attempt/0",
+    "type outcome/0",
+    "type t/0"
+  ],
+  "RequestSeal.Journal.Error": [
+    "type reason/0",
+    "type t/0"
+  ],
+  "RequestSeal.Journal.Postgres": [
+    "function ddl/1",
+    "function ddl_index/1",
+    "function store/2"
+  ],
+  "RequestSeal.Journal.Store": [
     "type t/0"
   ],
   "RequestSeal.KeyHandle": [

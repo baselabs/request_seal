@@ -316,6 +316,17 @@ module's `reason` type. Each module documents their meanings.
 
 ### RequestSeal.Idempotency.Error
 
-`:invalid_options`, `:invalid_message`, `:missing_idempotency_key`, `:invalid_idempotency_key`,
-`:invalid_policy`, `:invalid_record`, `:invalid_response`, `:record_expired`,
-`:store_unavailable`, `:store_timeout`, `:store_full`, `:store_failed`.
+`:invalid_options`, `:invalid_message`, `:invalid_verification`, `:method_not_covered`,
+`:target_not_covered`, `:content_not_checked`, `:missing_idempotency_key`,
+`:ambiguous_idempotency_key`, `:invalid_idempotency_key`, `:body_unavailable`,
+`:invalid_policy`, `:invalid_store`, `:invalid_record`, `:invalid_response`,
+`:legacy_response`, `:store_unavailable`, `:store_indeterminate`, `:store_timeout`,
+`:store_full`, `:store_failed`.
+
+### RequestSeal.Journal.Error
+
+`:invalid_message`, `:invalid_options`, `:credential_field`, `:digest_conflict`,
+`:invalid_entry`, `:operation_key_mismatch`, `:limit`, `:invalid_store`,
+`:invalid_outcome`, `:journal_corrupt`, `:already_answered`, `:signer_mismatch`,
+`:signing_failed`, `:store_unavailable`, `:store_indeterminate`, `:store_timeout`,
+`:store_full`, `:store_failed`.

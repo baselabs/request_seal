@@ -9,8 +9,8 @@
 - Build digest or framed nonce and operation replay keys from verified scopes.
 - Derive salted symmetric key identity tags inside custody.
 - Hash large fields incrementally using bounded four- or eight-byte length frames.
-- Reserve verified idempotency keys and retrieve stored responses for repeated operations.
-- Record unsigned requests for freshly signed retries with `RequestSeal.Journal`.
+- Reserve verified idempotency keys and replay stored responses from ETS or PostgreSQL.
+- Journal requests and classify send attempts in ETS or PostgreSQL. Reissue retained intent with fresh signatures and optional signer pins.
 - Require both replay stores to admit a claim during a storage migration.
 - Capture and independently check public-key HTTP verification records.
 - Check public-key thumbprints during custody import and screen verification against a caller-owned deny set.

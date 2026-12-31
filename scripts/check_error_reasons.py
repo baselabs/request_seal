@@ -12,12 +12,13 @@ import re
 
 ROOT = Path(__file__).resolve().parents[1]
 KINDS = ('core', 'signature_base', 'jose', 'custody', 'replay', 'discovery',
-         'digest', 'message', 'adapter', 'crypto', 'structured_fields', 'idempotency')
+         'digest', 'message', 'adapter', 'crypto', 'structured_fields', 'idempotency', 'journal')
 MODULES = {kind: 'RequestSeal.' + ('' if kind == 'core' else {
     'signature_base': 'SignatureBase', 'jose': 'JOSE', 'structured_fields': 'StructuredFields'
 }.get(kind, kind.title()) + '.') + 'Error' for kind in KINDS}
 ERROR_FILES = {kind: 'lib/request_seal/' + ('' if kind == 'core' else kind + '/') + 'error.ex'
                for kind in KINDS}
+ERROR_FILES['journal'] = 'lib/request_seal/journal_error.ex'
 # One primary helper vocabulary per source family. Explicit foreign Error structs
 # and qualified constructor calls below always override the primary family.
 FAMILIES = {
@@ -30,6 +31,7 @@ FAMILIES = {
     'custody': ['lib/request_seal/custody.ex', 'lib/request_seal/custody/**/*.ex',
                 'lib/request_seal/custody/*.ex'],
     'idempotency': ['lib/request_seal/idempotency.ex', 'lib/request_seal/idempotency/*.ex'],
+    'journal': ['lib/request_seal/journal.ex', 'lib/request_seal/journal_*.ex'],
     'replay': ['lib/request_seal/replay.ex', 'lib/request_seal/replay/*.ex'],
     'discovery': ['lib/request_seal/discovery.ex', 'lib/request_seal/discovery/*.ex'],
     'digest': ['lib/request_seal/digest.ex'],
@@ -262,4 +264,4 @@ if __name__ == '__main__':
     errors, _ = check()
     if errors:
         raise SystemExit('\n'.join(errors))
-    print('PASS: twelve error vocabularies match source, closed types, and guide exactly')
+    print('PASS: thirteen error vocabularies match source, closed types, and guide exactly')

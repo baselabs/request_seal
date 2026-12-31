@@ -1615,7 +1615,8 @@ defmodule RequestSeal.Conformance.Surfaces do
     [method, target, digest, body] =
       Enum.map(~w(method target content_digest body), &C.bytes(input[&1]))
 
-    fingerprint = RequestSeal.Idempotency.fingerprint(method, target, digest, body)
+    {:ok, fingerprint} =
+      RequestSeal.Fingerprint.digest("request-seal idempotency v1", [method, target, digest, body])
     {:ok, %{"fingerprint" => C.b64(fingerprint)}}
   end
 
