@@ -1,6 +1,10 @@
 # Sign and verify HTTP messages in Livebook
 
-This notebook walks the core RequestSeal journey with locally generated keys: sign a request with a covered body digest, verify it under an explicit policy, sign a response bound to that request, accept a request only once, and read the errors each layer returns. It uses only the core library: no framework, server, or network access beyond the Hex install. Every cell asserts its result, so a changed outcome stops the notebook.
+Sign an HTTP request, verify its body, bind a response to its request, and
+accept a signed request only once. The notebook generates keys locally and
+needs a Livebook runtime that can install RequestSeal from Hex. Follow the
+[signing tutorial](../documentation/tutorials/signing-and-verifying.md) when
+applying these steps to your own messages.
 
 ```elixir
 Mix.install([{:request_seal, "~> 2.0"}])
@@ -21,9 +25,12 @@ IO.puts("Handle ready; public key thumbprint is #{byte_size(thumbprint)} charact
 
 ## Sign a request and its body
 
-The request reports a finished build. `digest: ["sha-256"]` adds a `Content-Digest` header over the exact body bytes, and the signing specification covers it, so the signature protects the body too.
+The request reports a finished build. Cover the `Content-Digest` header to
+authenticate the exact body bytes. Use a fixed clock here so the verification
+cells still work when you pause between them.
 
 ```elixir
+clock = fn -> 1_800_000_000 end
 build_event = ~s({"build":"4821","status":"passed"})
 
 {:ok, request} =
@@ -45,7 +52,7 @@ signing = %{
   keyid: "ci-sender"
 }
 
-{:ok, signed} = RequestSeal.sign(request, signing, handle)
+{:ok, signed} = RequestSeal.sign(request, signing, handle, clock: clock)
 
 ["content-type", "content-digest", "Signature-Input", "Signature"] =
   Enum.map(signed.fields, & &1.name)
@@ -71,7 +78,7 @@ policy_fields = %{
     _ -> :error
   end,
   freshness: %{
-    clock: fn -> System.system_time(:second) end,
+    clock: clock,
     max_age: 60,
     skew: 5,
     require_expires: true
@@ -94,7 +101,8 @@ The result states facts about the signature. `authorization: :not_evaluated` is 
 
 ## Observe the verification with telemetry
 
-Every verification entry point emits a versioned telemetry event with only low-cardinality outcome, reason, and layer atoms plus a duration — never labels, key IDs, or bytes (`RequestSeal.Telemetry` documents the contract):
+Verification reports a duration and bounded outcome, reason, and layer values.
+Events omit labels, key IDs, and message bytes. See `RequestSeal.Telemetry`.
 
 ```elixir
 defmodule NotebookTelemetry do
@@ -175,7 +183,8 @@ response_components = ~s[("@status" "content-digest" "@method";req "@path";req)]
       expires_in: 60,
       keyid: "ci-sender"
     },
-    handle
+    handle,
+    clock: clock
   )
 
 {:ok, response_policy} =
@@ -200,28 +209,35 @@ IO.puts("Response verified for its own request and rejected for another")
 
 ## Accept a request only once
 
-A replay policy claims each request's authenticated nonce in a store. `RequestSeal.Replay.ETS` is a local, in-memory store for one node; the commitment function decides what a claim identifies within your namespace.
+A replay policy derives a claim from the authenticated nonce. With
+`spend: :caller`, verification returns the pending claim and can be repeated
+before it is spent. The atomic claim in the store admits only one spend.
+This example uses the local in-memory ETS store and one trusted key.
 
 ```elixir
 {:ok, replay_store} = RequestSeal.Replay.ETS.start_link(max_entries: 1_000)
 
 replay = %{
   identifier: :nonce,
-  namespace: "ci-hooks",
+  namespace: "webhooks",
   commitment: fn facts -> {:ok, facts.identifier} end,
   store: RequestSeal.Replay.ETS.store(replay_store),
+  spend: :caller,
   timeout: 5_000
 }
 
 {:ok, once_policy} = RequestSeal.Policy.new(%{policy_fields | replay: replay})
-{:ok, first} = RequestSeal.verify(signed, once_policy, label: "sig")
-RequestSeal.Replay.Receipt = first.replay.__struct__
-
-{:error, %{reason: :replayed, layer: :replay}} =
+{:ok, %{replay: %RequestSeal.Replay.Pending{} = first}} =
   RequestSeal.verify(signed, once_policy, label: "sig")
 
-GenServer.stop(replay_store)
-IO.puts("First delivery accepted; the repeat rejected as replayed")
+{:ok, %{replay: %RequestSeal.Replay.Pending{} = second}} =
+  RequestSeal.verify(signed, once_policy, label: "sig")
+
+{:ok, %RequestSeal.Replay.Receipt{}} = RequestSeal.Replay.spend(first)
+{:error, %{reason: :replayed, layer: :replay}} = RequestSeal.Replay.spend(second)
+
+:ok = GenServer.stop(replay_store)
+IO.puts("Verification derives each claim. Only the first spend succeeds.")
 ```
 
 ETS loses its claims when the owner stops. For several nodes or restarts, use durable storage; see [replay protection](../documentation/topics/security/replay-protection.md).

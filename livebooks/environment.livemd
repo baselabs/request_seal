@@ -1,6 +1,10 @@
 # Inspect RequestSeal
 
-This notebook installs RequestSeal from Hex and checks that your runtime can use it: a supported Elixir (1.18 or newer) and OTP (27 or newer), Ed25519 support in OTP's crypto, the public entry points, and the supported HTTP signature algorithms. No key, secret, or provider account is required.
+Install RequestSeal and check the supported runtime, OTP Ed25519 support,
+and public entry points before opening a signing notebook. You need a
+Livebook runtime that can fetch Hex packages. See
+[compatibility](../documentation/topics/foundations/compatibility.md) for
+the runtime requirements.
 
 ```elixir
 Mix.install([{:request_seal, "~> 2.0"}])
@@ -16,7 +20,11 @@ true = :eddsa in Keyword.fetch!(:crypto.supports(), :public_keys)
 true = :ed25519 in Keyword.fetch!(:crypto.supports(), :curves)
 {:docs_v1, _, :elixir, _, %{"en" => module_docs}, _, _} = Code.fetch_docs(RequestSeal)
 true = is_binary(module_docs)
-[sign: 3, sign: 4, verify: 3, verify_quorum: 3] = RequestSeal.__info__(:functions)
+api = RequestSeal.__info__(:functions)
+true = {:sign, 3} in api
+true = {:sign, 4} in api
+true = {:verify, 3} in api
+true = {:verify_quorum, 3} in api
 
 [
   "rsa-pss-sha512",

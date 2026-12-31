@@ -1,6 +1,10 @@
 # ECDH-ES agreement and JWE in Livebook
 
-This notebook runs P-256, P-384, and X25519 key agreement, encrypts compact JWEs to public recipient keys, and decrypts through caller-owned custody handles. It covers direct ECDH-ES and both AES key-wrap variants from [RFC 7518 §4.6](https://www.rfc-editor.org/rfc/rfc7518.html#section-4.6), with X25519 as specified by [RFC 8037 §3.2](https://www.rfc-editor.org/rfc/rfc8037.html#section-3.2). It uses real local cryptography and needs no network peer beyond the Hex install.
+Encrypt compact JWE tokens to public P-256, P-384, and X25519 recipient keys,
+then decrypt through caller-owned custody. The notebook generates its keys
+and also checks a published X25519 example. You need a Livebook runtime that
+can install RequestSeal from Hex. Follow the
+[JOSE tutorial](../documentation/tutorials/jose.md) for policy and key selection.
 
 ```elixir
 Mix.install([{:request_seal, "~> 2.0"}])

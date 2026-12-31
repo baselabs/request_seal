@@ -1,6 +1,10 @@
 # Verify signed webhooks in a Plug pipeline
 
-This notebook builds a webhook receiver with `Plug.Router` and RequestSeal's Plug integration, then sends it signed, unsigned, and altered requests through `Plug.Test`. Phoenix endpoints use the same plugs. The requests go straight into the pipeline in this process; no server, port, or network is involved beyond the Hex install.
+Build a webhook receiver with `Plug.Router`, then check signed, unsigned
+and altered requests with `Plug.Test`. You need a Livebook runtime that can
+fetch the two Hex packages below. The requests enter the pipeline in this
+process. Use the [Plug tutorial](../documentation/tutorials/phoenix-and-plug.md)
+when wiring the same plugs into an endpoint.
 
 ```elixir
 Mix.install([{:request_seal, "~> 2.0"}, {:plug, ">= 1.21.0 and < 2.0.0"}])
@@ -154,4 +158,7 @@ Application.delete_env(:webhook_notebook, :signature_policy)
 IO.puts("Sender key released")
 ```
 
-Next: [Phoenix and Plug](../documentation/tutorials/phoenix-and-plug.md) covers trusted proxies, response signing, and the Phoenix endpoint order; the README's webhook example runs the same receiver over real HTTP with Bandit and Req.
+The [Phoenix and Plug tutorial](../documentation/tutorials/phoenix-and-plug.md)
+covers trusted proxies, response signing and endpoint order. The
+[HTTP signatures tutorial](../documentation/tutorials/integrating-http-signatures.md)
+shows a receiver and sender over real HTTP with Bandit and Req.

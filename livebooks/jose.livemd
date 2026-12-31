@@ -1,6 +1,10 @@
 # JWS inside JWE in Livebook
 
-This notebook signs a compact JWS ([RFC 7515](https://www.rfc-editor.org/rfc/rfc7515.html)), encrypts it inside a compact JWE ([RFC 7516](https://www.rfc-editor.org/rfc/rfc7516.html)), and verifies both layers before reading the payload. It then decrypts with an RSA-OAEP recipient key held behind a handle and shows the bounded errors. Keys are generated locally; no network access is needed beyond the Hex install.
+Sign a compact JWS and verify it inside an authenticated JWE. The notebook
+generates local keys and uses a Livebook runtime that can fetch the Hex package.
+It checks the compact formats defined by [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515.html)
+and [RFC 7516](https://www.rfc-editor.org/rfc/rfc7516.html). See the
+[JOSE tutorial](../documentation/tutorials/jose.md) for the policy options.
 
 ```elixir
 Mix.install([{:request_seal, "~> 2.0"}])

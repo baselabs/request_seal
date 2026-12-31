@@ -1,6 +1,10 @@
 # Bounded JWE batches in Livebook
 
-This notebook opens real compact JWEs using `RequestSeal.JOSE.JWE.decrypt_many/2`: ordered results, item rejections, outer failures, grouping by custody handle, resolver expiry, and caller cancellation. The envelopes use [RFC 7516](https://www.rfc-editor.org/rfc/rfc7516.html), AES key wrapping from [RFC 7518 §4.4](https://www.rfc-editor.org/rfc/rfc7518.html#section-4.4), and AES-GCM content encryption. Batching is a RequestSeal API, not a new JWE serialization. No server or network peer is required beyond the Hex install.
+Open compact JWEs with `RequestSeal.JOSE.JWE.decrypt_many/2` and check
+ordered results, refusal, cancellation and key release. You need a Livebook
+runtime that can fetch RequestSeal from Hex. The notebook generates local keys
+and checks [RFC 3394](https://www.rfc-editor.org/rfc/rfc3394.html) wrapping
+bytes. See the [JOSE tutorial](../documentation/tutorials/jose.md).
 
 ```elixir
 Mix.install([{:request_seal, "~> 2.0"}])

@@ -4,7 +4,8 @@ This notebook verifies the published Ed25519 signature in [RFC 9421 Appendix B.2
 
 It runs in two steps. First, OTP's Ed25519 implementation checks the RFC's signature base and signature bytes directly. Second, RequestSeal rebuilds the same signature base from the RFC's HTTP request and verifies the request through an explicit policy. Both steps also reject altered bytes.
 
-The timestamp is deliberately historical: the policy pins its clock to April 20, 2021, and the notebook shows that today's clock rejects the same request as too old. No private key, account, or remote peer is needed. The only network access is the Hex install below.
+The timestamp is deliberately historical: the policy pins its clock to April 20, 2021, and the notebook shows that today's clock rejects the same request as too old. No private key, account, or remote peer is needed. Use a Livebook runtime that can fetch the Hex package below. See the
+[signing tutorial](../documentation/tutorials/signing-and-verifying.md) for your own keys.
 
 ```elixir
 Mix.install([{:request_seal, "~> 2.0"}])
