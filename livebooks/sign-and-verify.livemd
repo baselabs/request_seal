@@ -122,12 +122,18 @@ end
   )
 
 {:ok, _} = RequestSeal.verify(signed, policy, label: "sig")
-{:error, _} = RequestSeal.verify(signed, policy, label: "absent")
+{:error, %{reason: :unknown_label}} = RequestSeal.verify(signed, policy, label: "absent")
 
 receive do
   {:verified, :ok, nil} -> :ok
 after
   1_000 -> raise "no telemetry event"
+end
+
+receive do
+  {:verified, :error, :unknown_label} -> :ok
+after
+  1_000 -> raise "no rejection event"
 end
 
 :telemetry.detach("notebook-verify")

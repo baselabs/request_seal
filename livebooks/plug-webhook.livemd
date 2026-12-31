@@ -3,7 +3,8 @@
 Build a webhook receiver with `Plug.Router`, then check signed, unsigned
 and altered requests with `Plug.Test`. You need a Livebook runtime that can
 fetch the two Hex packages below. The requests enter the pipeline in this
-process. Use the [Plug tutorial](../documentation/tutorials/phoenix-and-plug.md)
+process using [RFC 9421 HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421.html).
+Use the [Plug tutorial](../documentation/tutorials/phoenix-and-plug.md)
 when wiring the same plugs into an endpoint.
 
 ```elixir
@@ -13,10 +14,12 @@ Mix.install([{:request_seal, "~> 2.0"}, {:plug, ">= 1.21.0 and < 2.0.0"}])
 ## Configure the sender and the policy
 
 The sender holds the private key. The receiver's policy trusts only the sender's public key and requires the body digest to be signed.
+The signing and verification cells share a fixed clock so they can run minutes apart.
 
 ```elixir
 {:ok, sender} = RequestSeal.Custody.Local.generate("ed25519", [])
 {:ok, sender_key} = RequestSeal.Custody.public_key(sender)
+clock = fn -> 1_800_000_000 end
 
 components = ~s[("@method" "@scheme" "@authority" "@path" "content-digest")]
 
@@ -29,7 +32,7 @@ components = ~s[("@method" "@scheme" "@authority" "@path" "content-digest")]
       _ -> :error
     end,
     freshness: %{
-      clock: fn -> System.system_time(:second) end,
+      clock: clock,
       max_age: 60,
       skew: 5,
       require_expires: true
@@ -58,6 +61,7 @@ defmodule ShipmentWebhook do
 
   plug(Plug.Parsers,
     parsers: [:json],
+    length: 65_536,
     pass: ["*/*"],
     json_decoder: JSON,
     body_reader: {RequestSeal.Plug.Capture, :read_body, []}
@@ -108,7 +112,8 @@ event = ~s({"shipment":"SHP-2207","status":"delivered"})
       expires_in: 60,
       keyid: "orders-service"
     },
-    sender
+    sender,
+    clock: clock
   )
 
 deliver = fn headers, body ->

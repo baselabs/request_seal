@@ -90,9 +90,10 @@ Keep trusting the old key until no signature it made can still be accepted. A si
 expires_in + skew`, and, when the policy sets `max_age`, passes the age check while the clock is at most
 `C + max_age + skew`.
 
-Both checks apply, so the tighter one governs: keep the overlap for at least `min(expires_in, max_age) +
-skew` seconds after the last request signed with the old key (`expires_in + skew` when the policy has no
-`max_age`). In this example that is `min(60, 60) + 5`, or 65 seconds.
+When both bounds apply, keep the old key until the first rejected second,
+`C + min(expires_in + skew, max_age + skew + 1)`. With no `max_age`, use
+`C + expires_in + skew`. In this example the first rejected second is `C + 65`.
+For a trusted clock interval, the upper endpoint is the verification time used for these checks.
 
 ## 4. Retire the old key
 

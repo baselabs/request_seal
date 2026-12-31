@@ -30,7 +30,7 @@ The crawler fetches a documentation page. Signing adds a `Signature-Agent` dicti
 {:ok, page_request} =
   RequestSeal.Message.request("GET", "https://docs.example.com/guides/install", [], nil)
 
-now = System.system_time(:second)
+now = 1_800_000_000
 
 {:ok, agent_request} =
   RequestSeal.WebBotAuth.sign(
@@ -70,7 +70,7 @@ policy_fields = %{
        _ -> :error
      end},
   components: ~s[("@method" "@path")],
-  freshness: %{clock: fn -> System.system_time(:second) end, max_age: 60, skew: 5},
+  freshness: %{clock: fn -> now end, max_age: 60, skew: 5},
   content: :not_required,
   replay: :not_required
 }

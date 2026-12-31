@@ -146,6 +146,7 @@ defmodule RequestSeal.GuidePhoenixAndPlugTest do
 
           plug(Plug.Parsers,
             parsers: [:json],
+            length: 1_048_576,
             pass: ["*/*"],
             json_decoder: Jason,
             body_reader: {RequestSeal.Plug.Capture, :read_body, []}

@@ -113,9 +113,11 @@ signing and verification use these declaration reference fragments:
 }
 
 @type signature_spec :: %{
-  label: binary(),
-  signature_input: binary() | RequestSeal.StructuredFields.Value.t(),
-  algorithm: RequestSeal.Crypto.algorithm()
+  required(:label) => binary(),
+  required(:signature_input) => binary() | RequestSeal.StructuredFields.Value.t(),
+  required(:algorithm) => RequestSeal.Crypto.algorithm(),
+  optional(:issued_for) => atom() | nil,
+  optional(:deny) => RequestSeal.DenySet.t() | nil
 }
 
 @spec RequestSeal.sign(RequestSeal.Message.t(), signature_spec(), RequestSeal.KeyHandle.t(), keyword()) ::
@@ -128,8 +130,8 @@ signing and verification use these declaration reference fragments:
 `RequestSeal.verify/3` requires an explicit `RequestSeal.Policy` and a `:label` option selecting exactly
 one signature. `RequestSeal.Policy.new/1` requires algorithms, components, key resolver, freshness,
 content, and replay choices; replay is explicitly `:not_required` or a bounded replay policy. The
-explicit-input form of `RequestSeal.sign/4` accepts one specification map with exactly `:label`,
-`:signature_input`, and `:algorithm`. Its signer is an algorithm-bound `KeyHandle` granting `:sign`.
+explicit-input form of `RequestSeal.sign/4` requires `:label`, `:signature_input`, and `:algorithm`
+and accepts `:issued_for` and `:deny`. Its signer is an algorithm-bound `KeyHandle` granting `:sign`.
 
 The signature input is a serialized Inner List or a `RequestSeal.StructuredFields.Value`. Signing returns
 the message with appended `Signature-Input` and `Signature` header occurrences. Options default to `[]`,
@@ -211,6 +213,7 @@ Named profiles are immutable source-bound definitions:
 | --- | --- | --- |
 | Generic HTTP Message Signatures | [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html), [IANA registry](https://www.iana.org/assignments/http-message-signature) | Caller-supplied application policy; no authentication claim from generic validity alone. |
 | Web Bot Auth draft | [`draft-ietf-webbotauth-httpsig-protocol-00`](https://datatracker.ietf.org/doc/html/draft-ietf-webbotauth-httpsig-protocol-00) | Dictionary-member `Signature-Agent`, thumbprint key IDs, tag, signed discovery and nested signatures. |
+| Bounded Authority | [RequestSeal wire contracts](bounded-authority-profiles.md) | Explicit request, response, and service signatures with fixed coverage and trusted principal selection. |
 
 There is no permissive fallback from one profile to another. Source revision selection is explicit
 in configuration and result data. Web Bot Auth accepts only the selected draft's field
@@ -240,14 +243,14 @@ credential- or principal-scoped replay also supplies the trusted `replay_scope`.
 separately exposes source type, location, origin, fetched-at time, expiry, revision, and possession-proof
 status.
 
-The generic resolver bridge returns only algorithm and key; Web Bot Auth applies explicit caller trust
-before recording an agent association and provenance.
+The generic resolver supplies algorithm and key, and can include trusted purpose and replay-scope
+facts. Web Bot Auth applies caller trust before recording an agent association and provenance.
 
 `RequestSeal.Custody` implements a cancellation- and deadline-aware contract for opaque, algorithm-bound
-`KeyHandle` values. `Custody.Local` holds OTP signing and RSA-OAEP, AES-KW, AES-GCMKW, and direct
+`KeyHandle` values. `Custody.Local` holds OTP signing and RSA-OAEP, ECDH-ES, AES-KW, AES-GCMKW, and direct
 recipient descriptors in sensitive per-handle processes, imports unencrypted private PEM/PKCS #8 DER/JWK,
 and verifies HMAC within custody. Each handle binds one algorithm. AES-KW handles grant wrap and/or
-unwrap; RSA-OAEP, AES-GCMKW, and direct handles grant unwrap only.
+unwrap. RSA-OAEP, ECDH-ES, AES-GCMKW, and direct handles grant unwrap only.
 
 JWE resolvers return these handles so key operations stay in the sensitive holder; CEKs travel directly
 through a revocable owner-owned sink to the sensitive JWE worker. The custody runner receives only the
@@ -263,16 +266,18 @@ reference only the holder PID and token.
 
 The holder monitors its creator and exits on creator death or explicit `Local.release/1`; stopped holders
 return `:key_not_found`. Private state is excluded from handle serialization, function environments,
-process inspection, and system introspection. Symmetric equivalence is a caller-supplied nonsecret value
-or remains unknown. These operations establish mathematical validity only. A KMS or HSM custodian would
+process inspection, and system introspection. A custodian can report a nonsecret symmetric identity or
+derive a comparison tag under a caller-supplied salt. These operations establish mathematical validity only. A KMS or HSM custodian would
 implement the same `RequestSeal.Custody` behavior; none ships with RequestSeal.
 
 `Custody.Local.Owner` supervises Ed25519 seed sources. Discovery is an explicit caller-configured adapter
 with HTTPS requirements, redirect policy, address/range restrictions, response and decompression limits,
 key-count limits, bounded caches, and rotation/removal semantics.
 
-A source that serves an `ETag` makes cache revalidation conditional (`If-None-Match`, RFC 9110 Section
-13.1.2; RFC 9111 Section 4.3); a 304 keeps the stored key set under the 304's own freshness directives,
+A source that serves a valid `ETag` can make cache revalidation conditional (`If-None-Match`, RFC 9110
+Section 13.1.2 and RFC 9111 Section 4.3). A matching 304 keeps the stored key set and merges freshness
+metadata while preserving the original key and proof lifetimes.
+
 JWKS keys may assert `alg` in either the RFC 7517 JOSE or HTTP registry spelling (normalized once at
 import), and DNS answers split the nonretryable authoritative `:domain_not_found` from the retryable
 `:resolution_failed`. `Discovery.Source` is caller-configured; a signature key ID never selects a URL.
@@ -305,7 +310,7 @@ fragments.
 ```text
 # Implemented RequestSeal.Replay callbacks.
 @callback claim(term(), RequestSeal.Replay.Claim.t(), RequestSeal.Custody.Context.t()) ::
-  :claimed | :already_claimed | {:error, :unavailable | :indeterminate | :timeout | :full | :failure}
+  :claimed | :already_claimed | {:error, RequestSeal.Replay.claim_failure()}
 @callback sweep(term(), 0..253_402_300_799, RequestSeal.Custody.Context.t()) ::
   {:ok, non_neg_integer()} | {:error, atom()}
 ```
@@ -337,10 +342,10 @@ policy layer succeeds and contains one explicitly selected label:
 | Layer | Meaning |
 | --- | --- |
 | `label` | The explicitly selected signature label. |
-| `signature` | Authoritative resolver algorithm, canonical ordered covered identifiers including parameters, decoded signature parameters, optional keyid, and `crypto: :valid`; no signature bytes, base bytes, or keys. |
+| `signature` | Authoritative resolver algorithm, canonical ordered covered identifiers, decoded signature parameters, optional keyid, and `crypto: :valid`. Explicit public-key capture also retains the base, signature, and public key. |
 | `profile` | Generic `%{name: :rfc9421}`, Web Bot Auth name and exact draft revision, or a package-namespaced `{package, kind}` name via `RequestSeal.Profile`. |
 | `content` | `:not_required` or digest facts: `kind`, `checked`, `bytes`, and `unsupported`. |
-| `freshness` | `:not_evaluated` or `now`, `created`, `expires`, `max_age`, and `skew`. |
+| `freshness` | `:not_evaluated` or `now`, `created`, `expires`, `max_age`, `skew`, and `checked?`. |
 | `replay` | `:not_required`, `RequestSeal.Replay.Receipt`, or `RequestSeal.Replay.Pending`. |
 | `principal` | Generic `:unattributed`, a Web Bot Auth agent association, or a trusted Bounded Authority principal. |
 | `authorization` | Always `:not_evaluated` in RequestSeal. |
@@ -353,9 +358,9 @@ separate principal field. Bounded Authority policies attribute the resolved prin
 checked profile. The [wire reference](bounded-authority-profiles.md) defines their contracts.
 
 A policy rejection returns an error without a partial verification value. The versioned
-`RequestSeal.Telemetry` contract emits `:telemetry` stop events for single-label and Web Bot Auth
-verification, plus replay-claim and custody-signing events, carrying only low-cardinality
-outcome/reason/layer metadata and durations; the `:telemetry` package is the single required dependency.
+`RequestSeal.Telemetry` contract emits bounded metadata and event-specific measurements for
+verification, replay, idempotency, custody, and JWE. The `:telemetry` package is the single
+required dependency.
 
 `RequestSeal.Ash.scope/2` maps successful verification through explicit actor and tenant bindings into
 an authorization-enabled scope. The caller allowlists named profile stamps and chooses how to

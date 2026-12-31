@@ -69,8 +69,8 @@ end
 
 Generation does not support GCMKW, `dir`, or derivation parents. Import an existing key with
 `Local.new/3` or `Local.import/4` when the application already has its material. Those paths do not
-erase copies previously held by the caller. Symmetric generated keys have no public key and have
-unknown equivalence.
+erase copies previously held by the caller. Generated symmetric keys have no public key, and their
+unsalted identity is unknown. Use a common trusted salt for [symmetric identity comparisons](key-custody.md#hash-or-authenticate-framed-bytes).
 
 ## Derive and commit a child
 

@@ -245,7 +245,8 @@ default inspection hides them.
 | `:unexpected_component` | Coverage exceeds the policy under `extra_components: :reject`. |
 | `:label_in_use` | Signing would reuse an existing label; choose another. |
 | `:invalid_options` | Fix the signing specification or options. |
-| `:signer_failed`, `:signing_failed` | The custody handle failed; `:signing_failed` carries a bounded custody error in `source`, for example `:key_not_found`. |
+| `:signer_failed` | The signature cannot be serialized. |
+| `:signing_failed` | The custody operation failed. Read the bounded custody reason in `source`, for example `:key_not_found`. |
 
 See [the public contract](../topics/foundations/architecture.md) for the signature, trust and replay
 layers. Use the [Bounded Authority wire contracts](../topics/foundations/bounded-authority-profiles.md)
@@ -271,10 +272,9 @@ internal horizontal tabs in field values. It performs no signature or provenance
 
 If the trusted clock bounds the current Unix second, use a freshness clock such as
 `fn -> {1_760_000_000, 1_760_000_002} end` in the policy example above. Substitute the clock's live
-bounds each time it is called. Creation must pass at the lower bound. Expiration and maximum age
-must pass at the upper bound. Endpoints are inclusive within the supported clock range and use the
-policy's skew. `verification.freshness.now` is the upper bound. The same interval input works with
-Web Bot Auth.
+bounds each time it is called. Creation, expiration, and maximum age all use the upper endpoint
+and the policy's skew. `verification.freshness.now` records that endpoint and `checked?` states
+whether verification checked a bound. The same interval input works with Web Bot Auth.
 
 ## Retain a public-key verification record
 

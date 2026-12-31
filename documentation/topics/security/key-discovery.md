@@ -169,7 +169,7 @@ establish possession; your profile's trust policy owns principal attribution. CI
 exact document `client_id` spelling and may resolve a same-origin JWKS subresource.
 
 Default key IDs are SHA-256 RFC 7638/8037 thumbprints. JWKS and CIMD may explicitly choose `key_id:
-:directory` for unique directory-assigned IDs; thumbprints still govern identity, revocation, and
+:directory` for directory-assigned IDs. Thumbprints still govern identity, revocation, and
 removal. Directory sources always require thumbprint IDs. A timed rotation can publish several candidates
 under one directory ID. Resolution succeeds only when one candidate is valid throughout the lookup
 interval and no other candidate could be valid within it.
@@ -212,7 +212,8 @@ The HTTP parser skips at most four interim 1xx responses. Field values are trimm
 horizontal tab under RFC 9110 Section 5.6.3. Cache-Control honors quoted strings and escapes under
 [RFC 9110 Section 5.6.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.4) and
 [RFC 9111 Section 5.2](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2). A malformed
-content length, transfer encoding, content encoding, or media type rejects with `:invalid_response`.
+content length, transfer encoding, content encoding, media type, or quoted Cache-Control directive
+rejects with `:invalid_response`.
 
 ## Errors
 

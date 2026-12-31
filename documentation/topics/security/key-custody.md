@@ -36,7 +36,8 @@ A failed derive or explicit commit refusal returns an ordinary error. A lost com
 release under a fresh 1,000 ms deadline. If destruction is unconfirmed, `{:cleanup_required, cleanup,
 error}` returns the caller's redacted release capability. Retry `Custody.cleanup/2`, with a required
 `timeout:`, until `:ok`. The capability grants no key operations. Generation and derivation never export
-raw keys or identities through telemetry; symmetric equivalence stays unknown.
+raw keys or identities through telemetry. Use the [salted identity API](#hash-or-authenticate-framed-bytes)
+when comparing generated symmetric keys.
 
 Key material supplied to `new/3` or `import/4` remains a caller-owned import path. The [generation and
 derivation guide](key-generation-and-derivation.md) shows the complete runnable lifecycle and error

@@ -203,10 +203,11 @@ enabled policy-breakdown logs can expose your actor.
 | `:unattributed` | Select anonymous access explicitly or use trusted identity attribution. |
 | `:actor_unbound` | Your actor mapping rejected or returned a malformed/nil actor. |
 | `:tenant_unbound` | Your tenant mapping failed. |
-| `:invalid_binding` | Supply actor, tenant and unattributed choices and a valid optional profile list. |
+| `:invalid_binding` | Supply actor, tenant and unattributed choices and a valid optional profile list. Binding validity is checked before verification validity unless the result carries pending replay. |
 | `:invalid_verification` | Pass a successful trusted verification with a well-formed admitted stamp and bounded facts. |
+| `:invalid_options` | A pending replay claim is refused at `:input`. Spend it and pass the result with its receipt. |
 
-These errors use the `:binding` layer and retain no callback text. `Ash.Error.Forbidden` is a separate authorization denial by your resource's policies.
+Binding errors retain no callback text. `Ash.Error.Forbidden` reports a denial by your resource's policies.
 
 Module docs: `RequestSeal.Ash`, `RequestSeal.Ash.Scope`, `RequestSeal.Verification`,
 `RequestSeal.Error`.

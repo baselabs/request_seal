@@ -114,7 +114,8 @@ flipped = Base.url_encode64(<<Bitwise.bxor(first, 1), rest::binary>>, padding: f
 IO.puts("Nested envelope verified; altered ciphertext rejected")
 ```
 
-Successful decryption shows the envelope was made with the shared wrapping key; it does not identify who made it. The inner signature identifies the signing key.
+Successful decryption establishes recipient integrity. The verified inner signature establishes
+which trusted signing key signed the payload. The application still decides whether to act.
 
 ## Decode an authenticated object and withhold malformed content
 

@@ -26,7 +26,7 @@ The caller controls accepted profiles, trusted origins/proxies, trust anchors, d
 2. A signature authenticates only its covered components. A signed digest field authenticates body content only after digest recomputation succeeds.
 3. Key possession is not identity. Identity requires a trusted, profile-valid key association with provenance.
 4. Authentication is not authorization. RequestSeal never permits an application action or payment.
-5. Replay success requires one atomic claim, under the caller's namespace, over covered values of exactly one verified signature; uncovered values such as labels never enter a claim.
+5. Replay success requires one atomic claim under the caller's namespace. A single-signature policy uses verified facts from its selected signature. A quorum uses its configured shared nonce or covered operation. Uncovered labels never enter a claim. A caller-owned pending claim succeeds only after spending.
 6. Private keys stay behind custody handles. No error, telemetry, inspection, or serialization path exports them.
 7. Failed or incomplete verification never yields a partially trusted principal object that a caller can mistake for success.
 8. Profile labels do not weaken rules. There is no generic or legacy fallback after a named-profile failure.

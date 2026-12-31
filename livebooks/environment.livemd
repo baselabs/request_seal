@@ -1,6 +1,7 @@
 # Inspect RequestSeal
 
-Install RequestSeal and check the supported runtime, OTP Ed25519 support,
+Install RequestSeal and check the supported runtime, OTP
+[Ed25519](https://www.rfc-editor.org/rfc/rfc8032.html) support,
 and public entry points before opening a signing notebook. You need a
 Livebook runtime that can fetch Hex packages. See
 [compatibility](../documentation/topics/foundations/compatibility.md) for
