@@ -95,7 +95,8 @@ defmodule RequestSeal.VerificationRecordTest do
       assert :ok = VerificationRecord.reverify(record)
 
       for i <- 0..(byte_size(bytes) - 1) do
-        <<prefix::binary-size(i), byte, rest::binary>> = bytes
+        prefix = binary_part(bytes, 0, i)
+        <<byte, rest::binary>> = binary_part(bytes, i, byte_size(bytes) - i)
 
         assert {:error, :invalid_record} =
                  VerificationRecord.decode(prefix <> <<Bitwise.bxor(byte, 1)>> <> rest)
