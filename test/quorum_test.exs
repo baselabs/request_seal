@@ -769,21 +769,19 @@ defmodule RequestSeal.QuorumTest do
              RequestSeal.verify_quorum(missing_digest, policy, [])
 
     # OTP skips call counters in sensitive processes. The resolver runs in the verifier.
-    counted = %{
-      policy
-      | slots:
-          Enum.map(policy.slots, fn slot ->
-            resolve = slot.policy.key_resolver
+    slots =
+      Enum.map(policy.slots, fn slot ->
+        resolve = slot.policy.key_resolver
 
-            visible = fn facts ->
-              Process.flag(:sensitive, false)
-              resolve.(facts)
-            end
+        visible = fn facts ->
+          Process.flag(:sensitive, false)
+          resolve.(facts)
+        end
 
-            put_in(slot.policy.key_resolver, visible)
-          end)
-    }
+        put_in(slot.policy.key_resolver, visible)
+      end)
 
+    counted = %{policy | slots: slots}
     session = :trace.session_create(:quorum_digest, self(), [])
     mfa = {RequestSeal.Digest, :check_validated, 3}
 
