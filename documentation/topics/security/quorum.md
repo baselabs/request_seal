@@ -94,8 +94,8 @@ in every slot for each structured operation field. Adding an optional signer can
 of an otherwise accepted request. Give every slot the same trusted clock function.
 
 The verifier reads it once, after wire admission and applies each slot's freshness rules to the returned
-second or both endpoints of the returned interval. Any two signatures assigned together must be fresh for
-the entire sample under their slot policies.
+second or the upper endpoint of the returned interval. Any two signatures assigned together must be fresh
+at that instant under their slot policies.
 
 Verification admits up to 128 eligible label-slot pairs. Construction checks required and bound slots,
 distinct counted units, and label and tag selectors to determine whether a satisfying assignment can fit

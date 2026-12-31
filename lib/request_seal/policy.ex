@@ -99,8 +99,9 @@ defmodule RequestSeal.Policy do
         (arity zero, Unix second or ordered `{lower, upper}` interval), `:max_age` (1 to
         253,402,300,799, or nil), `:skew` (0 to 86,400), and
         `:require_expires` (Boolean). Max-age requires created; expiration is
-        exclusive, max-age inclusive. Every endpoint must pass with the
-        configured skew. The result uses the upper endpoint as `now`.
+        exclusive, max-age inclusive. An interval means true time lies
+        somewhere within it, so every check binds at `upper` with the
+        configured skew, and the result uses `upper` as `now`.
         Clock endpoints are integers from 0 through 253,402,300,799. RFC
         integer bounds apply to signature timestamps.
       * `:content` - `:not_required` or a map of exactly `:kind` (`:content`

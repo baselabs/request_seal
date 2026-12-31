@@ -29,13 +29,14 @@ defmodule RequestSeal.Freshness do
 
   def recheck(_, _), do: {:error, :invalid_options}
 
-  def check(params, policy, {lower, upper}) do
+  def check(params, policy, {_lower, upper}) do
     created = params["created"]
     expires = params["expires"]
     earliest = max(upper - policy.skew, created || upper - policy.skew)
 
-    # Creation is hardest to satisfy at the lower endpoint. Expiration and
-    # maximum age are hardest at the upper endpoint, even with clock skew.
+    # True time lies somewhere in the interval. A signature is from the future
+    # only when created is beyond its latest instant. Expiration and maximum
+    # age must hold even there, so every check binds at the upper endpoint.
     cond do
       policy.max_age != nil and created == nil ->
         {:error, :missing_created}
@@ -43,7 +44,7 @@ defmodule RequestSeal.Freshness do
       policy.require_expires and expires == nil ->
         {:error, :missing_expires}
 
-      created != nil and created > lower + policy.skew ->
+      created != nil and created > upper + policy.skew ->
         {:error, :created_in_future}
 
       expires != nil and expires <= earliest ->

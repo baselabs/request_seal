@@ -1457,7 +1457,8 @@ defmodule RequestSeal.WebBotAuthTest do
 
     for {interval, reason} <- [
           {{@now, @now + 3599}, :ok},
-          {{@now - 1, @now}, :created_in_future},
+          {{@now - 1, @now}, :ok},
+          {{@now - 2, @now - 1}, :created_in_future},
           {{@now, @now + 3600}, :expired},
           {{@now + 1, @now}, :invalid_clock}
         ] do

@@ -8,15 +8,21 @@ A trusted clock can provide a bounded uncertainty interval in Unix seconds.
 
 ## Decision
 
-Both interval endpoints must satisfy freshness. An integer clock is a singleton
-interval. The verification result reports the upper endpoint as `now`. Web Bot
+The interval states that true time lies somewhere within it. Expiration and
+maximum age must hold at every instant it allows, so they bind at the upper
+endpoint. A signature is from the future only when `created` lies beyond every
+allowed instant, so it is refused only when `created > upper + skew`. Every
+freshness check therefore binds at the upper endpoint. An integer clock is a
+singleton interval. The verification result reports the upper endpoint as `now`. Web Bot
 Auth samples once per selected signature and uses that same sample throughout.
 
 ## Reasons
 
-The earliest possible time is strictest for future creation. The latest is
-strictest for expiration and maximum age. Endpoint checks cover every second
-in between and preserve the configured skew and boundary semantics.
+Checking `created` at the lower endpoint refuses a correctly timed peer whenever
+the signing instant lies more than the skew above it. The upper endpoint is
+strictest for expiration and maximum age and preserves the configured skew and
+boundary semantics. A wider interval tolerates a `created` further ahead of true
+time, by the interval's width plus the skew, so callers bound that width.
 
 ## Consequences
 

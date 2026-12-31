@@ -45,7 +45,7 @@ defmodule RequestSeal.Quorum do
   A tag selector is a Structured Fields String of 1–256 printable ASCII bytes.
   All slots must use the same trusted freshness clock function. Verification
   reads it once and applies each slot's freshness rules to the returned
-  Unix second or to both endpoints of the returned interval.
+  Unix second or to the upper endpoint of the returned interval.
   `:principal` is a trusted binary for principal and role units, and
   `:role` is a trusted atom for role units.
 
