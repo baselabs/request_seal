@@ -18,7 +18,19 @@ defmodule RequestSeal.AshIsolationTest do
       end)
 
     assert Enum.any?(hits, &String.ends_with?(&1, "/ash/scope.ex"))
-    assert Enum.all?(hits, &String.contains?(&1, "/lib/request_seal/ash/"))
+
+    # The ash_hooks custody extension is an Ash resource extension; each of its files
+    # compiles only when both ash_hooks custody and Ash resources are loaded.
+    guarded =
+      quote do
+        Code.ensure_loaded?(AshHooks.Custody) and Code.ensure_loaded?(Ash.Resource)
+      end
+
+    for file <- hits, not String.contains?(file, "/lib/request_seal/ash/") do
+      assert String.contains?(file, "/lib/request_seal/ash_hooks/custody"), file
+      {:ok, {:if, _, [condition, _]}} = Code.string_to_quoted(File.read!(file))
+      assert Macro.to_string(condition) == Macro.to_string(guarded), file
+    end
 
     {xref, status} =
       RequestSeal.SystemCommand.run("mix", ["xref", "graph", "--format", "plain"],

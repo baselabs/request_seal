@@ -29,7 +29,9 @@
   "RequestSeal.AshHooks": [
     "function verify_signature/4"
   ],
-  "RequestSeal.AshHooks.Custody": [],
+  "RequestSeal.AshHooks.Custody": [
+    "macro custody/1"
+  ],
   "RequestSeal.AshHooks.Custody.Custodian": [],
   "RequestSeal.AshHooks.Custody.Keyring": [
     "callback current_key/0",
