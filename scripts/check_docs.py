@@ -203,6 +203,11 @@ def dependency_errors(relative, source, requirements):
                     "documentation/tutorials/integrating-http-signatures.md"):
         documented = re.findall(r'^\s*\|\s*`:([a-z]\w*)`\s*\|\s*`([^`]*)`\s*\|', source, re.MULTILINE)
         documented.extend(DEPENDENCY_REQUIREMENT.findall(source))
+    elif relative == "documentation/how-to/upgrading-to-2.0.md":
+        documented = re.findall(
+            r'^\s*\|\s*`:([a-z]\w*)`\s*\|\s*`[^`]*`\s*\|\s*`([^`]*)`\s*\|',
+            source, re.MULTILINE,
+        )
     elif relative.startswith(("livebooks/", "documentation/")):
         documented = []
         for install in re.finditer(r'\bMix\.install\s*\(', source):

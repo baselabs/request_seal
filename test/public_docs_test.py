@@ -460,6 +460,17 @@ class DependencyRequirementsTest(unittest.TestCase):
             relative + ": dependency :plug requirement must equal mix.exs: >= 1.21.0 and < 2.0.0"
         ], docs.dependency_errors(relative, changed, requirements))
 
+    def test_upgrade_comparison_checks_only_the_target_requirement(self):
+        relative = "documentation/how-to/upgrading-to-2.0.md"
+        requirements = self.requirements()
+        current = requirements["plug"]
+        source = f'| `:plug` | `old requirement` | `{current}` |\n'
+        self.assertEqual([], docs.dependency_errors(relative, source, requirements))
+        changed = source.replace(current, "~> 1.20.3", 1)
+        self.assertEqual([
+            relative + f": dependency :plug requirement must equal mix.exs: {current}"
+        ], docs.dependency_errors(relative, changed, requirements))
+
     def test_tutorial_deps_entry_drift_names_the_dependency(self):
         relative = "documentation/tutorials/integrating-http-signatures.md"
         source = (ROOT / relative).read_text()
