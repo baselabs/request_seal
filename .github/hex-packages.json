@@ -173,13 +173,13 @@
       "ash": {
         "app": "ash",
         "optional": true,
-        "requirement": ">= 3.39.2 and < 4.0.0",
+        "requirement": ">= 3.43.0 and < 4.0.0",
         "repository": "hexpm"
       },
       "ash_hooks": {
         "app": "ash_hooks",
         "optional": true,
-        "requirement": ">= 3.0.0 and < 4.0.0",
+        "requirement": ">= 3.0.0 and < 5.0.0",
         "repository": "hexpm"
       },
       "ash_onetime": {
@@ -197,13 +197,13 @@
       "plug": {
         "app": "plug",
         "optional": true,
-        "requirement": ">= 1.20.4 and < 2.0.0",
+        "requirement": ">= 1.21.0 and < 2.0.0",
         "repository": "hexpm"
       },
       "postgrex": {
         "app": "postgrex",
         "optional": true,
-        "requirement": ">= 0.22.4 and < 0.24.0",
+        "requirement": ">= 0.23.1 and < 0.24.0",
         "repository": "hexpm"
       },
       "req": {

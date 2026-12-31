@@ -15,7 +15,7 @@ public [Ash scope contract](https://hexdocs.pm/ash/3.37.2/Ash.Scope.html) and
 
 ## Before you start
 
-In a Mix project with RequestSeal installed, add `{:ash, ">= 3.39.2 and < 4.0.0"}` and a SAT solver,
+In a Mix project with RequestSeal installed, add `{:ash, ">= 3.43.0 and < 4.0.0"}` and a SAT solver,
 which Ash policies need, such as `{:simple_sat, "~> 0.1"}`, then run `mix deps.get`. `simple_sat` keeps
 this example portable. See the [Ash policy authorizer](https://hexdocs.pm/ash/Ash.Policy.Authorizer.html)
 for solver choices in production. Ash requires an explicit string-length setting.

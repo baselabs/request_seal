@@ -2,9 +2,22 @@
 
 ## Unreleased 2.0.0
 
-- The optional Ash integration requires `ash >= 3.39.2` (EEF-CVE-2026-140867,
-  EEF-CVE-2026-137446). Development locks move to Ash 3.40.0, AshSql 0.9.2
-  (EEF-CVE-2026-128360) and YamlElixir 2.13.0 (EEF-CVE-2026-140436).
+- Accept a signature's `created` anywhere inside a trusted clock interval. An
+  interval `{lower, upper}` says true time lies somewhere within it, so `created`
+  is refused only beyond `upper` plus the skew. Expiration and maximum age still
+  bind at `upper`. Integer clocks behave as before. The rule applies to generic,
+  Web Bot Auth, and quorum verification and to `RequestSeal.Replay.spend/1`.
+
+- Raise optional dependency floors past published advisories: Ash 3.43.0
+  (EEF-CVE-2026-133554, EEF-CVE-2026-140865, EEF-CVE-2026-147603,
+  EEF-CVE-2026-147785, EEF-CVE-2026-154312, EEF-CVE-2026-155842), Plug 1.21.0
+  (EEF-CVE-2026-130409, EEF-CVE-2026-135639, EEF-CVE-2026-155471), and Postgrex
+  0.23.1 (EEF-CVE-2026-139965). The Phoenix requirement for the controller example
+  moves to 1.8.18 (EEF-CVE-2026-121807). Plug 1.21 lowers the default JSON body
+  limit from 8,000,000 to 1,000,000 bytes; set the parser's `:length` to at least
+  `RequestSeal.Plug.Capture`'s `max_body_bytes` to accept larger bodies.
+
+- Support ash_hooks 4.x alongside 3.x for webhook signing and verification.
 
 - Organize the guides by reader task, ship usage rules, and generate an ExDoc Markdown index.
 
@@ -173,14 +186,7 @@
   classification. Keep HTTP/2 partial-upload reruns `:unknown`, and exercise
   delivery classification in the fresh dependency-floor consumer.
 
-- Admit Postgrex 0.23 for PostgreSQL replay storage; the floor stays at 0.22.4.
-
-- The optional Ash integration requires `ash >= 3.39.0` (EEF-CVE-2026-126333, EEF-CVE-2026-135701, EEF-CVE-2026-137159).
-
-- Require Plug `>= 1.20.4` (EEF-CVE-2026-120287) and lock `db_connection` to `2.10.3` (EEF-CVE-2026-133555).
-
-- Raise the Phoenix floor for the controller example, the test suite and the
-  notebooks to 1.8.17, which fixes CVE-2026-128361 and CVE-2026-129344.
+- Lock `db_connection` to `2.10.3` (EEF-CVE-2026-133555).
 
 - Qualify PostgreSQL replay stores against the public PostgreSQL 18 platform
   engine. Check its registry digest anonymously before pulling the pinned

@@ -233,7 +233,7 @@ policies that use an explicit retention end, keep that end fixed as well.
 spending with an application effect, verify with replay explicitly `:not_required` and call
 `AshOnetime.Transaction.nonce/2` with `install:` and the schema inside the effect transaction.
 
-The Postgrex-only adapter remains available. For PostgreSQL, add `:postgrex` (`>= 0.22.4 and < 0.24.0`),
+The Postgrex-only adapter remains available. For PostgreSQL, add `:postgrex` (`>= 0.23.1 and < 0.24.0`),
 start the Postgrex application and your connection, execute the SQL returned by
 `RequestSeal.Replay.Postgres.ddl("signature_replay")` and
 `RequestSeal.Replay.Postgres.ddl_index("signature_replay")`, and select

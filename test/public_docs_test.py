@@ -443,7 +443,7 @@ class DependencyRequirementsTest(unittest.TestCase):
             if path.suffix in (".md", ".livemd")
         }
         requirements = self.requirements()
-        self.assertEqual(">= 1.20.4 and < 2.0.0", requirements["plug"])
+        self.assertEqual(">= 1.21.0 and < 2.0.0", requirements["plug"])
         for relative in sorted(paths):
             with self.subTest(relative=relative):
                 self.assertEqual([], docs.dependency_errors(
@@ -457,7 +457,7 @@ class DependencyRequirementsTest(unittest.TestCase):
         self.assertIn(original, source)
         changed = source.replace(original, '| `:plug` | `~> 1.20.4` |', 1)
         self.assertEqual([
-            relative + ": dependency :plug requirement must equal mix.exs: >= 1.20.4 and < 2.0.0"
+            relative + ": dependency :plug requirement must equal mix.exs: >= 1.21.0 and < 2.0.0"
         ], docs.dependency_errors(relative, changed, requirements))
 
     def test_tutorial_deps_entry_drift_names_the_dependency(self):
@@ -478,7 +478,7 @@ class DependencyRequirementsTest(unittest.TestCase):
         self.assertIn(requirements["plug"], source)
         changed = source.replace(requirements["plug"], "~> 1.20.4", 1)
         self.assertEqual([
-            relative + ": dependency :plug requirement must equal mix.exs: >= 1.20.4 and < 2.0.0"
+            relative + ": dependency :plug requirement must equal mix.exs: >= 1.21.0 and < 2.0.0"
         ], docs.dependency_errors(relative, changed, requirements))
 
     def test_multiline_guide_installs_check_every_declared_dependency(self):
@@ -678,9 +678,9 @@ class BuildContractsTest(unittest.TestCase):
         self.assertEqual("0.25.0", published["finch"]["floor"])
         self.assertEqual("0.7.4", published["req"]["floor"])
         self.assertEqual("1.4.2", published["telemetry"]["floor"])
-        self.assertEqual("3.39.2", published["ash"]["floor"])
-        self.assertEqual("1.20.4", published["plug"]["floor"])
-        self.assertEqual("0.22.4", published["postgrex"]["floor"])
+        self.assertEqual("3.43.0", published["ash"]["floor"])
+        self.assertEqual("1.21.0", published["plug"]["floor"])
+        self.assertEqual("0.23.1", published["postgrex"]["floor"])
         if "ash_onetime" in published:
             self.assertEqual("2.0.0", published["ash_onetime"]["floor"])
             self.assertEqual("3.0.0", published["ash_hooks"]["floor"])

@@ -83,15 +83,15 @@ in a subsequent major release.
 | Elixir | `~> 1.18` | 1.18 | Consumer runtime. The optional ash_onetime and ash_hooks integrations need Elixir 1.20. |
 | Erlang/OTP | 27 or newer | 27 | Supplies the built-in `:json` module. |
 | `:telemetry` | `>= 1.4.2 and < 2.0.0` | 1.4.2 | Supplies the required telemetry API. |
-| `:plug` | `>= 1.20.4 and < 2.0.0` | 1.20.4 | Plug capture and verification. See [CVE-2026-120287](https://cna.erlef.org/cves/CVE-2026-120287.html). |
+| `:plug` | `>= 1.21.0 and < 2.0.0` | 1.21.0 | Plug capture and verification. See [CVE-2026-130409](https://cna.erlef.org/cves/CVE-2026-130409.html), [CVE-2026-135639](https://cna.erlef.org/cves/CVE-2026-135639.html) and [CVE-2026-155471](https://cna.erlef.org/cves/CVE-2026-155471.html). |
 | `:bandit` | `>= 1.15.0 and < 2.0.0` | 1.15.0 | Runs the tutorial receiver. See the [Bandit advisory in the 1.15.0 release notes](https://hex.pm/packages/bandit/1.15.0/files/CHANGELOG.md). |
-| `:phoenix` | `>= 1.8.17 and < 2.0.0` | 1.8.17 | Runs the Phoenix controller example. See [CVE-2026-128361](https://cna.erlef.org/cves/CVE-2026-128361.html) and [CVE-2026-129344](https://cna.erlef.org/cves/CVE-2026-129344.html). |
+| `:phoenix` | `>= 1.8.18 and < 2.0.0` | 1.8.18 | Runs the Phoenix controller example. See [CVE-2026-121807](https://cna.erlef.org/cves/CVE-2026-121807.html). |
 | `:req` | `~> 0.7.4` | 0.7.4 | Req signing and response verification. Add Finch for transport. |
 | `:finch` | `>= 0.25.0 and < 0.26.0` | 0.25.0 | Finch transport and caller-started pools. |
-| `:ash` | `>= 3.39.2 and < 4.0.0` | 3.39.2 | Ash scope and authorization. See [CVE-2026-126333](https://cna.erlef.org/cves/CVE-2026-126333.html), [CVE-2026-135701](https://cna.erlef.org/cves/CVE-2026-135701.html), [CVE-2026-137159](https://cna.erlef.org/cves/CVE-2026-137159.html), [CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html) and [CVE-2026-137446](https://cna.erlef.org/cves/CVE-2026-137446.html). |
+| `:ash` | `>= 3.43.0 and < 4.0.0` | 3.43.0 | Ash scope and authorization. See [CVE-2026-133554](https://cna.erlef.org/cves/CVE-2026-133554.html), [CVE-2026-140865](https://cna.erlef.org/cves/CVE-2026-140865.html), [CVE-2026-147603](https://cna.erlef.org/cves/CVE-2026-147603.html), [CVE-2026-147785](https://cna.erlef.org/cves/CVE-2026-147785.html), [CVE-2026-154312](https://cna.erlef.org/cves/CVE-2026-154312.html) and [CVE-2026-155842](https://cna.erlef.org/cves/CVE-2026-155842.html). |
 | `:ash_onetime` | `~> 2.0` | 2.0.0 | Install-bound durable atomic replay. Requires Elixir 1.20. |
-| `:ash_hooks` | `>= 3.0.0 and < 4.0.0` | 3.0.0 | Webhook signing and verification. Requires Elixir 1.20. |
-| `:postgrex` | `>= 0.22.4 and < 0.24.0` | 0.22.4 | PostgreSQL replay storage using a caller-owned connection. |
+| `:ash_hooks` | `>= 3.0.0 and < 5.0.0` | 3.0.0 | Webhook signing and verification. Requires Elixir 1.20. |
+| `:postgrex` | `>= 0.23.1 and < 0.24.0` | 0.23.1 | PostgreSQL replay storage using a caller-owned connection. See [CVE-2026-139965](https://cna.erlef.org/cves/CVE-2026-139965.html). |
 | `:db_connection` (development lock) | Locked | 2.10.3 | Repository test dependency. See [CVE-2026-133555](https://cna.erlef.org/cves/CVE-2026-133555.html). |
 | `:jason` | `~> 1.4` | 1.4 | Decodes JSON in the webhook examples. |
 

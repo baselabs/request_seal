@@ -33,7 +33,7 @@ counterpart's supported wire format.
 | [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259.html) | JSON syntax underlying strict protected-header and object-content decoding; RequestSeal additionally rejects duplicates and floats and bounds every tree. |
 | [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785.html) | JSON canonicalization for corpus verification objects. |
 | [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html) | JWT best current practices; RequestSeal applies explicit algorithm allowlists and has no JWT claims policy. |
-| [Livebook importer](https://github.com/livebook-dev/livebook/blob/v0.19.10/lib/livebook/live_markdown/import.ex), [exporter](https://github.com/livebook-dev/livebook/blob/v0.19.10/lib/livebook/notebook/export/elixir.ex) | Actual notebook parse/export API and branch behavior. |
+| [Livebook importer](https://github.com/livebook-dev/livebook/blob/v0.19.13/lib/livebook/live_markdown/import.ex), [exporter](https://github.com/livebook-dev/livebook/blob/v0.19.13/lib/livebook/notebook/export/elixir.ex) | Actual notebook parse/export API and branch behavior. |
 | [ExDoc](https://hexdocs.pm/ex_doc/ExDoc.html) | Generated API and guide tooling. |
 
 ## Capabilities and entry points

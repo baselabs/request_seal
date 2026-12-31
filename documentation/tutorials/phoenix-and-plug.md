@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 Follow this tutorial to capture and verify signed requests before a Phoenix webhook controller and
 to sign its buffered responses.
 
-Install Phoenix (`>= 1.8.17 and < 2.0.0`), Plug (`>= 1.20.4 and < 2.0.0`), and Jason (`~> 1.4`) for
+Install Phoenix (`>= 1.8.18 and < 2.0.0`), Plug (`>= 1.21.0 and < 2.0.0`), and Jason (`~> 1.4`) for
 JSON parsing. Your sender must implement [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html) .
 This is not a verifier for every vendor-specific webhook format.
 
