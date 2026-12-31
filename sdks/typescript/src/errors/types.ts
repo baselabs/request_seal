@@ -4,8 +4,8 @@ export type CoreDetail = Reason<'core'> | Reason<'signature_base'> | 'legacy_str
 /** A core failure with layer, correlation, and optional bounded source. */
 export type CoreError = Readonly<{ kind: 'core'; reason: Reason<'core'>; layer: Layer<'core'>; correlation: string; retryable: boolean; detail: CoreDetail | null; message: string | null; source: CustodyError | null }>;
 /** Error families carrying only a reason. @inline */
-type SimpleKind = 'message' | 'structured_fields' | 'signature_base' | 'digest' | 'crypto';
-/** A reason-only error for message, field, digest, or crypto operations. */
+type SimpleKind = 'message' | 'structured_fields' | 'signature_base' | 'digest' | 'crypto' | 'fingerprint';
+/** A reason-only error for message, field, digest, fingerprint, or crypto operations. */
 export type SimpleError<K extends SimpleKind> = Readonly<{kind: K; reason: Reason<K>}>;
 /** A custody failure with an explicit retryability flag. */
 export type CustodyError = Readonly<{kind: 'custody'; reason: Reason<'custody'>; retryable: boolean}>;
@@ -58,6 +58,7 @@ export const messageError = (reason: Reason<'message'>) => simple('message', rea
 export const structuredFieldsError = (reason: Reason<'structured_fields'>) => simple('structured_fields', reason);
 export const signatureBaseError = (reason: Reason<'signature_base'>) => simple('signature_base', reason);
 export const digestError = (reason: Reason<'digest'>) => simple('digest', reason);
+export const fingerprintError = (reason: Reason<'fingerprint'>) => simple('fingerprint', reason);
 export const cryptoError = (reason: Reason<'crypto'>) => simple('crypto', reason);
 export function custodyError(reason: Reason<'custody'>): CustodyError {
   reason = reasonFor('custody', reason);

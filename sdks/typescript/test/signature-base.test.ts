@@ -468,18 +468,29 @@ test('inspection accepts empty values and does not authenticate or derive their 
   const { parseSignatureBase } = await import('../src/index.ts');
   for (const base of ['"@signature-params": ()',
     '"@query-param";name="a": untrusted\n"example-dict";sf: \n"@signature-params": ("@query-param";name="a" "example-dict";sf)',
-    '"extension";x=:AQ==:: arbitrary\n"@signature-params": ("extension";x=:AQ==:)']) {
+    '"example-field": left\tright\n"@signature-params": ("example-field")']) {
     assert.ok(parseSignatureBase(base).ok, base);
   }
 });
 
+test('inspection accepts compatible RFC 9651 projections with inner lists and refuses inconsistent ones', async () => {
+  const {parseSignatureBase} = await import('../src/index.ts');
+  const base = '"example-dict";sf: a=(1 :AQ==:), b=2\n' +
+    '"example-dict";key="a": (1 :AQ==:)\n' +
+    '"@signature-params": ("example-dict";sf "example-dict";key="a")';
+  assert.ok(parseSignatureBase(base).ok);
+  const result = parseSignatureBase(base.replace('key="a": (1', 'key="a": (3'));
+  assert.ok(!result.ok);
+  assert.deepEqual(result.error, {kind: 'signature_base', reason: 'malformed'});
+});
+
 test('inspection rejects departures from the ordered canonical grammar with a tied-out safe reason', async () => {
   const { parseSignatureBase, signatureBaseComponents, ERROR_PARITY } = await import('../src/index.ts');
-  const reason = 'invalid_signature_parameters'; // Tied out to the v1.0.0 extraction.
+  const reason = 'malformed';
   assert.ok(ERROR_PARITY.some(e => e.kind === 'signature_base' && e.reason === reason));
   const invalidParameters = signatureBaseComponents(request(), '(');
   assert.ok(!invalidParameters.ok);
-  assert.deepEqual(invalidParameters.error, {kind: 'signature_base', reason});
+  assert.deepEqual(invalidParameters.error, {kind: 'signature_base', reason: 'invalid_signature_parameters'});
   const good = '"@method": GET\n"@signature-params": ("@method")';
   const invalid: unknown[] = [null, undefined, 42, [], {}, new Uint8Array([255]), '',
     '"@method": GET', good + '\n', good.replace('\n', '\r\n'),
@@ -492,6 +503,7 @@ test('inspection rejects departures from the ordered canonical grammar with a ti
     '"@signature-params": ()\n"@signature-params": ("@signature-params")',
     '"@method": GET\n"@method": GET\n"@signature-params": ("@method" "@method")',
     '"@query-param";name="a";x: 1\n"@query-param";x;name="a": 1\n"@signature-params": ("@query-param";name="a";x "@query-param";x;name="a")',
+    '"extension";x=:AQ==:: arbitrary\n"@signature-params": ("extension";x=:AQ==:)',
     good.replace('GET', 'PARSE-CANARY\u0000'), new Proxy({}, {get() {throw new Error('PARSE-CANARY');}})];
   for (const input of invalid) {
     const r = parseSignatureBase(input);
@@ -504,7 +516,8 @@ test('inspection rejects departures from the ordered canonical grammar with a ti
 test('inspection has the exact one MiB input ceiling', async () => {
   const { parseSignatureBase, SIGNATURE_BASE_MAX_BYTES } = await import('../src/index.ts');
   const suffix = '\n"@signature-params": ("x")', prefix = '"x": ';
-  const base = prefix + 'a'.repeat(SIGNATURE_BASE_MAX_BYTES - prefix.length - suffix.length) + suffix;
+  const full = ('a'.repeat(65536) + ', ').repeat(15);
+  const base = prefix + full + 'a'.repeat(SIGNATURE_BASE_MAX_BYTES - prefix.length - full.length - suffix.length) + suffix;
   assert.ok(parseSignatureBase(base).ok);
   assert.ok(parseSignatureBase(new TextEncoder().encode(base)).ok);
   for (const input of [base + 'a', new TextEncoder().encode(base + 'a')]) {
@@ -519,7 +532,7 @@ test('inspection has the exact one MiB input ceiling', async () => {
   assert.deepEqual(rejected.error, {kind: 'signature_base', reason: 'limit'});
 });
 
-test('inspection maps Structured Fields work refusals within the byte ceiling to invalid_signature_parameters', async () => {
+test('inspection maps Structured Fields work refusals within the byte ceiling to malformed', async () => {
   const { parseSignatureBase, STRUCTURED_FIELDS_LIMITS } = await import('../src/index.ts');
   const base = (count: number) => {
     const ids = Array.from({length: count}, (_, index) => JSON.stringify('x' + index));
@@ -530,7 +543,7 @@ test('inspection maps Structured Fields work refusals within the byte ceiling to
     '"@signature-params": ();pad="' + 'x'.repeat(STRUCTURED_FIELDS_LIMITS.maxValueBytes + 1) + '"']) {
     const result = parseSignatureBase(input);
     assert.ok(!result.ok);
-    assert.deepEqual(result.error, {kind: 'signature_base', reason: 'invalid_signature_parameters'});
+    assert.deepEqual(result.error, {kind: 'signature_base', reason: 'malformed'});
   }
 });
 

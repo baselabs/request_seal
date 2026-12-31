@@ -1,4 +1,4 @@
-// Derived from pinned Elixir reasons and the current replay outcome; regenerate with scripts/generate-parity.ts or scripts/render-parity.ts --update-table.
+// Derived from pinned Elixir reasons and the 2.0.0 supplement; regenerate with scripts/generate-parity.ts or scripts/render-parity.ts --update-table.
 /** The immutable reference release used for the baseline error vocabulary. */
 export const ELIXIR_ERROR_PIN = '511fed142044ccea28bdcbb317c091cb2c8a515d';
 const entries = [
@@ -1185,6 +1185,46 @@ const entries = [
     "kind": "adapter",
     "reason": "untrusted_proxy",
     "rule_id": "adapter/untrusted_proxy"
+  },
+  {
+    "kind": "signature_base",
+    "reason": "malformed",
+    "rule_id": "signature_base/malformed"
+  },
+  {
+    "kind": "fingerprint",
+    "reason": "invalid_input",
+    "rule_id": "fingerprint/invalid_input"
+  },
+  {
+    "kind": "replay",
+    "reason": "late_replay",
+    "rule_id": "replay/late_replay"
+  },
+  {
+    "kind": "replay",
+    "reason": "maintenance_undeclared",
+    "rule_id": "replay/maintenance_undeclared"
+  },
+  {
+    "kind": "replay",
+    "reason": "install_mismatch",
+    "rule_id": "replay/install_mismatch"
+  },
+  {
+    "kind": "replay",
+    "reason": "maintenance_unverified",
+    "rule_id": "replay/maintenance_unverified"
+  },
+  {
+    "kind": "replay",
+    "reason": "maintenance_overdue",
+    "rule_id": "replay/maintenance_overdue"
+  },
+  {
+    "kind": "replay",
+    "reason": "externally_managed",
+    "rule_id": "replay/externally_managed"
   }
 ] as const;
 
@@ -2016,6 +2056,30 @@ const retryableRules = {
       "value": false
     },
     "store_indeterminate": {
+      "kind": "constant",
+      "value": false
+    },
+    "late_replay": {
+      "kind": "constant",
+      "value": false
+    },
+    "maintenance_undeclared": {
+      "kind": "constant",
+      "value": false
+    },
+    "install_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "maintenance_unverified": {
+      "kind": "constant",
+      "value": false
+    },
+    "maintenance_overdue": {
+      "kind": "constant",
+      "value": false
+    },
+    "externally_managed": {
       "kind": "constant",
       "value": false
     }

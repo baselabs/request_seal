@@ -6,18 +6,19 @@ export type TelemetryEventName =
   | "verify"
   | "webBotAuthVerify"
   | "replayClaim"
-  | "custodySign";
+  | "custodySign"
+  | "replayPair";
 /** What an event reports: the operation's outcome within a closed vocabulary. */
 export type TelemetryOutcome = "ok" | "error" | "claimed" | "already_claimed";
 /** One bounded, low-cardinality observation of a RequestSeal operation. */
 export type TelemetryEvent = Readonly<{
-  event: TelemetryEventName;
   outcome: TelemetryOutcome;
   reason: string | null;
   layer: string | null;
   detail: string | null;
   durationMs: number;
-}>;
+}> & (Readonly<{event: Exclude<TelemetryEventName, "replayPair">}> |
+  Readonly<{event: "replayPair"; operation: "claim" | "sweep"; position: "destination" | "retiring"}>);
 /** A caller-owned subscriber; handlers own storage and aggregation. */
 export type TelemetrySubscriber = (event: TelemetryEvent) => void;
 /** A caller-owned attachment; `detach` stops delivery and is idempotent. */
@@ -30,6 +31,7 @@ const names: readonly TelemetryEventName[] = Object.freeze([
   "webBotAuthVerify",
   "replayClaim",
   "custodySign",
+  "replayPair",
 ]);
 const MAX_SUBSCRIBERS = 16;
 const handles = new WeakSet<object>();
@@ -43,14 +45,21 @@ const now = performance.now.bind(performance);
  * URLs, principals, nonces, bytes, or exception text.
  */
 export function emit(
-  event: TelemetryEventName,
+  event: Exclude<TelemetryEventName, "replayPair">,
   durationMs: number,
   outcome: TelemetryOutcome,
   error?: unknown,
 ): void {
+  deliver({event}, durationMs, outcome, error);
+}
+export function emitReplayPair(operation: 'claim' | 'sweep', position: 'destination' | 'retiring', durationMs: number, outcome: TelemetryOutcome, error?: unknown): void {
+  deliver({event: 'replayPair', operation, position}, durationMs, outcome, error);
+}
+type EventPosition = Pick<Extract<TelemetryEvent, {event: 'replayPair'}>, 'event' | 'operation' | 'position'>;
+function deliver(event: {event: Exclude<TelemetryEventName, 'replayPair'>} | EventPosition, durationMs: number, outcome: TelemetryOutcome, error: unknown): void {
   if (subscribers.length === 0) return;
   const payload: TelemetryEvent = Object.freeze({
-    event,
+    ...event,
     outcome,
     reason: isRequestSealError(error) ? ruleId(error) : null,
     layer: isRequestSealError(error) && "layer" in error ? error.layer : null,
@@ -67,7 +76,7 @@ export function emit(
 }
 /** Measure an operation and emit its stop event with the result's metadata. */
 export async function span<T>(
-  event: TelemetryEventName,
+  event: Exclude<TelemetryEventName, "replayPair">,
   work: () => Promise<T>,
   outcome: (result: T) => TelemetryOutcome,
   errorOf: (result: T) => unknown,

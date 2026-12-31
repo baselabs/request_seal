@@ -1,10 +1,19 @@
 # Changelog
 
-## Unreleased
+## Unreleased 0.7.0
 
 ### Added
 
 - Let callers verify RFC 9421 and Web Bot Auth signatures before atomically spending the derived replay claim with `Replay.spend`.
+- Add `Fingerprint.digest` for one-shot framed SHA-256 and `Fingerprint.init`, `update`, and `finish` for reusable incremental states. The `node-hasher` entry point adds `createNodeFingerprintHasher` for the incremental port.
+- Add `Replay.pair` to migrate a replay policy between two stores under one deadline. A `replayPair` event reports each consulted store by position. Sweep callbacks can report `externally_managed`.
+
+### Changed
+
+- PostgreSQL replay stores use a permanent cutoff row shared with RequestSeal for Elixir 2.0.0. Stop legacy writers and sweepers, migrate existing tables with `cutoffDdl`, and return the number of rows selected by follow-up reads from your autocommit `Query` function. [Migration steps](docs/guides/replay-protection.md#migrate-an-existing-postgresql-table)
+- Memory stores refuse retention ends at or below any successful sweep, including a sweep that removed zero claims. Use a fresh authenticated request with a retention end later than the cutoff.
+- `parseSignatureBase` checks covered values and their compatibility and reports `signature_base/malformed` for invalid wire input. Update matches for the previous parse reason. Oversized inputs still return `signature_base/limit`.
+- `TelemetryEvent` discriminates events by name. `replayPair` events include `operation` and `position`. Account for the new event if your subscriber exhaustively handles event names.
 
 ## 0.6.0 - 2026-11-30
 

@@ -46,12 +46,13 @@ await h.value.release();
 | `webBotAuthVerify` | `WebBotAuth.verify` | `ok`, `error` |
 | `replayClaim` | the required-replay commit every profile shares | `claimed`, `already_claimed`, `error` |
 | `custodySign` | the shared custody signing path of both `sign` forms | `ok`, `error` |
+| `replayPair` | each consulted store in `Replay.pair` | `ok`, `claimed`, `already_claimed`, `error` |
 
 `Telemetry.events()` lists the names. Internal per-label work emits nothing; public verification entry points report their calls.
 
 ## Payload
 
-Every event is a frozen object with exactly six fields:
+Every event is a frozen object with these fields.
 
 | Field | Meaning |
 | --- | --- |
@@ -62,10 +63,14 @@ Every event is a frozen object with exactly six fields:
 | `detail` | the error's bounded detail (an exception class for `core/internal.internal`), or `null` |
 | `durationMs` | monotonic milliseconds covering the emitting call |
 
+`replayPair` also carries `operation` (`claim` or `sweep`) and `position`
+(`destination` or `retiring`). Its duration covers the individual store call.
+
 No signature label, key ID, header name or value, URL, principal, nonce, body or base bytes, exception message, or any other attacker-controlled or high-cardinality value ever appears in an event. A rejected verification reports its bounded `reason` and `layer` exactly as returned to the caller, so resource exhaustion (`core/input.limit`) and internal faults (`core/internal.internal`) are countable without reading anything else.
 
 ## Attachment
 
 `Telemetry.attach` accepts one function and returns `ok(handle)` or a `core/input.invalid_options` error. At most sixteen subscribers run at once; a seventeenth attaches only after a slot is freed by `detach`. `detach` is idempotent. Attachment and dispatch are synchronous and O(subscribers); there is no global state beyond the subscriber list itself.
 
-The event names, outcomes, and payload fields are a versioned public contract: additive events and fields may arrive in minor releases; renames and removals require a major version. The Elixir package's `:telemetry` contract carries the same four events with the same closed metadata vocabulary.
+Event names, outcomes and fields are versioned. Minor releases can add events and
+fields. Renames and removals require a major version.

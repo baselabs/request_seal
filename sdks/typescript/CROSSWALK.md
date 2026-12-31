@@ -19,3 +19,10 @@ from baselabs/request_seal use the tag
 
 [source]: https://github.com/baselabs/request-seal-typescript/releases
 [npm]: https://registry.npmjs.org/@request-seal/core
+
+## Elixir interoperability
+
+The [reciprocity reference](docs/reference/reciprocity.md) maps the released
+Elixir peers to their exchanges. TypeScript and Elixir 2.0.0 share PostgreSQL
+replay tables with a cutoff row. Use the [cutoff migration](docs/guides/replay-protection.md#migrate-an-existing-postgresql-table)
+for a table created on an earlier replay contract.

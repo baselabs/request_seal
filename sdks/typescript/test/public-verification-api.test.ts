@@ -6,5 +6,5 @@ test("public verification exposes per-label results without composite APIs, reas
   for (const api of [Seal, NodeHttp])
     assert.deepEqual(Object.keys(api).filter(k => /quorum/i.test(k)), []);
   assert.equal(Seal.ERROR_PARITY.some(e => /quorum|negotiation_unfulfilled/.test(e.rule_id)), false);
-  assert.deepEqual(Seal.Telemetry.events(), ["verify", "webBotAuthVerify", "replayClaim", "custodySign"]);
+  assert.deepEqual(Seal.Telemetry.events(), ["verify", "webBotAuthVerify", "replayClaim", "custodySign", "replayPair"]);
 });

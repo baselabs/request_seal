@@ -2,14 +2,13 @@
 
 Use this reference to compare the TypeScript error vocabulary with the
 pinned Elixir release. The baseline is Elixir `v1.0.0` (commit 511fed142044ccea28bdcbb317c091cb2c8a515d). The
-corpus has its own pin to the same release. This table also includes
-nonretryable `store_indeterminate` reasons shared with current Elixir.
+corpus has its own pin to the same release. This table includes the 2.0.0 fingerprint,
+signature-base parse, and replay outcomes used by this package.
 
 The pins are independent ([ADR 0005](../adr/0005-shared-corpus-and-separate-pins.md)).
 Signature-base parsing returns `signature_base/limit` above 1,048,576 bytes.
-For all other parse refusals, this package returns
-`signature_base/invalid_signature_parameters` and Elixir 2.0 returns
-`signature_base/malformed`.
+Other parse refusals return `signature_base/malformed`.
+The store sweep port also reports `replay/externally_managed`.
 
 Extension-profile reasons are defined by extension packages. The core layer union does not include `profile`.
 
@@ -240,3 +239,11 @@ Results are frozen on construction. `deepFreeze` returns a Result containing a s
 | adapter |  | unsupported_component | adapter/unsupported_component |
 | adapter |  | unsupported_delivery | adapter/unsupported_delivery |
 | adapter |  | untrusted_proxy | adapter/untrusted_proxy |
+| signature_base |  | malformed | signature_base/malformed |
+| fingerprint |  | invalid_input | fingerprint/invalid_input |
+| replay |  | late_replay | replay/late_replay |
+| replay |  | maintenance_undeclared | replay/maintenance_undeclared |
+| replay |  | install_mismatch | replay/install_mismatch |
+| replay |  | maintenance_unverified | replay/maintenance_unverified |
+| replay |  | maintenance_overdue | replay/maintenance_overdue |
+| replay |  | externally_managed | replay/externally_managed |

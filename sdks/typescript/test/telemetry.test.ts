@@ -6,7 +6,7 @@ const value = <T>(r: api.Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); 
 
 test("verify emits a bounded stop event and detach stops delivery", async () => {
   assert.equal(typeof api.Telemetry, "object", "Telemetry is exported");
-  assert.deepEqual([...api.Telemetry.events()], ["verify", "webBotAuthVerify", "replayClaim", "custodySign"]);
+  assert.deepEqual([...api.Telemetry.events()], ["verify", "webBotAuthVerify", "replayClaim", "custodySign", "replayPair"]);
   const seen: api.TelemetryEvent[] = [];
   const handle = value(api.Telemetry.attach((event: api.TelemetryEvent) => seen.push(event)));
   const h = value(await api.Custody.local("ed25519", execFileSync("openssl", ["genpkey", "-algorithm", "ed25519"], { encoding: "utf8" })));

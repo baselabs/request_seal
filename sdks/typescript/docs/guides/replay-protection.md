@@ -72,7 +72,9 @@ assert.equal(must(await Replay.sweep(store, clock() + 3600, must(withDeadline())
 
 ## PostgreSQL store
 
-Several processes need a shared store. `@request-seal/core/replay-postgres` builds one over a database you own. The library opens no connection, starts no pool, and runs no transaction. You give it a `query` function that runs one statement in autocommit mode and returns the affected-row count.
+Several processes need a shared store. `@request-seal/core/replay-postgres` builds one
+over a database you own. Supply a `query` function that runs each statement in READ
+COMMITTED autocommit mode and returns the number of rows affected or selected.
 
 `ddl(table)` returns the schema as a string. Run it with your migration tool. The table name must start with a lowercase letter, use only lowercase letters, digits, and underscores, and be at most 63 characters, so a configuration value can never become SQL. Any other name returns `invalid_store`.
 
@@ -83,12 +85,15 @@ import { ddl } from "@request-seal/core/replay-postgres";
 // The library never connects to a database. It gives you the schema and you run it with your own migration tool.
 const schema = ddl("replay_claims");
 assert.ok(schema.ok);
-assert.match(schema.value, /^CREATE TABLE "replay_claims" \(namespace bytea NOT NULL, key bytea NOT NULL, retain_until bigint NOT NULL, PRIMARY KEY \(namespace, key\)\)$/);
+assert.match(schema.value, /CREATE TABLE "replay_claims"/);
+assert.match(schema.value, /INSERT INTO "replay_claims" VALUES \(''::bytea, ''::bytea, -1\)/);
 // A table name outside the safe pattern is refused, so a configuration value can never become SQL.
 assert.equal(ddl('replay"; DROP TABLE users; --').ok, false);
 ```
 
-`ddlIndex(table)` returns the retention-sweep index. Without it, the periodic `DELETE ... WHERE retain_until <= now` scans the whole table. The table name follows the same pattern and is limited to 46 characters so the derived index identifier (`table_retain_until_idx`) fits PostgreSQL's 63-byte identifier limit.
+`ddlIndex(table)` returns a retention index over application claims. The table
+name can contain at most 46 characters so the derived index name fits PostgreSQL's
+63-byte identifier limit.
 
 ```ts
 import assert from "node:assert/strict";
@@ -96,7 +101,7 @@ import { ddlIndex } from "@request-seal/core/replay-postgres";
 
 const index = ddlIndex("replay_claims");
 assert.ok(index.ok);
-assert.equal(index.value, 'CREATE INDEX "replay_claims_retain_until_idx" ON "replay_claims" (retain_until)');
+assert.equal(index.value, `CREATE INDEX "replay_claims_retain_until_idx" ON "replay_claims" (retain_until) WHERE namespace <> ''::bytea`);
 // A 47-character name would push the derived identifier past the limit.
 assert.equal(ddlIndex("c".repeat(47)).ok, false);
 ```
@@ -119,6 +124,29 @@ const store = created.value; // pass as the `store` of a replay policy
 ```
 
 The [replay reference](../reference/replay.md#postgresql) shows the same function for postgres.js and for Neon's HTTP client. Never run these claims inside a surrounding transaction.
+
+### Migrate an existing PostgreSQL table
+
+1. Stop all claim writers and sweepers against the table. Include every TypeScript
+   0.6.0 and Elixir 1.0.0 process. Their sweeps delete rows by retention alone and
+   can delete the cutoff row.
+2. Establish a trusted upper bound on every prior sweep, including sweeps that
+   removed zero rows. Keep admission closed if you cannot establish this bound.
+3. Execute `cutoffDdl(table, sweptThrough)` from `@request-seal/core/replay-postgres`
+   with that bound. Repeating the migration preserves a greater cutoff. If you
+   replace a full-table retention index, drop the old index before running
+   `ddlIndex(table)` because both definitions use the same index name.
+4. Resume claim writers and sweepers that use the cutoff. Adapt `Query` to return
+   the selected row count for `SELECT` and keep READ COMMITTED autocommit. When
+   sharing a table with Elixir, use RequestSeal 2.0.0 or later.
+
+### Move between stores
+
+Use `Replay.pair(destination, retiring)` as the replay policy's store while
+moving admission. Keep the retiring store available through the longest
+retention window after every writer switches to the pair. Then use the destination
+directly. Both stores must be distinct. A memory destination can pair only with
+another memory store in the same isolate.
 
 ### Failure behavior
 

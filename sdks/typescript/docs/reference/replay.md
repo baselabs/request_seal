@@ -101,6 +101,19 @@ accepted; all other error values map to `store_failed`. Required verification
 preserves unavailable, indeterminate, and timeout; full and other store failures become
 `core/replay.store_failed`. All these errors are nonretryable.
 
+Claim callbacks can also return `late_replay`, `maintenance_undeclared`,
+`install_mismatch`, `maintenance_unverified`, or `maintenance_overdue`. Direct
+claims and pairs preserve these reasons from a store with a separate admission
+or maintenance policy.
+
+`Replay.pair(destination, retiring)` returns an atomic replay port for a store
+transition. A claim must be new in both stores under one deadline. The destination
+keeps its claim when the retiring store refuses. A lost destination acknowledgement
+leaves the result indeterminate unless the retiring store reports a duplicate.
+Sweep results add their removal counts. A store whose cleanup is delegated can
+return `{ok: false, error: "externally_managed"}` from `sweep`. It contributes zero
+deletions. Two such stores return `replay/externally_managed`.
+
 Successful Verification carries a frozen `{store, retainUntil}` receipt with no
 namespace or key. Receipts have no public constructor. `isReplayReceipt` checks
 receipt shape and provenance within this library; binding to the authenticated
@@ -111,21 +124,22 @@ reference's independent timeout.
 
 `createMemoryStore({maxEntries})` accepts 1 to 10,000,000 entries. It protects one
 isolate, uses byte identity rather than array identity, and starts no timers.
-Claims never evict. Explicit sweep deletes only ends at or before `now`; loss
-of the isolate loses its claims. Coordinate trusted verification and sweep clocks;
-with multiple nodes, sweep at `now - maxInternodeSkew` without making `now` negative.
+Claims never evict. Every successful sweep advances the lifetime cutoff, even
+when the removal count is zero. Claims ending at or before this cutoff fail.
+Loss of the isolate loses its claims and cutoff.
 
 ## PostgreSQL
 
-Import `{createStore, ddl, ddlIndex}` from `@request-seal/core/replay-postgres`.
-`ddl(table)` returns a Result containing SQL for the caller to execute. Table names
+Import `{createStore, ddl, ddlIndex, cutoffDdl}` from `@request-seal/core/replay-postgres`.
+`ddl(table)` initializes a shared replay table with its reserved cutoff. Table names
 start with a lowercase ASCII letter, contain lowercase letters, digits, or
 underscores, and occupy 1 to 63 bytes. The caller owns the database and connections.
 `createStore({table, query})` snapshots an autocommit query function:
 `query(sql, params: readonly string[], {signal, remainingMs}) => Promise<number>`.
-Return the affected-row count. Claims accept 1 as claimed and 0 as already claimed;
-other counts reject. SQL decodes lowercase hexadecimal namespace and key parameters
-and casts decimal retention to bigint. Conflicts never update rows.
+Return the number of rows affected or selected. One row inserted means `claimed`.
+After zero rows inserted, a read yields `already_claimed` only if that claim row
+exists. Otherwise the claim fails. SQL decodes hexadecimal namespace and key
+parameters and casts decimal retention to bigint. Conflicts preserve original retention.
 
 Configure the caller-owned [pg pool](https://node-postgres.com/apis/pool) with
 server lock and statement timeouts through the `options` connection setting:
@@ -164,25 +178,11 @@ deadline, `AbortError`, `ABORT_ERR`, `ETIMEDOUT`, or SQLSTATE `57014` reports
 `store_timeout`. Other server rejections, including `55P03`, report
 `store_failed`. All these errors are nonretryable and contain only bounded reasons.
 
-For real database checks, install the isolated driver with
-`npm ci --prefix interop --ignore-scripts`, set `REQUESTSEAL_REPLAY_PG_URL`, and run
-`npm test`. Without the URL, local PostgreSQL tests print their skip reason; when `CI` is set,
-they fail instead. Cross-language
-checks additionally require `REQUESTSEAL_REPLAY_ELIXIR=1` and dependencies installed
-with `mix deps.get` in `interop/replay`; the peer pins published RequestSeal 1.0.0. Its Hex lock checksum is
-`b2c9746349be720d7052d209b697a62829e1c2dd89467562633a2f60d9c56285`.
-The released corpus and public error vocabulary both pin v1.0.0. See
-[reciprocal interoperability](reciprocity.md#pins-and-ci).
-
-`ddl()` preserves the reference table definition byte for byte.
-`ddlIndex(table)` returns a Result containing a `retain_until` index statement.
-Its table name is limited to 46 characters so the derived index name fits
-PostgreSQL's 63-byte identifier bound. Execute both through your migration tool;
-the library creates neither automatically. Without the index, retention sweeps
-scan the table.
+`ddlIndex(table)` indexes retention for claims only. `cutoffDdl(table, sweptThrough)`
+accepts an integer from 0 through 253,402,300,799 and migrates an existing table.
+See the [migration steps](../guides/replay-protection.md#migrate-an-existing-postgresql-table)
+and the [live PostgreSQL exchange](reciprocity.md#shared-replay-table).
 
 A caller abort during the replay stage reports nonretryable `store_timeout`, since
 the claim may already have committed. An abort during an earlier verification stage
 reports the retryable `custody/deadline_exceeded` deadline.
-
-The cross-language replay check runs only when `REQUESTSEAL_REPLAY_ELIXIR=1` and an Elixir toolchain are present. The main CI workflow enables this check in its `reciprocal` job.

@@ -2,27 +2,37 @@ import {encodeUtf8} from '../runtime.ts';
 import {
   parse,
   serialize,
+  sourceWire,
   createSchema,
   type Schema,
   type InnerList,
   type Value,
   type Parameters,
   type Item,
+  type Bare,
+  type FieldType,
+  type Member,
 } from '../structured-fields/index.ts';
 import {
   validateMessage,
   isMessage,
   token,
   uriBytes,
+  authority as validAuthority,
   type Message,
   type FieldOccurrence,
 } from '../message/index.ts';
 import { snapshotOptions } from '../brand.ts';
-import { byteString, encodeBase64 } from '../bytes.ts';
+import { byteString, decodeBase64, encodeBase64 } from '../bytes.ts';
 import {
   SIGNATURE_BASE_MAX_BYTES,
   SIGNATURE_BASE_MAX_COMPONENTS,
   MESSAGE_MAX_OCCURRENCES,
+  MESSAGE_MAX_TARGET_BYTES,
+  MESSAGE_MAX_AUTHORITY_BYTES,
+  MESSAGE_MAX_FIELD_BYTES,
+  MESSAGE_MAX_FIELDS_BYTES,
+  MESSAGE_MAX_SCHEME_BYTES,
 } from '../constants.ts';
 import { signatureBaseError, isRequestSealError } from '../errors/types.ts';
 import type { Reason } from '../errors/parity.ts';
@@ -131,6 +141,71 @@ function identity(component: Item): string {
     [...component.parameters].sort(([x], [y]) => x < y ? -1 : x > y ? 1 : 0),
   ]);
 }
+function validateComponent(name: string, parameters: Parameters, params: ReadonlyMap<string, Bare>): void {
+  const allowed = derived.has(name)
+    ? name === '@query-param'
+      ? ['req', 'name']
+      : ['req']
+    : ['sf', 'key', 'bs', 'tr', 'req'];
+  for (const [key, bare] of parameters)
+    ensure(
+      allowed.includes(key) &&
+        ((bare.kind === 'boolean' &&
+          bare.value === true &&
+          ['sf', 'bs', 'tr', 'req'].includes(key)) ||
+          (bare.kind === 'string' && ['key', 'name'].includes(key))),
+      'invalid_component_parameters',
+    );
+  ensure(name !== '@query-param' || params.has('name'), 'invalid_component_parameters');
+  ensure(
+    !(params.has('bs') && (params.has('sf') || params.has('key'))),
+    'incompatible_parameters',
+  );
+}
+function validateMetadata(parameters: Parameters): void {
+  for (const [name, bare] of parameters) {
+    if (name === 'created' || name === 'expires')
+      ensure(bare.kind === 'integer', 'invalid_signature_parameters');
+    if (['nonce', 'alg', 'keyid', 'tag'].includes(name))
+      ensure(bare.kind === 'string', 'invalid_signature_parameters');
+  }
+}
+function requestValue(source: Message, name: string): string {
+  if (name === '@method') return source.method!;
+  if (name === '@request-target') return source.rawTarget!;
+  if (name === '@path') return pathQuery(source)[0] || '/';
+  if (name === '@query') return '?' + (pathQuery(source)[1] ?? '');
+  const [scheme, authority] = origin(source);
+  if (name === '@scheme') return scheme.toLowerCase();
+  if (name === '@target-uri')
+    return source.targetForm === 'absolute'
+      ? source.rawTarget!
+      : scheme +
+          '://' +
+          authority +
+          (source.targetForm === 'origin' ? source.rawTarget! : '');
+  const match = /^(\[[^\]]+\]|[^:]+)(?::([0-9]+))?$/.exec(authority)!;
+  const port = match[2],
+    defaultPort =
+      scheme.toLowerCase() === 'https' ? 443 : scheme.toLowerCase() === 'http' ? 80 : null;
+  return (
+    match[1]!.toLowerCase() +
+    (port !== undefined && Number(port) !== defaultPort ? ':' + port : '')
+  );
+}
+function queryIndex(raw: string): Map<string, string[]> {
+  const index = new Map<string, string[]>();
+  for (const entry of raw.split('&')) {
+    if (entry === '') continue;
+    const pos = entry.indexOf('=');
+    const key = encodeQuery(decodeQuery(pos < 0 ? entry : entry.slice(0, pos)));
+    const value = pos < 0 ? '' : entry.slice(pos + 1);
+    const values = index.get(key);
+    if (values) values.push(value);
+    else index.set(key, [value]);
+  }
+  return index;
+}
 function rebuild(parts: SignatureBaseParts): string {
   return parts.components.map(([id, value]) => id + ': ' + value + '\n').join('') +
     '"@signature-params": ' + parts.signatureParams;
@@ -212,12 +287,7 @@ export function components(
     );
     ensure(snapshot.kind === 'list' && snapshot.value.length === 1 && snapshot.value[0]?.kind === 'inner_list', 'invalid_signature_parameters');
     p = snapshot.value[0];
-    for (const [name, bare] of p.parameters) {
-      if (name === 'created' || name === 'expires')
-        ensure(bare.kind === 'integer', 'invalid_signature_parameters');
-      if (['nonce', 'alg', 'keyid', 'tag'].includes(name))
-        ensure(bare.kind === 'string', 'invalid_signature_parameters');
-    }
+    validateMetadata(p.parameters);
     ensure(p.value.length <= maxComponents, 'limit');
     const seen = new Set<string>(),
       queries = new Map<Message, Map<string, string[]>>(),
@@ -227,16 +297,7 @@ export function components(
       ensure(encodeQuery(decodeQuery(name)) === name, 'noncanonical_query_name');
       let index = queries.get(source);
       if (!index) {
-        index = new Map();
-        for (const entry of (pathQuery(source)[1] ?? '').split('&')) {
-          if (entry === '') continue;
-          const pos = entry.indexOf('=');
-          const key = encodeQuery(decodeQuery(pos < 0 ? entry : entry.slice(0, pos)));
-          const value = pos < 0 ? '' : entry.slice(pos + 1);
-          const values = index.get(key);
-          if (values) values.push(value);
-          else index.set(key, [value]);
-        }
+        index = queryIndex(pathQuery(source)[1] ?? '');
         queries.set(source, index);
       }
       const values = index.get(name);
@@ -283,31 +344,12 @@ export function components(
         }
         ensure(source.kind === 'request', 'wrong_message_kind');
         if (name === '@method') return source.method!;
-        if (name === '@request-target') return source.rawTarget!;
-        if (name === '@path') return pathQuery(source)[0] || '/';
-        if (name === '@query') return '?' + (pathQuery(source)[1] ?? '');
         if (name === '@query-param') {
           const n = params.get('name')!;
           ensure(n.kind === 'string', 'invalid_component_parameters');
           return query(source, n.value);
         }
-        const [scheme, authority] = origin(source);
-        if (name === '@scheme') return scheme.toLowerCase();
-        if (name === '@target-uri')
-          return source.targetForm === 'absolute'
-            ? source.rawTarget!
-            : scheme +
-                '://' +
-                authority +
-                (source.targetForm === 'origin' ? source.rawTarget! : '');
-        const match = /^(\[[^\]]+\]|[^:]+)(?::([0-9]+))?$/.exec(authority)!;
-        const port = match[2],
-          defaultPort =
-            scheme.toLowerCase() === 'https' ? 443 : scheme.toLowerCase() === 'http' ? 80 : null;
-        return (
-          match[1]!.toLowerCase() +
-          (port !== undefined && Number(port) !== defaultPort ? ':' + port : '')
-        );
+        return requestValue(source, name);
       }
       const section = params.has('tr') ? 'trailers' : 'headers';
       const fs = occurrences(source, section, name);
@@ -358,26 +400,8 @@ export function components(
         derived.has(name) || fieldName(name),
         name.startsWith('@') ? 'unknown_component' : 'invalid_component',
       );
-      const allowed = derived.has(name)
-        ? name === '@query-param'
-          ? ['req', 'name']
-          : ['req']
-        : ['sf', 'key', 'bs', 'tr', 'req'];
-      for (const [key, bare] of component.parameters)
-        ensure(
-          allowed.includes(key) &&
-            ((bare.kind === 'boolean' &&
-              bare.value === true &&
-              ['sf', 'bs', 'tr', 'req'].includes(key)) ||
-              (bare.kind === 'string' && ['key', 'name'].includes(key))),
-          'invalid_component_parameters',
-        );
       const params = new Map(component.parameters);
-      ensure(name !== '@query-param' || params.has('name'), 'invalid_component_parameters');
-      ensure(
-        !(params.has('bs') && (params.has('sf') || params.has('key'))),
-        'incompatible_parameters',
-      );
+      validateComponent(name, component.parameters, params);
       const key = identity(component);
       ensure(!seen.has(key), 'duplicate_component');
       seen.add(key);
@@ -408,53 +432,302 @@ export function components(
     );
   }
 }
+
+type Covered = Readonly<{name: string; params: ReadonlyMap<string, Bare>; wire: string}>;
+const absolute = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/?]+)(.*)$/;
+const pathQueryWire = (wire: string) => uriBytes(wire) && !/[\[\]]/.test(wire);
+const schemeWire = (wire: string) => wire.length <= MESSAGE_MAX_SCHEME_BYTES && /^[a-z][a-z0-9+.-]*$/.test(wire);
+const plainOccurrence = (wire: string) => wire.length <= MESSAGE_MAX_FIELD_BYTES && !/^[ \t]|[ \t]$/.test(wire);
+
+function absoluteWire(wire: string): RegExpExecArray | null {
+  const match = absolute.exec(wire);
+  return match && schemeWire(match[1]!.toLowerCase()) && validAuthority(match[2]) && pathQueryWire(match[3]!) ? match : null;
+}
+function querySource(wire: string, value: boolean): string {
+  return wire.replace(/%[0-9A-F]{2}/g, escaped => {
+    const char = String.fromCharCode(Number.parseInt(escaped.slice(1), 16));
+    if (char === ' ') return '+';
+    return "~:/?@!$'(),;".includes(char) || (value && char === '=') ? char : escaped;
+  });
+}
+function canonicalComponent({name, params, wire}: Covered): boolean {
+  switch (name) {
+    case '@method': return token(wire);
+    case '@status': return /^[1-5][0-9]{2}$/.test(wire);
+    case '@scheme': return schemeWire(wire);
+    case '@authority': return validAuthority(wire) && wire === wire.toLowerCase();
+    case '@path': return wire.startsWith('/') && !wire.includes('?') && wire.length <= MESSAGE_MAX_TARGET_BYTES && pathQueryWire(wire);
+    case '@query': return wire.startsWith('?') && wire.length < MESSAGE_MAX_TARGET_BYTES && pathQueryWire(wire);
+    case '@query-param': {
+      const name = params.get('name');
+      return name?.kind === 'string' && encodeQuery(decodeQuery(name.value)) === name.value &&
+        encodeQuery(decodeQuery(wire)) === wire &&
+        2 + (name.value === '' || wire !== '' ? 1 : 0) + querySource(name.value, false).length + querySource(wire, true).length <= MESSAGE_MAX_TARGET_BYTES;
+    }
+    case '@target-uri': {
+      const parts = absoluteWire(wire);
+      return !!parts && wire.length <= MESSAGE_MAX_TARGET_BYTES + MESSAGE_MAX_SCHEME_BYTES + MESSAGE_MAX_AUTHORITY_BYTES + 3 &&
+        (wire.length <= MESSAGE_MAX_TARGET_BYTES || parts[3]!.startsWith('/') && parts[3]!.length <= MESSAGE_MAX_TARGET_BYTES);
+    }
+    case '@request-target': return wire.length <= MESSAGE_MAX_TARGET_BYTES && uriBytes(wire) &&
+      (wire === '*' || wire.startsWith('/') && pathQueryWire(wire) || !!absoluteWire(wire) || validAuthority(wire, true));
+    default: return true;
+  }
+}
+
+function requestWitness(covered: readonly Covered[]): boolean {
+  if (!covered.length) return true;
+  const values = new Map(covered.map(c => [c.name, c.wire]));
+  const method = values.get('@method'), target = values.get('@request-target');
+  const uri = values.get('@target-uri');
+  const coveredAuthority = values.get('@authority');
+  let scheme = values.get('@scheme') ?? 'x', authority = coveredAuthority ?? 'example.test';
+  let candidates: string[];
+  if (uri !== undefined) {
+    const [, protocol, host, path] = absolute.exec(uri)!;
+    scheme = protocol!;
+    authority = host!;
+    candidates = target !== undefined ? [target] : path!.startsWith('/') ? [uri, path!] : path === '' ? [uri, '*', authority] : [uri];
+  } else if (target !== undefined) candidates = [target];
+  else {
+    const members = covered.flatMap(component => {
+      const name = component.params.get('name');
+      if (component.name !== '@query-param' || name?.kind !== 'string') return [];
+      const member = querySource(name.value, false);
+      return [name.value === '' || component.wire !== '' ? member + '=' + querySource(component.wire, true) : member];
+    });
+    const query = values.get('@query') ?? (members.length ? '?' + members.join('&') : '');
+    const originTarget = (values.get('@path') ?? '/') + (query === '?' && !members.length ? '' : query);
+    candidates = [originTarget, '*', authority, ...[':1', ':80', ':443'].map(port => authority + port)];
+  }
+
+  return candidates.some(rawTarget => {
+    try {
+      const absolute = absoluteWire(rawTarget);
+      const targetForm = rawTarget === '*' ? 'asterisk' : rawTarget.startsWith('/') ? 'origin' : absolute ? 'absolute' : 'authority';
+      let sourceScheme = absolute?.[1] ?? scheme;
+      const sourceAuthority = absolute?.[2] ?? (targetForm === 'authority' ? rawTarget : authority);
+      if (targetForm === 'authority' && !values.has('@scheme') && uri === undefined) {
+        const port = /^(.*):([0-9]+)$/.exec(rawTarget);
+        if (port?.[1]?.toLowerCase() === coveredAuthority && port) {
+          if (Number(port[2]) === 80) sourceScheme = 'http';
+          if (Number(port[2]) === 443) sourceScheme = 'https';
+        }
+      }
+      const message = validateMessage({kind: 'request', rawTarget, targetForm,
+        method: method ?? (targetForm === 'asterisk' ? 'OPTIONS' : targetForm === 'authority' ? 'CONNECT' : 'GET'),
+        scheme: sourceScheme, authority: sourceAuthority, fields: [], trailers: 'unavailable', body: {state: 'unavailable'}, transport: {}});
+      if (!message.ok) return false;
+      let query: Map<string, string[]> | undefined;
+      return covered.every(({name, params, wire}) => {
+        if (name !== '@query-param') return requestValue(message.value, name) === wire;
+        const parameter = params.get('name');
+        if (parameter?.kind !== 'string') return false;
+        query ??= queryIndex(pathQuery(message.value)[1] ?? '');
+        const matches = query.get(parameter.value);
+        return matches?.length === 1 && encodeQuery(decodeQuery(matches[0]!)) === wire;
+      });
+    } catch {return false;}
+  });
+}
+
+function splitField(wire: string): string[] | undefined {
+  const occurrences: string[] = [];
+  for (let remaining = wire; occurrences.length < MESSAGE_MAX_OCCURRENCES;) {
+    if (plainOccurrence(remaining)) return [...occurrences, remaining];
+    if (/^[ \t]/.test(remaining)) return undefined;
+    let at = remaining.lastIndexOf(', ', MESSAGE_MAX_FIELD_BYTES);
+    while (at >= 0 && (/[ \t]/.test(remaining[at - 1] ?? '') || /[ \t]/.test(remaining[at + 2] ?? '')))
+      at = at === 0 ? -1 : remaining.lastIndexOf(', ', at - 1);
+    if (at < 0) return undefined;
+    occurrences.push(remaining.slice(0, at));
+    remaining = remaining.slice(at + 2);
+  }
+  return undefined;
+}
+
+type FieldFacts = {plain?: string; bytes?: string[]; structured?: string; keys: Map<string, string>};
+const wireSchemas = new Map<FieldType, Schema>();
+for (const type of ['item', 'list', 'dictionary'] as const) {
+  wireSchemas.set(type, sf(createSchema({revision: 'rfc9651', type, innerLists: type !== 'item',
+    itemTypes: ['integer', 'decimal', 'string', 'token', 'bytes', 'boolean', 'date', 'display_string']}), 'invalid_signature_parameters'));
+}
+function fieldFacts(components: readonly Covered[]): FieldFacts | undefined {
+  const facts: FieldFacts = {keys: new Map()};
+  let bytesWire: string | undefined;
+  for (const {params, wire} of components) {
+    const key = params.get('key');
+    if (params.has('bs')) {
+      if (bytesWire !== undefined) {if (bytesWire !== wire) return undefined; continue;}
+      bytesWire = wire;
+      const encoded = wire.split(', ');
+      if (encoded.length > MESSAGE_MAX_OCCURRENCES) return undefined;
+      facts.bytes = [];
+      for (const item of encoded) {
+        if (item.length < 2 || item[0] !== ':' || !item.endsWith(':')) return undefined;
+        const parsed = decodeBase64(item.slice(1, -1));
+        if (!parsed.ok || !parsed.value.every(byte => byte === 9 || (byte >= 32 && byte !== 127))) return undefined;
+        const source = text(parsed.value);
+        if (!plainOccurrence(source)) return undefined;
+        facts.bytes.push(source);
+      }
+    } else if (key?.kind === 'string') {
+      const prior = facts.keys.get(key.value);
+      if (prior !== undefined && prior !== wire) return undefined;
+      const parsedKey = parse('dictionary', key.value, {schema: wireSchemas.get('dictionary')!});
+      if (!parsedKey.ok || parsedKey.value.kind !== 'dictionary' || parsedKey.value.value.length !== 1 || parsedKey.value.value[0]![0] !== key.value) return undefined;
+      facts.keys.set(key.value, wire);
+    } else {
+      const representation = params.has('sf') ? 'structured' : 'plain';
+      if (facts[representation] !== undefined && facts[representation] !== wire) return undefined;
+      facts[representation] = wire;
+    }
+  }
+  return facts;
+}
+
+function wireOf(value: Value): string | undefined {
+  const wire = serialize(value, {schema: wireSchemas.get(value.kind === 'inner_list' ? 'list' : value.kind)!});
+  return wire.ok ? text(wire.value) : undefined;
+}
+function fieldWitness(facts: FieldFacts, type: FieldType): string[] | undefined {
+  const combined = facts.bytes?.join(', ') ?? facts.plain;
+  if (facts.plain !== undefined && facts.plain !== combined) return undefined;
+  const structured = facts.structured !== undefined || facts.keys.size > 0;
+  if (!structured) return facts.bytes ?? splitField(combined!);
+  const input = combined ?? facts.structured;
+  let value: Value;
+  if (input !== undefined) {
+    const parsed = parse(type, input, {schema: wireSchemas.get(type)!});
+    if (!parsed.ok) return undefined;
+    value = parsed.value;
+  } else {
+    const entries: [string, Member][] = [];
+    for (const [key, wire] of facts.keys) {
+      const parsed = parse('list', wire, {schema: wireSchemas.get('list')!});
+      if (!parsed.ok || parsed.value.kind !== 'list' || parsed.value.value.length !== 1) return undefined;
+      entries.push([key, parsed.value.value[0]!]);
+    }
+    entries.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+    value = {kind: 'dictionary', value: entries};
+  }
+  if (facts.structured !== undefined && facts.structured !== wireOf(value)) return undefined;
+  if (facts.keys.size) {
+    if (value.kind !== 'dictionary') return undefined;
+    for (const [key, expected] of facts.keys) {
+      const member = value.value.find(([candidate]) => key === candidate)?.[1];
+      if (!member || wireOf({kind: 'list', value: [member]}) !== expected) return undefined;
+    }
+  }
+  if (combined === undefined) {
+    const source = sourceWire(value, wireSchemas.get(type)!);
+    return source.ok && source.value.length <= MESSAGE_MAX_FIELD_BYTES ? [text(source.value)] : undefined;
+  }
+  const occurrences = facts.bytes ?? splitField(combined);
+  return occurrences?.every(plainOccurrence) ? occurrences : undefined;
+}
+
+function consistentCoverage(covered: Covered[]): boolean {
+  const response = covered.some(c => c.name === '@status' || c.params.has('req'));
+  const requests: [Covered[], Covered[]] = [[], []];
+  const fields = new Map<string, Map<number, Covered[]>>();
+  for (const component of covered) {
+    const {name, params} = component;
+    const related = params.has('req') ? 1 : 0;
+    if (name === '@status') {if (related) return false; continue;}
+    if (derived.has(name)) {
+      if (response && !related) return false;
+      requests[related].push(component);
+    } else {
+      const sections = fields.get(name) ?? new Map<number, Covered[]>();
+      const section = related * 2 + Number(params.has('tr'));
+      const entries = sections.get(section) ?? [];
+      entries.push(component);
+      sections.set(section, entries);
+      fields.set(name, sections);
+    }
+  }
+  if (!requests.every(requestWitness)) return false;
+  const counts = [0, 0], bytes = [0, 0];
+  for (const [name, sections] of fields) {
+    const sources: {context: number; facts: FieldFacts}[] = [];
+    for (const [section, entries] of sections) {
+      const facts = fieldFacts(entries);
+      if (!facts) return false;
+      sources.push({context: Math.floor(section / 2), facts});
+    }
+    const types: FieldType[] = sources.some(source => source.facts.keys.size) ? ['dictionary'] : ['item', 'list', 'dictionary'];
+    let matched = false;
+    for (const type of types) {
+      const occurrences = sources.map(({facts}) => fieldWitness(facts, type));
+      if (occurrences.some(value => value === undefined)) continue;
+      for (const [i, {context}] of sources.entries()) {
+        const values = occurrences[i]!;
+        counts[context] = counts[context]! + values.length;
+        bytes[context] = bytes[context]! + values.reduce((sum, wire) => sum + name.length + wire.length, 0);
+      }
+      matched = true;
+      break;
+    }
+    if (!matched) return false;
+  }
+  return counts.every(value => value <= MESSAGE_MAX_OCCURRENCES) && bytes.every(value => value <= MESSAGE_MAX_FIELDS_BYTES);
+}
+
 /**
  * Inspect canonical RFC 9421 Section 2.5 bytes (ByteString or Uint8Array), at most 1 MiB.
- * This checks structure and exact reconstruction, not authenticity or component semantics.
- * Invalid input returns invalid_signature_parameters; only oversized input returns limit.
- * The vocabulary remains pinned to Elixir v1.0.0; Elixir 2.0 calls these refusals malformed.
+ * Checks wire grammar, component semantics, and compatible coverage without authenticating the source.
+ * Oversized input returns limit and other parse refusals return malformed.
  */
 export function parseSignatureBase(input: unknown): Result<ParsedSignatureBase> {
   try {
-    ensure(typeof input === 'string' || input instanceof Uint8Array, 'invalid_signature_parameters');
+    ensure(typeof input === 'string' || input instanceof Uint8Array, 'malformed');
     const length: number = typeof input === 'string' ? input.length : typedArrayLength.call(input);
     if (length > SIGNATURE_BASE_MAX_BYTES) return err(signatureBaseError('limit'));
     const copied = byteString(input);
-    ensure(copied.ok, 'invalid_signature_parameters');
+    ensure(copied.ok, 'malformed');
     const source = text(copied.value);
-    ensure(/^[\x0a\x20-\x7e]*$/.test(source), 'invalid_signature_parameters');
-    const lines = source.split('\n');
+    ensure(/^[\x09\x0a\x20-\x7e]*$/.test(source), 'malformed');
+    const lines = source.split('\n', SIGNATURE_BASE_MAX_COMPONENTS + 2);
+    ensure(lines.length <= SIGNATURE_BASE_MAX_COMPONENTS + 1, 'malformed');
     const final = lines.pop()!;
     const prefix = '"@signature-params": ';
-    ensure(final.startsWith(prefix), 'invalid_signature_parameters');
+    ensure(final.startsWith(prefix), 'malformed');
     const signatureParams = final.slice(prefix.length);
-    const parsed = parse('list', signatureParams, { schema: signatureSchema });
+    const parsed = parse('list', signatureParams, { schema: signatureSchema, mode: 'unique' });
     ensure(parsed.ok && parsed.value.kind === 'list' && parsed.value.value.length === 1 &&
-      parsed.value.value[0]?.kind === 'inner_list', 'invalid_signature_parameters');
+      parsed.value.value[0]?.kind === 'inner_list', 'malformed');
     const innerList = parsed.value.value[0];
-    ensure(canonical(parsed.value, signatureSchema, 'invalid_signature_parameters') === signatureParams,
-      'invalid_signature_parameters');
-    ensure(lines.length === innerList.value.length, 'invalid_signature_parameters');
+    validateMetadata(innerList.parameters);
+    const nonce = innerList.parameters.find(([name]) => name === 'nonce')?.[1];
+    ensure(nonce === undefined || nonce.kind === 'string' && nonce.value.length <= 1024, 'malformed');
+    ensure(canonical(parsed.value, signatureSchema, 'malformed') === signatureParams, 'malformed');
+    ensure(lines.length === innerList.value.length, 'malformed');
     const seen = new Set<string>();
     const pairs: (readonly [string, string])[] = [];
+    const covered: Covered[] = [];
     for (let i = 0; i < innerList.value.length; i++) {
       const item = innerList.value[i]!;
-      ensure(item.value.kind === 'string' && item.value.value !== '@signature-params',
-        'invalid_signature_parameters');
+      ensure(item.value.kind === 'string' && (derived.has(item.value.value) || fieldName(item.value.value)), 'malformed');
+      const name = item.value.value, params = new Map(item.parameters);
+      validateComponent(name, item.parameters, params);
       const key = identity(item);
-      ensure(!seen.has(key), 'invalid_signature_parameters');
+      ensure(!seen.has(key), 'malformed');
       seen.add(key);
-      const id = canonical(item, { ...signatureSchema, type: 'item' }, 'invalid_signature_parameters');
+      const id = canonical(item, { ...signatureSchema, type: 'item' }, 'malformed');
       const line = lines[i]!;
-      ensure(line.startsWith(id + ': '), 'invalid_signature_parameters');
-      const value = line.slice(id.length + 2);
-      ensure(/^[\x20-\x7e]*$/.test(value), 'invalid_signature_parameters');
-      pairs.push(Object.freeze([id, value] as const));
+      ensure(line.startsWith(id + ': '), 'malformed');
+      const wire = line.slice(id.length + 2);
+      const component = {name, params, wire};
+      ensure(canonicalComponent(component), 'malformed');
+      covered.push(component);
+      pairs.push(Object.freeze([id, wire] as const));
     }
+    ensure(consistentCoverage(covered), 'malformed');
     const parts = Object.freeze({ components: Object.freeze(pairs), signatureParams, innerList });
-    ensure(rebuild(parts) === source, 'invalid_signature_parameters');
+    ensure(rebuild(parts) === source, 'malformed');
     return ok(parts);
-  } catch { return err(signatureBaseError('invalid_signature_parameters')); }
+  } catch { return err(signatureBaseError('malformed')); }
 }
 /** RFC 9421 signature-base construction and structural inspection operations. */
 export const SignatureBase = Object.freeze({

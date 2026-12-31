@@ -446,6 +446,14 @@ export function parse(
 }
 /** Validate direct trees while emitting; repeated names and nested inner lists reject. */
 export function serialize(value: unknown, options: unknown = {}): Result<Uint8Array> {
+  return encodeWire(value, options, false);
+}
+
+export function sourceWire(value: Value, schema: Schema): Result<Uint8Array> {
+  return encodeWire(value, {schema}, true);
+}
+
+function encodeWire(value: unknown, options: unknown, compact: boolean): Result<Uint8Array> {
   try {
     ensure(value && typeof value === 'object', 'invalid_value');
     // Cache each own accessor on first use, preserving per-entry validation order.
@@ -544,7 +552,8 @@ export function serialize(value: unknown, options: unknown = {}): Result<Uint8Ar
       } else if (v.kind === 'bytes') {
         ensure(v.value instanceof Uint8Array, 'invalid_value');
         ensure(v.value.length <= limits.maxValueBytes, 'limit');
-        emit(':' + encodeBase64(v.value) + ':');
+        const encoded = encodeBase64(v.value);
+        emit(':' + (compact ? encoded.replace(/=+$/, '') : encoded) + ':');
       } else {
         ensure(typeof v.value === 'string', 'invalid_value');
         if (v.kind === 'display_string') {
@@ -642,7 +651,7 @@ export function serialize(value: unknown, options: unknown = {}): Result<Uint8Ar
       for (const entry of root.value) {
         const i = count++;
         ensure(i < limits.maxMembers, 'limit');
-        if (i) emit(', ');
+        if (i) emit(compact ? ',' : ', ');
         if (root.kind === 'dictionary') {
           const pair = entry as readonly [string, Member];
           ensure(Array.isArray(pair) && pair.length === 2, 'invalid_value');

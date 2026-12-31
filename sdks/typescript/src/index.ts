@@ -29,7 +29,7 @@ export type {Signer,SignatureSpec,SigningSpec,SigningParameters} from './sign.ts
 export {verify} from './verify.ts';
 export {isVerification,serializeVerification} from './verification.ts';
 export type {Verification,FreshnessFacts} from './verification.ts';
-export type {ReplayStore,ReplayStoreFailure,ReplayStoreResult,ReplayClaim,ReplayFacts,ReplayReceipt,ReplayPending} from './replay-port.ts';
+export type {ReplayStore,ReplayStoreFailure,ReplayStoreResult,ReplaySweepResult,ReplayClaim,ReplayFacts,ReplayReceipt,ReplayPending} from './replay-port.ts';
 export {type Header as JoseProtectedHeader} from './jose/header.ts';
 export {JWS, type JwsResult, isJwsResult} from './jose/jws.ts';
 export {JWE, type JweResult, isJweResult} from './jose/jwe.ts';
@@ -37,6 +37,8 @@ export {KeyManagement, type KeyManagementHandle, isKeyManagementHandle, type Wra
 export {Nested,isNestedResult,type NestedResult} from './jose/nested.ts';
 export {Claim, Replay, createClaim, isReplayClaim, isReplayReceipt, isReplayPending, createReplayStore, isReplayStore} from './replay/index.ts';
 export {createMemoryStore} from './replay/memory.ts';
+export {Fingerprint} from './fingerprint.ts';
+export type {FingerprintHasher, FingerprintHashSession, FingerprintState} from './fingerprint.ts';
 export {Telemetry, type TelemetryEvent, type TelemetryEventName, type TelemetryHandle, type TelemetryOutcome, type TelemetrySubscriber} from './telemetry.ts';
 export * from './discovery/index.ts';
 export {AcceptSignature,parseAcceptSignature,serializeAcceptSignature,fulfillAcceptSignature,isAcceptSignature} from './accept-signature.ts';

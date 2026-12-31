@@ -35,7 +35,7 @@ and CA verification remain enabled.
 
 Use the default Node, Elixir, and Erlang versions in the repository root's
 `.tool-versions`. The projects require Elixir 1.20 and OTP 29. Hosted
-qualification checks the exact patch versions before starting either peer. Install Hex and rebar3
+qualification checks the exact patch versions before starting the peers. Install Hex and rebar3
 non-interactively before starting peers:
 
 ```sh
@@ -47,6 +47,7 @@ mix local.hex --force
 mix local.rebar --force
 npm run setup --prefix interop/reciprocal
 (cd interop/replay && mix deps.get --check-locked && mix compile --warnings-as-errors)
+(cd interop/replay-v2 && mix deps.get --check-locked && mix compile --warnings-as-errors)
 ```
 
 Set `REQUESTSEAL_REPLAY_PG_URL` to an existing authorized PostgreSQL database
@@ -58,7 +59,7 @@ elixir --version
 npm run typecheck --prefix interop/reciprocal
 npm run exchange --prefix interop/reciprocal
 REQUESTSEAL_REPLAY_ELIXIR=1 node --experimental-strip-types --no-warnings --test \
-  test/peer-process.test.ts test/replay-reciprocal.test.ts test/reciprocal.test.ts \
+  test/peer-process.test.ts test/replay-reciprocal.test.ts test/replay-v2-reciprocal.test.ts test/reciprocal.test.ts \
   test/reciprocal-driver.test.ts test/reciprocal-record.test.ts
 ```
 
@@ -126,3 +127,13 @@ The corpus and public error vocabulary pin release commit
 its index SHA-256 is `34dcdcae8af03d45d7bf222d46cd368a683b365ae2f470756dd1d461c9ecd798`.
 CI runs the full exchange with locked peers and PostgreSQL and retains its sanitized JSONL artifact.
 Peer or registry failures fail qualification.
+
+## Shared replay table
+
+A separate exchange uses Hex `request_seal == 2.0.0`, checksum
+`df2cb240e5fbd05810c8e01b650b1d51851b87dd64ffad7a204662ee49de7012`.
+It creates a PostgreSQL table with each library's DDL, exchanges byte-identical
+claim inputs, contends for one claim per nonce, and checks that each library
+refuses replays after the other's sweep. See [RFC 9421 §7.2.2][rfc-replay].
+
+[rfc-replay]: https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2.2

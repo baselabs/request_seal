@@ -328,7 +328,7 @@ test('release vendoring compares extracted index bytes with the resolved commit'
 });
 function assertLatestRelease(changelog: string, version: string): void {
   const entries = changelog.split(/^## /m).slice(1);
-  if (entries[0]?.startsWith('Unreleased\n')) entries.shift();
+  if (/^Unreleased(?: \d+\.\d+\.\d+)?\n/.test(entries[0] ?? '')) entries.shift();
   const latest = entries[0];
   assert.ok(latest, 'the changelog has a release entry');
   const headingEnd = latest.indexOf('\n');
@@ -340,7 +340,7 @@ function assertLatestRelease(changelog: string, version: string): void {
 }
 test('format documentation accepts an optional unreleased section and rejects invalid release entries', () => {
   const release = '## 1.2.3 - 2026-01-01\n\n- Released change.\n';
-  for (const prefix of ['', '## Unreleased\n\n- Pending change.\n\n'])
+  for (const prefix of ['', '## Unreleased\n\n- Pending change.\n\n', '## Unreleased 1.3.0\n\n- Pending change.\n\n'])
     assert.doesNotThrow(() => assertLatestRelease('# Changelog\n\n' + prefix + release, '1.2.3'));
   for (const changelog of ['# Changelog\n', '## Unreleased\n\n- Pending change.\n',
     release.replace('1.2.3', '1.2.2'), release.replace('- Released change.', 'Unlisted change.'),

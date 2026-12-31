@@ -144,7 +144,7 @@ test('fresh independently generated envelopes agree in both directions for every
       }
       t.diagnostic(JSON.stringify(row));
     }
-    assert.equal((await db.query(`SELECT count(*) AS count FROM "${table}"`)).rows[0]?.count, '64');
+    assert.equal((await db.query(`SELECT count(*) AS count FROM "${table}" WHERE namespace <> ''::bytea`)).rows[0]?.count, '64');
     const receipt = '| Family | Direction | Rounds | Cases | Rejections | Disagreements |\n| --- | --- | ---: | ---: | ---: | ---: |\n' + rows.map(r => `| ${r.family} | ${r.direction} | ${r.rounds} | ${r.cases} | ${r.rejections} | ${r.disagreements} |`).join('\n');
     console.log(receipt);
   } catch (error) {original = error; throw error;}

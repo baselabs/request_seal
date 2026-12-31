@@ -96,19 +96,26 @@ if (result.ok) { const s: DiscoverySource = result.value; void s; }
     const esm = await import(pathToFileURL(require.resolve('@request-seal/core')).href);
     const subpathProbe = `
       import assert from 'node:assert/strict';
-      import {DigestState, digest} from '@request-seal/core';
-      import {createStore, ddl} from '@request-seal/core/replay-postgres';
+      import {DigestState, Fingerprint, digest} from '@request-seal/core';
+      import {createStore, cutoffDdl, ddl} from '@request-seal/core/replay-postgres';
       assert.equal(typeof createStore, 'function');
-      assert.deepEqual(ddl('t'), {ok: true, value: 'CREATE TABLE "t" (namespace bytea NOT NULL, key bytea NOT NULL, retain_until bigint NOT NULL, PRIMARY KEY (namespace, key))'});
-      console.log('PASS packed @request-seal/core/replay-postgres: createStore import; exact reference DDL');
+      const schema = ddl('t'); assert.equal(schema.ok, true);
+      assert.ok(schema.value.includes("INSERT INTO \\"t\\" VALUES (''::bytea, ''::bytea, -1)"));
+      assert.equal(cutoffDdl('t', 30).ok, true);
+      console.log('PASS packed @request-seal/core/replay-postgres: createStore import and cutoff DDL');
       async function probe() {
-        const {createNodeHasher} = await import('@request-seal/core/node-hasher');
+        const {createNodeHasher, createNodeFingerprintHasher} = await import('@request-seal/core/node-hasher');
         const hasher = createNodeHasher(); assert.equal(hasher.ok, true);
         const state = await DigestState.create('content', ['sha-256', 'sha-512'], hasher.value); assert.equal(state.ok, true);
         for (const chunk of ['a', '', 'bc']) assert.equal((await state.value.update(new TextEncoder().encode(chunk))).ok, true);
         const actual = await state.value.finish(); const expected = await digest(new TextEncoder().encode('abc'), ['sha-256', 'sha-512']);
         assert.equal(actual.ok, true); assert.equal(expected.ok, true); assert.deepEqual(actual.value, expected.value);
         console.log('PASS packed @request-seal/core/node-hasher: multichunk SHA-256/SHA-512');
+        const cloning = createNodeFingerprintHasher(); assert.equal(cloning.ok, true);
+        const initial = Fingerprint.init('example v1', {hasher: cloning.value}); assert.equal(initial.ok, true);
+        const empty = Fingerprint.update(initial.value, new Uint8Array()); assert.equal(empty.ok, true);
+        const framed = Fingerprint.finish(empty.value); assert.equal(framed.ok, true);
+        assert.equal(Buffer.from(framed.value).toString('hex'), '91fbb6aa9e123938d4ef5687e3e8034df94e6b7282400e42d2702cf299de30bb');
       }
       probe().catch(() => {process.exitCode = 1;});
     `;

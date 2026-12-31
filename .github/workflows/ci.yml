@@ -880,7 +880,9 @@ jobs:
         working-directory: sdks/typescript/interop/elixir
       - run: mix deps.get --check-locked && mix hex.audit && mix deps.audit && mix compile --warnings-as-errors
         working-directory: sdks/typescript/interop/replay
-      - run: node --experimental-strip-types --no-warnings --test --test-reporter=spec test/peer-process.test.ts test/replay-reciprocal.test.ts test/reciprocal.test.ts test/reciprocal-driver.test.ts test/reciprocal-record.test.ts
+      - run: mix deps.get --check-locked && mix hex.audit && mix deps.audit && mix compile --warnings-as-errors
+        working-directory: sdks/typescript/interop/replay-v2
+      - run: node --experimental-strip-types --no-warnings --test --test-reporter=spec test/peer-process.test.ts test/replay-reciprocal.test.ts test/replay-v2-reciprocal.test.ts test/reciprocal.test.ts test/reciprocal-driver.test.ts test/reciprocal-record.test.ts
       - run: npm run exchange --prefix interop/reciprocal
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

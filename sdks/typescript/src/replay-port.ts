@@ -7,9 +7,12 @@ export type ReplayClaim = Readonly<{
   retainUntil: number | bigint;
 }>;
 /** Store callback failures. Unavailable means no write was sent. Indeterminate and timeout can mean it committed. */
-export type ReplayStoreFailure = "unavailable" | "indeterminate" | "timeout" | "full" | "failure";
+export type ReplayStoreFailure = "unavailable" | "indeterminate" | "timeout" | "full" | "failure" |
+  "late_replay" | "maintenance_undeclared" | "install_mismatch" | "maintenance_unverified" | "maintenance_overdue";
 /** A store result with branded errors or the bounded callback failure vocabulary. */
 export type ReplayStoreResult<T> = Result<T> | Readonly<{ok: false; error: ReplayStoreFailure}>;
+/** A cleanup outcome from a caller-owned store or its external retention manager. */
+export type ReplaySweepResult = ReplayStoreResult<number> | Readonly<{ok: false; error: "externally_managed"}>;
 /** A caller-owned atomic claim and expiration-sweep port. */
 export type ReplayStore = Readonly<{
   /** Public adapter identity; unnamed caller implementations use "caller". */
@@ -25,7 +28,7 @@ export type ReplayStore = Readonly<{
   sweep: (
     now: number,
     context: Context,
-  ) => ReplayStoreResult<number> | Promise<ReplayStoreResult<number>>;
+  ) => ReplaySweepResult | Promise<ReplaySweepResult>;
 }>;
 /** Verified signature and profile facts supplied to a replay commitment callback. */
 export type ReplayFacts = Readonly<{

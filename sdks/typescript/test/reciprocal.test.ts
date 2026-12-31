@@ -28,7 +28,7 @@ test('the reciprocal job requires the published peer before candidate qualificat
   assert.match(readFileSync('../../.github/workflows/publish.yml', 'utf8'), /npm stage publish/);
 });
 
-test('both published peers and every CI setup use the same exact pins', () => {
+test('published peers have exact release pins and every CI setup uses the same toolchain', () => {
   const versions = readToolchain();
   for (const folder of ['interop/elixir', 'interop/replay']) {
     const project = readFileSync(folder + '/mix.exs', 'utf8');
@@ -39,6 +39,12 @@ test('both published peers and every CI setup use the same exact pins', () => {
     assert.match(pin, /:request_seal, "1.0.0", "7fc147859ad0d070a4da5b17ff3599476dd8bda80ca1b5120ee7ea1363ec73c9"/);
     assert.match(pin, /"hexpm", "b2c9746349be720d7052d209b697a62829e1c2dd89467562633a2f60d9c56285"/);
   }
+  const newerProject = readFileSync('interop/replay-v2/mix.exs', 'utf8');
+  assert.match(newerProject, /elixir: "~> 1\.20\.0"/);
+  assert.match(newerProject, /\{:request_seal, "== 2\.0\.0"\}/);
+  const newerLock = readFileSync('interop/replay-v2/mix.lock', 'utf8');
+  assert.match(newerLock, /:request_seal, "2.0.0", "fa2b368deb5e30fcd45d678ca5980c9da9f38dbfa445ffce0abd2d3b10f5942e"/);
+  assert.match(newerLock, /"hexpm", "df2cb240e5fbd05810c8e01b650b1d51851b87dd64ffad7a204662ee49de7012"/);
   const ci = readFileSync('../../.github/workflows/ci.yml', 'utf8');
   const sdkJobs = ci.slice(ci.indexOf('  ts-node:'), ci.indexOf('  qualified:'));
   const setups = [...sdkJobs.matchAll(/uses: erlef\/setup-beam@[^\n]+\n\s+with:\n\s+elixir-version: \$\{\{ needs\.gate\.outputs\.elixir \}\}\n\s+otp-version: \$\{\{ needs\.gate\.outputs\.otp \}\}\n\s+version-type: strict/g)];

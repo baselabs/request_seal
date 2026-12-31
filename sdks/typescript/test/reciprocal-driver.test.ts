@@ -30,7 +30,7 @@ for (const locale of ['en_US.UTF-8', 'empty', 'C.UTF-8', 'unset']) test(`binary 
     const key = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(nonce)));
     const claim = value(Claim.create({namespace: new Uint8Array([0,255]), key, retainUntil: 253402300799}));
     assert.equal(value(await Replay.claim(value(createStore({table, query: query(db)})), claim, value(withDeadline({timeoutMs: 5000})))), 'already_claimed', 'both runtimes hash the same UTF-8 bytes');
-    assert.equal((await db.query(`SELECT count(*) AS count FROM "${table}"`)).rows[0]?.count, '1');
+    assert.equal((await db.query(`SELECT count(*) AS count FROM "${table}" WHERE namespace <> ''::bytea`)).rows[0]?.count, '1');
   } finally {
     await p.stop();
     try {await db.query(`DROP TABLE IF EXISTS "${table}"`);} finally {await db.end();}

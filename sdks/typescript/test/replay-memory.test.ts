@@ -15,7 +15,8 @@ test('fresh equal-byte arrays claim once and duplicate retention never extends',
   assert.equal(value(await store.claim(claim([1], [2], 200), context())), 'already_claimed');
   assert.equal(value(await store.sweep(99, context())), 0);
   assert.equal(value(await store.sweep(100, context())), 1);
-  assert.equal(value(await store.claim(claim(), context())), 'claimed');
+  assert.equal((await store.claim(claim(), context())).error.reason, 'store_failed');
+  assert.equal(value(await store.claim(claim([1], [2], 101), context())), 'claimed');
 });
 test('memory namespaces and keys cannot collide and exact capacity rejects without eviction', async () => {
   assert.equal(typeof A.createMemoryStore, 'function');
@@ -25,7 +26,7 @@ test('memory namespaces and keys cannot collide and exact capacity rejects witho
   assert.equal(value(await store.claim(claim([1], [2,3]), context())), 'already_claimed');
   assert.equal((await store.claim(claim([2], [1]), context())).error.reason, 'store_full');
   assert.equal(value(await store.sweep(100, context())), 2);
-  assert.equal(value(await store.claim(claim([2], [1]), context())), 'claimed');
+  assert.equal(value(await store.claim(claim([2], [1], 101), context())), 'claimed');
 });
 test('64 concurrent memory claims yield one winner', async () => {
   assert.equal(typeof A.createMemoryStore, 'function');
@@ -55,10 +56,10 @@ test('invalid memory inputs and expired contexts cannot insert or sweep', async 
   const c = value(api.withDeadline({signal: controller.signal}));
   assert.equal((await store.claim(claim(), c)).error.reason, 'store_timeout');
   assert.equal(value(await store.sweep(100, context())), 0);
-  assert.equal(value(await store.claim(claim(), context())), 'claimed');
+  assert.equal(value(await store.claim(claim([1], [2], 101), context())), 'claimed');
   for (const now of [-1, 253402300800, NaN, '0']) assert.equal((await store.sweep(now, context())).error.reason, 'invalid_options');
   assert.equal((await store.sweep(100, c)).error.reason, 'store_timeout');
-  assert.equal(value(await store.claim(claim(), context())), 'already_claimed');
+  assert.equal(value(await store.claim(claim([1], [2], 101), context())), 'already_claimed');
   assert.equal(value(await store.sweep(253402300799, context())), 1);
 });
 test('cancellation before dispatched memory work prevents insertion', async () => {
@@ -70,4 +71,15 @@ test('cancellation before dispatched memory work prevents insertion', async () =
   const result = await pending;
   assert.equal(result.error.reason, 'store_timeout');
   assert.equal(value(await store.sweep(100, context())), 0);
+});
+test('an empty sweep advances the cutoff permanently and negative retention works before the first sweep', async () => {
+  const store = value(A.createMemoryStore({maxEntries: 2}));
+  assert.equal(value(await store.claim(claim([1], [2], -10), context())), 'claimed');
+  assert.equal(value(await store.sweep(0, context())), 1);
+  assert.equal(value(await store.sweep(100, context())), 0);
+  assert.equal(value(await store.sweep(1, context())), 0);
+  for (const end of [-10, 99, 100]) {
+    assert.equal((await store.claim(claim([1], [2], end), context())).error.reason, 'store_failed');
+  }
+  assert.equal(value(await store.claim(claim([1], [2], 101), context())), 'claimed');
 });

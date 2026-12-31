@@ -147,12 +147,34 @@ deadline abandons its callback; callbacks should honor `context.signal`.
 same derivation, option snapshots, errors and resource accounting. It returns ordered
 `components` pairs of canonical identifier and value strings, and `signatureParams`.
 `parseSignatureBase(bytes)` accepts a ByteString or Uint8Array up to 1,048,576 bytes,
-requires printable ASCII component values, LF line separators, canonical final
-parameters, unique component identities (value plus sorted parameters), and exact
-byte-for-byte reconstruction. It returns the same fields plus the parsed `innerList`.
-Empty coverage and empty values are valid; unknown component semantics are not
-interpreted. These inspection helpers authenticate nothing. `SignatureBase.components`
-and `SignatureBase.parse` expose the same operations.
+requires printable ASCII or horizontal tabs, LF line separators, canonical final
+parameters, unique component identities and exact byte reconstruction. Covered
+values must satisfy their component rules and describe compatible request or
+response fields. The result includes the same fields and the parsed `innerList`.
+Authenticating the values requires the original message and a signature check.
 
 See [error parity](error-parity.md) for signature-base parse refusals.
 Component inspection retains build's errors.
+
+## Framed fingerprints
+
+`Fingerprint.digest(domain, fields)` uses WebCrypto to return a 32-byte SHA-256
+digest. The domain contains 1 to 64 printable ASCII bytes. It precedes 1 to 256
+ordered byte arrays, each preceded by a four-byte big-endian length. Each array
+can contain up to 1,048,576 bytes.
+
+Start an incremental fingerprint with `Fingerprint.init(domain, {hasher, length,
+maxBytes, maxFields})`. The `hasher` creates an independent, cloneable SHA-256
+session. `createNodeFingerprintHasher()` from `@request-seal/core/node-hasher`
+provides this port in Node.js. The default length width is four bytes, with a
+16,777,215-byte per-field limit. The eight-byte width starts with `0x00`, the ASCII
+text `request-seal fingerprint 64 v1`, `0x00`, and a single byte for the length of
+the domain. Byte and field budgets default to 1,073,741,824 and
+65,536 and can be raised to 1,099,511,627,776 and 1,048,576.
+
+`Fingerprint.update(state, field)` accepts a byte array or `[byteLength,
+chunks]`. Each chunk must be nonempty and their lengths must add up to
+`byteLength`. A zero-byte field takes an empty iterable. `Fingerprint.finish`
+requires at least one field. Both calls preserve earlier states for reuse.
+Malformed input or an unavailable incremental capability returns
+`fingerprint/invalid_input`.

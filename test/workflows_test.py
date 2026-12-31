@@ -927,6 +927,11 @@ class TypeScriptWorkflowTest(unittest.TestCase):
         reciprocal = "\n".join(step.get("run", "") for step in ci["ts-reciprocal"]["steps"])
         self.assertIn("mix deps.get --check-locked && mix hex.audit && mix deps.audit", reciprocal)
         self.assertIn("npm run typecheck --prefix interop/reciprocal", reciprocal)
+        replay_peer = next(step for step in ci["ts-reciprocal"]["steps"]
+                           if step.get("working-directory") == "sdks/typescript/interop/replay-v2")
+        self.assertEqual("mix deps.get --check-locked && mix hex.audit && mix deps.audit && mix compile --warnings-as-errors",
+                         replay_peer["run"])
+        self.assertIn("test/replay-v2-reciprocal.test.ts", reciprocal)
         node = ci["ts-node"]["steps"]
         extraction = next(step for step in node if "extract-elixir-reasons" in step.get("run", ""))
         self.assertIn("511fed142044ccea28bdcbb317c091cb2c8a515d^{commit}", extraction["run"])

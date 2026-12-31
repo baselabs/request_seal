@@ -69,7 +69,7 @@ test('independent claims contend behind a database barrier under simultaneous an
     }
     assert.ok(wins.typescript > 0, 'TypeScript wins at least once overall');
     assert.ok(wins.elixir > 0, 'Elixir wins at least once overall');
-    assert.equal((await db.query(`SELECT count(*) AS count FROM "${table}"`)).rows[0]?.count, '64');
+    assert.equal((await db.query(`SELECT count(*) AS count FROM "${table}" WHERE namespace <> ''::bytea`)).rows[0]?.count, '64');
     console.log(`POSTGRES barrier contention: simultaneous=32 typescript=${simultaneous.typescript} elixir=${simultaneous.elixir}; delayed=32 typescript=${wins.typescript - simultaneous.typescript} elixir=${wins.elixir - simultaneous.elixir}; measured_delay_min_ms=${Math.min(...delays).toFixed(2)} measured_delay_max_ms=${Math.max(...delays).toFixed(2)} exactly_one_winner=64 already_claimed_losers=64 rows=64`);
   } catch (error) {bodyFailed = true; throw error;}
   finally {
