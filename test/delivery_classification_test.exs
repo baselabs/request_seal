@@ -703,7 +703,7 @@ defmodule RequestSeal.DeliveryClassificationTest do
     end
   end
 
-  defp req_request(origin, handle, req_opts \\ [], seal_opts \\ []) do
+  defp req_request(origin, handle, req_opts, seal_opts \\ []) do
     request =
       Req.new(
         Keyword.merge(
