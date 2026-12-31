@@ -49,9 +49,10 @@ export async function loseAcknowledgement(url: string, command: RegExp) {
   return {
     url: route.toString(),
     lost: () => lost,
-    async close() {
+    close() {
+      // Listening stops at once, so teardown does not wait for the close callback.
+      server.close();
       for (const socket of sockets) socket.destroy();
-      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     },
   };
 }

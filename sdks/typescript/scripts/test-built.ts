@@ -22,7 +22,7 @@ export async function testBuilt(): Promise<void> {
       let source = await readFile(original, 'utf8');
       source = source.replace(/(['"])fast-check\1/g, (_, quote: string) => quote + import.meta.resolve('fast-check') + quote);
       source = source.replace(/(['"])(\.\.\/src\/[^'"\n]+)\1/g, (_, quote: string, path: string) => quote + pathToFileURL(resolve(path.replace('../src/', 'dist/').replace(/\.ts$/, '.js'))).href + quote);
-      source = source.replace(/(['"])(\.\.\/(?:scripts|docs)\/[^'"\n]+|\.\/fixtures\/[^'"\n]+)\1/g, (_, quote: string, path: string) => quote + new URL(path, pathToFileURL(original)).href + quote);
+      source = source.replace(/(['"])(\.\.\/(?:scripts|docs)\/[^'"\n]+|\.\.\/\.\.\/\.\.\/|\.\/fixtures\/[^'"\n]+)\1/g, (_, quote: string, path: string) => quote + new URL(path, pathToFileURL(original)).href + quote);
       source = source.replace(/(['"])(\.\/support\/[^'"\n]+)\1/g, (_, quote: string, path: string) => quote + (path === './support/discovery-snapshot.ts' ? pathToFileURL(helperFile).href : path === './support/web-bot-auth.ts' ? pathToFileURL(webBotAuthHelper).href : new URL(path, pathToFileURL(original)).href) + quote);
       const file = join(folder, `${name}.test.ts`); await writeFile(file, source); tests.push(file);
     }

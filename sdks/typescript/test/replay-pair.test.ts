@@ -126,7 +126,7 @@ for (const [position, retiringOutcome, expected] of [
       assert.equal(statements, 1);
       assert.equal(await has(db, left, 7), true);
       assert.equal(await has(db, right, 7), retiringOutcome !== 'failure');
-    } finally {try {await proxied.end();} finally {await proxy.close();}}
+    } finally {try {await proxied.end();} finally {proxy.close();}}
   });
 });
 
@@ -166,7 +166,7 @@ for (const position of ['destination', 'retiring'] as const) test(`an indetermin
       assert.equal(reason(await Replay.sweep(pair, 100, context())), 'store_indeterminate');
       assert.equal(proxy.lost(), 1);
       assert.equal((await db.query(`SELECT retain_until FROM "${affected}" WHERE namespace = ''::bytea`)).rows[0]?.retain_until, '100');
-    } finally {try {await proxied.end();} finally {await proxy.close();}}
+    } finally {try {await proxied.end();} finally {proxy.close();}}
   });
 });
 
