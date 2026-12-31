@@ -655,7 +655,8 @@ class ReleaseWorkflowTest(unittest.TestCase):
 
     def test_changelog_states_verbatim_release_notes_and_versioned_documentation(self):
         current = (ROOT / "CHANGELOG.md").read_text().split("## Unreleased 2.0.0", 1)[1].split("\n## ", 1)[0]
-        self.assertIn("notes from the packaged changelog", current)
+        contributing = (ROOT / "CONTRIBUTING.md").read_text()
+        self.assertIn("section supplies the release notes verbatim", contributing)
         self.assertNotIn("CommonMark", current)
 
     def test_postpublication_check_uses_real_http_and_rejects_a_missing_page(self):

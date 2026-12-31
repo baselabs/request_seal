@@ -2,467 +2,71 @@
 
 ## Unreleased 2.0.0
 
-- Accept a signature's `created` anywhere inside a trusted clock interval. An
-  interval `{lower, upper}` says true time lies somewhere within it, so `created`
-  is refused only beyond `upper` plus the skew. Expiration and maximum age still
-  bind at `upper`. Integer clocks behave as before. The rule applies to generic,
-  Web Bot Auth, and quorum verification and to `RequestSeal.Replay.spend/1`.
+### Added
 
-- Raise optional dependency floors past published advisories: Ash 3.43.0
-  (EEF-CVE-2026-133554, EEF-CVE-2026-140865, EEF-CVE-2026-147603,
-  EEF-CVE-2026-147785, EEF-CVE-2026-154312, EEF-CVE-2026-155842), Plug 1.21.0
-  (EEF-CVE-2026-130409, EEF-CVE-2026-135639, EEF-CVE-2026-155471), and Postgrex
-  0.23.1 (EEF-CVE-2026-139965). The Phoenix requirement for the controller example
-  moves to 1.8.18 (EEF-CVE-2026-121807). Plug 1.21 lowers the default JSON body
-  limit from 8,000,000 to 1,000,000 bytes; set the parser's `:length` to at least
-  `RequestSeal.Plug.Capture`'s `max_body_bytes` to accept larger bodies.
+- Verify a quorum of HTTP signatures with one replay claim for the operation.
+- Verify HTTP, Web Bot Auth, and quorum signatures before spending the resulting replay claim with `RequestSeal.Replay.spend/1`.
+- Build nonce and operation replay commitments from verified facts.
+- Reserve verified idempotency keys and retrieve stored responses for repeated operations.
+- Record unsigned requests for freshly signed retries with `RequestSeal.Journal`.
+- Claim replay in two stores together during a storage migration.
+- Capture and independently check public-key HTTP verification records.
+- Check public-key thumbprints during custody import and screen verification against a caller-owned deny set.
+- Bind key use to a caller-selected purpose and enforce single-use admission for local HTTP signing.
+- Hash framed byte sequences with SHA-256 or authenticate them with a dedicated HMAC-SHA256 custody capability.
+- Bind Plug tenant context to a signed path and pass it into Ash scope mapping.
+- Integrate RequestSeal key handles with AshOnetime token custody.
+- Support ash_hooks 4.x alongside 3.x.
+- Return answered, refused, or unknown delivery from `RequestSeal.Req.classify/1` and `RequestSeal.Finch.classify/2`.
+- Parse canonical HTTP signature bases and inspect the ordered components.
+- Generate RSA, ECDSA, Ed25519, HMAC, AES-KW, and ECDH keys inside local custody.
+- Derive keys inside custody and expose a redacted cleanup capability when a failed commit cannot confirm destruction.
+- Decode bounded JSON objects with `RequestSeal.JOSE.decode_object/2` or request authenticated JWE object content.
+- Verify JWS with an embedded public key when the protected policy and resolver explicitly approve it.
+- Open ordered JWE batches with aggregate limits and one indexed unwrap operation per recipient handle.
+- Encrypt and decrypt JWE with RFC 3394 AES Key Wrap.
+- Encrypt and decrypt JWE with ECDH-ES, ECDH-ES+A128KW, and ECDH-ES+A256KW for P-256, P-384, and X25519.
+- Import and export X25519 public keys in JWK and raw formats.
+- Verify the Hex package, docs, corpus, and SBOM against the release attestations. See the [release verification guide](https://github.com/baselabs/request_seal/blob/main/documentation/how-to/verifying-releases.md).
 
-- Support ash_hooks 4.x alongside 3.x for webhook signing and verification.
+### Changed
 
-- Organize the guides by reader task, ship usage rules, and generate an ExDoc Markdown index.
+- **Breaking:** Require an explicit protected-member policy for JWS verification and JWE decryption. Unexpected members and mismatched expectations have distinct refusals.
+- **Breaking:** Require JWE admission/resolution, unwrap, and content-authentication budgets.
+- **Breaking:** Replace single-key custody unwrap with indexed outcomes sent directly to a revocable sink. Accepted positions survive a later refusal or timeout.
+- **Breaking:** Require closed, decoded key-management parameters in `RequestSeal.JOSE.KeyManagement.unwrap/4`.
+- **Breaking:** Require AshOnetime 2.x and a caller-owned install for durable replay. Use `cleanup_handover_ddl/2` to transfer a legacy cutoff.
+- **Breaking:** Durable replay stores own the claim commit and can report `{:error, :indeterminate}`. Verification returns `:store_indeterminate` when the nonce might already be spent.
+- **Breaking:** Initialize existing Postgrex replay tables with `RequestSeal.Replay.Postgres.cutoff_ddl/2` and a trusted upper bound on prior sweeps.
+- **Breaking:** Require a 400 to 599 status when Plug verification or response signing sends an error response.
+- **Breaking:** Require Finch `>= 0.25.0 and < 0.26.0`. An HTTP/1 connection failure with `phase: :connect` is refused. A failed HTTP/2 upload with a non-nil body remains unknown.
+- Accept trusted clock intervals for HTTP freshness. Check future creation, expiration and maximum age against the upper bound as applicable.
+- Report `:unbounded` in Ash scope when verification accepts a signature without a checked freshness bound.
+- Retire SSH custody handles when their creator exits or releases them. Recreate these handles during an upgrade.
 
-- Let callers verify RFC 9421, Web Bot Auth, and quorum signatures before
-  atomically spending the derived replay claim with `RequestSeal.Replay.spend/1`.
-- Report a lost durable replay claim result as `{:error, :indeterminate}` from
-  the store and `:store_indeterminate` from RequestSeal. `:unavailable` now
-  means the call stored nothing. An indeterminate claim may have spent the nonce,
-  so the sender must sign a new request to try again.
-- Record whether verification checked a time bound and report `:unbounded`
-  in Ash scope when a freshness policy accepted a signature without timestamps.
-- Require HTTP error statuses (400–599) when Plug verification, scope binding,
-  or response signing sends a failure response.
-- Require repeated Plug verification to match the configured policy source,
-  label, and name before reusing an earlier result.
-- Derive Web Bot Auth replay commitments for key- and principal-scoped nonce
-  and operation claims, and enforce the configured retention bound.
-- Check the digest of bytes delivered by Plug body replay against the captured
-  body, including when the replay buffer is restored before verification.
-- Qualify the TypeScript SDK in this repository and use a package selector for
-  Hex and npm publication. The npm package keeps its name, @request-seal/core.
+### Removed
 
-- Accept the expanded custody context in replay stores and combine purpose-bound
-  resolver results with credential or principal replay scopes.
-- Read built-in custody references once for signing and ordinary verification,
-  checking the retained assignment in the same operation that uses the key.
+- **Breaking:** Remove function signers, verification functions as key values, and raw-key JOSE callbacks. Use algorithm-bound key handles, and pass a list of handles to Accept-Signature fulfillment.
+- **Breaking:** Remove AES-GCMKW and `dir` from JWE encryption and direct key wrapping. Decryption still accepts those algorithms.
 
-- Require `binding/2` to return a public key for screened verification and
-  record capture on assignment-aware custody handles.
+### Fixed
 
-- Enforce monotonic sweep cutoffs across replay adapters. Initialize existing
-  Postgrex tables with `RequestSeal.Replay.Postgres.cutoff_ddl/2` using a trusted
-  upper bound on prior sweeps.
-- Adopt AshOnetime 2.x for durable replay. The store requires a host-owned install
-  and uses AshOnetime's native nonce cleanup bound. Transfer a legacy cutoff with
-  `RequestSeal.Replay.AshOnetime.cleanup_handover_ddl/2`. Replay claims and verification
-  preserve specific nonretryable nonce-window, install, and maintenance refusals.
-- Use `RequestSeal.AshOnetime.Custody` for AshOnetime token signing and verification
-  with RequestSeal key handles.
-- Require durable replay adapters to own their commit and preserve the
-  claims of a running ETS owner when installing its trusted sweep cutoff.
-- Reject late replay claims at the local store's sweep cutoff and account for
-  principals, roles, and selectors when checking quorum policy feasibility.
-- Bound idempotency clock callbacks, exclude exchange-specific HTTP
-  authentication fields from response recovery, and reject partial journal
-  snapshots before signing.
-- Evaluate quorum freshness at one trusted instant, reject policies whose
-  mandatory verification exceeds the pair budget, and validate deadline
-  intervals before starting workers.
-- Validate quorum tag selectors as Structured Fields Strings.
-- Preserve journal and idempotency stores on misrouted calls and reserve
-  signed field capacity when admitting unsigned journal entries.
-- Require known key identities and shared structured operation schemas for
-  quorum decisions, bound verifier callbacks, and reuse equivalent digest
-  checks. Frame operation identifiers and values independently.
-- Check idempotency admission and completion against the store clock, normalize
-  adapter returns, and validate journal reconstruction before recording.
+- Require repeated Plug verification to match the previous policy source, label, and name before reusing the result.
+- Verify the digest of bytes handed to Plug body readers, including when a reader later restores the replay buffer.
+- Enforce monotonic replay cleanup cutoffs and refuse claims whose retention already ended at the cutoff.
+- Recheck retained directory proof signers when selecting a key, including when cached responses are revalidated.
+- Merge matching 304 response metadata without extending the original key or proof lifetime.
+- Parse quoted Cache-Control arguments without treating embedded commas as directive separators.
+- Enforce the signature-base byte limit in both construction and component inspection.
 
-- Verify configurable signature quorums and atomically claim one replay key
-  derived independently of labels, signatures, and optional-signer selection.
+### Security
 
-- Add library-built nonce and operation replay commitments, verified idempotency
-  with stored responses, and a request journal for freshly signed retries.
-
-- Recheck cached directory proof signers at each lookup, using the same
-  interval selector as the key lookup.
-- Keep CIMD refresh unconditional across the document and nested JWKS.
-  Respect quoted Cache-Control arguments and bound clock callbacks by the
-  operation deadline.
-- Validate covered request facts and field representations together, enforce
-  aggregate occurrence limits, and check dictionary member source overhead.
-  Preserve the negotiation error for inapplicable `@status;req`.
-- Use the same interval-aware key selection for directory proofs, body lookup,
-  and snapshots. Scope cached ETags to their response URI and skip unusable tags.
-- Check canonical combined and structured field values in retained signature
-  bases, including leading whitespace and empty final occurrences.
-- Support framed MAC-only custody for signing-permitted HS256 JWK imports.
-- Retain directory key validity windows across uncertain fetches. Reject
-  directory IDs with overlapping eligible keys and use the original fetch
-  time when a legacy resolution has no known start.
-- Merge matching 304 freshness fields with the stored response, preserving
-  absolute expiration. Refetch without a validator when a 304 omits its ETag.
-  Start negative freshness at the lower end of the failure interval.
-- Apply source revocations to retained directory proof signers. Resolve,
-  screen, and verify handle-bound public keys inside custody before capture.
-- Require canonical byte-sequence framing for `;bs` fields in signature
-  bases and retained verification records.
-- Reject struct-valued deny-set containers at HTTP, Web Bot Auth, JWS, and custody admission.
-- Keep discovery cache deadlines conservative across clock intervals and 304
-  revalidation. Evaluate retained key starts at each lookup and use the
-  original fetch time for legacy entries that lack a start.
-- Invalidate dependent directory keys when a proof signer is removed from
-  the cache. Apply the Web Bot Auth test-key policy to directory proofs.
-- Reject explicit directory provenance on Web Bot Auth held-key records.
-- `RequestSeal.SignatureBase.build/3` and `components/3` return `:limit` for a
-  nonce over 1,024 bytes. Low-level `RequestSeal.sign/4` with `signature_input:`
-  returns `:signature_base_failed` with detail `:limit` before signing that input.
-- Reject impossible derived component values and overlong nonces in retained
-  signature bases and stop scanning at the component ceiling.
-- Preserve custody verification when screening or capturing public keys, validate
-  deny-set entries, and screen imported seeds before the possession probe.
-- Preserve established directory provenance and restricted PSS keys in records.
-  Accept HTTP verification policy structs created before deny sets were added.
-- Check directory keys and proof lifetimes over the full trusted clock interval
-  and apply the Web Bot Auth deny set to every directory proof signer.
-- Support opt-in capture and offline checking of canonical public-key HTTP signature records.
-- Add framed SHA-256 and a dedicated framed HMAC-SHA256 custody operation with independent corpus vectors.
-- Screen public signatures against caller-owned deny sets and check expected public thumbprints on custody import.
-- Check HTTP signature freshness across caller-supplied trusted clock intervals.
-- Validate parsed signature-base identifiers like live signature inputs and preserve internal field tabs.
-
-- Require matching purpose and operation family for assigned signing keys.
-  HTTP and JWS propagate that requirement into custody. Assigned operations
-  require a retained assignment from the custodian. Custodians reporting an
-  assignment do so even for operations that omit a purpose. HTTP verification
-  checks the assignment and family for handles and public-key resolver entries.
-  Assigned and gated keys require protocol input validation. Local HTTP signing
-  can require single-use admission for a valid typed base. Assignment-aware
-  public verification uses one custody read. Signing admission follows the key
-  creator's lifetime. Validate derived HTTP values before assigned key use or
-  admission and pin commitment bytes in the corpus. Apply the builder's
-  component applicability and canonical field rules in `SignatureBase.parse/1`,
-  which admission and assigned key use call. Preserve ordinary interior tabs
-  and validate Byte Sequence wrapping.
-  Prefer a custodian's atomic binding when available and restrict legacy
-  behavior to unassigned operations on custodians without assignment callbacks.
-  Accept-Signature and Web Bot Auth accept a trusted caller-side purpose.
-
-- Keep SSH socket operations within custody. SSH handles expire on creator
-  exit or release, including handles transferred to another process. Recreate
-  key handles and holders during upgrade. Previous HTTP policy structs continue
-  to select unassigned keys.
-
-- Bind Plug tenant context to a verified path and pass it through to Ash scope
-  mapping. Reject conflicting captured or current headers and indeterminate
-  nested request parameters. Check every captured query name for selectors
-  that the merged query map can discard. Inspect raw JSON and form selectors
-  before merging and refuse other nonempty body formats. Carry live requests
-  over the previous Plug state shape during upgrade.
-
-- Add paired replay stores for migrations that require both stores to admit
-  each claim. Direct claims and sweeps validate the context and bound both
-  adapters and telemetry by the shared deadline. A store-backed signing
-  admission also cancels the claim worker when the signing caller exits.
-  ETS checks local lifetime owners before inserting queued claims.
-  The corpus covers both stores' state after fresh and duplicate claims.
-
-- Document RequestSeal's steward, license, and name policy, and require matching
-  Developer Certificate of Origin sign-offs in qualification.
-
-- Check that qualification and the covering command use the same ordered
-  edit checks, and declare the setup steps specific to hosted CI.
-  Require each qualification matrix to use the declared runtime pins.
-
-- Refuse a PostgreSQL image pin that differs from the public platform engine
-  digest before pulling the integration fixture.
-
-- Gate publication on near-cap JWE teardown and hosted paired JWE page and
-  single-open measurements against RequestSeal 1.0.0.
-
-- Align documented dependency requirements with the package declarations and reject drift in installation examples.
-
-- Require Finch `>= 0.25.0 and < 0.26.0`. Classify its HTTP/1 transport
-  failures with `phase: :connect` as `:refused`, proving no request byte was
-  sent; Req 0.7.x drops that phase and retains conservative socket-error
-  classification. Keep HTTP/2 partial-upload reruns `:unknown`, and exercise
-  delivery classification in the fresh dependency-floor consumer.
-
-- Lock `db_connection` to `2.10.3` (EEF-CVE-2026-133555).
-
-- Qualify PostgreSQL replay stores against the public PostgreSQL 18 platform
-  engine. Check its registry digest anonymously before pulling the pinned
-  reference, use password-authenticated disposable loopback containers, and
-  always remove their scratch after testing.
-
-- Add executable guides for custody generation and committed derivation, strict
-  authenticated JSON object content, and migration from every changed 1.x key
-  operation and JOSE policy. Include them in ExDoc and the package inventory.
-- Use generated custody handles throughout key-use guides, recipes, and
-  notebooks. Preserve explicit imports for provisioned keys and published
-  vectors; cover P-256, P-384, and X25519 in the ECDH notebook. Update the README
-  and references for protected maps, decrypt budgets, indexed unwrap results,
-  handle-only key operations, object content, and matching version/corpus pins.
-
-- Remove key closures from signing, verification resolver results, negotiation,
-  and JOSE wrapping. Every private-key operation takes an algorithm-bound
-  custody handle; public-key resolvers remain callbacks. Accept-Signature
-  selects from distinct-algorithm handles and refuses unavailable choices with
-  `:negotiation_unfulfillable`. Remove the `signer` and `verify_fun` types.
-- Add `RequestSeal.JOSE.decode_object/2` with an explicit byte budget and the
-  same strict duplicate, depth, width, string and integer rules as protected
-  headers and authenticated `content: :object` payloads. Decode failures return
-  only a bounded error and expose no plaintext.
-
-- Generate RSA, ECDSA, Ed25519, HMAC, AES-KW, and ECDH keys inside sensitive
-  custody holders with `RequestSeal.Custody.Local.generate/2`. Add HKDF-SHA256
-  parent handles and domain-separated derivation for seven families, with
-  RFC 9180 DHKEM for P-256, P-384, and X25519. No raw generated or derived key
-  export is provided.
-- Add the custody `derive/3` and `commit/3` callback pair. A derive-capable
-  custodian must also implement confirmed, idempotent `release/2`. Children
-  remain unusable before atomic commitment and expire or end on owner death.
-  `Custody.derive/4` uses one deadline and attempts one fresh 1,000 ms release
-  after a lost commit result. Unconfirmed destruction returns
-  `{:cleanup_required, cleanup, error}`; callers retry `Custody.cleanup/2` until
-  `:ok`. Add the nonretryable custody `:unavailable` reason for uncommitted or
-  refused commit state. Add independent derivation corpus surfaces and pins.
-- Add an executable ECDH-ES notebook covering P-256 and X25519, all three
-  agreement modes, a published public-key check, and rejection cases.
-- Add an executable JWE batch notebook covering ordered results, outer limits,
-  handle grouping, resolver expiry, caller cancellation, and key release.
-- Pin every documented public module, function, macro, type and callback in an
-  exact inventory, checked with all optional integrations on the latest runtime.
-- Check all eleven emitted error vocabularies against their closed reason types
-  and the error guide, including documented variable-reason boundaries.
-- Add `RequestSeal.Req.classify/1` and `RequestSeal.Finch.classify/2` to distinguish
-  answered, refused and unknown delivery outcomes. Gateway 502/504 responses
-  remain unknown; automatic retries require evidence that processing was refused.
-- Classify delivery across every attempt of a Req call. A signing refusal on
-  attempt two or later is unknown because an earlier attempt may have sent the
-  operation. Req's final error step now returns later transport failures as
-  `RequestSeal.Adapter.Error` with reason `:transport_failed`, stage `:transport`,
-  the final attempt number and `source: nil`, discarding the framework exception
-  after Req's retry handling. Other first-attempt transport errors keep Req's shape;
-  removing or moving the final error step rejects signing before transport.
-- Require the exact sent `Finch.Request` in `RequestSeal.Finch.classify/2`.
-  HTTP/2 stream and pool refusals are refused only with a nil request body;
-  any non-nil body, including `""`, leaves earlier delivery unknown because
-  Finch can discard and rerun a partially sent upload. Req records the sent
-  Finch body distinction and reports these refusals as `:transport_failed` on
-  any signing attempt, including attempt one. Raw DNS and ALPN failures keep
-  their pre-send classification; HTTP/2 background connection failures surface
-  as pool errors subject to the body rule.
-- Add canonical signature-base inspection with `RequestSeal.SignatureBase.parse/1`
-  and `components/3`, sharing build derivation and resource limits. Include
-  published RFC bases and canonical-form rejections in the conformance corpus.
-- Exercise finalized Finch uploads over Bandit, comparing returned and received
-  bytes, rejecting mutations, and proving post-send timeout/drop and pre-send
-  refusal classifications with reversing mutations in qualification.
-- Add a runnable decision-hook recipe with signed requests, request-bound signed
-  allow/deny responses, and rejection of changed, transplanted or unsigned replies.
-- Add a runnable credential-proxy recipe using caller-owned generated custody and the
-  existing Req and Finch adapters, including refusal when custody is unavailable.
-
-- Qualify each candidate in one hosted run, with every runtime lane, mutation sweep
-  and performance harness self-check feeding the exact final verdict. Pull
-  requests execute no project code. Enforce installed runtime identity, measured
-  timeouts, locked tooling and both dependency advisory feeds. Add development-only
-  mix_audit and isolate fresh packed-archive consumers from committed locks.
-  Restore dependency and build caches by toolchain lane, Mix environment,
-  runner OS and architecture, and lockfile, plus the latest lane's Dialyzer PLT.
-  The default-branch warmer alone saves
-  caches. Declare npm for the locked peer tool and disable automatic
-  package-manager caching in qualification.
-- Build and attest the exact Hex package, HTML docs, corpus and SBOM in
-  qualification. Publish those archives from an approved default-branch dispatch
-  for the qualified commit. Read-back compares both served archives byte for
-  byte and verifies the release evidence. The original qualification supports
-  approval retries. New GitHub releases use `baselabs_request_seal-v<version>`
-  tags and notes from the packaged changelog. Tag pushes start no workflow.
-
-- Compact settled JWE coordinator positions, batch at most four authenticated
-  failure controls, and skip terminal cleanup passes. Filter joined resolver
-  rows in bounded guard sweep pages. Preserve absolute teardown bounds, fallback
-  authentication, deadlines, ordered caller results, and caller-owned custody.
-  Record worker heap/reduction snapshots outside the measured teardown interval,
-  with explicitly scoped GC deltas.
-- Release decoded JWE headers after resolver requests and release handles and
-  key-management inputs after worker contributions. Reconstruct successful
-  result headers from the original authenticated protected bytes; retain real
-  fallback AEAD for every undelivered position.
-- Keep JWE custody placement handshakes out of the caller's mailbox. Stamp every
-  monitored end in a dedicated high-priority receiver, retaining receiver backlog,
-  observer lag, complete role counts and cancellation phase diagnostics. Keep
-  reduction-statistics setup outside the caller-death timing interval.
-- Skip custody-group scans after normal range completion, release revoked worker
-  state before fallback authentication, and read fixed reply fields once per pass.
-
-- End JWE range workers as soon as their final position settles, independently
-  of coordinator reply and exit cleanup. Skip resolver kills and contributor
-  notices for already settled work. Record closed exit reasons, role end ranges
-  and coordinator phase stamps in teardown diagnostics.
-- Skip repeated validated whitespace words with a native common-prefix search.
-  Load the byte-unit modules before the unit checkpoint, as production does,
-  and report that setup separately without executing or discarding a sample.
-
-- Classify JWE whitespace eight bytes per step without compiling a large binary
-  pattern set. Preserve compact token slices and JSON refusal precedence.
-  Register sensitive signing runners through their live custody handshake in
-  socket teardown tests. At U, notify each range once and settle terminal results
-  without rebuilding unchanged admission and resolution counters.
-- Reserve 10 ms inside the unchanged JWE caller wait bound for upward timer
-  rounding and scheduling in every wait phase. Report incomplete guard and
-  coordinator work at collection caps as linear-teardown failures. Isolate
-  whole-VM custody counts and join test publishers, handlers and tracers at
-  teardown, including failed runtime placements.
-- Measure JWE teardown using VM exit timestamps and conservative dedicated monitor-receipt
-  timestamps for sensitive children. Separate the collection hang cap from the
-  unchanged runtime bounds, retain every timed sample with placement and lifecycle
-  diagnostics, and check caller-stamped return and wait-end times. Limit timed
-  message tracing while retaining the full untimed message oracles.
-- Find compact separators with bounded native binary searches, without per-token
-  regular-expression compilation or rescanning classified leading whitespace.
-  Retarget the second-trigger mutation to the reached post-sweep join loop.
-
-- Join JWE child notices with scalar counters after the registry sweep. At U,
-  cancel all unfinished custody groups before sending summaries, revoke worker
-  routes first, and rebuild remaining positions once after authentication.
-  Share the blocked-resolver placement between verify and the teardown gate;
-  preserve the due wake that debug suspension pauses on OTP 29.
-  Select reversing mutations by test name so moving test lines cannot retarget
-  them, and check a forbidden past-F notice transfer before its racing exit reason.
-
-- Rebuild JWE expiry state once per phase and preserve the original unwrap clock
-  across R. Join custody teardown without repeated resolver lookups or growing
-  the ended set after its sweep. Preserve compact parts and leading JSON
-  whitespace with bounded searches and shared token bytes.
-
-- Verify JWE byte placements on suspended Codec stacks and drain earlier traces
-  before sweep placement. Preserve the caller-bound mutation's claimed assertion.
-- Arm absolute JWE phase, guard and caller wakeups across descheduling. Reduce
-  per-notice guard work with empty ordered-set notices and retain Codec
-  continuations across token scans, including mixed JSON whitespace. Keep
-  routed custody sinks opaque through their typed constructor.
-- Keep the JWE library process tree on native map operations and preserve
-  algorithm-mismatch and malformed-capability refusals at resolver ingress.
-  Count every shared-list occurrence against the traversal budget and build
-  bounded tuple work lists and batch policy keys without append operations.
-- Synchronize JWE deadline and cancellation checks with real process end and
-  registry ownership markers. Observe placement events once and isolate
-  reduction measurements from topology setup and the later registry sweep.
-- Recheck JWE completion after deadline transitions, preserve an early unwrap
-  deadline when resolver notices arrive late, and keep worker group intake and
-  route revocation linear. Reserve receive-timeout rounding within the existing
-  caller wait bound and scan leading serialization whitespace within the token byte cap.
-- Report broken JWE library lifecycles as `:internal_failure`, retain caller
-  notices through exception cleanup, and join registered children before return.
-  Preflight cannot send a validation verdict after successful admission; final
-  intake retries early timeouts, and guards refuse caller-notice handoff past F.
-- Close unexpected preflight and resolver exits without logging exception terms;
-  reject malformed resolver handles promptly and preserve worker internal failures.
-  Join a guard before draining a caller-notice handoff that raced its timeout.
-  Prepare all JWE telemetry measurements before publishing outcome events;
-  raising handlers retain telemetry's normal isolation and the caller's result.
-- Verify 72 distinct JWE reversing mutations with a passing clean baseline per
-  selected test and commit, then the named rejection and a clean reversal.
-  The teardown and release gates account for tick resolution in CPU admission.
-  Release admission spans both workloads and their warmups in each sample set.
-  The teardown gate measures absolute Bounds limits with host identity, retry
-  evidence, and an off-heap final-report observer. The Python runner brackets
-  retained per-attempt counters with its own Linux readings and independently
-  checks the derivation.
-- Regenerate native JOSE inventories and disclosure allowlists after removing
-  obsolete native case files from every generated surface, without leaving Python
-  bytecode caches. Malformed native allowlist blocks have a named error.
-- Isolate JWE cancellation in a guard with an inherited registry and private
-  child end notices. Teardown uses B(n) = 20 ms + 15 microseconds per item;
-  caller wait-end is bounded by D + 100 ms + B(n), before caller handlers.
-- Bound each JWE expectation and the policy excluding that expectation to
-  4,096 words, including closure environments. Expectations carry at most
-  16,384 binary bytes; permitted names carry at most 16,384 UTF-8 bytes each.
-  Violations return `:invalid_policy`. Resolvers can reference large keyrings.
-- Bound returned JWE handles to 4,096 words and 16,384 binary bytes at the
-  producer, and normalize sink deliveries before sending. Oversized resolver
-  answers return positional `:key_resolver_failed`.
-
-- Documentation between releases links to `main`; development versions refuse
-  to publish to Hex. Release source links and install requirements follow the version.
-- Each GitHub release carries the verified Hex tarball, corpus archive and checksum,
-  and a CycloneDX 1.6 SBOM, with build provenance and an SBOM attestation.
-  Optional integrations and their dependencies carry scope `optional`; required
-  dependency paths carry scope `required`.
-  Verify them using the commands in the [release verification guide](https://github.com/baselabs/request_seal/blob/main/documentation/how-to/verifying-releases.md).
-- Pre-release tags create GitHub pre-releases. Release documentation links are versioned.
-- SBOM generation verifies upstream binaries on Linux and macOS, on x86-64 and ARM64.
-- The check and SBOM scripts bound each command's run time and remove their child
-  processes and scratch files on termination.
-- Hex publishing and the release gate require a dated, nonempty CHANGELOG section.
-- Security fixes cover the latest minor of the latest stable major and, for
-  6 months after its first stable release, the latest minor of the previous major.
-
-- Pipeline bounded sensitive JWE admission ranges into deadline-checked resolvers,
-  reuse bounded content-authentication workers, and await child end notices during
-  finalization. Preserve one unwrap call per handle at the batch-wide barrier.
-- Stop Local unwrap ranges between items when the operation owner dies, with
-  the documented cancellation limit for an already-running native item.
-- Add native protected-policy, batch-isolation and embedded-signature-key corpus
-  cases and the versioned protected and batch-decryption adapter surfaces.
-
-- Require explicit protected-member policies for JWS verification and JWE
-  decryption; add `:unexpected_member` and `:protected_mismatch` input reasons.
-  JOSE verification resolves public keys, verification handles, or explicitly
-  required embedded signature keys; decryption resolves unwrap handles only.
-- Split JWE admission/resolution, unwrap, and content-authentication budgets.
-  Width-failed tokens bypass resolution and unwrap, then authenticate under the
-  unconditionally prepared fallback CEK. GCMKW parameter errors precede width
-  failures. Holder timeout and all other unwrap failures share the authenticated
-  `:decryption_failed` path.
-- Add positional `JWE.decrypt_many/2` with aggregate bounds, one custody call per
-  handle, prefix-preserving sinks, bounded sensitive AEAD workers, and cancellation.
-  Add content-authentication and batch telemetry; unwrap measurements now include
-  `:items` beside `:duration`, without per-item outcomes.
-
-- Add ECDH-ES, ECDH-ES+A128KW, and ECDH-ES+A256KW with P-256, P-384,
-  and X25519 recipients. `KeyManagement.agree/4` generates ephemeral keys and
-  CEKs inside a sensitive worker; Concat KDF uses the complete RFC 7518 encoding,
-  and the wrapping stage shares the existing RFC 3394 implementation.
-- Add X25519 public JWK/raw import and export, and unwrap-only local ECDH
-  handles with private EC/X25519 JWK import and real construction round trips.
-  X25519 signature use rejects as `:algorithm_mismatch`.
-- Validate exact public `epk` members, curve points, and bounded distinct decoded
-  parties before resolution. Held-key mismatch and zero X25519 agreement use
-  JWE's existing fallback CEK path. Direct ECDH requires an empty encrypted key.
-  ECDH encryption requires public recipients; callbacks never receive a CEK.
-- Add deterministic KDF/agreement corpus surfaces, published RFC 7518/7520/7748/
-  8037 vectors, complete Wycheproof AES-KW/ECDH/X25519 item ledgers, and reciprocal
-  checks with npm jose 6.2.17 and Erlang jose 1.11.13. Tools are isolated from
-  runtime dependencies and removed after each check.
-
-- Replace single-key custody unwrap with indexed lists and an owner-owned,
-  revocable sink. Accepted positions survive a later stall or callback failure;
-  expiry revokes delivery and settles only unfinished positions. CEKs travel
-  directly from sensitive holders to their owner, bypassing custody runners.
-- Add RFC 3394 A128KW/A256KW primitives and local wrap/unwrap handles. AES uses
-  OTP ECB, all unwrap rounds run before the complete default ICV check, and
-  KEKs have exact 16/32-byte widths. Add published RFC 3394 corpus cases and a
-  complete upstream-item ledger.
-- Add `Custody.wrap/3` and idempotent `Custody.release/1`, whose success confirms
-  destruction. Wrap telemetry contains only an outcome; unwrap telemetry has no
-  per-item outcome or key identity.
-- Refuse GCMKW and `dir` encryption and primitive wrap as
-  `:algorithm_not_permitted`, layer `:input`, before recipient or key work.
-  Their local handles grant unwrap only and now work as JWE `key:` entries.
-- Change `KeyManagement.unwrap/4` to closed decoded params instead of headers.
-  Parameter shapes and operation allowlists are checked before key operations.
-- Set stable dependency ranges from each locked version through the next major,
-  retaining the existing ash_onetime requirement.
-- Require Finch 0.24.0 or later. Finch 0.23 HTTP/2 pools return
-  `:pool_not_available` before their connection is ready, directly and through
-  Req. CI now compiles and tests a fresh consumer at every published
-  dependency floor.
-- Document Bandit 1.15.0 or later for the example receiver; it fixes
-  GHSA-j9wq-h5xx-5qx5. Bandit 1.15 skips compressing bodies under 300 bytes, so
-  an enabled compressor breaks covered bytes only for larger responses; keep
-  `compress: false` on signed responses.
+- Require Ash 3.43.0 or later within the supported range (EEF-CVE-2026-133554, EEF-CVE-2026-140865, EEF-CVE-2026-147603, EEF-CVE-2026-147785, EEF-CVE-2026-154312, EEF-CVE-2026-155842).
+- Require Plug 1.21.0 or later within the supported range (EEF-CVE-2026-130409, EEF-CVE-2026-135639, EEF-CVE-2026-155471). **Breaking:** Plug's default JSON body limit decreases to 1,000,000 bytes.
+- Require Postgrex 0.23.1 or later within the supported range (EEF-CVE-2026-139965).
+- Update the PostgreSQL integration lock to db_connection 2.10.3 (EEF-CVE-2026-133555).
+- Use Phoenix 1.8.18 or later for the controller example (EEF-CVE-2026-121807).
+- Use Bandit 1.15.0 or later for the example receiver (GHSA-j9wq-h5xx-5qx5). Disable compression when signing response body bytes.
 
 ## 1.0.0 - 2026-11-11
 

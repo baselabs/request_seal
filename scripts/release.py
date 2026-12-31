@@ -390,10 +390,16 @@ def bare_destination(target):
 
 
 def extract_destinations(source, strict=False, markdown=True):
-    """One extractor for links, definitions, attributes, autolinks and bare URLs.
+    """Extract inline links, images, definitions, autolinks, bare URLs and attributes.
 
-    Entries are (source offset, literal destination, ambiguous syntax). Code is
-    hidden only for Markdown; tracked JSON and other text retain literal URLs.
+    Markdown code spans and blocks are ignored. In other text, including JSON,
+    literal URLs remain visible. Bare Markdown destinations follow GFM
+    trailing punctuation, unmatched-parenthesis and entity rules. Reference
+    definitions must start a block. Full references use adjacent brackets
+    and footnote definitions have single-line bodies.
+
+    Entries are (source offset, literal destination, ambiguous syntax). With
+    strict=True, raise at the first ambiguity rather than returning it.
     """
     visible = masked_code(source) if markdown else source
     contexts = list(inline_blocks(visible)) if markdown else [(0, len(visible))]
@@ -746,7 +752,20 @@ def reference_label(label):
 
 
 def release_destinations(body, version, first_line=1, all_reference_labels=None):
-    """Validate visible destinations and section-local references conservatively."""
+    """Validate the links and references of one dated release section.
+
+    Write literal absolute HTTP(S) or mailto destinations on one line.
+    Percent-encode spaces and parentheses in URLs. Relative paths, queries
+    without a URL, bare fragments, raw HTML and ambiguous link syntax fail.
+    Use the same version for first-party HexDocs, source, raw and package
+    URLs. GitHub issue, pull request and advisory URLs remain unversioned.
+    See canonical_forms() and classify_destination() for the accepted URLs
+    and first-party fragment rules.
+
+    Define each link reference or footnote used in this section inside the
+    section, outside code. Multiline, duplicate and unused definitions
+    fail. Diagnostics include the changelog line and offending destination.
+    """
     visible = masked_code(body)
     comment = visible.find("<!--")
     if comment >= 0:
@@ -823,7 +842,18 @@ def release_destinations(body, version, first_line=1, all_reference_labels=None)
 
 
 def release_notes(source, version):
-    """Extract and validate one dated section in the documented CHANGELOG format."""
+    """Extract and validate one dated section without rewriting its authored notes.
+
+    Release headings start in column one after a blank line and use
+    `## <version> - YYYY-MM-DD` or `## Unreleased <version>`. Only one dated,
+    nonempty section can match the requested release. Versions and dates
+    are validated. CRLF is normalized and outer blank lines are trimmed.
+
+    Fences also start in column one. Open with at least three backticks or
+    tildes. Close with the same character, at least as many times, and no
+    info string. Headings inside fences are literal. Indented, container,
+    ambiguous and unclosed fences fail with a line number.
+    """
     if development_snapshot(version):
         raise ValueError("release verification refuses development snapshots")
     source = source.replace("\r\n", "\n")
