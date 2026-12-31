@@ -28,6 +28,7 @@ defmodule RequestSeal.OperationIdentityTest do
       {Idempotency.ETS, max_entries: 2, clock: fn -> @now end}
       |> start_supervised!()
       |> Idempotency.ETS.store()
+
     replay = start_supervised!({Replay.ETS, max_entries: 8})
     opts = [namespace: "orders", principal: "account", now: @now, retention: 120]
 
@@ -83,9 +84,7 @@ defmodule RequestSeal.OperationIdentityTest do
     assert :conflict = Idempotency.reserve(store, conflict, timeout: 1000)
 
     assert {:reserved, _} =
-             Idempotency.reserve(store, %{same | principal: "another"},
-               timeout: 1000
-             )
+             Idempotency.reserve(store, %{same | principal: "another"}, timeout: 1000)
   end
 
   test "outer whitespace refuses idempotency before spending the nonce", ctx do

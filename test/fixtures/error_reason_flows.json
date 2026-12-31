@@ -391,11 +391,11 @@
   },
   {
     "file": "lib/request_seal/idempotency.ex",
-    "line": 509,
+    "line": 510,
     "expression": "reason",
     "kind": "idempotency",
     "allows": [],
-    "comment": "lib/request_seal/idempotency.ex:509: Wraps the bounded idempotency reason from local call sites."
+    "comment": "lib/request_seal/idempotency.ex:510: Wraps the bounded idempotency reason from local call sites."
   },
   {
     "file": "lib/request_seal/jose/jwe.ex",

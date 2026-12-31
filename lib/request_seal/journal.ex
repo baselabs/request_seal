@@ -561,7 +561,7 @@ defmodule RequestSeal.Journal do
     ensure(keys == Enum.uniq(keys) and keys -- allowed == [], :invalid_options)
   end
 
-  defp context!([timeout: timeout]) when is_integer(timeout) and timeout in 1..300_000,
+  defp context!(timeout: timeout) when is_integer(timeout) and timeout in 1..300_000,
     do: %Context{owner: self(), deadline: System.monotonic_time(:millisecond) + timeout}
 
   defp context!(_), do: fail(:invalid_options)

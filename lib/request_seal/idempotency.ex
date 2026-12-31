@@ -175,6 +175,7 @@ defmodule RequestSeal.Idempotency do
   end
 
   defp no_outer_ows?(<<>>), do: false
+
   defp no_outer_ows?(<<first, _::binary>> = value),
     do: first not in [32, 9] and :binary.last(value) not in [32, 9]
 
@@ -477,7 +478,7 @@ defmodule RequestSeal.Idempotency do
 
   defp normalize(_, {:error, reason} = result)
        when reason in [:timeout, :unavailable, :indeterminate, :full],
-    do: result
+       do: result
 
   defp normalize(_, _), do: {:error, :failure}
 
