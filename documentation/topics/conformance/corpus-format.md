@@ -323,7 +323,7 @@ arrays preserve base and wire order.
 `parameters`, nullable `keyid` and `crypto: "valid"`. Profile names are `rfc9421`, `web_bot_auth` with
 the exact selected revision, or a package/kind pair. Profile metadata preserves booleans and tags
 integers. Content is `not_required` or digest facts
-(`kind`, `checked`, tagged `bytes`, `unsupported`). Freshness is `not_evaluated` or `now`, `created`,
+(`kind`, `checked`, tagged `bytes` and `unsupported` counts). Freshness is `not_evaluated` or `now`, `created`,
 nullable `expires`/`max_age` and `skew`, with tagged integers.
 
 Replay is always `not_required` in canonical verification facts; successful required replay is exercised

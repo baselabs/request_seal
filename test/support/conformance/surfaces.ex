@@ -641,7 +641,7 @@ defmodule RequestSeal.Conformance.Surfaces do
             "kind" => to_string(c.kind),
             "checked" => c.checked,
             "bytes" => C.number(c.bytes),
-            "unsupported" => c.unsupported
+            "unsupported" => C.number(c.unsupported)
           }
       end
 

@@ -114,9 +114,9 @@ if Code.ensure_loaded?(Plug.Conn) do
 
     defp verification_policy?(_), do: false
 
-    defp resolve_policy(%type{} = policy, label)
+    defp resolve_policy(%type{} = policy, _)
          when type in [Policy, ServicePolicy, AuthorityPolicy],
-         do: checked_policy(policy, label)
+         do: policy
 
     defp resolve_policy(source, label) do
       policy =
@@ -125,10 +125,6 @@ if Code.ensure_loaded?(Plug.Conn) do
           {module, function, args} -> apply(module, function, args)
         end
 
-      checked_policy(policy, label)
-    end
-
-    defp checked_policy(policy, label) do
       Signing.ensure(verification_policy?(policy), :invalid_options)
       Signing.ensure(policy_label?(policy, label), :invalid_options)
 
