@@ -10,22 +10,22 @@ decryption. It covers custody options, deadlines, and release.
 
 Create signing and decryption handles, verify exact bytes, and release keys when their owner no
 longer needs them. Install RequestSeal as described in the [README](../../../README.md#installation)
-, then run these examples in `iex -S mix` . Ed25519 follows
-[RFC 8032](https://www.rfc-editor.org/rfc/rfc8032.html) ; public JWK thumbprints follow
+, then run these examples in `iex -S mix`. Ed25519 follows
+[RFC 8032](https://www.rfc-editor.org/rfc/rfc8032.html); public JWK thumbprints follow
 [RFC 7638](https://www.rfc-editor.org/rfc/rfc7638.html) and
-[RFC 8037](https://www.rfc-editor.org/rfc/rfc8037.html) .
+[RFC 8037](https://www.rfc-editor.org/rfc/rfc8037.html).
 
 
 `RequestSeal.Custody.Local.generate/2` creates fresh keys inside a sensitive holder; the caller
-receives a handle. RSA requires `bits: 2048 | 3072 | 4096` ; ECDH-ES requires
-`curve: "P-256" | "P-384" | "X25519"` . Other supported signing and AES-KW algorithms fix their own
+receives a handle. RSA requires `bits: 2048 | 3072 | 4096`; ECDH-ES requires
+`curve: "P-256" | "P-384" | "X25519"`. Other supported signing and AES-KW algorithms fix their own
 widths. Optional `:capabilities` narrows that family's defaults, and optional `:timeout` (default
-5,000 ms) bounds startup and generation; give RSA-4096 a longer one. GCMKW, `dir` , and derivation
+5,000 ms) bounds startup and generation; give RSA-4096 a longer one. GCMKW, `dir`, and derivation
 parents cannot be generated.
 
 For deterministic children, `Local.new/3` accepts `{:derive, "hkdf-sha256"}` with `{:ikm, bytes}` of
-32 to 64 bytes and `[:derive]` . `Custody.derive/4` takes the target algorithm, 1 to 255 domain
-bytes and a required `timeout:` ; ECDH-ES targets also require `:curve` . Only acknowledged atomic
+32 to 64 bytes and `[:derive]`. `Custody.derive/4` takes the target algorithm, 1 to 255 domain
+bytes and a required `timeout:`; ECDH-ES targets also require `:curve`. Only acknowledged atomic
 commitment returns a child handle. Uncommitted children refuse use and expire at the operation
 deadline or owner death. A committed child belongs to the original caller, independently of its
 parent. See `RequestSeal.Custody.derive/4` for the exact HKDF framing and seven families.
@@ -50,7 +50,7 @@ handling.
 
 A handle exposes signing operations and public metadata, not private key export. Construction
 explicitly starts a sensitive holder process; loading the library starts nothing. For existing keys,
-`Custody.Local.import/4` accepts an explicit `:pem` , `:der` (PKCS #8), or `:jwk` (private JWK map)
+`Custody.Local.import/4` accepts an explicit `:pem`, `:der` (PKCS #8), or `:jwk` (private JWK map)
 format, validates algorithm/key restrictions, derives the public key, and performs a real
 sign/verify before returning the handle.
 
@@ -80,7 +80,7 @@ Keep reusable handles in a long-lived owning process. Holders stop when their cr
 For RSA-OAEP recipient custody, generate an algorithm-bound unwrap handle. For an existing
 unencrypted private PEM, use `Local.import/4` instead. The operation follows
 [RFC 7516](https://www.rfc-editor.org/rfc/rfc7516.html) and
-[RFC 7518 Section 4.3](https://www.rfc-editor.org/rfc/rfc7518.html#section-4.3) . Encrypt to the
+[RFC 7518 Section 4.3](https://www.rfc-editor.org/rfc/rfc7518.html#section-4.3). Encrypt to the
 handle's public key and return the handle from the resolver:
 
 ```elixir
@@ -142,7 +142,7 @@ integrity alone does not establish sender identity or authorization.
 ## Use an SSH agent
 
 `RequestSeal.Custody.SSHAgent.new/4` takes a supported algorithm, an explicit absolute agent socket
-path, a trusted public key, and optional `timeout:` . It proves possession by signing and verifying
+path, a trusted public key, and optional `timeout:`. It proves possession by signing and verifying
 before returning a handle. It never reads SSH_AUTH_SOCK, starts an agent, or loads private files.
 You start and load your OpenSSH agent, then select its socket explicitly. Supported algorithms
 include HTTP Ed25519, RSA-v1_5-SHA256, P-256, and P-384, and their documented JWS selections; PSS
@@ -150,7 +150,7 @@ and HMAC reject. See the module's cited SSH standards and public protocol.
 
 ## Deadlines and secrets
 
-`Custody.sign/3` , `verify/4` , and `unwrap/3` bound work with `timeout:` (1 to 300,000 ms, default
+`Custody.sign/3`, `verify/4`, and `unwrap/3` bound work with `timeout:` (1 to 300,000 ms, default
 5,000). Monitored workers terminate on deadlines and caller cancellation; cancellation cannot revoke
 external work already accepted by a peer. HMAC secret verification stays inside custody; key
 equivalence for shared secrets is an explicit nonsecret custodian value, never derived by
@@ -178,7 +178,7 @@ limits. The custody `max_bytes:` option changes none of these.
 [OpenSSH caps the whole agent message at 256 KiB](https://github.com/openssh/openssh-portable/blob/V_9_9_P1/ssh-agent.c)
 , including protocol overhead, so payloads slightly under 262,144 bytes are the practical limit.
 Observed with OpenSSH 9.9 and Ed25519: 262,000 bytes signed successfully; 262,200 returned
-`:custodian_protocol` . Raising `max_bytes:` does not raise the agent's limit.
+`:custodian_protocol`. Raising `max_bytes:` does not raise the agent's limit.
 
 SSH custody keeps the agent socket path inside the holder and its operation
 workers. A transferred handle remains usable while its creator is alive.
@@ -246,8 +246,8 @@ mechanisms of [RFC 7518 §4.6](https://www.rfc-editor.org/rfc/rfc7518.html#secti
 Add `RequestSeal.Custody.Local.Owner` to your application's supervision tree. It owns one local
 holder for each valid Ed25519 seed. Fetching a handle does not transfer ownership, so the handle
 survives the fetching process's exit. This uses Ed25519 as defined by
-[RFC 8032](https://www.rfc-editor.org/rfc/rfc8032.html) , with encoding tags from
-[RFC 4648](https://www.rfc-editor.org/rfc/rfc4648.html) .
+[RFC 8032](https://www.rfc-editor.org/rfc/rfc8032.html), with encoding tags from
+[RFC 4648](https://www.rfc-editor.org/rfc/rfc4648.html).
 
 Provision a seed file separately, set its mode to 0600 or 0400, and configure
 `:my_app, :signing_seed_file` with its path. Prefer `{:file, ...}` in production;
@@ -301,7 +301,7 @@ Calls to a stopped or busy Owner return `{:error, :owner_unavailable}` from both
 supported after startup. Configuration descriptors contain variable names or paths, never literal seeds.
 
 The Owner sets process sensitivity before reading sources, passes each decoded seed directly into
-`Local.new/2` , retains only handles and bounded statuses, and garbage-collects after
+`Local.new/2`, retains only handles and bounded statuses, and garbage-collects after
 initialization. Its holders monitor the Owner. The Owner never deletes environment variables and
 rereads every source on restart.
 
@@ -349,12 +349,12 @@ Both signing forms return these in `source` with outer reason `:signing_failed`.
 
 Owner terminate reports keep configured key names and bounded statuses. Both terminate and crash
 reports use bounded atom reasons; private reason terms are discarded before the process exits.
-Unknown abnormal reasons become `:owner_failure` ; `:badarg` , `:badarith` , `:function_clause` ,
+Unknown abnormal reasons become `:owner_failure`; `:badarg`, `:badarith`, `:function_clause`,
 and `:undef` remain recognizable. Normal and shutdown exits retain their lifecycle meaning.
 
-Module docs: `RequestSeal.Custody` , `RequestSeal.Custody.Local` , `RequestSeal.Custody.Local.Owner`
-, `RequestSeal.Custody.SSHAgent` , `RequestSeal.KeyHandle` , `RequestSeal.PublicKey` ,
-`RequestSeal.Custody.Error` .
+Module docs: `RequestSeal.Custody`, `RequestSeal.Custody.Local`, `RequestSeal.Custody.Local.Owner`
+, `RequestSeal.Custody.SSHAgent`, `RequestSeal.KeyHandle`, `RequestSeal.PublicKey`,
+`RequestSeal.Custody.Error`.
 
 ## Bind a key purpose and approve exact covered values
 
@@ -446,7 +446,7 @@ request when cancellation occurs, and committed spends remain spent.
 Use `RequestSeal.Custody.Local.new("ed25519", {:ed25519, seed}, expected_thumbprint: thumbprint)`
 when installing a seed for a configured public key. Compute `thumbprint` using
 `RequestSeal.PublicKey.thumbprint/1` on that trusted key. A source descriptor can use the same
-option as `{"ed25519", source, expected_thumbprint: thumbprint}` . A mismatched seed fails before
+option as `{"ed25519", source, expected_thumbprint: thumbprint}`. A mismatched seed fails before
 issuing a handle.
 
 To exclude a retired key, create a set with
@@ -461,7 +461,7 @@ requires a public key.
 Use `RequestSeal.Fingerprint.digest("example v1", ["ab", "c", <<0, 255>>])` when you need a stable
 digest of ordered byte fields. To authenticate those bytes, generate a dedicated handle with
 `RequestSeal.Custody.Local.generate("hmac-sha256", capabilities: [:mac])` and pass it to
-`RequestSeal.Custody.mac(handle, "example v1", ["ab", "c", <<0, 255>>])` . Release the handle with
+`RequestSeal.Custody.mac(handle, "example v1", ["ab", "c", <<0, 255>>])`. Release the handle with
 `RequestSeal.Custody.release/1` when finished.
 
 For that input, the framed byte string in hex is

@@ -95,7 +95,7 @@ example explicitly permits repeated verification.
 ## 2. Verify before deciding; sign both outcomes
 
 Capture runs before any body reader or parser. SignResponse runs over the final buffered response
-and uses the captured request for `;req` . An invalid request halts with 401 before calling the
+and uses the captured request for `;req`. An invalid request halts with 401 before calling the
 decision function. Signing failure replaces the response with 503, which the caller's required
 response verification rejects.
 
@@ -199,7 +199,7 @@ decisions =
 
 Handle `{:error, %RequestSeal.Adapter.Error{reason: :response_rejected}}` as an unauthenticated
 response. Do not read it as an allow or deny. Other delivery errors follow
-[delivery classification](../tutorials/req-and-finch.md#classify-delivery-before-retrying) .
+[delivery classification](../tutorials/req-and-finch.md#classify-delivery-before-retrying).
 
 ## 5. Prove request binding and reject changed or unsigned responses
 
@@ -236,7 +236,7 @@ has its own transport authentication.
 Add the explicit RFC 9421 response policy when the application needs an authenticated allow or deny. The
 unsigned mutation above tests that requirement; it is not a Standard Webhooks conformance test.
 
-For deliveries managed by ash_hooks, see [Webhooks with ash_hooks](ash-hooks.md) . That integration
+For deliveries managed by ash_hooks, see [Webhooks with ash_hooks](ash-hooks.md). That integration
 owns delivery and retry behavior; its delivery-success status does not supply this decision-response
 contract.
 
@@ -249,5 +249,5 @@ contract.
 :ok = RequestSeal.Custody.release(service_handle)
 ```
 
-Module docs: `RequestSeal.Req` , `RequestSeal.Finch` , `RequestSeal.Plug.SignResponse` ,
-`RequestSeal.Policy` , `RequestSeal.Custody` .
+Module docs: `RequestSeal.Req`, `RequestSeal.Finch`, `RequestSeal.Plug.SignResponse`,
+`RequestSeal.Policy`, `RequestSeal.Custody`.

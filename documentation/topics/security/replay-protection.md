@@ -107,12 +107,12 @@ freshness, and content checks, with authenticated facts, and accepts 1 to 256 re
 
 Set `spend: :caller` in the replay map to derive the claim without contacting the store. RFC 9421,
 Web Bot Auth, and quorum verification return a `RequestSeal.Replay.Pending` in `verification.replay`
-. Once your request checks pass, call `RequestSeal.Replay.spend(verification.replay)` .
+. Once your request checks pass, call `RequestSeal.Replay.spend(verification.replay)`.
 
 Spending samples the configured trusted clock once and checks the signed freshness windows again.
 For a quorum, those are the windows of the assigned signatures. A successful spend returns the same
 receipt as verification-time spending. Competing spends use the same atomic store claim and the
-duplicate receives `:replayed` . Keep the pending value in trusted caller code.
+duplicate receives `:replayed`. Keep the pending value in trusted caller code.
 
 Plug, Req, Finch, Ash scope binding, and AshHooks require replay to be spent
 during verification when replay protection is enabled. Call the core verifier
@@ -135,7 +135,7 @@ RequestSeal.Replay.ETS.sweep(replay_pid, retain_until)
 
 Use a trusted clock consistent with verification. Retention ends at the first rejected second: the
 minimum of expiration plus skew and created plus max-age plus skew plus one. Multi-node operators
-sweep at `now - max_internode_skew` , so a claim remains while any verifier can still accept it. Use
+sweep at `now - max_internode_skew`, so a claim remains while any verifier can still accept it. Use
 one freshness bound per namespace; duplicate claims never extend retention. Claims never evict
 entries, and no RequestSeal adapter schedules a background sweep.
 
@@ -156,7 +156,7 @@ Independent node-local ETS destinations cannot satisfy this: after cutover a ret
 could find an empty destination there. The pair refuses an ETS destination when the retiring adapter is
 anything other than ETS. The two-ETS example applies to one verifier whose state remains live.
 
-Put the destination first and use the returned handle as the policy's `store` .
+Put the destination first and use the returned handle as the policy's `store`.
 
 ```elixir
 alias RequestSeal.Replay.{ETS, Pair}
@@ -193,7 +193,7 @@ data.
 Supervise `RequestSeal.Replay.ETS` with an explicit `max_entries:` capacity (1 to 10,000,000) in
 your application. It serializes claims and sweeps and refuses claims at or before the greatest
 successful sweep cutoff, including after sweeps that remove zero entries. A late claim returns
-`:store_failed` . The local owner keeps the claims and cutoff in memory. Before writing a queued
+`:store_failed`. The local owner keeps the claims and cutoff in memory. Before writing a queued
 claim, ETS checks that the calling process and applicable local lifetime owners are still alive. A
 committed claim remains spent after cancellation.
 
@@ -284,9 +284,9 @@ freshness (`require_expires: true` or a `max_age`).
 
 The [errors guide](errors.md) reproduces `:replayed` and `:missing_replay_identifier`.
 
-Module docs: `RequestSeal.Policy` , `RequestSeal.Replay` , `RequestSeal.Replay.ETS` ,
-`RequestSeal.Replay.AshOnetime` , `RequestSeal.Replay.Postgres` , `RequestSeal.Replay.Store` ,
-`RequestSeal.Replay.Receipt` , `RequestSeal.Error` .
+Module docs: `RequestSeal.Policy`, `RequestSeal.Replay`, `RequestSeal.Replay.ETS`,
+`RequestSeal.Replay.AshOnetime`, `RequestSeal.Replay.Postgres`, `RequestSeal.Replay.Store`,
+`RequestSeal.Replay.Receipt`, `RequestSeal.Error`.
 
 ## Library-built nonce and operation commitments
 
@@ -301,12 +301,12 @@ signature window extending past the fixed exclusive `:retain_until`. Keep the bo
 consistent across aliases and rotation, and allow for clock skew and in-flight verification when
 scheduling a sweep.
 
-With `:scope` set to `:credential` or `:principal` , the trusted key resolver adds
-`replay_scope: {:credential, purpose, id}` or `replay_scope: {:principal, id}` . A credential may
+With `:scope` set to `:credential` or `:principal`, the trusted key resolver adds
+`replay_scope: {:credential, purpose, id}` or `replay_scope: {:principal, id}`. A credential may
 use `nil` for the purpose. Choose `:key` when the identity should follow key material. Symmetric
 handles need a caller-supplied opaque key identity. Key IDs on the wire can locate keys but do not
 enter the commitment. Inspect the deterministic construction with
-`RequestSeal.Replay.Commitment.key/2` .
+`RequestSeal.Replay.Commitment.key/2`.
 
 Use nonce replay with [stored-response recovery](idempotency.md) when a fresh
 retry should retrieve a prior response.

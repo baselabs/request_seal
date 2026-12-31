@@ -10,13 +10,13 @@ example sends a signed request with Req or Finch to a loopback verifier.
 
 Its clients submit payloads without receiving keys or custody handles. The runnable example starts
 two real loopback Bandit listeners: the proxy and an upstream that verifies signatures. Install the
-optional Req, Finch and Plug packages from the [client guide](../tutorials/req-and-finch.md) , plus
+optional Req, Finch and Plug packages from the [client guide](../tutorials/req-and-finch.md), plus
 Bandit (`>= 1.15.0 and < 2.0.0`) for the example listeners. RequestSeal starts no server or pool
 automatically.
 
 This applies [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html) signatures,
 [RFC 9530](https://www.rfc-editor.org/rfc/rfc9530.html) body integrity and the
-[caller-owned custody](../topics/security/key-custody.md) . The selected coverage is an explicit
+[caller-owned custody](../topics/security/key-custody.md). The selected coverage is an explicit
 application choice, not a provider profile or an external conformance vector. No new RequestSeal API
 is needed.
 
@@ -25,7 +25,7 @@ is needed.
 Generate the signing key inside custody. This example's calling process owns the handle for the
 entire run; the HTTP handlers receive a capability without owning or exporting the key. Keep that
 process alive until the listeners stop. For persistent keys across restarts, use the provisioned
-sources and supervised Owner in [key custody](../topics/security/key-custody.md#long-lived-owner) .
+sources and supervised Owner in [key custody](../topics/security/key-custody.md#long-lived-owner).
 
 ```elixir
 {:ok, handle} = RequestSeal.Custody.Local.generate("ed25519", [])
@@ -61,7 +61,7 @@ This example permits repeated delivery. Use the caller-owned
 The upstream captures bytes before parsing and verifies them before returning the exact payload. Its
 example route has no query parameters. For production, declare the upstream origin or enforce its
 served authorities as described in the
-[Plug guide](../tutorials/phoenix-and-plug.md#origin-and-transport-options) .
+[Plug guide](../tutorials/phoenix-and-plug.md#origin-and-transport-options).
 
 ```elixir
 defmodule CredentialProxyExample.Upstream do
@@ -230,5 +230,5 @@ handle explicitly after stopping the listeners; release is idempotent.
 :ok = RequestSeal.Custody.release(handle)
 ```
 
-Module docs: `RequestSeal.Req` , `RequestSeal.Finch` , `RequestSeal.Custody` ,
-`RequestSeal.Custody.Local` .
+Module docs: `RequestSeal.Req`, `RequestSeal.Finch`, `RequestSeal.Custody`,
+`RequestSeal.Custody.Local`.

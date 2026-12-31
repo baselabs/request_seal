@@ -10,7 +10,7 @@ overlap.
 
 Install RequestSeal first. The calling process owns the generated handles for this example. For
 persistent keys across owner restarts, use the supervised import owner in
-[key custody](../topics/security/key-custody.md#long-lived-owner) .
+[key custody](../topics/security/key-custody.md#long-lived-owner).
 
 Rotation has four steps: add the new key next to the old one, trust both on the verifier, switch the signer, then stop trusting and holding the old key.
 
@@ -127,6 +127,6 @@ handles belong to their original process and do not persist through its exit.
 When verifiers fetch keys from a JWKS URI or a key directory, publish the new key before signing with it, and remove the old key after the overlap. Verifiers using `RequestSeal.Discovery.Cache` pick up changes on refresh; `RequestSeal.Discovery.Cache.refresh/2` forces one, and `RequestSeal.Discovery.Cache.remove/3` revokes a thumbprint immediately. [Key discovery](../topics/security/key-discovery.md) shows both against a real HTTPS publisher.
 
 For decryption keys, generate or import the new recipient handle, check it with
-`RequestSeal.Custody.public_key/1` , let your JWE key resolver choose among the configured handles,
+`RequestSeal.Custody.public_key/1`, let your JWE key resolver choose among the configured handles,
 and release the old handle once no message for it can still arrive. See [JOSE](../tutorials/jose.md)
 .

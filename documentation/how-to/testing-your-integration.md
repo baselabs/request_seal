@@ -9,13 +9,13 @@ Use this guide to test an application that signs or verifies requests. The examp
 keys, a fixed clock, golden signature bytes, boundary checks without sleeping, and a Plug receiver
 driven without a server.
 
-Install RequestSeal and use ExUnit to run the examples. The Plug example also needs `:plug` . Use
+Install RequestSeal and use ExUnit to run the examples. The Plug example also needs `:plug`. Use
 real keys and RequestSeal in your tests.
 
 ## Generate keys per test
 
 Create keys inside the test and release them when it ends. In an ExUnit `setup` block, call
-`RequestSeal.Custody.Local.release/1` from `on_exit/1` . The examples below check results with
+`RequestSeal.Custody.Local.release/1` from `on_exit/1`. The examples below check results with
 pattern matches so they run anywhere; in your tests, write the same checks with `assert` :
 
 ```elixir
@@ -26,7 +26,7 @@ components = ~s[("@method" "@scheme" "@authority" "@path" "content-digest")]
 
 ## Fix the clock and the nonce
 
-Signing accepts `clock:` and `nonce:` ; the policy's freshness takes its own clock. With both fixed,
+Signing accepts `clock:` and `nonce:`; the policy's freshness takes its own clock. With both fixed,
 Ed25519 signing is deterministic, so a test can compare exact header bytes. Use a fixed nonce only
 in tests: production signing must use fresh entropy for every request.
 

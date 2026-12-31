@@ -11,7 +11,7 @@ authorization-enabled Ash read.
 The example defines a resource with tenant isolation and a reader policy. Install Ash (`>= 3.39.2
 and < 4.0.0`) and RequestSeal; all keys and request values are defined below. This example uses the
 public [Ash scope contract](https://hexdocs.pm/ash/3.37.2/Ash.Scope.html) and
-[Ash policies](https://hexdocs.pm/ash/3.37.2/policies.html) .
+[Ash policies](https://hexdocs.pm/ash/3.37.2/policies.html).
 
 ## Before you start
 
@@ -142,7 +142,7 @@ end
 
 This ETS resource stores documents by tenant and permits reads by a reader actor. Replace it with your resource and your access rules.
 
-For a Plug connection with an accepted [signed-path binding](../tutorials/phoenix-and-plug.md) ,
+For a Plug connection with an accepted [signed-path binding](../tutorials/phoenix-and-plug.md),
 call `RequestSeal.Plug.Scope.ash_scope(conn, binding)` with the usual actor and unattributed
 choices. The tenant comes from the bound path and still flows through the resource's multitenancy
 and policy checks. Tenant agreement does not create an attributed signer. For loaded records, use
@@ -167,27 +167,27 @@ documents = Ash.read!(AshApp.Document, scope: scope, authorize?: true)
 
 A held-key Web Bot Auth result binds only the trusted thumbprint; URL attribution requires trusted
 discovery. Never construct or modify a verification struct to manufacture attribution. Generic RFC
-9421 returns `:unattributed` ; `unattributed: :anonymous` creates a nil actor without invoking your
-actor callback, while `:reject` rejects it. Tenant choices are `:none` , `{:value, tenant}` , or a
+9421 returns `:unattributed`; `unattributed: :anonymous` creates a nil actor without invoking your
+actor callback, while `:reject` rejects it. Tenant choices are `:none`, `{:value, tenant}`, or a
 function of an attributed principal. The explicit tenant here is application configuration.
 
 ## Options and policy boundaries
 
-The scope always requests `authorize?: true` . `RequestSeal.Ash.Scope.to_opts/1` produces actor,
+The scope always requests `authorize?: true`. `RequestSeal.Ash.Scope.to_opts/1` produces actor,
 tenant, context, and authorization options without requiring Ash; when Ash is compiled in,
 `scope: scope` uses its protocol. If you add Ash after compiling RequestSeal, run
-`mix deps.compile request_seal --force` .
+`mix deps.compile request_seal --force`.
 
 Ash's explicit actor, tenant, and authorization options override scope values; do not pass
 `authorize?: false` on an authenticated action. Context contains only bounded verification facts,
 excluding principal values, parameters, key IDs, bytes, keys, and receipt contents. A replay receipt
-becomes `replay: :claimed` .
+becomes `replay: :claimed`.
 
 Context reports `freshness: :evaluated` when verification checked a time bound, `:unbounded` when the freshness policy allowed both timestamps to be absent, and `:not_evaluated` when the policy skipped freshness checks.
 
 Tenant filters constrain reads, not records already loaded under another tenant. For update/destroy
 actions, enforce the original record's tenant against the action tenant in your policies, and pass
-the intended `tenant:` explicitly or use `Scope.to_opts/1` . A query filter alone cannot guard a
+the intended `tenant:` explicitly or use `Scope.to_opts/1`. A query filter alone cannot guard a
 loaded record mutation. Map principals to minimal non-secret actors: Ash Forbidden inspection and
 enabled policy-breakdown logs can expose your actor.
 
@@ -203,5 +203,5 @@ enabled policy-breakdown logs can expose your actor.
 
 These errors use the `:binding` layer and retain no callback text. `Ash.Error.Forbidden` is a separate authorization denial by your resource's policies.
 
-Module docs: `RequestSeal.Ash` , `RequestSeal.Ash.Scope` , `RequestSeal.Verification` ,
-`RequestSeal.Error` .
+Module docs: `RequestSeal.Ash`, `RequestSeal.Ash.Scope`, `RequestSeal.Verification`,
+`RequestSeal.Error`.

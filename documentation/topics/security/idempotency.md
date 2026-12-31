@@ -90,18 +90,18 @@ negotiation. The [Idempotency-Key Internet-Draft, revision
 09](https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header-09) describes retry
 outcomes and recommended HTTP status codes.
 
-A live reservation yields `:in_progress` . At admission the store checks the prepared lease and
+A live reservation yields `:in_progress`. At admission the store checks the prepared lease and
 retention bounds against its trusted clock. A delayed record outside that window returns
-`:record_expired` . Prepare a new authenticated attempt before retrying admission. An expired
+`:record_expired`. Prepare a new authenticated attempt before retrying admission. An expired
 matching lease may be renewed while its row is retained. Renewal invalidates the old token, and
 completion requires the current token and an unexpired stored lease and retention window. A
 different fingerprint conflicts while the row is retained, including after completion.
 
 A timeout may have committed a store operation. Reconcile the effect and response before repeating
 the effect. Use consistent clocks and retention settings across nodes. ETS defaults to the system
-Unix clock and accepts an explicit `:clock` . Each clock read runs under the operation deadline, so
+Unix clock and accepts an explicit `:clock`. Each clock read runs under the operation deadline, so
 a stalled callback times out before any transition. Pass a cutoff at or before the store's current
-time to `Idempotency.sweep/3` .
+time to `Idempotency.sweep/3`.
 
 Reserve after authentication and authorization, then enforce the same unique operation key in the
 transaction or service that commits the effect. If that effect already committed, recover its outcome

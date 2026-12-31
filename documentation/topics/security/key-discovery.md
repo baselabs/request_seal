@@ -101,7 +101,7 @@ Use `Discovery.resolver({cache, source}, algorithms: [...])` for a generic polic
 
 ## Source and key-ID options
 
-Choose `:directory` , `:jwks_uri` , or `:cimd` ; each requires explicit HTTPS. A directory origin
+Choose `:directory`, `:jwks_uri`, or `:cimd`; each requires explicit HTTPS. A directory origin
 expands to its well-known path. Signed directory possession proofs are required by default and
 establish possession; your profile's trust policy owns principal attribution. CIMD requires the
 exact document `client_id` spelling and may resolve a same-origin JWKS subresource.
@@ -149,7 +149,7 @@ outside the shared cache server.
 The HTTP parser skips at most four interim 1xx responses. Field values are trimmed of space and
 horizontal tab under RFC 9110 Section 5.6.3. Cache-Control honors quoted strings and escapes under
 [RFC 9110 Section 5.6.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.4) and
-[RFC 9111 Section 5.2](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2) . A malformed
+[RFC 9111 Section 5.2](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2). A malformed
 content length, transfer encoding, content encoding, or media type rejects with `:invalid_response`
 .
 
@@ -164,6 +164,6 @@ the bounded error. `:transport_unavailable` means the `:ssl` application is not 
 `RequestSeal.Discovery.Source.new/1` returns `:invalid_source` for a malformed source and
 `:invalid_options` for out-of-range options such as a `negative_ttl` above 300.
 
-Module docs: `RequestSeal.Discovery` , `RequestSeal.Discovery.Source` ,
-`RequestSeal.Discovery.KeySet` , `RequestSeal.Discovery.Resolution` , `RequestSeal.Discovery.Cache`
-, `RequestSeal.Discovery.Error` .
+Module docs: `RequestSeal.Discovery`, `RequestSeal.Discovery.Source`,
+`RequestSeal.Discovery.KeySet`, `RequestSeal.Discovery.Resolution`, `RequestSeal.Discovery.Cache`
+, `RequestSeal.Discovery.Error`.

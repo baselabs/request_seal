@@ -16,10 +16,10 @@ Install RequestSeal first. These examples use locally generated keys and
 
 RFC 9421 [Section 2.2.3](https://www.rfc-editor.org/rfc/rfc9421.html#section-2.2.3) lowercases the
 authority host and omits default ports (HTTP 80 and HTTPS 443). Covering `@authority` without
-`@scheme` or `@target-uri` can accept the same signature across `http://example.com` ,
-`http://example.com:80` , `https://example.com` , and `https://example.com:443` when other covered
+`@scheme` or `@target-uri` can accept the same signature across `http://example.com`,
+`http://example.com:80`, `https://example.com`, and `https://example.com:443` when other covered
 values match. Cover `@scheme` (or `@target-uri` ) whenever scheme matters; the examples below cover
-`@scheme` .
+`@scheme`.
 
 ```elixir
 {:ok, handle} = RequestSeal.Custody.Local.generate("ed25519", [])
@@ -29,7 +29,7 @@ signer = handle
 ```
 
 Reuse the handle in a long-lived owner in your application; see
-[key custody](../topics/security/key-custody.md) . Trust the public key through configuration, not a
+[key custody](../topics/security/key-custody.md). Trust the public key through configuration, not a
 message-supplied key ID.
 
 ## 2. Build the request
@@ -67,7 +67,7 @@ For a response, retain its exact body and optionally link the request:
   )
 ```
 
-The linked request supplies components selected with `req` ; no request is inferred.
+The linked request supplies components selected with `req`; no request is inferred.
 
 ## 3. Choose acceptance rules
 
@@ -150,7 +150,7 @@ choices; construction and signing do not select verification or authorization ru
 
 A message can carry several signatures under different labels. `RequestSeal.verify/3` verifies the
 label you name. To require a joint verdict from several independent signers, use
-[quorum verification](../topics/security/quorum.md) . Mapping a verified signer to an application
+[quorum verification](../topics/security/quorum.md). Mapping a verified signer to an application
 identity or permission is your application's decision.
 
 ## Build messages by hand
@@ -213,7 +213,7 @@ freshness; the earlier freshness policy would reject it:
   )
 ```
 
-The explicit-input path takes a `RequestSeal.KeyHandle` , with `signing_timeout` from 1 to 300,000
+The explicit-input path takes a `RequestSeal.KeyHandle`, with `signing_timeout` from 1 to 300,000
 ms (default 5,000). See [key custody](../topics/security/key-custody.md) for algorithm binding,
 bounded errors, and supervised ownership. Use the spec path to generate parameters.
 
@@ -221,8 +221,8 @@ bounded errors, and supervised ownership. Use the spec path to generate paramete
 
 `RequestSeal.Verification` reports the selected label, profile, covered identifiers, authoritative
 algorithm, signature parameters, digest checks, freshness checks, and
-[replay status](../topics/security/replay-protection.md) . Generic results have
-`principal: :unattributed` and `authorization: :not_evaluated` . A cryptographically valid
+[replay status](../topics/security/replay-protection.md). Generic results have
+`principal: :unattributed` and `authorization: :not_evaluated`. A cryptographically valid
 shared-secret signature also supplies no identity attribution. Do not log parameters or key IDs;
 default inspection hides them.
 
@@ -249,9 +249,9 @@ default inspection hides them.
 
 See [the public contract](../topics/foundations/architecture.md) for the separate representation, construction, cryptography, profile, trust, integrity, and replay layers. Named application profiles use `RequestSeal.Profile` in extension packages; that extension surface follows the [compatibility policy](../topics/foundations/compatibility.md) like the rest of the public API. Extensions must enforce their source-specific rules and trusted attribution; a profile stamp alone is no proof.
 
-Module docs: `RequestSeal` , `RequestSeal.Message` , `RequestSeal.SignatureBase` ,
-`RequestSeal.Policy` , `RequestSeal.Verification` , `RequestSeal.Digest` , `RequestSeal.Profile` ,
-`RequestSeal.Error` . `RequestSeal.Error` lists every reason by layer, and the
+Module docs: `RequestSeal`, `RequestSeal.Message`, `RequestSeal.SignatureBase`,
+`RequestSeal.Policy`, `RequestSeal.Verification`, `RequestSeal.Digest`, `RequestSeal.Profile`,
+`RequestSeal.Error`. `RequestSeal.Error` lists every reason by layer, and the
 [errors guide](../topics/security/errors.md) shows how to diagnose them.
 [Testing](../../CONTRIBUTING.md#what-each-kind-of-evidence-establishes) distinguishes published
 vectors, local round trips, independent verifiers, and deployed-peer acceptance.
@@ -261,7 +261,7 @@ vectors, local round trips, independent verifiers, and deployed-peer acceptance.
 Call `RequestSeal.SignatureBase.components(message, ~s[("@method")])` to inspect the ordered
 identifier and value pairs before signing. To inspect saved bytes, pass the result of
 `RequestSeal.SignatureBase.build(message, ~s[("@method")])` to `RequestSeal.SignatureBase.parse/1`
-after unwrapping `{:ok, base}` . The parser requires byte-exact reconstruction and preserves
+after unwrapping `{:ok, base}`. The parser requires byte-exact reconstruction and preserves
 internal horizontal tabs in field values. It performs no signature or provenance check.
 
 ## Use a trusted clock interval

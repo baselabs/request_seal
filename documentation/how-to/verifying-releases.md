@@ -21,27 +21,18 @@ The GitHub release for each `baselabs_request_seal-v<version>` tag carries:
   locked production dependency closure, including optional integrations.
 - `SHA256SUMS`: the SHA-256 checksums of the package and served docs.
 
-The GitHub release notes come from the version section of the packaged changelog.
+Verify build provenance on the package, docs, corpus and SBOM. A separate
+CycloneDX attestation binds the dependency inventory to the package tarball.
+Use the commit named by the release tag as the expected source.
 
-The package tarball, docs archive, corpus archive, and SBOM have GitHub build-provenance attestations.
-The package tarball also has a CycloneDX SBOM attestation binding it to the dependency inventory. The
-qualification run produces and attests these files on the release commit. The dispatch-only `Publish`
-workflow runs the near-cap JWE teardown and paired performance gates on that commit before uploading the
-original qualified archives.
-
-Read-back compares both served archives byte for byte and checks that the docs' `release.json` names the
-release commit. The maintainers tag that commit and create the GitHub release. An approval retry reuses
-the original qualification so both archives keep their original bytes. No workflow runs on a tag.
-
-The 1.0.0 release predates this pipeline: it carries the corpus archive and
-checksum under the historical `v1.0.0` tag. It predates package, SBOM and
-attestation assets.
+The historical `v1.0.0` release carries the corpus archive and checksum.
+It has no package, SBOM or attestation assets.
 
 ## Download and check the corpus
 
-Set `VERSION` to the published version you intend to verify, without the leading `v` . Run the
+Set `VERSION` to the published version you intend to verify, without the leading `v`. Run the
 following commands in the same shell. They require the GitHub CLI, Mix with Hex, and either GNU
-`sha256sum` or macOS `shasum` . The temporary directory and downloads are removed when the shell
+`sha256sum` or macOS `shasum`. The temporary directory and downloads are removed when the shell
 exits. `SOURCE_COMMIT` is the commit the release tag names; the attestation checks below require it.
 
 ```sh
@@ -64,8 +55,8 @@ fi
 
 For releases with package and docs assets, also check `SHA256SUMS` from the asset directory. The
 corpus checksum detects changed bytes; provenance verification below also checks their attested
-origin. The archive contains `index.json` , public sources, and cases described in the
-[corpus format](../topics/conformance/corpus-format.md) .
+origin. The archive contains `index.json`, public sources, and cases described in the
+[corpus format](../topics/conformance/corpus-format.md).
 
 ## Verify both attestation types
 
@@ -84,7 +75,7 @@ gh attestation verify "$assets_dir/request_seal-$VERSION.tar" --repo baselabs/re
 ```
 
 Each command must succeed. These flags require the signer workflow
-`baselabs/request_seal/.github/workflows/ci.yml` , the exact qualification branch as the source ref,
+`baselabs/request_seal/.github/workflows/ci.yml`, the exact qualification branch as the source ref,
 the full published commit as source digest, and a GitHub-hosted runner. See GitHub's
 [attestation verification documentation](https://cli.github.com/manual/gh_attestation_verify) for
 the verifier's trust policy and output. These checks establish artifact origin and the attested
@@ -109,7 +100,7 @@ to compare.
 
 The release's docs archive is the one Hex serves, downloaded at readback. To repeat that check,
 fetch Hex's
-[documentation tarball endpoint](https://github.com/hexpm/specifications/blob/main/endpoints.md) ,
+[documentation tarball endpoint](https://github.com/hexpm/specifications/blob/main/endpoints.md),
 compare it with the GitHub release asset and read the commit its `release.json` names:
 
 ```sh
@@ -119,7 +110,7 @@ cmp "$assets_dir/request_seal-$VERSION-docs.tar.gz" "$assets_dir/hex/request_sea
 tar -xzOf "$assets_dir/hex/request_seal-$VERSION-docs.tar.gz" release.json
 ```
 
-The printed commit is the commit tagged `baselabs_request_seal-v<version>` .
+The printed commit is the commit tagged `baselabs_request_seal-v<version>`.
 
 ## Interpret SBOM scope
 

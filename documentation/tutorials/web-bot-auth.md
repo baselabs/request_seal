@@ -82,11 +82,11 @@ verification = envelope.signatures["agent"]
 
 `agents: fn _ -> :error end` intentionally trusts no agent URL. `unresolved: {:held_keys, ...}`
 explicitly permits only the pinned public key. It does not certify the advertised URL. The result is
-an envelope; select a verified label from `envelope.signatures` .
+an envelope; select a verified label from `envelope.signatures`.
 
 To accept each agent request only once, give the policy a replay map. The commitment receives one
-facts map: the nonce as `identifier` , `keyid` , `agent` (with `identifier` for an authenticated
-agent URL; held keys have none), `algorithm` , `created` , `expires` , and `profile` . Commit to the
+facts map: the nonce as `identifier`, `keyid`, `agent` (with `identifier` for an authenticated
+agent URL; held keys have none), `algorithm`, `created`, `expires`, and `profile`. Commit to the
 nonce, key ID, and agent identifier, never the label:
 
 ```elixir
@@ -126,8 +126,8 @@ RequestSeal.WebBotAuth.verify(agent_request, once_policy)
 
 Required replay accepts exactly one selected Web Bot Auth signature per message; more than one rejects with `:unexpected_signature` at `:policy` before any claim.
 
-For a library-built commitment, supply `identifier` , `scope` , `namespace` , `store` , `timeout` ,
-and `retain_until` . Use `scope: :key` to share the claim across associations of the same verified
+For a library-built commitment, supply `identifier`, `scope`, `namespace`, `store`, `timeout`,
+and `retain_until`. Use `scope: :key` to share the claim across associations of the same verified
 key, or `scope: :principal` to use the attributed agent identifier or held-key thumbprint. Use
 `identifier: :nonce` for a nonce claim or `{:operation, identifiers}` for a claim over covered
 values required by the policy. The configured `retain_until` is the exclusive retention bound.
@@ -205,7 +205,7 @@ discovered_envelope.signatures["agent"].principal.kind
 ```
 
 Instead of a fetched KeySet, your `agents` trust function may return a configured `Discovery.Source`
-and use a caller-started `cache` . The received URL never selects an arbitrary network destination.
+and use a caller-started `cache`. The received URL never selects an arbitrary network destination.
 Directory proofs establish key possession; your chosen source policy establishes the trusted
 association. Discovery supports directories, JWKS, and CIMD;
 [key discovery](../topics/security/key-discovery.md) covers source configuration and caching.
@@ -275,8 +275,8 @@ one selected signature.
 
 Protocol-00 appendix examples contain member-label and lifetime contradictions. [Testing and evidence](../../CONTRIBUTING.md#web-bot-auth-evidence) explains which published bytes verify generically and which profile checks reject them. Local examples establish construction and configured verification, not acceptance by a deployed agent provider.
 
-Module docs: `RequestSeal.WebBotAuth` , `RequestSeal.WebBotAuth.Policy` ,
-`RequestSeal.WebBotAuth.Verification` , `RequestSeal.Discovery` , `RequestSeal.Error` .
+Module docs: `RequestSeal.WebBotAuth`, `RequestSeal.WebBotAuth.Policy`,
+`RequestSeal.WebBotAuth.Verification`, `RequestSeal.Discovery`, `RequestSeal.Error`.
 
 ## Directory trust over clock intervals
 

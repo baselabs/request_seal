@@ -9,16 +9,16 @@ Follow this tutorial to sign outgoing JSON requests and verify signed responses 
 
 Install Req (`~> 0.7.4`) and Finch (`>= 0.25.0 and < 0.26.0`), and run the receiver from
 [Phoenix and Plug](phoenix-and-plug.md) on Phoenix's development default port 4000 at
-`http://127.0.0.1:4000/webhooks` . These examples use
+`http://127.0.0.1:4000/webhooks`. These examples use
 [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html) and
-[RFC 9530](https://www.rfc-editor.org/rfc/rfc9530.html) .
+[RFC 9530](https://www.rfc-editor.org/rfc/rfc9530.html).
 
 ## 1. Shared setup and outgoing coverage
 
-Generate a key and select acceptance rules once. A signing specification requires `label` ,
-`algorithm` , `components` , and a positive `expires_in` . Req and Finch share the defaults of
+Generate a key and select acceptance rules once. A signing specification requires `label`,
+`algorithm`, `components`, and a positive `expires_in`. Req and Finch share the defaults of
 `RequestSeal.sign/4` : creation time, a fresh random nonce per attempt, and the algorithm parameter
-(omitted for JWS tuples). Key ID, tag, and digest default to nil; field schemas default to `%{}` .
+(omitted for JWS tuples). Key ID, tag, and digest default to nil; field schemas default to `%{}`.
 Full explicit specs remain supported.
 
 ```elixir
@@ -80,7 +80,7 @@ In an application, supervise and reuse your Finch pool. Loading RequestSeal star
 ## 3. Require signed responses
 
 Configure the server with `RequestSeal.Plug.SignResponse` as shown in
-[Phoenix and Plug](phoenix-and-plug.md) , covering status, associated request method/path, and the
+[Phoenix and Plug](phoenix-and-plug.md), covering status, associated request method/path, and the
 response content digest:
 
 ```elixir
@@ -116,7 +116,7 @@ verified_response.signature.crypto
 
 Verification runs before retries, redirects, HTTP error handling, decompression, and decoding. Every
 intermediate response must pass; an unsigned 3xx or 5xx fails closed. Chunks and collectables
-receive bytes only after verification, within `max_stream_bytes` .
+receive bytes only after verification, within `max_stream_bytes`.
 
 ## 4. Use Finch directly
 
@@ -133,7 +133,7 @@ verified_response.signature.crypto
 ```
 
 Pass the exact signed request when verifying its response; request association is part of the
-signature. With streaming Finch, feed each chunk into `RequestSeal.Digest` , retain
+signature. With streaming Finch, feed each chunk into `RequestSeal.Digest`, retain
 headers/trailers, and pass `digest_state:` at EOF. Withhold application effects until verification
 succeeds.
 
@@ -173,8 +173,8 @@ errors when deciding whether to retry. Keep this step last; removing or moving i
 refusal before transport. Sign and verification refusals halt directly, preserving their original reason,
 stage, and attempt.
 
-Module docs: `RequestSeal.Req` , `RequestSeal.Finch` , `RequestSeal.Adapter.Error` ,
-`RequestSeal.Digest` .
+Module docs: `RequestSeal.Req`, `RequestSeal.Finch`, `RequestSeal.Adapter.Error`,
+`RequestSeal.Digest`.
 
 ## Classify delivery before retrying
 

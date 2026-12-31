@@ -9,7 +9,7 @@ Use this guide to decode bounded JSON objects directly or require authenticated 
 in a JWE.
 
 Decode bounded JSON objects consistently, or have JWE decryption decode them only after
-authentication. With `content: :object` , a decoding failure returns only an error, with no
+authentication. With `content: :object`, a decoding failure returns only an error, with no
 plaintext or partial object.
 
 Install RequestSeal in your Mix project, then run these blocks in `iex -S mix` :
@@ -41,7 +41,7 @@ The input must be one UTF-8 object. Duplicate member names reject at every depth
 that become equal after escape decoding. Floats and exponent notation reject. Objects have at most
 64 members, arrays at most 64 elements, and nesting at most four container levels, counting the root
 object. Strings and member names have at most 16,384 UTF-8 bytes. Integers are within
-±999,999,999,999,999. JSON null becomes `nil` ; object keys remain strings.
+±999,999,999,999,999. JSON null becomes `nil`; object keys remain strings.
 
 These explicit bounds narrow [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259.html)
 JSON and share the protected-header decoder's rules. This is not a JSON schema
@@ -79,9 +79,9 @@ policy = %{
 ```
 
 Omitting `content:` selects binary content; explicit `content: :binary` has the same behavior and
-leaves `result.object` as `nil` . `:object` uses `max_plaintext` as its byte limit and preserves the
+leaves `result.object` as `nil`. `:object` uses `max_plaintext` as its byte limit and preserves the
 authenticated `plaintext` on success. It adds no decoder options. The protected `cty` above is
-public expected context; the library does not infer decoding from `cty` .
+public expected context; the library does not infer decoding from `cty`.
 
 Authentication precedes decoding. Even a correctly encrypted object can violate
 the decoder contract. Such a failure has no success result and no plaintext:
@@ -109,7 +109,7 @@ a sender or authorize use of any decoded field.
 
 ## Decode each batch item
 
-`content: :object` also applies to `JWE.decrypt_many/2` . A successful outer tuple contains
+`content: :object` also applies to `JWE.decrypt_many/2`. A successful outer tuple contains
 positional results, including individual decoding errors. A failed entry contains neither plaintext
 nor a partial object; good neighbors keep their authenticated objects. The library returns one final
 list.

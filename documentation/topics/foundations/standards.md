@@ -54,9 +54,9 @@ counterpart's supported wire format.
 | Web Bot Auth signing and verification | `RequestSeal.WebBotAuth` | [Web Bot Auth protocol-00 draft](https://www.ietf.org/archive/id/draft-ietf-webbotauth-httpsig-protocol-00.html) |
 | Bounded HTTPS key discovery: JWKS, key directories, CIMD (OAuth Client ID Metadata Documents) | `RequestSeal.Discovery` | [RFC 7517](https://www.rfc-editor.org/rfc/rfc7517.html), Web Bot Auth protocol-00, [CIMD-02](https://www.ietf.org/archive/id/draft-ietf-oauth-client-id-metadata-document-02.html) |
 
-HTTP signature algorithms (`RequestSeal.Crypto.algorithms/0`): `ed25519` , `ecdsa-p256-sha256` ,
-`ecdsa-p384-sha384` , `rsa-pss-sha512` , `rsa-v1_5-sha256` , and `hmac-sha256` . HTTP signatures can
-also use the JWS algorithms `RS256` , `PS256` , `PS384` , `PS512` , `HS256` , `ES256` , `ES384` ,
+HTTP signature algorithms (`RequestSeal.Crypto.algorithms/0`): `ed25519`, `ecdsa-p256-sha256`,
+`ecdsa-p384-sha384`, `rsa-pss-sha512`, `rsa-v1_5-sha256`, and `hmac-sha256`. HTTP signatures can
+also use the JWS algorithms `RS256`, `PS256`, `PS384`, `PS512`, `HS256`, `ES256`, `ES384`,
 and `EdDSA` by explicit `{:jws, name}` selection.
 
 ## Source-bound profile selection
@@ -64,7 +64,7 @@ and `EdDSA` by explicit `{:jws, name}` selection.
 [RFC 9421 Sections 2.5 and 7.2.5](https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2.5) define
 signature bases and label handling. RequestSeal quorum rules are local policy over independently
 verified signatures, with one assignment-independent replay claim. See the
-[quorum guide](../security/quorum.md) .
+[quorum guide](../security/quorum.md).
 
 Generic RFC 9421 requires caller-supplied coverage, algorithm, freshness, replay, and trust policy.
 Web Bot Auth protocol-00 selects its exact dictionary-member `Signature-Agent` representation,

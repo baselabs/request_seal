@@ -27,16 +27,16 @@ the webhook JSON:
 ## Send and receive a signed webhook
 
 Save this entire script as `webhook.exs` in a fresh `mix new` project with the dependencies above,
-run `mix deps.get` , then `mix run webhook.exs` . It starts a receiver on an available local port,
+run `mix deps.get`, then `mix run webhook.exs`. It starts a receiver on an available local port,
 sends a signed request, and checks unsigned rejection.
 
 In a real deployment, the receiver gets the sender's public key out of band or from a trusted JWKS
-(JSON Web Key Set) URL or key directory; see [key discovery](../topics/security/key-discovery.md) .
+(JSON Web Key Set) URL or key directory; see [key discovery](../topics/security/key-discovery.md).
 
 `origin: :connection` takes the authority from the request's Host line (or HTTP/2 `:authority` ),
 which the sender chooses, so a request signed for another site verifies wherever your server answers
 for any host. That is fine for this local example. In production, declare your own origin, for
-example `origin: {:declared, "https", "api.example.com"}` , or reject requests for authorities you
+example `origin: {:declared, "https", "api.example.com"}`, or reject requests for authorities you
 don't serve before Capture runs.
 
 ```elixir
@@ -177,7 +177,7 @@ shows how a receiver verifies a signed request.
 
 Configure `:my_app, :outgoing_url` with the URL of a receiver you own. `mix new` does not create a
 config file, so add `config/config.exs` containing `import Config` and
-`config :my_app, :outgoing_url, "https://your-receiver.example/"` . Start that receiver first; the
+`config :my_app, :outgoing_url, "https://your-receiver.example/"`. Start that receiver first; the
 expected status below assumes it returns 200. The example sends an actual HTTP request to your
 configured URL.
 
@@ -291,7 +291,7 @@ end
 ```
 
 The module definitions print no output. A valid `POST /webhooks` with `{"event":"created"}` returns
-status 200 and JSON `{"event":"created","signature_label":"sig"}` ; an unsigned request returns 401
+status 200 and JSON `{"event":"created","signature_label":"sig"}`; an unsigned request returns 401
 with an empty body.
 
 [Phoenix and Plug](phoenix-and-plug.md) covers trusted proxies and response signing.
@@ -303,7 +303,7 @@ control.
 ### Web Bot Auth
 
 Run the [README example](../../README.md#hello-world) in the same IEx session first. Use its
-`message` , `key` , and `handle` . Web Bot Auth identifies signed requests from agents and crawlers.
+`message`, `key`, and `handle`. Web Bot Auth identifies signed requests from agents and crawlers.
 Sign with protocol-00:
 
 ```elixir
@@ -373,7 +373,7 @@ shows discovery, nested signatures, and draft-specific errors.
 
 Uses `verification` and `thumbprint` from Web Bot Auth above. That result identifies the held key.
 Map that principal to an actor and tenant, then read your `AshApp.Document` resource. This example
-assumes the resource has attribute-based multitenancy and a read policy for `%{role: :reader}` ; the
+assumes the resource has attribute-based multitenancy and a read policy for `%{role: :reader}`; the
 [Ash guide](../how-to/ash.md) includes the resource definition.
 
 ```elixir

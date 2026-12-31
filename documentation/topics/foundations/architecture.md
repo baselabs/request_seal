@@ -155,7 +155,7 @@ an opaque custody handle with bounded execution. The explicit-input form preserv
 metadata.
 
 Signing accepts one specification and an algorithm-bound custody handle; verification resolves
-public keys or `:verify` handles through `Policy.key_resolver` .
+public keys or `:verify` handles through `Policy.key_resolver`.
 
 `FieldOccurrence` preserves one field name and raw value; ordered occurrence lists retain repeats, source
 section (`:headers` or `:trailers`), and adapter provenance. It never collapses duplicates into a map.
@@ -197,9 +197,9 @@ HMAC verification uses a constant-time comparison inside the custodian, such as 
 [`crypto:hash_equals/2`](https://www.erlang.org/doc/apps/crypto/crypto.html#hash_equals/2). No runtime
 default substitutes for the selected algorithm contract.
 
-The implemented generic authentication digest policy permits `sha-256` and `sha-512` . Weak,
+The implemented generic authentication digest policy permits `sha-256` and `sha-512`. Weak,
 unknown, or unselected algorithms cannot satisfy integrity policy. The policy selects either
-`Content-Digest` or `Repr-Digest` , its algorithms, and its header or trailer section explicitly,
+`Content-Digest` or `Repr-Digest`, its algorithms, and its header or trailer section explicitly,
 and requires complete signature coverage. Those fields never substitute for one another. Hash the
 exact content or representation each field defines, including content encoding and range/HEAD
 semantics. A digest observed without the required coverage is not authenticated integrity.
@@ -390,7 +390,7 @@ Each adapter must refuse when its framework cannot supply a required component f
 
 The [TypeScript SDK](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/README.md)
 ships as `@request-seal/core` and runs a pinned release of the same corpus. Install it with
-`npm install @request-seal/core` . The [conformance corpus](../conformance/corpus-format.md) stores
+`npm install @request-seal/core`. The [conformance corpus](../conformance/corpus-format.md) stores
 inputs, exact signature bases, outputs, rejection rule IDs, provenance, and externally owned source
 references; consumers must not generate their own expected values during a conformance run.
 

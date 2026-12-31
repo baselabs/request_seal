@@ -8,11 +8,11 @@ SPDX-License-Identifier: Apache-2.0
 Follow this tutorial to sign and encrypt compact JOSE envelopes in Elixir. It builds a compact JWS,
 encrypts it inside a JWE, and verifies both envelopes before reading the payload.
 
-Install RequestSeal from the [README](../../README.md#installation) , then run these blocks in
-`iex -S mix` ; no framework is needed. Sources:
-[RFC 7515](https://www.rfc-editor.org/rfc/rfc7515.html) ,
-[RFC 7516](https://www.rfc-editor.org/rfc/rfc7516.html) , and
-[RFC 7518](https://www.rfc-editor.org/rfc/rfc7518.html) .
+Install RequestSeal from the [README](../../README.md#installation), then run these blocks in
+`iex -S mix`; no framework is needed. Sources:
+[RFC 7515](https://www.rfc-editor.org/rfc/rfc7515.html),
+[RFC 7516](https://www.rfc-editor.org/rfc/rfc7516.html), and
+[RFC 7518](https://www.rfc-editor.org/rfc/rfc7518.html).
 
 ## 1. Sign and verify JWS
 
@@ -105,20 +105,20 @@ exactly like a forged message.
 
 The ECDH-ES family accepts `RequestSeal.PublicKey` recipients on P-256, P-384, or X25519 ([RFC 7518
 §4.6](https://www.rfc-editor.org/rfc/rfc7518.html#section-4.6),
-[RFC 8037](https://www.rfc-editor.org/rfc/rfc8037.html)) . Import EC JWKs or OKP JWKs with
-`crv: "X25519"` ; raw X25519 material is `{:x25519, public_bytes}` with exactly 32 bytes. X25519
+[RFC 8037](https://www.rfc-editor.org/rfc/rfc8037.html)). Import EC JWKs or OKP JWKs with
+`crv: "X25519"`; raw X25519 material is `{:x25519, public_bytes}` with exactly 32 bytes. X25519
 cannot verify a signature.
 
-For encryption, supply the public key to `JWE.encrypt/3` . Each call generates a fresh ephemeral
+For encryption, supply the public key to `JWE.encrypt/3`. Each call generates a fresh ephemeral
 private key inside its sensitive worker. Direct `ECDH-ES` derives the CEK; the +KW variants derive a
-KEK and wrap a separately generated CEK with RFC 3394. The protected header gains the public `epk` ,
+KEK and wrap a separately generated CEK with RFC 3394. The protected header gains the public `epk`,
 and additions cannot replace any caller member. Function recipients are refused for this family.
 
 Optional protected `apu` and `apv` remain canonical Base64url in the header. Their decoded values
 are each at most 1,024 bytes and must differ when both members are supplied. On decryption,
 malformed points or parties reject as `:invalid_header` before resolution. The resolver returns a
 handle bound to the exact selected ECDH family member; a wrong curve, released handle, zero X25519
-agreement, or failed unwrap ends `:decryption_failed` , with no plaintext.
+agreement, or failed unwrap ends `:decryption_failed`, with no plaintext.
 
 `KeyManagement.agree/4` is the primitive for caller-owned protocol work.
 It accepts decoded parties and returns the CEK, encrypted key, and public header
@@ -127,16 +127,16 @@ Primitive support for published CBC agreement stages does not enable CBC in JWE.
 
 ## Options and bounds
 
-JWS algorithms are `RS256` , `PS256` , `PS384` , `PS512` , `HS256` , `ES256` , `ES384` , and `EdDSA`
-. JWE encryption uses `RSA-OAEP-256` , `RSA-OAEP` , `A128KW` , `A256KW` , `ECDH-ES` ,
-`ECDH-ES+A128KW` , or `ECDH-ES+A256KW` ; decryption also admits `A128GCMKW` , `A256GCMKW` , and
-`dir` ; content encryption is `A128GCM` or `A256GCM` .
+JWS algorithms are `RS256`, `PS256`, `PS384`, `PS512`, `HS256`, `ES256`, `ES384`, and `EdDSA`
+. JWE encryption uses `RSA-OAEP-256`, `RSA-OAEP`, `A128KW`, `A256KW`, `ECDH-ES`,
+`ECDH-ES+A128KW`, or `ECDH-ES+A256KW`; decryption also admits `A128GCMKW`, `A256GCMKW`, and
+`dir`; content encryption is `A128GCM` or `A256GCM`.
 
 Choose exact algorithm allowlists, explicit protected-member choices, timeout, resolve and unwrap
 budgets, content-encryption algorithms, and maximum plaintext. Compact envelopes are at most 1 MiB,
 protected JSON at most 16 KiB and depth four. Base64url is canonical and unpadded. Duplicate JSON
 members and floats reject. Compression, detached JWS, JSON serializations, the `jku` and `x5u` key
-headers, `b64` , and `crit` are unsupported. An embedded signature `jwk` requires explicit JWS
+headers, `b64`, and `crit` are unsupported. An embedded signature `jwk` requires explicit JWS
 policy; `x5c` is uninterpreted and must be named by the protected-member policy.
 
 This is generic JOSE, with no JWT claims policy, implicit key lookup, provider profile, trust anchor, freshness, replay, or authorization. Apply those application rules separately. Tests use Node WebCrypto as an independent verifier, in addition to published vectors and local cryptography.
@@ -154,7 +154,7 @@ the resolver without certificate path validation.
 
 Expected context is at most 64 string keys and 16,384 serialized bytes; permitted is a unique list
 of at most 64 strings. Overlap and naming library-read members are invalid policy. JWE reserves
-`alg` , `enc` , `iv` , `tag` , `epk` , `apu` , and `apv` ; JWS reserves `alg` and `jwk` . Empty
+`alg`, `enc`, `iv`, `tag`, `epk`, `apu`, and `apv`; JWS reserves `alg` and `jwk`. Empty
 expectations are valid; selecting complete public context is the consumer's responsibility.
 
 Admission checks compact/header refusals and algorithm selection first. JWE then checks content
@@ -182,7 +182,7 @@ Private fields, extra metadata, oct, X25519, missing fields, nonobjects, and imp
 `:invalid_header`/`:input`. Shape is checked before algorithm binding; a valid incompatible key gives
 `:algorithm_mismatch`/`:key`. Both precede resolution.
 
-The resolver receives the imported `embedded_key` in addition to `algorithm` and `header` . Return
+The resolver receives the imported `embedded_key` in addition to `algorithm` and `header`. Return
 exactly `{:ok, %{algorithm: alg, key: :embedded}}` to accept it, or `:error` to reject. Under
 `:require` every other resolver key is refused; under `:refuse` the `:embedded` sentinel is refused.
 The signature uses the embedded key over the unchanged protected bytes. This supplies only DPoP's
@@ -192,8 +192,8 @@ application still checks method, URI, timestamps, identifiers, token binding, an
 ## Decryption budgets and batch opens
 
 All three budgets are required integers, 1 to 300,000 ms, with
-`resolve_timeout + unwrap_timeout < timeout` . At call start t0, R is `t0 + resolve_timeout` , D is
-`t0 + timeout` , and each group's U is actual resolution completion plus `unwrap_timeout` . Size the
+`resolve_timeout + unwrap_timeout < timeout`. At call start t0, R is `t0 + resolve_timeout`, D is
+`t0 + timeout`, and each group's U is actual resolution completion plus `unwrap_timeout`. Size the
 reserve before D for the maximum ciphertext and workload.
 
 | Unfinished work | Deadline | Reason / layer |
@@ -204,11 +204,11 @@ reserve before D for the maximum ciphertext and workload.
 | Content authentication | D | `:deadline_exceeded` / `:crypto` |
 
 `JWE.decrypt_many/2` accepts a list of exactly `%{token: bytes, expected: map}` items. Its policy
-contains the decryption choices above, `protected` with only `permitted` , and required `max_tokens`
-(1 to 10,000), `max_total_input` , and `max_total_plaintext` (1 to 67,108,864 bytes each). Expected
+contains the decryption choices above, `protected` with only `permitted`, and required `max_tokens`
+(1 to 10,000), `max_total_input`, and `max_total_plaintext` (1 to 67,108,864 bytes each). Expected
 context belongs to each item. Aggregate limits are checked across the whole batch before key work;
 input includes serialized expectations and plaintext limits count ciphertext widths. Empty input
-returns `{:ok, []}` .
+returns `{:ok, []}`.
 
 A guard owns the cancellation boundary and creates the registry with itself as heir. A coordinator
 processes bounded control messages; sensitive preflight and range workers hold input, handles and content
@@ -252,7 +252,7 @@ results equal individual decryption under the corresponding item policies.
 
 `[:request_seal, :jose, :content_authentication]` records once when each real AEAD returns and emits
 after teardown, with only `outcome: :ok | :failed` and no measurements.
-`[:request_seal, :jose, :decrypt_many]` has only `count` , `groups` , `failed` , and
+`[:request_seal, :jose, :decrypt_many]` has only `count`, `groups`, `failed`, and
 `deadline_exceeded` measurements and empty metadata. Every custody unwrap event has only `duration`
 and `items` measurements, with no per-item outcome.
 
@@ -268,8 +268,8 @@ mismatch. `:decryption_failed` covers key unwrap and AEAD failure without releas
 and `:nesting_depth`; a failing custody wrap operation is `:signer_failed`. Only `:deadline_exceeded` is
 retryable. Each function's documentation lists the exact reasons it can return.
 
-Module docs: `RequestSeal.JOSE` , `RequestSeal.JOSE.JWS` , `RequestSeal.JOSE.JWE` ,
-`RequestSeal.JOSE.Nested` , `RequestSeal.JOSE.KeyManagement` , `RequestSeal.JOSE.Error` .
+Module docs: `RequestSeal.JOSE`, `RequestSeal.JOSE.JWS`, `RequestSeal.JOSE.JWE`,
+`RequestSeal.JOSE.Nested`, `RequestSeal.JOSE.KeyManagement`, `RequestSeal.JOSE.Error`.
 
 ## Decode an object
 
@@ -277,15 +277,15 @@ Module docs: `RequestSeal.JOSE` , `RequestSeal.JOSE.JWS` , `RequestSeal.JOSE.JWE
 UTF-8 object. It does not authenticate bytes. Use an explicit byte limit from 1 through 1,048,576.
 Duplicate members and floats reject, containers have at most 64 entries and four levels, strings and
 member names have at most 16,384 bytes, and integers are within ±999,999,999,999,999. Invalid
-options return `:invalid_options` , malformed objects return `:invalid_header` , duplicate names
-return `:duplicate_member` , and exceeded bounds return `:limit` , all at layer `:input` .
+options return `:invalid_options`, malformed objects return `:invalid_header`, duplicate names
+return `:duplicate_member`, and exceeded bounds return `:limit`, all at layer `:input`.
 
 Set `content: :object` on a JWE decryption policy to decode after authentication. A successful
-result keeps `plaintext` and adds `object` ; a decode failure returns only the decoder error. It
+result keeps `plaintext` and adds `object`; a decode failure returns only the decoder error. It
 applies to single and batch decryption. Omitting `content:` or selecting `:binary` leaves
-`object: nil` . The object byte budget is `max_plaintext` .
+`object: nil`. The object byte budget is `max_plaintext`.
 [Strict object content](../how-to/json-object-content.md) shows runnable success and rejection
 examples, including batch positions.
 
 For fresh keys use [generation and derivation](../topics/security/key-generation-and-derivation.md)
-; for changed 1.x call shapes see [the 2.0 upgrade](../how-to/upgrading-to-2.0.md) .
+; for changed 1.x call shapes see [the 2.0 upgrade](../how-to/upgrading-to-2.0.md).

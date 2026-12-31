@@ -9,13 +9,13 @@ Follow this tutorial to capture and verify signed requests before a Phoenix webh
 to sign its buffered responses.
 
 Install Phoenix (`>= 1.8.18 and < 2.0.0`), Plug (`>= 1.21.0 and < 2.0.0`), and Jason (`~> 1.4`) for
-JSON parsing. Your sender must implement [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html) .
+JSON parsing. Your sender must implement [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html).
 This is not a verifier for every vendor-specific webhook format.
 
 ## Bind a tenant from the signed path
 
 After Capture, the applicable body parsers, and Verify, apply a scope template to a route whose
-policy requires `"@path"` . The application supplies a tenant mapping backed by its trusted
+policy requires `"@path"`. The application supplies a tenant mapping backed by its trusted
 verification policy.
 
 ```elixir
@@ -31,17 +31,17 @@ conn = RequestSeal.Plug.Scope.call(conn, scope)
 {:ok, %{tenant: tenant}} = RequestSeal.Plug.scope(conn)
 ```
 
-The callback returns `{:ok, tenant}` from trusted context or `:error` . Generic RFC 9421
-verification returns `:unattributed` . For such policies, use a mapping closed over an independently
+The callback returns `{:ok, tenant}` from trusted context or `:error`. Generic RFC 9421
+verification returns `:unattributed`. For such policies, use a mapping closed over an independently
 established tenant for the trusted verifier; reject when the policy cannot establish one tenant.
 Never take that value from the route, headers, query, body, or sender-supplied key ID.
 
 Use lowercase tokens or lowercase UUID text for tenant captures. Percent escapes, dot segments,
 empty segments and case variants of captures are refused. The scope rejects competing selectors
-named `tenant` , `tenant_id` , or the nominated capture in query or body maps and lists at any
+named `tenant`, `tenant_id`, or the nominated capture in query or body maps and lists at any
 depth. It also refuses the `x-tenant` and `x-tenant-id` headers in both the captured and current
 request. Removing a header after Capture does not erase the occurrence. Add application aliases with
-`:refuse_names` and `:refuse_headers` .
+`:refuse_names` and `:refuse_headers`.
 
 Scope checks each captured query name before the decoder merges parameters.
 A repeated parent or a mix of list and named entries cannot hide a selector.
@@ -151,17 +151,17 @@ defmodule WebhookApp.WebhookController do
 end
 ```
 
-Route `POST /webhooks` to this controller. Verification also assigns `conn.assigns.verified` ; the
-private result remains accessible through `RequestSeal.Plug.verification/1` . Failure with
+Route `POST /webhooks` to this controller. Verification also assigns `conn.assigns.verified`; the
+private result remains accessible through `RequestSeal.Plug.verification/1`. Failure with
 `on_reject: {:halt, 401}` halts before the controller. `policy:` also accepts a valid policy
 directly or a zero-arity function returning a policy. Function and MFA results are validated;
 invalid results and callback failures reject the request.
 
 Start your Phoenix endpoint with its development default port 4000. The companion
-[Req and Finch guide](req-and-finch.md) targets `http://127.0.0.1:4000/webhooks` ; configure
+[Req and Finch guide](req-and-finch.md) targets `http://127.0.0.1:4000/webhooks`; configure
 `:my_app, :webhook_url` when your receiver uses a different address.
 
-Verify and Scope require an HTTP status in 400 to 599 for `on_reject: {:halt, status}` .
+Verify and Scope require an HTTP status in 400 to 599 for `on_reject: {:halt, status}`.
 
 ## 4. Sign a buffered response
 
@@ -211,7 +211,7 @@ bodies cannot establish retained body integrity. Pending `resp_cookies` prevent 
 , because Plug merges cookies after callbacks; use explicit final response headers when signing
 cookies. Application plugs that modify captured private state are trusted server code.
 
-SignResponse requires an HTTP status in 400 to 599 for `on_failure: {:respond, status}` .
+SignResponse requires an HTTP status in 400 to 599 for `on_failure: {:respond, status}`.
 
 ## Origin and transport options
 
@@ -240,8 +240,8 @@ match. Require `@scheme` whenever scheme matters.
 `@target-uri` also binds the scheme where exact target evidence is available; Plug cannot provide that
 evidence.
 
-Cover `@method` , `@scheme` , `@authority` , `@path` , headers, and retained content. Plug cannot
-preserve the exact consumed request target: `@request-target` , `@target-uri` , and `@query` reject,
+Cover `@method`, `@scheme`, `@authority`, `@path`, headers, and retained content. Plug cannot
+preserve the exact consumed request target: `@request-target`, `@target-uri`, and `@query` reject,
 including with a nonempty query. This also applies to response request components. Request trailers
 are unavailable. See `RequestSeal.Plug` for the measured Bandit HTTP/1 and HTTP/2 transport
 behavior.
@@ -259,10 +259,10 @@ behavior.
 | `:untrusted_proxy` | Forwarded mode saw a peer outside `trusted_peers`; Capture halts with 400. |
 | `:invalid_request` | CONNECT, an empty host, or malformed forwarded fields; Capture halts with 400. |
 | `:invalid_options` | A plug option, or the policy returned by a policy function or MFA, is invalid. |
-| `:already_verified` | A second Verify used a different policy source, label, or name. Verify removes its assigns, clears the previous verification, and applies `on_reject`. A repeat reuses the first result when all three configured values match exactly, including callbacks in a static policy. |
+| `:already_verified` | A second Verify uses a different policy source, label, or name. Verify removes its assigns, clears the previous verification, and applies `on_reject`. A repeat reuses the first result when all three configured values match exactly, including callbacks in a static policy. |
 | `:signing_failed` | The response signer or its custody failed; SignResponse sends its `on_failure` status. |
 
 Capture's other failures halt with 400. Required verification does not authorize the action; apply your access policy afterward.
 
-Module docs: `RequestSeal.Plug` , `RequestSeal.Plug.Capture` , `RequestSeal.Plug.Verify` ,
-`RequestSeal.Plug.SignResponse` , `RequestSeal.Adapter.Error` .
+Module docs: `RequestSeal.Plug`, `RequestSeal.Plug.Capture`, `RequestSeal.Plug.Verify`,
+`RequestSeal.Plug.SignResponse`, `RequestSeal.Adapter.Error`.

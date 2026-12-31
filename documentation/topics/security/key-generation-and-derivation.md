@@ -67,7 +67,7 @@ end
 {:error, %{reason: :unsupported_algorithm}} = RequestSeal.Custody.Local.generate({:jwe, "dir"}, [])
 ```
 
-Generation does not support GCMKW, `dir` , or derivation parents. Import an existing key with
+Generation does not support GCMKW, `dir`, or derivation parents. Import an existing key with
 `Local.new/3` or `Local.import/4` when the application already has its material. Those paths do not
 erase copies previously held by the caller. Symmetric generated keys have no public key and have
 unknown equivalence.
@@ -76,7 +76,7 @@ unknown equivalence.
 
 Create a parent with `{:derive, "hkdf-sha256"}` and 32 to 64 input key material (IKM) bytes. There
 is no generated-parent API. The following IKM is public test material from
-[RFC 3394 Section 4.3](https://www.rfc-editor.org/rfc/rfc3394.html#section-4.3) , used here only to
+[RFC 3394 Section 4.3](https://www.rfc-editor.org/rfc/rfc3394.html#section-4.3), used here only to
 make the example reproducible. Provision a secret root through your application's custody owner in
 production.
 
@@ -96,8 +96,8 @@ example_ikm = Base.decode16!("000102030405060708090A0B0C0D0E0F101112131415161718
 
 `Custody.derive/4` requires a `timeout:` from 1 to 300,000 ms. Domain bytes are 1 to 255 bytes,
 without normalization. Optional `capabilities:` narrows the target's defaults; `curve:` is required
-for ECDH-ES and refused for other targets. Supported targets are HTTP `"ed25519"` , HTTP
-`"hmac-sha256"` , A128KW, A256KW, and the three ECDH-ES algorithms above. JWS signing selections,
+for ECDH-ES and refused for other targets. Supported targets are HTTP `"ed25519"`, HTTP
+`"hmac-sha256"`, A128KW, A256KW, and the three ECDH-ES algorithms above. JWS signing selections,
 RSA, and ECDSA signing are not derivation targets.
 
 Derivation composes [RFC 5869 Section 2](https://www.rfc-editor.org/rfc/rfc5869.html#section-2) with the
@@ -114,8 +114,8 @@ signing profile.
 The custodian's `derive/3` callback creates an uncommitted child with its final owner and deadline.
 `commit/3` atomically commits it under the same deadline. Uncommitted children refuse operations
 with `:unavailable` and destroy themselves at deadline or owner death. Only an acknowledged commit
-returns `{:ok, child}` . A custodian implementing derivation must implement `derive/3` , `commit/3`
-, and confirmed, idempotent `release/2` together. Callers use `Custody.derive/4` , not those
+returns `{:ok, child}`. A custodian implementing derivation must implement `derive/3`, `commit/3`
+, and confirmed, idempotent `release/2` together. Callers use `Custody.derive/4`, not those
 callbacks directly.
 
 ## Handle uncertain commitment and cleanup
@@ -129,7 +129,7 @@ callbacks directly.
 | `{:cleanup_required, cleanup, error}` | Retain the cleanup capability and retry `Custody.cleanup/2` until `:ok`. No child handle was returned. |
 
 A lost commit result triggers one release attempt under a fresh 1,000 ms context. Only unconfirmed
-destruction returns `:cleanup_required` . The redacted `RequestSeal.Custody.Cleanup` grants release
+destruction returns `:cleanup_required`. The redacted `RequestSeal.Custody.Cleanup` grants release
 only, never key use or metadata. Here the successful local path executes; the other branches
 preserve the real result and the cleanup obligation for the application's owner process:
 

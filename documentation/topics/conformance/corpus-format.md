@@ -54,12 +54,12 @@ and executed plus not-applicable count against singles plus declared batch count
 
 A digest mismatch or unknown format rejects the whole corpus before conformance results are accepted.
 
-## Match the 2.0 package
+## Match the corpus to the package
 
-Keep the release tag, source commit, and index SHA-256 together when updating a counterpart. A 1.x
-pin cannot qualify the 2.0 contract. The 2.0 surfaces include protected-member policies, handle-only
+Keep the release tag, source commit, and index SHA-256 together when updating a counterpart. A pin from another
+release cannot qualify the installed package. The surfaces include protected-member policies, handle-only
 resolver descriptors, indexed batch opens, AES-KW and ECDH-ES, custody derivation, and
-`jose.decode_object/v1` . Decoder cases cover object and tree bounds, UTF-8, integer limits,
+`jose.decode_object/v1`. Decoder cases cover object and tree bounds, UTF-8, integer limits,
 duplicate names, and nonobject or floating-point refusals. A parser success establishes no
 authentication. See [the upgrade guide](../../how-to/upgrading-to-2.0.md) for public call changes.
 
@@ -71,18 +71,18 @@ Discovery body parsing accepts the same clock form for key validity.
 
 HTTP verification policies can specify `deny` as a list of canonical RFC 7638 thumbprints. The
 `custody.seed_check/v1` surface imports an Ed25519 JWK with a `deny` list and an
-`expected_thumbprint` ; success returns `thumbprint` and releases the temporary handle.
+`expected_thumbprint`; success returns `thumbprint` and releases the temporary handle.
 
 The `fingerprint.digest/v1` surface takes a string `domain` and an ordered array of byte descriptors
-`fields` ; success returns `digest` as bytes. `custody.mac/v1` takes a string `label` , public test
-`key` bytes and `fields` ; success returns `tag` as bytes. Each field is encoded with an unsigned
+`fields`; success returns `digest` as bytes. `custody.mac/v1` takes a string `label`, public test
+`key` bytes and `fields`; success returns `tag` as bytes. Each field is encoded with an unsigned
 four-byte big-endian length and its unchanged bytes.
 
 `verification_record.capture/v1` uses the HTTP verification message, label and policy descriptors;
-required capture returns canonical record `bytes` . `verification_record.reverify/v1` accepts the
+required capture returns canonical record `bytes`. `verification_record.reverify/v1` accepts the
 encoded `record` as a byte descriptor and returns `valid: true` after offline verification. The
-record format itself is documented by `RequestSeal.VerificationRecord` . The capture surface can
-supply an optional verification resolver `restrictions` object with `alg` , `use` , and `key_ops`
+record format itself is documented by `RequestSeal.VerificationRecord`. The capture surface can
+supply an optional verification resolver `restrictions` object with `alg`, `use`, and `key_ops`
 for a public key.
 
 Signature-base inspection applies the 256-line ceiling and 1,024-byte nonce bound alongside
@@ -94,24 +94,24 @@ consistency and the 1,024-occurrence message ceiling.
 
 By default `discovery.body` returns the thumbprints valid at the evaluation clock. A case with
 `lookups` imports the body once at the scalar evaluation clock, then returns a `found` boolean per
-lookup clock for `keyid` under the snapshot's `expires_at` . A lookup clock can be a singleton or an
+lookup clock for `keyid` under the snapshot's `expires_at`. A lookup clock can be a singleton or an
 interval. The `legacy` flag omits the entry's original start facts to exercise the fetch-time bound.
 
-Format `request-seal-conformance-case/1` requires `id` , `surface` , `class` , `evidence_class` ,
-`source` , `inputs` and `expected` . Source identity contains `document` , `section` and `url` .
-Evidence is `published_vector` or `reviewed_derivation` ; the latter requires `derivation` . Every
+Format `request-seal-conformance-case/1` requires `id`, `surface`, `class`, `evidence_class`,
+`source`, `inputs` and `expected`. Source identity contains `document`, `section` and `url`.
+Evidence is `published_vector` or `reviewed_derivation`; the latter requires `derivation`. Every
 `positive` reference must name an existing case other than itself and requires `reviewed_derivation`
 . Authored rejection cases name their `positive` baseline and describe one defect, derived from the
 cited clause before executing either implementation.
 
-Classes are `byte_exact` , `verify_only` and `rejection` . Byte-exact outputs compare encoded bytes
+Classes are `byte_exact`, `verify_only` and `rejection`. Byte-exact outputs compare encoded bytes
 or canonical results exactly. Verify-only cases validate published signatures or decrypt existing
 ciphertext; randomized output is never a golden signing expectation. Rejections compare
-`expected.rule_id` . Core and JOSE rules use `<kind>/<layer>.<reason>` ; other errors use
-`<kind>/<reason>` . One consumer function maps each supported error struct to its kind.
+`expected.rule_id`. Core and JOSE rules use `<kind>/<layer>.<reason>`; other errors use
+`<kind>/<reason>`. One consumer function maps each supported error struct to its kind.
 
-Required replay on the `verify` surface uses a descriptor with `identifier: "nonce"` ,
-`store: "ets"` , `commitment: "identifier"` , namespace bytes, and a tagged timeout. The consumer
+Required replay on the `verify` surface uses a descriptor with `identifier: "nonce"`,
+`store: "ets"`, `commitment: "identifier"`, namespace bytes, and a tagged timeout. The consumer
 owns the real ETS store for that case and closes it after execution.
 
 Optional `keys` references identify named source keys. `policy` supplies each
@@ -151,7 +151,7 @@ replies. No network discovery or PostgreSQL service is required by the corpus.
 | `replay.pair/v1` | Namespace and key byte tags, exclusive retention as a tagged integer, booleans for destination and retiring pre-seeding and repeated store reference | Claim outcome and booleans for claim presence in each store, or a replay rule ID |
 | `profile.name` | Package/kind pair and bounded metadata | `valid` |
 
-The consumer also accepts `digest.content` and `nested.decrypt` ; the current corpus contains no
+The consumer also accepts `digest.content` and `nested.decrypt`; the current corpus contains no
 cases for them.
 
 HTTP message attributes match the existing RFC 9421 fixture shape. Manifest-owned field and body bytes
@@ -181,7 +181,7 @@ cannot supply either supported algorithm's exact key width. Primitive key data
 may be 192 bits even though JWE content keys are only 128 or 256 bits.
 
 Each new source has `ledger.json` beside its published vectors. Every upstream item appears exactly
-once as `{"item":"<id>","case":"<case id>"}` or `{"item":"<id>","excluded":"<reason>"}` . Consumers
+once as `{"item":"<id>","case":"<case id>"}` or `{"item":"<id>","excluded":"<reason>"}`. Consumers
 reject missing or duplicate items, rows with neither or both dispositions, missing cases, and empty
 exclusions. RFC 3394's ledger points to each wrap case; its `-unwrap` companion asserts the inverse
 independently. Bytes retain the existing `b64` tag; no hexadecimal or numeric encoding is added to
@@ -193,7 +193,7 @@ The KDF surface reproduces RFC 7518 Appendix C with SHA-256, length-prefixed Alg
 parties, a 32-bit key length in SuppPubInfo, and empty SuppPrivInfo. Agreement uses the internal
 deterministic `KeyManagement.Agreement` stage with a published or peer-generated ephemeral private
 scalar and, for +KW, the independently selected CEK. The adapter also unwraps the encrypted key
-under `recipient_private` and the returned public `epk` , asserting the same CEK. Public `agree/4`
+under `recipient_private` and the returned public `epk`, asserting the same CEK. Public `agree/4`
 uses CSPRNG inputs instead.
 
 RFC 7520 §5.4 decrypts through a real P-384 custody handle. §5.5 and §5.7 reject at JWE because
@@ -222,7 +222,7 @@ change one public predicate and retain the original signature; these cases
 assert admission refusal, not a newly signed vector. Every compact-bearing
 manifest has its own exact path in the secret scanner allowlist.
 
-`jwe.protected/v1` uses the token and `policy: {"expected": {"pairs": [...]}, "permitted": [...]}` .
+`jwe.protected/v1` uses the token and `policy: {"expected": {"pairs": [...]}, "permitted": [...]}`.
 It exercises actual JWE admission with no selected key. Acceptance means steps through protected
 comparison succeeded; an unknown key or the width-failure authentication path establishes no
 plaintext claim.
@@ -251,8 +251,8 @@ custody refusal and releases all handles after each case. Results retain input o
 and either `plaintext` byte tags or the ordinary `jose/<layer>.<reason>` rule IDs.
 
 Native `jws.verify` cases state `policy.protected` explicitly with `expected` pairs, `permitted` and
-`embedded_key: "refuse" | "require"` . Their resolver descriptors select `embedded` , an actual
-`public` key or custody `handle` , or explicit invalid `closure` /`null` keys. They cover the
+`embedded_key: "refuse" | "require"`. Their resolver descriptors select `embedded`, an actual
+`public` key or custody `handle`, or explicit invalid `closure` /`null` keys. They cover the
 published RFC 9449 section 4.1 figure 2 proof, embedded-key shape and binding refusals, and the
 unchanged RFC 7515 Appendix A.2 signature under refusal. They exercise only the generic
 signature-key primitive, not DPoP claim validation or authorization.
@@ -318,8 +318,8 @@ corrects the adapter's comparison of a built-base result to a boolean and makes 
 
 ## Canonical Verification
 
-`expected.verification` has the fixed members `label` , `signature` , `profile` , `content` ,
-`freshness` , `replay` , `principal` and `authorization` . Object bytes use RFC 8785 key order;
+`expected.verification` has the fixed members `label`, `signature`, `profile`, `content`,
+`freshness`, `replay`, `principal` and `authorization`. Object bytes use RFC 8785 key order;
 arrays preserve base and wire order.
 
 `signature` contains `algorithm`, `covered` as identifier/ordered-parameter pairs, ordered decoded
@@ -340,7 +340,7 @@ result; a host map's iteration order is not wire order.
 
 This reference governs the format. Verification objects use RFC 8785 sorted keys; semantic arrays
 remain ordered. Batch counts use `{"int":"..."}` rather than bare integers. The source origin for
-public HTTP examples is `local-http` . Deterministic HTTP signing (HMAC, Ed25519, RSA v1.5) and JWS
+public HTTP examples is `local-http`. Deterministic HTTP signing (HMAC, Ed25519, RSA v1.5) and JWS
 signing (HS256, EdDSA, RS256) compare exact output bytes; ECDSA and RSA-PSS use verification only.
 Positive key imports include the RFC 7638 public thumbprint. Per-item overrides and separate
 non-applicable counts supersede implicit adapter outcomes.
@@ -358,8 +358,8 @@ credential. Purpose is byte zero for null or byte one followed by its UTF-8 byte
 `nonce` or `operation` followed by the framed nonce or individually framed identifier/value pairs in
 policy order. RFC 9421 identifiers are canonical and unique, including equivalent parameter orderings.
 
-`idempotency.fingerprint/v1` takes four byte tags `method` , `target` , `content_digest` , and
-`body` . SHA-256 covers ASCII `request-seal idempotency v1` followed by those four length-prefixed
+`idempotency.fingerprint/v1` takes four byte tags `method`, `target`, `content_digest`, and
+`body`. SHA-256 covers ASCII `request-seal idempotency v1` followed by those four length-prefixed
 entries. The output is `fingerprint` as a byte tag.
 
 ### Quorum verdicts
@@ -396,29 +396,20 @@ first verdict and the unchanged single stored row.
 
 ## Publication and vendoring
 
-The Elixir GitHub release includes the independently sourced corpus archive
-as `corpus.tar.gz` and its checksum as `corpus.sha256`. See [release verification](../../how-to/verifying-releases.md) to check both files.
+Elixir releases provide a deterministic `corpus.tar.gz` and its checksum,
+`corpus.sha256`. The archive has a root `index.json`, `sources/`, and
+`cases/`. Consumers refuse other root paths. See
+[release verification](../../how-to/verifying-releases.md) for checking the
+checksum and build provenance.
 
-The qualification run checks `elixir_release` against the package version and runs the Elixir corpus
-test against the pinned index digest. It verifies inventory and creates `corpus.tar.gz` with fixed
-timestamps and numeric ownership, plus `corpus.sha256` . The archive root contains exactly
-`index.json` , `sources/` and `cases/` . Both consumers refuse other paths in the corpus root.
-
-Qualification also builds the Hex package, HTML docs and CycloneDX 1.6 SBOM. Build provenance covers both
-archives, the corpus and the SBOM. A second attestation binds the SBOM to the package. Publication reads
-back the served archives and verifies the attestations. The release maintainers attach the verified files
-to the GitHub release on `baselabs_request_seal-v<version>`. Tag pushes start no workflow. See the
-[verification guide](../../how-to/verifying-releases.md) for download and verification.
-
-The TypeScript package `@request-seal/core` vendors `conformance/` from one release tag. Its source pin
-records tag, commit and index SHA-256; updating the pin and vendored bytes is a reviewed commit. Corpus
-data stays outside published runtime packages.
-
+The TypeScript package vendors one corpus release. Pin its tag, source
+commit and index SHA-256 together and check each listed digest before
+executing cases. Runtime packages exclude the corpus.
 
 ## Custody derivation surfaces
 
-`target.algorithm` uses the closed algorithm object table above. `target.curve` is `"P-256"` ,
-`"P-384"` , or `"X25519"` exactly for ECDH-ES targets, and null otherwise. Custody cases create a
+`target.algorithm` uses the closed algorithm object table above. `target.curve` is `"P-256"`,
+`"P-384"`, or `"X25519"` exactly for ECDH-ES targets, and null otherwise. Custody cases create a
 real Local IKM parent, derive and commit a real child, compare public material or a real symmetric
 operation, then release both. They never read a child key to obtain an actual result. Domains remain
 byte tags; no Unicode normalization is applied. All seven families have independent cases.

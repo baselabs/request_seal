@@ -13,10 +13,8 @@ is deprecated. Use it to choose a supported runtime and dependency set or plan a
 
 The [2.0 upgrade guide](../../how-to/upgrading-to-2.0.md) maps the 1.x call and result changes:
 handle-only private operations, explicit protected maps, phase budgets, indexed unwrap, generation
-and committed derivation, and strict object content. Counterparts adopt the matching major's corpus
-and errors together; the [corpus reference](../conformance/corpus-format.md) defines the pins. The
-source is on the 2.0 development line; stable release guarantees apply to its published major line.
-Proposed contracts alone establish no capability.
+and committed derivation, and strict object content. For corpus and peer identity, see
+the [corpus reference](../conformance/corpus-format.md).
 
 ## What a major release line keeps stable
 
@@ -39,7 +37,7 @@ Within a major release line, a release never removes or incompatibly changes:
   protocol-00) stays selectable and keeps its result stamp. A newer revision arrives as
   a separate, explicit selection; the default never changes silently.
 
-`RequestSeal.Profile` , the extension surface for profiles owned by other packages, is covered by
+`RequestSeal.Profile`, the extension surface for profiles owned by other packages, is covered by
 the same promise. RequestSeal ships only standards-derived profiles; any other named profile lives
 in its own extension package.
 
@@ -100,7 +98,7 @@ application's `mix.lock` for reproducible builds.
 
 ## Supported releases
 
-Elixir releases are published on [Hex](https://hex.pm/packages/request_seal) ; the
+Elixir releases are published on [Hex](https://hex.pm/packages/request_seal); the
 [changelog](../../../CHANGELOG.md) records each release.
 
 | Version | Security fixes |
@@ -111,7 +109,7 @@ Elixir releases are published on [Hex](https://hex.pm/packages/request_seal) ; t
 | 0.x | No. 0.x releases affected by a published advisory are retired on Hex with reason `security` |
 
 A fix ships in a new patch or minor release of each supported major line, with its advisory
-published on the repository's Security tab and a changelog entry under `Security` . No response-time
+published on the repository's Security tab and a changelog entry under `Security`. No response-time
 commitment is declared. Moving to a new major requires changing your dependency requirement and
 following that release's changelog migration guidance.
 

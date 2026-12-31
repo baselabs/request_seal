@@ -25,12 +25,12 @@ Every failure is a bounded struct with a closed `reason` atom. No error carries 
 | `RequestSeal.Replay.Error` | `RequestSeal.Replay.claim/3` | `reason` | Never; an indeterminate or timed-out claim may have committed |
 | `RequestSeal.Message.Error`, `RequestSeal.Digest.Error`, `RequestSeal.SignatureBase.Error`, `RequestSeal.StructuredFields.Error`, `RequestSeal.Crypto.Error` | Message construction, digests, signature bases, Structured Fields, primitives | `reason` | Correct the input |
 
-Each struct's module documentation lists every reason with its meaning. For `RequestSeal.Error` ,
-match `layer` first: it names the check that rejected the message (`:input`, `:fields` , `:policy` ,
-`:key` , `:crypto` , `:content` , `:freshness` , `:replay` , `:negotiation` , `:binding` ,
-`:profile` , or `:internal` ), and `reason` names the rule. A `:signing_failed` error keeps the
-custody failure in `source` ; an adapter's `:request_rejected` or `:response_rejected` keeps the
-core error in `source` .
+Each struct's module documentation lists every reason with its meaning. For `RequestSeal.Error`,
+match `layer` first: it names the check that rejected the message (`:input`, `:fields`, `:policy`,
+`:key`, `:crypto`, `:content`, `:freshness`, `:replay`, `:negotiation`, `:binding`,
+`:profile`, or `:internal` ), and `reason` names the rule. A `:signing_failed` error keeps the
+custody failure in `source`; an adapter's `:request_rejected` or `:response_rejected` keeps the
+core error in `source`.
 
 On Req attempt two or later, RequestSeal's final error step returns `{:error,
 %RequestSeal.Adapter.Error{reason: :transport_failed, adapter: :req, stage: :transport, attempt: n,
@@ -66,14 +66,14 @@ log_fields = fn
 end
 ```
 
-Do not log `verification.signature.parameters` , `verification.signature.keyid` , or header values;
+Do not log `verification.signature.parameters`, `verification.signature.keyid`, or header values;
 default inspection already hides them.
 
 ## Observe with telemetry
 
 RequestSeal emits a versioned `:telemetry` contract (`RequestSeal.Telemetry` documents every event
 name and key): a stop event for `RequestSeal.verify/3` and Web Bot Auth verification with `outcome`
-, `reason` , `layer` , and `detail` , plus a claim event for every replay commitment and a stop
+, `reason`, `layer`, and `detail`, plus a claim event for every replay commitment and a stop
 event for the shared custody signing path. Metadata carries only closed reason and layer atoms,
 never labels, key IDs, URLs, or bytes, so a handler can record it unredacted. Attach a named module
 function; `:telemetry` warns that anonymous handlers carry a performance penalty:
@@ -218,12 +218,12 @@ reason listed in `RequestSeal.Error`.
 ## Retry rules
 
 Retry only an error whose struct says `retryable: true` : custody `:deadline_exceeded` or
-`:custodian_unavailable` , JOSE `:deadline_exceeded` , and the discovery reasons in the table above.
+`:custodian_unavailable`, JOSE `:deadline_exceeded`, and the discovery reasons in the table above.
 Retrying never authorizes repeating an application operation; decide that separately.
 
 Never retry a `RequestSeal.Error` by resending the same signed bytes: the verifier rejects them for
 the same reason, or as a replay. `:store_unavailable` confirms the call stored nothing. With
-`:store_indeterminate` or `:store_timeout` , the claim may have committed. Treat the request as
+`:store_indeterminate` or `:store_timeout`, the claim may have committed. Treat the request as
 rejected and ask the sender to sign a new one. Both reasons take the same HTTP status and retry
 signal.
 
@@ -273,29 +273,29 @@ module's `reason` type. Each module documents their meanings.
 
 ### RequestSeal.Replay.Error
 
-`:invalid_store` , `:invalid_claim` , `:invalid_options` , `:store_unavailable` ,
+`:invalid_store`, `:invalid_claim`, `:invalid_options`, `:store_unavailable`,
 `:store_indeterminate`, `:store_timeout`, `:store_full`, `:store_failed`, `:late_replay`,
 `:maintenance_undeclared`, `:install_mismatch`, `:maintenance_unverified`, `:maintenance_overdue`.
 
 ### RequestSeal.Discovery.Error
 
-`:invalid_source` , `:invalid_options` , `:domain_not_found` , `:transport_unavailable` ,
-`:resolution_failed` , `:address_denied` , `:connect_failed` , `:tls_failed` , `:deadline_exceeded`
-, `:redirect_denied` , `:redirect_limit` , `:unexpected_status` , `:unexpected_media_type` ,
-`:limit` , `:invalid_response` , `:invalid_key_set` , `:client_id_mismatch` ,
-`:ambiguous_key_source` , `:directory_unsigned` , `:directory_signature_invalid` , `:unknown_key` ,
-`:revoked_key` , `:source_unavailable` , `:cache_overloaded` .
+`:invalid_source`, `:invalid_options`, `:domain_not_found`, `:transport_unavailable`,
+`:resolution_failed`, `:address_denied`, `:connect_failed`, `:tls_failed`, `:deadline_exceeded`
+, `:redirect_denied`, `:redirect_limit`, `:unexpected_status`, `:unexpected_media_type`,
+`:limit`, `:invalid_response`, `:invalid_key_set`, `:client_id_mismatch`,
+`:ambiguous_key_source`, `:directory_unsigned`, `:directory_signature_invalid`, `:unknown_key`,
+`:revoked_key`, `:source_unavailable`, `:cache_overloaded`.
 
 ### RequestSeal.Digest.Error
 
-`:body_unavailable` , `:conflicting_digest` , `:invalid_body` , `:invalid_chunk` ,
-`:invalid_digest_length` , `:invalid_field` , `:invalid_kind` , `:invalid_message` ,
-`:invalid_options` , `:invalid_preference` , `:invalid_state` , `:limit` , `:mismatch` ,
-`:representation_required` , `:uncomputed_algorithm` , `:unsupported_algorithm` .
+`:body_unavailable`, `:conflicting_digest`, `:invalid_body`, `:invalid_chunk`,
+`:invalid_digest_length`, `:invalid_field`, `:invalid_kind`, `:invalid_message`,
+`:invalid_options`, `:invalid_preference`, `:invalid_state`, `:limit`, `:mismatch`,
+`:representation_required`, `:uncomputed_algorithm`, `:unsupported_algorithm`.
 
 ### RequestSeal.Message.Error
 
-`:invalid_body` , `:invalid_field` , `:invalid_message` , `:invalid_transport` .
+`:invalid_body`, `:invalid_field`, `:invalid_message`, `:invalid_transport`.
 
 ### RequestSeal.Adapter.Error
 
@@ -303,18 +303,18 @@ module's `reason` type. Each module documents their meanings.
 
 ### RequestSeal.Crypto.Error
 
-`:invalid_data` , `:invalid_key` , `:invalid_options` , `:invalid_signature` , `:key_mismatch` ,
-`:unsupported_algorithm` , `:unsupported_format` .
+`:invalid_data`, `:invalid_key`, `:invalid_options`, `:invalid_signature`, `:key_mismatch`,
+`:unsupported_algorithm`, `:unsupported_format`.
 
 ### RequestSeal.StructuredFields.Error
 
-`:duplicate_key` , `:duplicate_parameter` , `:invalid_field` , `:invalid_limits` ,
-`:invalid_message` , `:invalid_schema` , `:invalid_value` , `:limit` , `:missing_field` ,
-`:revision_type` , `:schema_type` , `:syntax` , `:unavailable_section` .
+`:duplicate_key`, `:duplicate_parameter`, `:invalid_field`, `:invalid_limits`,
+`:invalid_message`, `:invalid_schema`, `:invalid_value`, `:limit`, `:missing_field`,
+`:revision_type`, `:schema_type`, `:syntax`, `:unavailable_section`.
 
 
 ### RequestSeal.Idempotency.Error
 
-`:invalid_options` , `:invalid_message` , `:missing_idempotency_key` , `:invalid_idempotency_key` ,
-`:invalid_policy` , `:invalid_record` , `:invalid_response` , `:record_expired` ,
-`:store_unavailable` , `:store_timeout` , `:store_full` , `:store_failed` .
+`:invalid_options`, `:invalid_message`, `:missing_idempotency_key`, `:invalid_idempotency_key`,
+`:invalid_policy`, `:invalid_record`, `:invalid_response`, `:record_expired`,
+`:store_unavailable`, `:store_timeout`, `:store_full`, `:store_failed`.

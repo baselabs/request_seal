@@ -29,7 +29,8 @@ dependencies.
    `%RequestSeal.Verification{authorization: :not_evaluated}` as permission
    to act bypasses that decision.
 5. Capture the exact request before parsing. Put `RequestSeal.Plug.Capture`
-   before `Plug.Parsers` and connect its body reader. Re-encoding parsed JSON
+   before `Plug.Parsers` and set its `:body_reader` to
+   `{RequestSeal.Plug.Capture, :read_body, []}`. Re-encoding parsed JSON
    and verifying those new bytes can change the signed content. See the
    [Plug tutorial](documentation/tutorials/phoenix-and-plug.md).
 6. Require replay protection on requests you accept once. Choose a store and

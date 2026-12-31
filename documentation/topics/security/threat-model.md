@@ -129,7 +129,7 @@ RequestSeal cannot establish that a caller's trust anchors, proxy configuration,
 policy, payment decision, or external key-custody service are correct. It makes their inputs,
 provenance, and unevaluated state explicit so the caller cannot receive an accidental success
 signal. Actual assurance for a configured adapter comes from real-substrate evidence (see the
-[testing guide](../../../CONTRIBUTING.md#what-each-kind-of-evidence-establishes)) , not from the
+[testing guide](../../../CONTRIBUTING.md#what-each-kind-of-evidence-establishes)), not from the
 existence of the interface.
 
 ## Bounded parsing
@@ -137,7 +137,7 @@ existence of the interface.
 Compact and nested parsing stop at the first excess segment; tests enforce a 10,000-reduction
 separator-storm budget at the complete configured byte ceiling. Discovery trailing whitespace
 permits only SP, HTAB, LF, and CR under
-[RFC 8259 Section 2](https://www.rfc-editor.org/rfc/rfc8259.html#section-2) .
+[RFC 8259 Section 2](https://www.rfc-editor.org/rfc/rfc8259.html#section-2).
 
 ## Decryption timing
 

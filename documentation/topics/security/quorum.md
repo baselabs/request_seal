@@ -82,7 +82,7 @@ Same-parameter bindings require a common authenticated value among their referen
 `Accept-Signature` requests as `:accept_signature` to require a qualifying candidate for each challenge
 before the claim.
 
-Choose a namespace that names the verifier trust boundary. Under `scope: :principals` , scope
+Choose a namespace that names the verifier trust boundary. Under `scope: :principals`, scope
 additionally commits to the complete configured principal set, even for an optional slot that
 supplies no signature. The retention end is fixed for the boundary. Share that setting across all
 verifiers and account for clock skew and in-flight verification when sweeping.

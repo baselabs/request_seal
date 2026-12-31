@@ -9,7 +9,7 @@ Use this guide to move an application or custom custodian from RequestSeal 1.x t
 
 Move signing and secret-bearing operations to key handles, declare protected header policy, and
 split JWE deadlines into resolution, unwrap, and content budgets. Update custom custodians and
-result matches together. The examples below use the 2.0 API and run in order in `iex -S mix` .
+result matches together. The examples below use the 2.0 API and run in order in `iex -S mix`.
 
 ## Install and pin the same contract
 
@@ -19,12 +19,9 @@ Change your dependency requirement and update your application's lock:
 {:request_seal, "~> 2.0"}
 ```
 
-Run `mix deps.update request_seal` , review `mix.lock` , and commit it. The current source version
-is `2.0.0-dev` ; the dependency requirement describes the 2.0 release line, not availability of a
-development snapshot on Hex. Stable public functions, behaviours, results, errors, wire rules,
-telemetry, and `RequestSeal.Profile` stay compatible within a major under the
-[compatibility contract](../topics/foundations/compatibility.md) . The 1.x line receives security
-fixes after 2.0.
+Run `mix deps.update request_seal`, review `mix.lock`, and commit it. See the
+[compatibility contract](../topics/foundations/compatibility.md) for supported
+versions and security maintenance.
 
 Counterpart consumers must move their release tag, source commit, corpus index SHA-256, error vocabulary,
 and reciprocal peer together. Do not reuse a 1.x corpus pin with the 2.0 package. The corpus index's
@@ -118,7 +115,7 @@ key closure.
 | The `RequestSeal.Policy` types named `signer` and `verify_fun` | Removed; use `RequestSeal.KeyHandle.t()` or `RequestSeal.PublicKey.t()` for key parameters. |
 
 No key-closure compatibility path remains. Malformed signing or wrapping functions reject with
-`:invalid_options` ; resolver function keys and `unwrap:` entries reject with `:key_resolver_failed`
+`:invalid_options`; resolver function keys and `unwrap:` entries reject with `:key_resolver_failed`
 . Matching handle algorithms is explicit: HTTP `"ed25519"` and JOSE `{:jws, "EdDSA"}` are separate
 selections.
 
@@ -145,9 +142,9 @@ chooser = fn _ -> {:ok, %{algorithm: "ed25519", created: nil, expires: nil}} end
 
 No fitting handle, an unavailable choice, or a signing failure during fulfillment returns
 `:negotiation_unfulfillable` with no partially signed message. HTTP signing with a mismatched handle
-returns `:signer_algorithm_mismatch` at `:input` ; custody failures return `:signing_failed` at
-`:crypto` with a bounded custody error in `source` . Req, Finch, and Plug retain their adapter error
-boundary. See [signing and verifying](../tutorials/signing-and-verifying.md) .
+returns `:signer_algorithm_mismatch` at `:input`; custody failures return `:signing_failed` at
+`:crypto` with a bounded custody error in `source`. Req, Finch, and Plug retain their adapter error
+boundary. See [signing and verifying](../tutorials/signing-and-verifying.md).
 
 ## Rebuild in-memory custody on upgrade
 
@@ -163,9 +160,9 @@ struct shape is interpreted with `:require_issued_for` set to nil.
 
 ## Add protected maps to JOSE policies
 
-The 1.x JWS verification policy contained `algorithms` , `timeout` , and `key_resolver` . Add
-`protected:` with exactly `expected` , `permitted` , and `embedded_key` . JWE needs exactly
-`expected` and `permitted` .
+The 1.x JWS verification policy contained `algorithms`, `timeout`, and `key_resolver`. Add
+`protected:` with exactly `expected`, `permitted`, and `embedded_key`. JWE needs exactly
+`expected` and `permitted`.
 
 ```elixir
 {:ok, jws_handle} = RequestSeal.Custody.Local.generate({:jws, "EdDSA"}, [])
@@ -192,19 +189,19 @@ library-read names cannot appear in either collection, and the collections canno
 Checks run before resolution, on untrusted headers, so resolvers must not authorize or consume replay
 state.
 
-`embedded_key: :refuse` retains refusal of JWS `jwk` . To require an embedded public signing key,
-select `:require` ; the resolver receives the imported `embedded_key` and must return
-`{:ok, %{algorithm: alg, key: :embedded}}` . This proves the embedded key's signature only. It
+`embedded_key: :refuse` retains refusal of JWS `jwk`. To require an embedded public signing key,
+select `:require`; the resolver receives the imported `embedded_key` and must return
+`{:ok, %{algorithm: alg, key: :embedded}}`. This proves the embedded key's signature only. It
 supplies no application trust, JWT claims checks, or complete DPoP verification. See
 [JOSE](../tutorials/jose.md) for shapes, reserved names, and bounds.
 
 ## Split the JWE decryption budget and replace symmetric wrapping
 
 The 1.x `timeout:` bounded the whole open. Keep it and add required `resolve_timeout:` and
-`unwrap_timeout:` . Each is 1 to 300,000 ms, and their sum must be strictly below `timeout` .
-Resolution and admission end at call start plus `resolve_timeout` ; each handle group's unwrap ends
-at its actual resolution completion plus `unwrap_timeout` . Content work ends at call start plus
-`timeout` .
+`unwrap_timeout:`. Each is 1 to 300,000 ms, and their sum must be strictly below `timeout`.
+Resolution and admission end at call start plus `resolve_timeout`; each handle group's unwrap ends
+at its actual resolution completion plus `unwrap_timeout`. Content work ends at call start plus
+`timeout`.
 
 | Unfinished phase | 2.0 reason / layer |
 | --- | --- |
@@ -218,7 +215,7 @@ supports RSA-OAEP, RSA-OAEP-256, A128KW, A256KW, and ECDH-ES (direct, +A128KW, +
 `dir` remain decryption-only, through matching unwrap handles created with `Local.new/3` or
 `Local.import/4` from existing material. RSA senders use public keys; ECDH senders use P-256, P-384,
 or X25519 public keys. `KeyManagement.wrap/4` supports only RSA-OAEP and AES-KW; agreement uses
-`KeyManagement.agree/4` . There is no GCMKW encryption fallback.
+`KeyManagement.agree/4`. There is no GCMKW encryption fallback.
 
 ```elixir
 {:ok, wrapping_handle} = RequestSeal.Custody.Local.generate({:jwe, "A256KW"}, [])
@@ -245,7 +242,7 @@ Batch items carry their own expected protected values. `{:ok, results}` is a fin
 per-item success or error tuples; it does not mean every item succeeded. Invalid policy, malformed
 outer input, aggregate limits, or missing finalization return one outer error with no list. No
 partial batch is returned. See
-[JOSE budgets and batch opens](../tutorials/jose.md#decryption-budgets-and-batch-opens) .
+[JOSE budgets and batch opens](../tutorials/jose.md#decryption-budgets-and-batch-opens).
 
 ## Migrate unwrap calls, results, and custom custodians
 
@@ -267,22 +264,22 @@ example_cek = <<0::128>>
 :ok = RequestSeal.Custody.release(wrapping_handle)
 ```
 
-Params are decoded before custody: `%{}` for RSA-OAEP, AES-KW, and `dir` ;
+Params are decoded before custody: `%{}` for RSA-OAEP, AES-KW, and `dir`;
 `%{iv: twelve_bytes, tag: sixteen_bytes}` for GCMKW;
 `%{epk: public_key, apu: bytes, apv: bytes, algorithm_id: id, key_bits: bits}` for ECDH-ES.
 `KeyManagement.unwrap/4` now uses these closed family params too, rather than an arbitrary decoded
 header. CEKs go straight from the holder to the receiving sink, bypassing custody runners. Direct
 unwrap callers receive raw CEKs and own their protection and subsequent content authentication.
 
-AES-KW custodians implement `wrap/4` and grant `:wrap` and/or `:unwrap` ; RSA, ECDH-ES, GCMKW, and
-`dir` handles grant only `:unwrap` . Custom custodians must propagate `Context` deadlines, owner
+AES-KW custodians implement `wrap/4` and grant `:wrap` and/or `:unwrap`; RSA, ECDH-ES, GCMKW, and
+`dir` handles grant only `:unwrap`. Custom custodians must propagate `Context` deadlines, owner
 cancellation, and bounded errors. See [key custody](../topics/security/key-custody.md) for
 availability checks and release rules.
 
 ## Generate and derive instead of exporting keys
 
-Replace application-side random key generation followed by `Local.new/3` with `Local.generate/2` .
-RSA requires `:bits` ; ECDH-ES requires `:curve` ; optional `:capabilities` narrows defaults.
+Replace application-side random key generation followed by `Local.new/3` with `Local.generate/2`.
+RSA requires `:bits`; ECDH-ES requires `:curve`; optional `:capabilities` narrows defaults.
 Optional `:timeout` bounds startup and generation, default 5,000 ms; choose a longer budget for
 RSA-4096 on loaded hosts. Imports remain available for existing keys.
 
@@ -297,11 +294,11 @@ complete runnable lifecycle, supported families, framing, and error rules.
 
 ## Select strict object content
 
-Binary JWE content remains the default, with `object: nil` . Replace manual decode-after-decrypt
+Binary JWE content remains the default, with `object: nil`. Replace manual decode-after-decrypt
 with `content: :object` when a JSON failure must expose no plaintext. Success adds `result.object`
-and retains authenticated `result.plaintext` ; failure returns only the decoder error. The option
+and retains authenticated `result.plaintext`; failure returns only the decoder error. The option
 applies to single and batch decryption. For standalone bytes, call
-`RequestSeal.JOSE.decode_object(bytes, max_bytes: limit)` .
+`RequestSeal.JOSE.decode_object(bytes, max_bytes: limit)`.
 
 ```elixir
 {:ok, %{"active" => true}} =
