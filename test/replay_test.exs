@@ -59,6 +59,7 @@ defmodule RequestSeal.ReplayTest do
     # Python hmac over the identity domain followed by the length-prefixed salt.
     assert {:ok, identity} = RequestSeal.Custody.identity(handle, salt: salt)
     assert identity.salt == salt
+
     assert Base.encode16(identity.value) ==
              ("3B5D139832B44581E2A24F889C4DD2D2" <> "A387B591CDFB11FB4BE61F5571F699C3")
 
@@ -89,10 +90,12 @@ defmodule RequestSeal.ReplayTest do
 
     # Python hashlib over the canonical RFC 7638 JWK or opaque value and the replay fields.
     assert {:ok, digest} = Commitment.key(profile, {:key, public}, nonce)
+
     assert Base.encode16(digest) ==
              ("0FAC128C20334A4ECD0EABB6921564A3" <> "6CEA94141A3992E48E4A228EFF1B9ECE")
 
     assert {:ok, digest} = Commitment.key(profile, {:key, opaque}, nonce)
+
     assert Base.encode16(digest) ==
              ("EBB38EB571F12493B3EF34672C66E809" <> "9FAA4158D11C3A8CF2EFE5EC9ECFD47A")
 
@@ -171,6 +174,7 @@ defmodule RequestSeal.ReplayTest do
     assert {:ok, extended} = Commitment.key(profile, scope, framed, :framed, "vectors")
     assert byte_size(extended) > 256
     assert :claimed = Replay.claim(ctx.store, claim("vectors", extended, expires), timeout: 1000)
+
     assert :already_claimed =
              Replay.claim(ctx.store, claim("vectors", extended, expires), timeout: 1000)
 

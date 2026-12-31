@@ -24,6 +24,7 @@ defmodule RequestSeal.FramedCryptoTest do
     {:ok, short} = Fingerprint.update(short, {4, ["pa", "th"]}, [])
     assert Fingerprint.finish(short) == Fingerprint.digest("projection v1", ["path"])
     assert "4:é:x" = Fingerprint.prefixed("é:x", format: :decimal, separator: ?:)
+
     assert {:ok, "é:x", "!"} =
              Fingerprint.read_prefixed("4:é:x!", 4, format: :decimal, separator: ?:)
 

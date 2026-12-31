@@ -91,11 +91,11 @@ With shared nonce replay, confirm all signers cover the intended scope and paylo
 they use the same unique nonce. For operation replay, require the same complete operation-defining
 coverage in every slot, including a checked Content-Digest for requests with bodies. Set the same schema
 in every slot for each structured operation field. Adding an optional signer cannot change the replay key
-of an otherwise accepted request. Each distinct slot clock is read once. Every freshness check uses the largest upper endpoint.
+of an otherwise accepted request.
 
-The verifier reads it once, after wire admission and applies each slot's freshness rules to the returned
-second or the upper endpoint of the returned interval. Any two signatures assigned together must be fresh
-at that instant under their slot policies.
+The verifier reads each distinct slot clock once, after wire admission, and applies every slot's
+freshness rules at the largest second or upper endpoint returned. Any two signatures assigned
+together must be fresh at that instant under their slot policies.
 
 Verification admits up to 128 eligible label-slot pairs. Construction checks required and bound slots,
 distinct counted units, and label and tag selectors to determine whether a satisfying assignment can fit

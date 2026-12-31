@@ -127,11 +127,11 @@ RequestSeal.WebBotAuth.verify(agent_request, once_policy)
 Callback replay accepts one selected signature. More than one returns `:unexpected_signature` at
 `:policy` before any claim. Library-built replay requires one shared scope and identity.
 
-For a library-built commitment, supply `identifier`, `scope`, `namespace`, `store`, `timeout`,
-and `retain_until`. Use `scope: :key` to share the claim across associations of the same verified
+For a library-built commitment, supply `identifier`, `scope`, `namespace`, `store` and `timeout`. Use `scope: :key` to share the claim across associations of the same verified
 key, or `scope: :principal` to use the attributed agent identifier or held-key thumbprint. Use
 `identifier: :nonce` for a nonce claim or `{:operation, identifiers}` for a claim over covered
-values required by the policy. The configured `retain_until` is the exclusive retention bound.
+values required by the policy. By default the claim is kept until no signature with that creation time
+could still be accepted. Set `retain_until` to fix an exclusive retention end instead.
 
 ## 2. Authenticate an agent URL
 
@@ -251,8 +251,9 @@ discovery. Published test keys reject by default.
 
 Nested signatures cover the inner Signature-Input and all inner components independently. `evidence`
 records inner labels, without implying delegation. Callback replay accepts one selected
-signature, so nested envelopes verify only with `replay: :not_required`; the claim runs after that
-signature passes and never includes its uncovered label. See [replay
+signature. A nested envelope therefore needs `replay: :not_required` or a library-built policy under
+which every selected signature shares one scope and identity. A claim runs after all signatures pass
+and never includes an uncovered label. See [replay
 protection](../topics/security/replay-protection.md).
 
 Held-key mode waives field presence only when the field is absent; a present dictionary still needs the

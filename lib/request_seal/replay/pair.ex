@@ -174,6 +174,7 @@ defmodule RequestSeal.Replay.Pair do
   defp sweep_result({:ok, first}, {:ok, second}), do: {:ok, first + second}
   defp sweep_result({:error, :externally_managed}, second), do: second
   defp sweep_result(first, {:error, :externally_managed}), do: first
+
   defp sweep_result(_, {:error, :indeterminate}),
     do: {:error, :indeterminate}
 

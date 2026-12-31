@@ -25,6 +25,8 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
     alias RequestSeal.Replay.{Claim, Error, Store}
 
     @context_size map_size(%Context{})
+    # AshOnetime bounds retention plus its one-second clock skew to a signed 32-bit integer.
+    @max_retained_seconds 2_147_483_646
     @type ref :: {module(), module(), binary(), binary()}
 
     @doc """
@@ -278,7 +280,7 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
       # Use whole seconds so a repeated claim derives the same cleanup deadline,
       # regardless of the fractional second at which it reaches PostgreSQL.
       issued_at = DateTime.truncate(now, :second)
-      max_age = claim.retain_until - DateTime.to_unix(issued_at)
+      max_age = min(claim.retain_until - DateTime.to_unix(issued_at), @max_retained_seconds)
 
       with true <- max_age > 0,
            {:ok, verified} <-

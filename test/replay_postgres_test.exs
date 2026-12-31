@@ -91,6 +91,7 @@ defmodule RequestSeal.ReplayPostgresTest do
     assert v.replay.claim.key == key
     assert {:ok, ^key} = Replay.key(signed, v, {:principal, "principal-1"}, replay.identifier)
     assert {:error, %{reason: :replayed}} = RequestSeal.verify(signed, p, label: "sig")
+
     assert {:ok, _} =
              RequestSeal.verify(signed, put_in(p.replay.namespace, "other"), label: "sig")
 
@@ -706,6 +707,7 @@ defmodule RequestSeal.ReplayPostgresTest do
       replay = policy.replay |> Map.delete(:commitment) |> Map.put(:scope, :key)
       policy = %{policy | replay: replay}
       pending_policy = put_in(policy.replay[:spend], :caller)
+
       assert {:ok, %{replay: %{claim: claim}}} =
                RequestSeal.verify(signed, pending_policy, label: "sig")
 

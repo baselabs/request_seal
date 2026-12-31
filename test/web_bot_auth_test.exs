@@ -764,6 +764,7 @@ defmodule RequestSeal.WebBotAuthTest do
     }
 
     message = request("directory")
+
     assert {:ok, %{replay: pending, signatures: signatures}} =
              WebBotAuth.verify(message, policy(replay: replay))
 

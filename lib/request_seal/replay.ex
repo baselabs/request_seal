@@ -249,18 +249,7 @@ defmodule RequestSeal.Replay do
     do: {:error, RequestSeal.Error.new(:retention_exceeded, :replay)}
 
   defp finish_retention(%{scope: _}, _, windows, lifetime) do
-    end_at =
-      Enum.max(Enum.map(windows, fn
-        %{created: created, max_age: age, skew: skew} when is_integer(age) ->
-          max_age_end = created + age + skew + 1
-          if lifetime, do: min(max_age_end, created + lifetime + skew), else: max_age_end
-
-        %{created: created, skew: skew} when is_integer(lifetime) ->
-          created + lifetime + skew
-
-        _ ->
-          @max_retention
-      end))
+    end_at = windows |> Enum.map(&policy_end(&1, lifetime)) |> Enum.max()
 
     if end_at <= @max_retention,
       do: {:ok, end_at},
@@ -268,6 +257,17 @@ defmodule RequestSeal.Replay do
   end
 
   defp finish_retention(_, minimum, _, _), do: {:ok, minimum}
+
+  defp policy_end(%{created: created, max_age: age, skew: skew}, lifetime)
+       when is_integer(age) do
+    max_age_end = created + age + skew + 1
+    if lifetime, do: min(max_age_end, created + lifetime + skew), else: max_age_end
+  end
+
+  defp policy_end(%{created: created, skew: skew}, lifetime) when is_integer(lifetime),
+    do: created + lifetime + skew
+
+  defp policy_end(_, _), do: @max_retention
 
   @doc """
   Derive the same replay key as a required principal- or credential-scoped policy.

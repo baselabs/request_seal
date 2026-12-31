@@ -118,6 +118,7 @@ defmodule RequestSeal.QuorumTest do
 
     policy = quorum(ctx, {:nonce, :shared}, slots)
     replay = Map.merge(policy.replay, %{scope: :principals, spend: :caller})
+
     assert {:ok, %{replay: pending}} =
              RequestSeal.verify_quorum(signed, %{policy | replay: replay}, [])
 
@@ -280,6 +281,7 @@ defmodule RequestSeal.QuorumTest do
 
     :atomics.put(clock_reads, 1, 0)
     distinct = put_in(distinct.replay[:spend], :caller)
+
     assert {:ok, %{assignments: assignments, replay: pending}} =
              RequestSeal.verify_quorum(intersecting, distinct, [])
 

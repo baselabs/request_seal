@@ -135,6 +135,7 @@ defmodule RequestSeal.Authentication do
             with {:ok, content} <- content do
               protect(fn ->
                 salt = Map.get(opts, :key_identity_salt, Map.get(policy, :key_identity_salt))
+
                 identity =
                   if salt != nil or supplied != nil or key_evidence?(policy, opts),
                     do: replay_identity(key, public, salt, supplied),
@@ -706,6 +707,7 @@ defmodule RequestSeal.Authentication do
       identity: Commitment.select(policy.identifier, params, components),
       profile: profile
     }
+
     claim(policy, facts, clock, freshness)
   end
 

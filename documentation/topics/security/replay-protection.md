@@ -311,8 +311,9 @@ same key for a verified message when its scope, identifier and encoding options 
 Library-built policies retain claims through the policy's acceptance window even when the first
 signature expires early. A max-age policy uses the signed creation time, max age and skew. Web Bot
 Auth also bounds retention by its maximum signature lifetime. For a generic policy with only a
-signed expiry, automatic retention uses the supported timestamp ceiling. Choose a fixed
-`:retain_until` when one operation must remain single use throughout an application-defined window.
+signed expiry, no window bounds the claim, so ordinary sweeps never remove it. AshOnetime keeps such
+a claim for its longest supported period, about 68 years. Set `max_age` or `:retain_until` to let
+claims expire. Choose a fixed `:retain_until` when one operation must remain single use throughout an application-defined window.
 Verification refuses signatures that could remain valid after that fixed end.
 
 A callback policy receives authenticated facts and returns 1 to 256 key bytes. Its retention ends

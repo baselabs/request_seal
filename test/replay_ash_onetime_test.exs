@@ -102,8 +102,17 @@ if Code.ensure_loaded?(AshOnetime.Transaction) do
                end)
 
       assert :already_claimed = Replay.claim(store(prefix, partition), c, timeout: 5_000)
+
       assert :claimed =
                Replay.claim(store(prefix, partition), %{c | namespace: "other"}, timeout: 5_000)
+    end
+
+    test "a claim without a practical end is retained and refuses a repeat", %{prefix: prefix} do
+      store = store(prefix, "open-ended")
+      c = %{claim() | retain_until: 253_402_300_799}
+
+      assert :claimed = Replay.claim(store, c, timeout: 5_000)
+      assert :already_claimed = Replay.claim(store, c, timeout: 5_000)
     end
 
     test "one pending spend wins and writes both managed stores", %{prefix: prefix} do

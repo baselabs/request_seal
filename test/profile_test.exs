@@ -373,6 +373,7 @@ defmodule RequestSeal.ProfileTest do
     assert {:error, %{reason: :replayed}} = RequestSeal.Replay.spend(verification.replay)
 
     framed = put_in(policy.replay[:encoding], :framed)
+
     assert {:ok, verification} =
              Profile.verify_label(message, framed, "s", input, signatures["s"], profile)
 
@@ -383,6 +384,7 @@ defmodule RequestSeal.ProfileTest do
         24::32, "principal", 11::32, "principal-1", 21::32, "nonce", 12::32, "vector-nonce">>
 
     assert verification.replay.claim.key == expected
+
     assert {:ok, ^expected} =
              RequestSeal.Replay.key(message, verification, principal, :nonce,
                encoding: :framed,

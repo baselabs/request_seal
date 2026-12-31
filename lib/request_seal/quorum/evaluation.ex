@@ -195,8 +195,10 @@ defmodule RequestSeal.Quorum.Evaluation do
   end
 
   defp identity_vertex(%KeyIdentity{kind: :public, value: material}), do: {:public, material}
+
   defp identity_vertex(%KeyIdentity{kind: :symmetric, value: value, salt: salt}),
     do: {:symmetric, salt, value}
+
   defp identity_vertex(_), do: :unknown
 
   defp assignments_by_slot(records, quorum, state) do
