@@ -74,7 +74,7 @@ test('nested signatures of one key and nonce spend one claim, and a stripped cop
   // Two agent locations are two principals, even with one key.
   rejection(await Seal.WebBotAuth.verify(nested, policy({replay: replay({scope: 'principal'})})), 'ambiguous_replay_scope');
   const commitment = (facts: Seal.WebBotAuthReplayFacts) => Seal.ok(text(facts.identifier));
-  const {scope: _scope, ...callback} = {...replay(), commitment};
+  const {scope: _scope, identifier: _identifier, ...callback} = {...replay(), commitment};
   rejection(await Seal.WebBotAuth.verify(nested, policy({replay: callback})), 'unexpected_signature');
   assert.equal(claims.length, 0);
 });

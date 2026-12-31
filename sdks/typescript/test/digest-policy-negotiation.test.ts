@@ -50,7 +50,7 @@ test('replay commitment rejects accessors and captures own callable values', () 
   const rejected = api.Policy.create(attrs); assert.equal(rejected.ok, false); assert.equal(!rejected.ok && rejected.error.reason, 'invalid_policy'); assert.equal(reads, 0);
   const plain = {...replay, commitment: callback};
   const policy = value(api.Policy.create({...attrs, replay: plain})); plain.commitment = () => api.ok(new Uint8Array([3]));
-  assert.notEqual(policy.replay, 'not_required'); if (policy.replay !== 'not_required') assert.equal(policy.replay.commitment, callback);
+  assert.ok(policy.replay !== 'not_required' && 'commitment' in policy.replay); assert.equal(policy.replay.commitment, callback);
 });
 test('negotiation accepts callable arities, bound signers, and branded handles', async () => {
   const handle = value(await api.Custody.local('hmac-sha256', {hmac: crypto.getRandomValues(new Uint8Array(32))}));

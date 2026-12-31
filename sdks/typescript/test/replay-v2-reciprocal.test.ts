@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {Claim, Replay, withDeadline, type Result} from '../src/index.ts';
+import {readFile} from 'node:fs/promises';
+import {Claim, Custody, Message, Policy, Profile, PublicKey, Replay, WebBotAuth, ok, sign, verify, withDeadline, type Message as HttpMessage, type ReplayClaim, type ReplayStore, type Result} from '../src/index.ts';
 import {createStore, ddl, ddlIndex} from '../src/replay/postgres.ts';
 import {cleanupReplay} from './support/replay-cleanup.ts';
 import {requireHex, spawnPeer} from './support/peer-process.ts';
+import {framedKey, join, lp, nonce as nonceIdentity, principal, text} from './support/replay-frames.ts';
 
 function value<T>(result: Result<T>): T {assert.ok(result.ok, JSON.stringify(result)); return result.value;}
 const context = () => value(withDeadline({timeoutMs: 10000}));
@@ -89,4 +91,165 @@ for (const owner of ['typescript', 'elixir'] as const) test(`shared PostgreSQL t
     assert.equal(await process.waitExit(5000), 0);
   } catch (error) {bodyFailed = true; throw error;}
   finally {await cleanupReplay({...(peer ? {peer} : {}), control, claimant, db, table, bodyFailed});}
+});
+
+const now = 1735689600, components = '("@method" "@authority" "x-note")', operation = ['"@method"', '"x-note"'];
+type Fields = readonly (readonly [string, string])[];
+type Selection = Readonly<{
+  profile: 'rfc9421' | 'web_bot_auth' | 'extension'; scope: 'key' | 'principal' | 'credential';
+  identifier: 'nonce' | 'operation'; encoding: 'digest' | 'framed'; namespace: Uint8Array; revision?: string | number;
+}>;
+const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex');
+const requestWith = async (fields: Fields) => value(await Message.request('GET', 'https://example.com/orders', fields, ''));
+const fieldsOf = (message: HttpMessage): Fields => message.fields.map(field => [field.name, Buffer.from(field.value).toString('latin1')] as const);
+
+/** Sign and verify with this library under the choices that exchange.exs also applies. */
+async function signedPeer() {
+  // Published RFC 9421 Appendix B.1.4 test key.
+  const pem = (name: string) => readFile(`conformance/sources/rfc9421/keys/${name}.pem`, 'utf8');
+  const handle = value(await Custody.local('ed25519', await pem('ed25519_private')));
+  const key = value(await PublicKey.import(await pem('ed25519_public'), 'pem'));
+  return {
+    release: () => handle.release(),
+    async sign(profile: Selection['profile'], fields: Fields, nonce: string): Promise<Fields> {
+      const message = await requestWith(fields);
+      return fieldsOf(value(profile === 'web_bot_auth'
+        ? await WebBotAuth.sign(message, {label: 's', agent: {location: 'https://signature-agent.test', type: 'directory'}, key,
+          algorithm: 'ed25519', created: now, expires: now + 60, nonce, components}, handle)
+        : await sign(message, {label: 's', algorithm: 'ed25519', signatureInput: `${components};created=${now};expires=${now + 60};nonce="${nonce}"`}, handle)));
+    },
+    async verify(selection: Selection, fields: Fields, store: ReplayStore): Promise<string> {
+      const {profile, scope, identifier, encoding, namespace, revision} = selection, message = await requestWith(fields);
+      const facts = scope === 'credential' ? {credentialId: 'credential-1', issuedFor: 'orders'}
+        : scope === 'principal' && profile !== 'web_bot_auth' ? {replayScope: {principal: 'principal-1'}} : {};
+      const keyResolver = () => ok({algorithm: 'ed25519', key, ...facts});
+      const shared = {
+        algorithms: ['ed25519'], components, content: 'not_required', ...(scope === 'credential' ? {requireIssuedFor: 'orders'} : {}),
+        replay: {scope, identifier: identifier === 'nonce' ? 'nonce' : {operation}, encoding, namespace, store, timeoutMs: 5000},
+      };
+      const freshness = {clock: () => now, maxAge: 60, skew: 0};
+      let result: Result<unknown>;
+      if (profile === 'web_bot_auth') {
+        result = await WebBotAuth.verify(message, value(WebBotAuth.Policy.create({
+          ...shared, freshness, agents: () => ({ok: false}), cache: null, unresolved: {heldKeys: keyResolver}, testKeys: 'allow',
+        })));
+      } else {
+        const policy = value(Policy.create({...shared, freshness: {...freshness, requireExpires: true}, keyResolver}));
+        if (profile === 'rfc9421') result = await verify(message, policy, {label: 's'});
+        else {
+          const [inputs, signatures] = value(Profile.dictionaries(message, 16));
+          result = await Profile.verifyLabel(message, policy, 's', inputs[0]![1], signatures.s, {name: ['test_pkg', 'orders'], revision} as unknown);
+        }
+      }
+      return result.ok ? 'accepted' : result.error.reason;
+    },
+  };
+}
+
+test('signed requests spend one claim across TypeScript and Elixir 2.0.0', {timeout: 120000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
+  const url = process.env.REQUESTSEAL_REPLAY_PG_URL;
+  assert.ok(url, 'The reciprocal qualification job requires PostgreSQL');
+  const {pool, query} = await import('../interop/replay/pg.mjs');
+  const db = pool(url), table = 'signed_v2_' + crypto.randomUUID().replaceAll('-', '');
+  const control = await db.connect(), claimant = await db.connect();
+  let peer: ReturnType<typeof spawnPeer> | undefined;
+  let local: Awaited<ReturnType<typeof signedPeer>> | undefined;
+  let bodyFailed = false;
+  try {
+    await requireHex({cwd, signal: t.signal});
+    const typescript = local = await signedPeer();
+    const child = spawnPeer('mix', ['run', '--no-compile', '--no-deps-check', 'exchange.exs', table, 'elixir'], {cwd, signal: t.signal});
+    peer = child;
+    await child.waitLine(line => line === 'READY=2.0.0', 15000);
+    const send = async (request: Record<string, unknown>): Promise<unknown> => {
+      const answer = child.waitLine(line => line.startsWith('RESULT='), 10000);
+      child.write(JSON.stringify(request) + '\n');
+      return JSON.parse((await answer).slice('RESULT='.length));
+    };
+    const elixirVerify = (selection: Selection, fields: Fields, extra: object = {}) =>
+      send({operation: 'verify', ...selection, namespace: hex(selection.namespace), fields, ...extra});
+    const claims: ReplayClaim[] = [];
+    const recording = (store: ReplayStore): ReplayStore =>
+      ({...store, claim: (claim, c) => {claims.push(claim); return store.claim(claim, c);}});
+    const store = recording(value(createStore({table, query: query(db)})));
+    const rows = async (namespace: Uint8Array) => (await control.query(
+      `SELECT encode(namespace,'hex') AS namespace, encode(key,'hex') AS key, retain_until::text AS end FROM "${table}" WHERE namespace = decode($1,'hex') ORDER BY key`, [hex(namespace)])).rows;
+    let sequence = 0;
+    const fresh = () => ({
+      nonce: `nonce-${++sequence}`, namespace: crypto.getRandomValues(new Uint8Array(8)),
+      // The long value makes every framed operation key longer than a caller key.
+      unsigned: [['X-Note', `${sequence} ${'n'.repeat(256)}`]] as const,
+    });
+    const signedBy = async (signer: 'typescript' | 'elixir', profile: Selection['profile'], unsigned: Fields, nonce: string) =>
+      signer === 'typescript' ? typescript.sign(profile, unsigned, nonce) : await send({operation: 'sign', profile, nonce, fields: unsigned}) as Fields;
+
+    for (const profile of ['rfc9421', 'web_bot_auth', 'extension'] as const)
+      for (const scope of ['key', 'principal', 'credential'] as const)
+        for (const identifier of ['nonce', 'operation'] as const)
+          for (const encoding of ['digest', 'framed'] as const)
+            for (const signer of ['typescript', 'elixir'] as const) {
+              const {nonce, namespace, unsigned} = fresh(), name = [profile, scope, identifier, encoding, signer].join(' ');
+              const selection = {profile, scope, identifier, encoding, namespace, revision: 'v1'};
+              const fields = await signedBy(signer, profile, unsigned, nonce);
+              claims.length = 0;
+              // The library that did not sign the request accepts it; its signer then refuses the replay.
+              const outcomes = signer === 'typescript'
+                ? [await elixirVerify(selection, fields), await typescript.verify(selection, fields, store)]
+                : [await typescript.verify(selection, fields, store), await elixirVerify(selection, fields)];
+              assert.deepEqual(outcomes, ['accepted', 'replayed'], name);
+              assert.equal(claims.length, 1, name);
+              const claim = claims[0]!;
+              assert.deepEqual(await rows(namespace), [{namespace: hex(claim.namespace), key: hex(claim.key), end: String(claim.retainUntil)}], name);
+              if (encoding === 'digest') assert.equal(claim.key.length, 32, name);
+              else if (identifier === 'operation') assert.ok(claim.key.length > 256, name);
+            }
+
+    // An Elixir atom revision is another member type; an integer revision is the same in both.
+    {
+      const {nonce, namespace, unsigned} = fresh();
+      const selection = {profile: 'extension', scope: 'principal', identifier: 'nonce', encoding: 'framed', namespace, revision: 'v1'} as const;
+      const fields = await signedBy('typescript', 'extension', unsigned, nonce);
+      const frame = (tag: number, revision: string) => framedKey(namespace,
+        join(text('extension'), lp('test_pkg'), lp('orders'), lp(Uint8Array.of(0)), lp(join(Uint8Array.of(tag), text(revision)))), principal('principal-1'), nonceIdentity(nonce));
+      assert.equal(await elixirVerify(selection, fields, {atom_revision: true}), 'accepted');
+      assert.equal(await typescript.verify(selection, fields, store), 'accepted');
+      assert.equal(await elixirVerify(selection, fields), 'replayed');
+      assert.deepEqual((await rows(namespace)).map(row => row.key).sort(), [hex(frame(1, 'v1')), hex(frame(2, 'v1'))].sort());
+      assert.equal(await elixirVerify({...selection, revision: 7}, fields), 'accepted');
+      assert.equal(await typescript.verify({...selection, revision: 7}, fields, store), 'replayed');
+      assert.ok((await rows(namespace)).some(row => row.key === hex(frame(3, '7'))));
+    }
+
+    const barrier = crypto.getRandomValues(new Uint32Array(1))[0]! & 0x7fffffff;
+    const locked = value(createStore({table, query: async (sql: string, params: readonly string[]) => {
+      await claimant.query('SELECT pg_advisory_lock_shared($1)', [barrier]);
+      try {return (await claimant.query(sql, params)).rowCount;}
+      finally {await claimant.query('SELECT pg_advisory_unlock_shared($1)', [barrier]);}
+    }}));
+    for (const signer of ['typescript', 'elixir'] as const) for (const encoding of ['digest', 'framed'] as const) {
+      const {nonce, namespace, unsigned} = fresh();
+      const selection = {profile: 'rfc9421', scope: 'key', identifier: 'operation', encoding, namespace} as const;
+      const fields = await signedBy(signer, 'rfc9421', unsigned, nonce);
+      await control.query('SELECT pg_advisory_lock($1)', [barrier]);
+      const outcomes = Promise.allSettled([typescript.verify(selection, fields, locked), elixirVerify(selection, fields, {barrier})]);
+      let blocked = 0;
+      try {
+        const deadline = performance.now() + 4000;
+        while (blocked !== 2 && performance.now() < deadline) {
+          blocked = (await control.query("SELECT pid FROM pg_locks WHERE locktype='advisory' AND classid=0 AND objid=$1 AND NOT granted", [barrier])).rowCount;
+          if (blocked !== 2) await delay(10);
+        }
+      } finally {await control.query('SELECT pg_advisory_unlock($1)', [barrier]);}
+      const settled = await outcomes;
+      assert.equal(blocked, 2);
+      assert.deepEqual(settled.map(outcome => outcome.status === 'fulfilled' ? outcome.value : String(outcome.reason)).sort(), ['accepted', 'replayed']);
+      assert.equal((await rows(namespace)).length, 1);
+    }
+    child.end();
+    assert.equal(await child.waitExit(5000), 0);
+  } catch (error) {bodyFailed = true; throw error;}
+  finally {
+    await local?.release();
+    await cleanupReplay({...(peer ? {peer} : {}), control, claimant, db, table, bodyFailed});
+  }
 });
