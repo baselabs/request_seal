@@ -10,6 +10,7 @@ defmodule RequestSeal.AshTest do
     Message,
     Policy,
     PublicKey,
+    Service,
     TransportFacts
   }
 
@@ -66,6 +67,46 @@ defmodule RequestSeal.AshTest do
     assert Ash.Scope.ToOpts.get_context(scope) == {:ok, scope.context}
     assert Ash.Scope.ToOpts.get_authorize?(scope) == {:ok, true}
     assert Ash.Scope.ToOpts.get_tracer(scope) == :error
+  end
+
+  test "an admitted service principal remains subject to Ash policies" do
+    origin = "https://service.example.test"
+    now = 1_700_000_000
+    {:ok, handle} = Custody.Local.generate("ed25519", [])
+    {:ok, key} = Custody.public_key(handle)
+    {:ok, message} = Message.request("GET", origin <> "/records", [], "")
+    spec = %{origin: origin, keyid: "reader-key", idempotency_key: nil}
+    {:ok, signed} = Service.sign(message, spec, handle, clock: fn -> now end)
+    assert :ok = Custody.release(handle)
+
+    {:ok, policy} =
+      Service.Policy.new(%{
+        origin: origin,
+        key_resolver: fn %{keyid: "reader-key"} -> {:ok, %{key: key, principal: "reader"}} end,
+        freshness: %{clock: fn -> now end, skew: 0},
+        replay: :not_required,
+        test_keys: :reject
+      })
+
+    assert {:ok, verification} = Service.verify(signed, policy)
+
+    binding = %{
+      profiles: [{:baselabs, :service}],
+      actor: fn %{value: "reader"} -> {:ok, %{role: :reader, tenant: "a"}} end,
+      tenant: {:value, "a"},
+      unattributed: :reject
+    }
+
+    malformed = %{verification | profile: Map.put(verification.profile, :details, %{})}
+    error(RequestSeal.Ash.scope(malformed, binding), :invalid_verification)
+    unlisted = Map.delete(binding, :profiles)
+    error(RequestSeal.Ash.scope(verification, unlisted), :invalid_verification)
+
+    assert {:ok, scope} = RequestSeal.Ash.scope(verification, binding)
+    row = seed("a")
+    assert {:ok, [%{id: id}]} = Ash.read(Record, scope: scope)
+    assert id == row.id
+    assert {:error, %Ash.Error.Forbidden{}} = Ash.destroy(row, scope: scope)
   end
 
   test "unattributed signatures never call identity callbacks and remain anonymous or reject" do
