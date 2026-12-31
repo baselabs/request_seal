@@ -4,7 +4,7 @@
 
 ### Added
 
-- Verify a quorum of HTTP signatures with one replay claim for the operation.
+- Verify a quorum of HTTP signatures with an optional replay claim and a verdict that identifies selected signatures, slots, and failed checks.
 - Verify HTTP, Web Bot Auth, and quorum signatures before spending the resulting replay claim with `RequestSeal.Replay.spend/1`.
 - Build digest or framed nonce and operation replay keys from verified scopes.
 - Derive salted symmetric key identity tags inside custody.

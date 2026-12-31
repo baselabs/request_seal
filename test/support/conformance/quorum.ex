@@ -54,22 +54,24 @@ defmodule RequestSeal.Conformance.Quorum do
 
     slots =
       Enum.map(input["slots"], fn slot ->
-        %{"id" => id, "keyid" => keyid, "required" => required} = slot
+        %{"id" => id, "required" => required} = slot
+        keyid = slot["keyid"]
 
         {:ok, policy} =
           Policy.new(%{
             algorithms: ["hmac-sha256"],
             components: input["components"],
-            key_resolver: fn
-              %{keyid: ^keyid} ->
-                {:ok, %{key: Map.fetch!(handles, keyid), algorithm: "hmac-sha256"}}
-
-              _ ->
-                :error
+            key_resolver: fn %{keyid: presented} ->
+              with true <- keyid == nil or presented == keyid,
+                   {:ok, handle} <- Map.fetch(handles, presented) do
+                {:ok, %{key: handle, algorithm: "hmac-sha256"}}
+              else
+                _ -> :error
+              end
             end,
             content: :not_required,
             field_schemas: Map.merge(schemas(slot["flags_schema"]), nested_schemas),
-            freshness: %{clock: clock, max_age: 120, skew: 0, require_expires: true},
+            freshness: freshness(slot, clock),
             replay: :not_required
           })
 
@@ -81,12 +83,6 @@ defmodule RequestSeal.Conformance.Quorum do
           attrs -> Map.put(attrs, key, slot[name])
         end
       end)
-
-    identifier =
-      case input["identifier"] do
-        "shared_nonce" -> {:nonce, :shared}
-        %{"operation" => ids} -> {:operation, ids}
-      end
 
     mode =
       case input["mode"] do
@@ -101,16 +97,9 @@ defmodule RequestSeal.Conformance.Quorum do
         unit: if(input["unit"] == "principal", do: :principal, else: :key),
         slots: slots,
         bindings: bindings,
-        unexpected: :reject,
-        invalid: :reject,
-        replay: %{
-          identifier: identifier,
-          scope: :namespace,
-          namespace: "corpus",
-          store: Replay.ETS.store(pid),
-          timeout: 1000,
-          retain_until: Conformance.int(input["retain_until"])
-        }
+        unexpected: handling(input["unexpected"]),
+        invalid: handling(input["invalid"]),
+        replay: replay(input, pid)
       })
 
     for cutoff <- List.wrap(input["sweep_before"]) do
@@ -129,34 +118,99 @@ defmodule RequestSeal.Conformance.Quorum do
     end
   end
 
+  defp handling("ignore"), do: :ignore
+  defp handling(nil), do: :reject
+
+  defp freshness(%{"freshness" => "not_evaluated"}, _clock), do: :not_evaluated
+
+  defp freshness(_, clock), do: %{clock: clock, max_age: 120, skew: 0, require_expires: true}
+
+  defp replay(%{"identifier" => "not_required"}, _), do: :not_required
+
+  defp replay(input, pid) do
+    identifier =
+      case input["identifier"] do
+        "shared_nonce" -> {:nonce, :shared}
+        %{"operation" => ids} -> {:operation, ids}
+      end
+
+    %{
+      identifier: identifier,
+      scope: :namespace,
+      namespace: "corpus",
+      store: Replay.ETS.store(pid),
+      timeout: 1000,
+      retain_until: Conformance.int(input["retain_until"])
+    }
+  end
+
   defp verdict(root, input, policy, table) do
     result = RequestSeal.verify_quorum(Surfaces.message(root, input["message"]), policy, [])
 
     case result do
       {:ok, verdict} ->
-        [{{:claim, "corpus", commitment}, retain_until}] = rows(table)
-
         facts = %{
           "count" => %{"int" => Integer.to_string(verdict.count)},
-          "slots" =>
-            verdict.assignments |> Map.keys() |> Enum.map(&Atom.to_string/1) |> Enum.sort(),
-          "commitment" => Conformance.b64(commitment),
-          "retain_until" => %{"int" => Integer.to_string(retain_until)}
+          "slots" => verdict.satisfied |> Enum.map(&Atom.to_string/1) |> Enum.sort(),
+          "qualifying" =>
+            Enum.map(verdict.qualifying, fn fact ->
+              %{label: label} = Map.fetch!(verdict.signatures, fact.label)
+              %{"label" => label, "slot" => Atom.to_string(fact.slot)}
+            end),
+          "nonqualifying" => Enum.map(verdict.nonqualifying, &failure/1)
         }
 
-        case input["retry"] do
-          nil ->
-            {:ok, facts}
-
-          retry ->
-            {:error, error} = RequestSeal.verify_quorum(Surfaces.message(root, retry), policy, [])
-            [{{:claim, "corpus", ^commitment}, ^retain_until}] = rows(table)
-            {:ok, Map.put(facts, "retry_rule_id", Conformance.rule_id(error))}
-        end
+        {:ok, replay_facts(root, input, policy, table, verdict, facts)}
 
       {:error, _} = error ->
         [] = rows(table)
         error
+    end
+  end
+
+  defp failure(fact) do
+    %{
+      "label" => fact.label,
+      "slot" => if(fact.slot, do: Atom.to_string(fact.slot)),
+      "reason" => Atom.to_string(fact.reason),
+      "layer" => Atom.to_string(fact.layer)
+    }
+  end
+
+  defp replay_facts(root, input, policy, table, %{replay: :not_required} = verdict, facts) do
+    facts = Map.put(facts, "replay", "not_required")
+
+    facts =
+      case input["retry"] do
+        nil ->
+          facts
+
+        retry ->
+          {:ok, ^verdict} = RequestSeal.verify_quorum(Surfaces.message(root, retry), policy, [])
+          Map.put(facts, "retry", "accepted")
+      end
+
+    [] = rows(table)
+    facts
+  end
+
+  defp replay_facts(root, input, policy, table, %{replay: %Replay.Receipt{}}, facts) do
+    [{{:claim, "corpus", commitment}, retain_until}] = rows(table)
+
+    facts =
+      Map.merge(facts, %{
+        "commitment" => Conformance.b64(commitment),
+        "retain_until" => %{"int" => Integer.to_string(retain_until)}
+      })
+
+    case input["retry"] do
+      nil ->
+        facts
+
+      retry ->
+        {:error, error} = RequestSeal.verify_quorum(Surfaces.message(root, retry), policy, [])
+        [{{:claim, "corpus", ^commitment}, ^retain_until}] = rows(table)
+        Map.put(facts, "retry_rule_id", Conformance.rule_id(error))
     end
   end
 

@@ -57,50 +57,50 @@
   },
   {
     "file": "lib/request_seal/authentication.ex",
-    "line": 493,
+    "line": 496,
     "expression": "invalid",
     "kind": "core",
     "allows": [
       "invalid_signature_field",
       "invalid_signature_input"
     ],
-    "comment": "lib/request_seal/authentication.ex:493: dictionary_entries/4 line 397 selects the invalid reason from the signature field name."
+    "comment": "lib/request_seal/authentication.ex:496: dictionary_entries/4 line 397 selects the invalid reason from the signature field name."
   },
   {
     "file": "lib/request_seal/authentication.ex",
-    "line": 500,
+    "line": 503,
     "expression": "missing",
     "kind": "core",
     "allows": [
       "missing_signature",
       "missing_signature_input"
     ],
-    "comment": "lib/request_seal/authentication.ex:500: dictionary_entries/4 line 396 selects the missing reason from the signature field name."
+    "comment": "lib/request_seal/authentication.ex:503: dictionary_entries/4 line 396 selects the missing reason from the signature field name."
   },
   {
     "file": "lib/request_seal/authentication.ex",
-    "line": 513,
+    "line": 516,
     "expression": "invalid",
     "kind": "core",
     "allows": [
       "invalid_signature_field",
       "invalid_signature_input"
     ],
-    "comment": "lib/request_seal/authentication.ex:513: dictionary_entries/4 line 397 selects the invalid reason from the signature field name."
+    "comment": "lib/request_seal/authentication.ex:516: dictionary_entries/4 line 397 selects the invalid reason from the signature field name."
   },
   {
     "file": "lib/request_seal/authentication.ex",
-    "line": 683,
+    "line": 686,
     "expression": "reason",
     "kind": "core",
     "allows": [
       "invalid_clock"
     ],
-    "comment": "lib/request_seal/authentication.ex:683: Forwards the bounded Freshness clock error."
+    "comment": "lib/request_seal/authentication.ex:686: Forwards the bounded Freshness clock error."
   },
   {
     "file": "lib/request_seal/authentication.ex",
-    "line": 690,
+    "line": 695,
     "expression": "reason",
     "kind": "core",
     "allows": [
@@ -110,39 +110,39 @@
       "missing_expires",
       "too_old"
     ],
-    "comment": "lib/request_seal/authentication.ex:690: Forwards the closed Freshness endpoint errors."
+    "comment": "lib/request_seal/authentication.ex:695: Forwards the closed Freshness endpoint errors."
   },
   {
     "file": "lib/request_seal/authentication.ex",
-    "line": 864,
+    "line": 869,
     "expression": "reason",
     "kind": "core",
     "allows": [],
-    "comment": "lib/request_seal/authentication.ex:864: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/authentication.ex:869: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/authentication.ex",
-    "line": 866,
+    "line": 871,
     "expression": "reason",
     "kind": "core",
     "allows": [],
-    "comment": "lib/request_seal/authentication.ex:866: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/authentication.ex:871: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/authentication.ex",
-    "line": 870,
+    "line": 875,
     "expression": "reason",
     "kind": "core",
     "allows": [],
-    "comment": "lib/request_seal/authentication.ex:870: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/authentication.ex:875: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/authentication.ex",
-    "line": 892,
+    "line": 897,
     "expression": "reason",
     "kind": "core",
     "allows": [],
-    "comment": "lib/request_seal/authentication.ex:892: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/authentication.ex:897: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/crypto/support.ex",
@@ -711,19 +711,19 @@
   },
   {
     "file": "lib/request_seal/quorum/evaluation.ex",
-    "line": 519,
+    "line": 647,
     "expression": "reason",
     "kind": "core",
     "allows": [],
-    "comment": "lib/request_seal/quorum/evaluation.ex:519: Wraps the bounded quorum reason from local call sites."
+    "comment": "lib/request_seal/quorum/evaluation.ex:647: Wraps the bounded quorum reason from local call sites."
   },
   {
     "file": "lib/request_seal/quorum/evaluation.ex",
-    "line": 520,
+    "line": 648,
     "expression": "reason",
     "kind": "core",
     "allows": [],
-    "comment": "lib/request_seal/quorum/evaluation.ex:520: Wraps the bounded quorum reason from local call sites."
+    "comment": "lib/request_seal/quorum/evaluation.ex:648: Wraps the bounded quorum reason from local call sites."
   },
   {
     "file": "lib/request_seal/replay.ex",

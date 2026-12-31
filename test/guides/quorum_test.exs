@@ -54,7 +54,8 @@ defmodule RequestSeal.GuideQuorumTest do
           }
         })
 
-      {:ok, %Quorum.Verification{count: 2}} = RequestSeal.verify_quorum(signed, quorum, [])
+      {:ok, %Quorum.Verification{count: 2} = verdict} = RequestSeal.verify_quorum(signed, quorum, [])
+      [%{label: "review", slot: :review}, %{label: "build", slot: :build}] = verdict.qualifying
       {:error, %RequestSeal.Error{reason: :replayed}} =
         RequestSeal.verify_quorum(signed, quorum, [])
       Enum.each(handles, fn handle -> :ok = Custody.Local.release(handle) end)

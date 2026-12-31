@@ -206,7 +206,10 @@ defmodule RequestSeal.Authentication do
   defp quorum_evidence(verification, identity, components, %{quorum_replay: identifier}) do
     case identity do
       {:ok, identity} ->
-        selected = Commitment.select(identifier, verification.signature.parameters, components)
+        selected =
+          if identifier != :not_required,
+            do: Commitment.select(identifier, verification.signature.parameters, components)
+
         {:ok, {verification, identity, selected}}
 
       {:error, _} ->
@@ -683,6 +686,8 @@ defmodule RequestSeal.Authentication do
       {:error, reason} -> fail(reason, :freshness)
     end
   end
+
+  defp freshness(_, :not_evaluated, _), do: :not_evaluated
 
   defp freshness(params, policy, interval) do
     case Freshness.check(params, policy, interval) do

@@ -98,11 +98,12 @@ defmodule RequestSeal.Error do
     callback faults, returns :error, malformed data, or a nil actor),
     `:tenant_unbound` (tenant callback faults, returns :error, or malformed data),
     or `:scope_unbound` (the connection has no accepted signed-path scope).
-  * `:quorum`: `:deadline` (cooperative deadline elapsed), `:quorum_not_met`
+  * `:quorum`: `:deadline` (evaluation deadline elapsed), `:quorum_not_met`
     (required slots or counting threshold unsatisfied), `:binding_unsatisfied`
     (required slots can be filled but bindings cannot), `:nonqualifying_signature`
-    (selected label fails all eligible slots), `:unexpected_signature` (unselected label),
-    and `:ambiguous_key_identity` (required slot has only unknown key identities).
+    (label fails all eligible slots, with a slot failure reason in `detail`),
+    `:unexpected_signature` (no slot selects the label), and `:ambiguous_key_identity`
+    (every verified candidate for a required slot is excluded by the identity rules).
   * `:replay`: `:replay_identity_mismatch` (qualifying candidates lack one shared identity),
     `:ambiguous_replay_scope` (missing or invalid trusted scope),
     `:missing_replay_identifier` (absent or unusable authenticated nonce or operation),

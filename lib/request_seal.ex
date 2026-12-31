@@ -12,8 +12,8 @@ defmodule RequestSeal do
   `:not_evaluated`. Required replay derives a library commitment or invokes
   the configured callback after validation. The replay policy selects when
   to make the atomic claim.
-  Use `verify_quorum/3` for an explicit multi-signature verdict with one
-  assignment-independent replay claim.
+  Use `verify_quorum/3` for a multi-signature verdict and, when configured,
+  one assignment-independent replay claim.
 
   `RequestSeal.Custody` supplies algorithm-bound `RequestSeal.KeyHandle` capabilities,
   local OTP private-key import, symmetric-secret verification, and an optional
@@ -223,24 +223,28 @@ defmodule RequestSeal do
   end
 
   @doc """
-  Verify a configured RFC 9421 quorum and derive one composite replay claim.
+  Verify a configured RFC 9421 quorum and return the selected signatures and
+  failed slot checks in a `RequestSeal.Quorum.Verification`.
 
-  Each candidate passes its slot policy at the same trusted freshness instant. The verdict counts
-  distinct configured units and enforces required slots and bindings. Every
-  verified candidate must agree on the composite replay identity. The claim
-  excludes signature labels, key IDs, signature bytes and the selected set.
-  The default spends the claim atomically. With `spend: :caller`, pass the
-  pending claim in the result's `replay` field to `RequestSeal.Replay.spend/1`.
-  Claim refusals return a `RequestSeal.Error` at layer `:replay`.
+  The verdict counts distinct configured units and enforces required slots and
+  bindings. Every slot that evaluates freshness uses the same trusted instant.
+  With `replay: :not_required`, no store is called. Otherwise every verified
+  candidate must agree on one replay identity that excludes labels, key IDs,
+  signature bytes and the selected set. Verification spends the claim atomically
+  by default. With `spend: :caller`, pass the pending claim in the result's
+  `replay` field to `RequestSeal.Replay.spend/1`. Claim refusals return a
+  `RequestSeal.Error` at layer `:replay`.
 
   Pass optional `:accept_signature` requests from `RequestSeal.AcceptSignature`
   to check their label, coverage and signed parameters before claiming.
   The optional `:deadline` is an absolute monotonic millisecond time. It
   bounds verification, including callbacks, assignment, and the store call.
-  When omitted, verification uses the quorum replay policy's `:timeout`.
+  When omitted, verification uses the quorum replay policy's `:timeout` or
+  5,000 milliseconds when replay is `:not_required`.
   A remaining interval above 4,294,967,295 milliseconds returns `:invalid_options`.
-  Verification admits at most 128 eligible label-slot checks. Assignment has
-  a 16,384-unit work cap. Results establish no application authorization.
+  Verification admits up to 128 eligible label-slot checks with replay, or up
+  to 64 labels across 16 slots without it. Assignment has a 16,384-unit work
+  cap. The application owns authorization.
   """
   @spec verify_quorum(Message.t(), RequestSeal.Quorum.t(), keyword()) ::
           {:ok, RequestSeal.Quorum.Verification.t()} | {:error, Error.t()}

@@ -16,24 +16,15 @@ defmodule RequestSeal.Quorum.Evaluation do
   alias RequestSeal.Quorum.Verification
 
   @work_budget 16_384
+  @default_timeout 5_000
 
   def verify(message, quorum, opts) do
     protect(fn ->
       {deadline, requests} = options(opts)
       ensure(Quorum.valid?(quorum), :invalid_quorum, :input)
-      deadline = deadline || System.monotonic_time(:millisecond) + quorum.replay.timeout
+      deadline = deadline || System.monotonic_time(:millisecond) + timeout(quorum.replay)
       checkpoint(deadline)
-
-      {assignments, count, negotiation, replay} =
-        unwrap(evaluate(message, quorum, requests, deadline))
-
-      {:ok,
-       %Verification{
-         assignments: assignments,
-         count: count,
-         negotiation: negotiation,
-         replay: replay
-       }}
+      evaluate(message, quorum, requests, deadline)
     end)
   end
 
@@ -48,16 +39,14 @@ defmodule RequestSeal.Quorum.Evaluation do
           unwrap(Authentication.dictionaries(message, quorum.max_signatures))
 
         check_signature_limits(quorum.slots, length(entries))
-        eligible = admission(entries, quorum.slots)
-        candidates = qualify(eligible, signatures, message, quorum, deadline)
-        {count, selected} = assign(candidates, quorum, deadline)
-        negotiation = negotiate(requests, candidates, entries, deadline)
+        eligible = admission(entries, quorum)
+        {candidates, nonqualifying} = qualify(eligible, signatures, message, quorum, deadline)
+        {pool, state} = identity_classes(candidates, quorum, deadline)
+        {count, selected} = assign(pool, quorum, requests, state)
+        negotiation = negotiate(requests, pool, entries, deadline)
         replay = claim(candidates, quorum, deadline)
 
-        assignments =
-          Map.new(selected, fn {id, candidate} -> {id, candidate.verification} end)
-
-        {:ok, {assignments, count, negotiation, replay}}
+        {:ok, verification(quorum, selected, count, nonqualifying, negotiation, replay)}
       end)
     end
 
@@ -70,6 +59,41 @@ defmodule RequestSeal.Quorum.Evaluation do
       result -> result
     end
   end
+
+  defp verification(quorum, selected, count, nonqualifying, negotiation, replay) do
+    required = for slot <- quorum.slots, slot.required, do: slot.id
+    satisfied = for slot <- quorum.slots, Map.has_key?(selected, slot.id), do: slot.id
+
+    qualifying =
+      for id <- satisfied do
+        %{slot: slot, label: label} = selected[id]
+        %{label: label, slot: id, principal: slot[:principal], role: slot[:role]}
+      end
+
+    signatures =
+      Map.new(selected, fn {_, candidate} -> {candidate.label, candidate.verification} end)
+
+    %Verification{
+      profile: %{name: :rfc9421},
+      mode: quorum.mode,
+      unit: quorum.unit,
+      required: required,
+      satisfied: satisfied,
+      count: count,
+      qualifying: qualifying,
+      signatures: signatures,
+      nonqualifying: nonqualifying,
+      bindings: binding_facts(quorum.bindings),
+      negotiation: negotiation,
+      replay: replay
+    }
+  end
+
+  defp binding_facts([]), do: :not_required
+  defp binding_facts(bindings), do: Enum.map(bindings, &{&1, :satisfied})
+
+  defp timeout(:not_required), do: @default_timeout
+  defp timeout(%{timeout: timeout}), do: timeout
 
   defp protect(fun) do
     fun.()
@@ -109,8 +133,9 @@ defmodule RequestSeal.Quorum.Evaluation do
     ensure(Enum.all?(slots, &(count <= &1.policy.max_signatures)), :limit, :input)
   end
 
-  defp admission(entries, slots) do
-    slots = Enum.sort_by(slots, & &1.id)
+  defp admission(entries, quorum) do
+    slots = Enum.sort_by(quorum.slots, & &1.id)
+    budget = Quorum.verification_budget(quorum)
 
     {eligible, _count} =
       entries
@@ -121,7 +146,7 @@ defmodule RequestSeal.Quorum.Evaluation do
         eligible = Enum.filter(slots, &Quorum.selector_matches?(&1, label, tag))
 
         count = count + length(eligible)
-        ensure(count <= Quorum.verification_budget(), :limit, :input)
+        ensure(count <= budget, :limit, :input)
         {{label, input, eligible}, count}
       end)
 
@@ -137,7 +162,7 @@ defmodule RequestSeal.Quorum.Evaluation do
 
     context = %{
       quorum_now: now,
-      quorum_replay: identifier(quorum.replay.identifier),
+      quorum_replay: identifier(quorum.replay),
       key_identity_salt: quorum.key_identity_salt
     }
 
@@ -145,8 +170,8 @@ defmodule RequestSeal.Quorum.Evaluation do
       Enum.map_reduce(eligible, %{}, fn {label, input, slots}, digest_cache ->
         checkpoint(deadline)
 
-        {records, cache} =
-          Enum.reduce(slots, {[], digest_cache}, fn slot, {records, cache} ->
+        {records, failures, cache} =
+          Enum.reduce(slots, {[], [], digest_cache}, fn slot, {records, failures, cache} ->
             checkpoint(deadline)
 
             {result, cache} =
@@ -168,47 +193,56 @@ defmodule RequestSeal.Quorum.Evaluation do
                   slot: slot,
                   label: label,
                   verification: verification,
-                  key: identity_vertex(identity),
+                  key: identity_vertex(identity, quorum.key_identity_salt),
                   replay: replay,
                   covered: MapSet.new(verification.signature.covered)
                 }
 
-                {[candidate | records], cache}
+                {[candidate | records], failures, cache}
 
-              {:error, _} ->
-                {records, cache}
+              {:error, error} ->
+                fact = %{label: label, slot: slot.id, reason: error.reason, layer: error.layer}
+                {records, [fact | failures], cache}
             end
           end)
 
         ensure(slots != [] or quorum.unexpected == :ignore, :unexpected_signature, :quorum)
 
-        ensure(
-          slots == [] or records != [] or quorum.invalid == :ignore,
-          :nonqualifying_signature,
-          :quorum
-        )
+        if records == [] and failures != [] and quorum.invalid == :reject do
+          fail(:nonqualifying_signature, :quorum, hd(failures).reason)
+        end
 
-        {Enum.reverse(records), Map.take(cache, [:content])}
+        failures =
+          if slots == [] do
+            [%{label: label, slot: nil, reason: :unexpected_signature, layer: :quorum}]
+          else
+            Enum.reverse(failures)
+          end
+
+        {{Enum.reverse(records), failures}, Map.take(cache, [:content])}
       end)
 
-    List.flatten(groups)
+    {records, failures} = Enum.unzip(groups)
+    {List.flatten(records), List.flatten(failures)}
   end
 
-  defp identity_vertex(%KeyIdentity{kind: :public, value: material}), do: {:public, material}
+  defp identity_vertex(%KeyIdentity{kind: :public, value: material}, _salt),
+    do: {:public, KeyIdentity.normalize(material)}
 
-  defp identity_vertex(%KeyIdentity{kind: :symmetric, value: value, salt: salt}),
+  defp identity_vertex(%KeyIdentity{kind: :symmetric, value: value, salt: salt}, salt),
     do: {:symmetric, salt, value}
 
-  defp identity_vertex(_), do: :unknown
+  defp identity_vertex(_, _salt), do: :unknown
 
-  defp assignments_by_slot(records, quorum, state) do
-    {known, unknown} = Enum.split_with(records, &(&1.key != :unknown))
-    unknown_slots = MapSet.new(unknown, & &1.slot.id)
+  defp identity_classes(records, quorum, deadline) do
+    state = %{work: 0, best: nil, bound: false, required: false, deadline: deadline}
 
-    # Only authenticated key identities establish independence. A label
-    # observed under two known identities connects them into one class.
+    known =
+      for %{label: label, key: key} <- records, key != :unknown, into: MapSet.new(), do: label
+
+    # An unknown observation connects its label to the shared unknown class.
     {parents, state} =
-      Enum.reduce(known, {%{}, state}, fn record, {parents, state} ->
+      Enum.reduce(records, {%{}, state}, fn record, {parents, state} ->
         {left, state} = root({:label, record.label}, parents, state)
         {right, state} = root(record.key, parents, state)
 
@@ -217,26 +251,35 @@ defmodule RequestSeal.Quorum.Evaluation do
           else: {Map.put(parents, max(left, right), min(left, right)), state}
       end)
 
-    {edges, state} =
-      Enum.map_reduce(known, state, fn record, state ->
-        {class, state} = root({:label, record.label}, parents, state)
-        {Map.put(record, :class, class), state}
-      end)
+    # Only symmetric handles can verify without an identity. An unknown-only
+    # label cannot establish independence from another symmetric class.
+    known_symmetric? = Enum.any?(records, &match?({:symmetric, _, _}, &1.key))
 
-    edges = Enum.group_by(edges, & &1.slot.id)
+    records =
+      if quorum.unit == :key or known_symmetric? do
+        {eligible, unknown} = Enum.split_with(records, &MapSet.member?(known, &1.label))
+        available = MapSet.new(eligible, & &1.slot.id)
+        dropped = MapSet.new(unknown, & &1.slot.id)
 
-    Enum.map_reduce(Enum.sort_by(quorum.slots, &{not &1.required, &1.id}), state, fn slot,
-                                                                                     state ->
-      available = Map.get(edges, slot.id, [])
+        Enum.each(quorum.slots, fn slot ->
+          ensure(
+            not slot.required or slot.id in available or slot.id not in dropped,
+            :ambiguous_key_identity,
+            :quorum
+          )
+        end)
 
-      ensure(
-        not slot.required or available != [] or not MapSet.member?(unknown_slots, slot.id),
-        :ambiguous_key_identity,
-        :quorum
-      )
+        eligible
+      else
+        records
+      end
 
-      {{slot, available}, spend(state)}
+    Enum.map_reduce(records, state, fn record, state ->
+      {class, state} = root({:label, record.label}, parents, state)
+      {Map.put(record, :class, class), state}
     end)
+  catch
+    {:work_budget, nil} -> fail(:limit, :input)
   end
 
   defp root(vertex, parents, state) do
@@ -248,11 +291,38 @@ defmodule RequestSeal.Quorum.Evaluation do
     end
   end
 
-  defp assign(candidates, quorum, deadline) do
-    upper = unit_bound(quorum.slots, quorum.unit)
-    state = %{work: 0, best: nil, bound: false, required: false, deadline: deadline}
-    {slots, state} = assignments_by_slot(candidates, quorum, state)
-    state = search(slots, %{}, %{}, upper, quorum, state)
+  defp assign(candidates, quorum, requests, state) do
+    requested = MapSet.new(requests, & &1.label)
+    candidates = Enum.sort_by(candidates, &{&1.slot.id, &1.label not in requested, &1.label})
+    edges = Enum.group_by(candidates, & &1.slot.id)
+    {required, optional} = quorum.slots |> Enum.sort_by(& &1.id) |> Enum.split_with(& &1.required)
+    matching = Map.new(edges, fn {id, records} -> {id, matching_edges(records)} end)
+
+    {matched, state} =
+      Enum.reduce(required, {%{}, state}, fn slot, {matched, state} ->
+        case augment(slot.id, matching, matched, %{}, state) do
+          {:matched, matched, state} -> {matched, state}
+          {:unmatched, _, _} -> fail(:quorum_not_met, :quorum)
+        end
+      end)
+
+    state =
+      if quorum.bindings == [] and quorum.unit != {:role, [shared_principal: false]} do
+        maximize_matching(required, optional, matching, matched, quorum, state)
+      else
+        bound_ids = Quorum.binding_slots(quorum.bindings)
+        {bound, free} = Enum.split_with(required ++ optional, &(&1.id in bound_ids))
+
+        context = %{
+          edges: Map.drop(matching, MapSet.to_list(bound_ids)),
+          free: free,
+          quorum: quorum,
+          upper: unit_bound(quorum.slots, quorum.unit)
+        }
+
+        fixed = Enum.map(bound, &{&1.id, Map.get(edges, &1.id, [])})
+        search_bindings(fixed, %{}, context, %{state | required: true, bound: bound == []})
+      end
 
     case state do
       %{best: {{count, _}, selected}} -> {count, selected}
@@ -264,61 +334,107 @@ defmodule RequestSeal.Quorum.Evaluation do
     {:work_budget, nil} -> fail(:limit, :input)
   end
 
-  defp search([], selected, _used, _upper, quorum, state) when map_size(selected) > 0 do
-    state = %{spend(state) | required: true}
-    {bound?, state} = bindings?(selected, quorum.bindings, state)
-
-    if bound? do
-      state = %{state | bound: true}
-      chosen = Map.values(selected)
-      {count, state} = count(chosen, quorum.unit, state)
-      score = {count, map_size(selected)}
-
-      {met?, state} = mode_met?(count, chosen, quorum, state)
-
-      if met? and better?(state.best, score),
-        do: %{state | best: {score, selected}},
-        else: state
-    else
-      state
-    end
+  defp matching_edges(records) do
+    records |> Enum.uniq_by(& &1.class) |> Enum.map(&{&1.class, &1})
   end
 
-  defp search([], _selected, _used, _upper, _quorum, state), do: spend(state)
+  defp maximize_matching(required, optional, edges, matched, quorum, state) do
+    state = remember(selected_slots(matched), quorum, state)
 
-  defp search([{slot, edges} | rest] = slots, selected, used, upper, quorum, state) do
+    {matched, state} =
+      if quorum.unit == :key do
+        {matched, state}
+      else
+        # Required slots keep their own vertices. One optional vertex per
+        # uncovered unit maximizes the count before filling any spare slots.
+        field = if quorum.unit == :principal, do: :principal, else: :role
+        covered = MapSet.new(required, &Map.fetch!(&1, field))
+
+        groups =
+          optional
+          |> Enum.reject(&(Map.fetch!(&1, field) in covered))
+          |> Enum.group_by(&Map.fetch!(&1, field))
+
+        group_edges =
+          Map.new(groups, fn {group, slots} ->
+            records = Enum.flat_map(slots, &Map.get(edges, &1.id, []))
+            {{:unit, group}, Enum.uniq_by(records, &elem(&1, 0))}
+          end)
+
+        {matched, state} =
+          fill_matching(
+            Enum.sort(Map.keys(group_edges)),
+            Map.merge(edges, group_edges),
+            matched,
+            quorum,
+            state
+          )
+
+        {Map.new(matched, fn {key, {_, record}} -> {key, {record.slot.id, record}} end), state}
+      end
+
+    filled = selected_slots(matched)
+    remaining = for slot <- optional, not Map.has_key?(filled, slot.id), do: slot.id
+    {_, state} = fill_matching(remaining, edges, matched, quorum, state)
+    state
+  end
+
+  defp fill_matching(vertices, edges, matched, quorum, state) do
+    Enum.reduce(vertices, {matched, state}, fn vertex, {matched, state} ->
+      case augment(vertex, edges, matched, %{}, state) do
+        {:matched, updated, state} -> {updated, remember(selected_slots(updated), quorum, state)}
+        {:unmatched, _, state} -> {matched, state}
+      end
+    end)
+  end
+
+  defp selected_slots(matched) do
+    Map.new(matched, fn {_, {_, record}} -> {record.slot.id, record} end)
+  end
+
+  defp search_bindings([], matched, context, state) do
+    search_slots(context.free, matched, context, spend(state))
+  end
+
+  defp search_bindings([{slot, candidates} | rest] = slots, matched, context, state) do
     state = spend(state)
-    max_size = map_size(selected) + length(slots)
+    max_size = map_size(matched) + length(slots) + length(context.free)
+    upper = {min(max_size, context.upper), max_size}
 
-    if better?(state.best, {min(max_size, upper), max_size}) do
+    Enum.reduce_while(candidates, state, fn candidate, state ->
+      if better?(state.best, upper) do
+        state = spend(state)
+
+        if Map.has_key?(matched, candidate.class) do
+          {:cont, state}
+        else
+          updated = Map.put(matched, candidate.class, {slot, candidate})
+          selected = selected_slots(updated)
+          {holds?, state} = bindings?(selected, context.quorum.bindings, rest != [], state)
+          {:cont, if(holds?, do: search_bindings(rest, updated, context, state), else: state)}
+        end
+      else
+        {:halt, state}
+      end
+    end)
+  end
+
+  defp search_slots([], matched, context, state) do
+    remember(selected_slots(matched), context.quorum, %{spend(state) | bound: true})
+  end
+
+  defp search_slots([slot | rest] = slots, matched, context, state) do
+    state = spend(state)
+    max_size = map_size(matched) + length(slots)
+
+    if better?(state.best, {min(max_size, context.upper), max_size}) do
       state =
-        Enum.reduce_while(edges, state, fn candidate, state ->
-          if better?(state.best, {min(max_size, upper), max_size}) do
-            state = spend(state)
+        case augment(slot.id, context.edges, matched, %{}, state) do
+          {:matched, updated, state} -> search_slots(rest, updated, context, state)
+          {:unmatched, _, state} -> state
+        end
 
-            state =
-              if Map.has_key?(used, candidate.class) do
-                state
-              else
-                search(
-                  rest,
-                  Map.put(selected, slot.id, candidate),
-                  Map.put(used, candidate.class, true),
-                  upper,
-                  quorum,
-                  state
-                )
-              end
-
-            {:cont, state}
-          else
-            {:halt, state}
-          end
-        end)
-
-      if slot.required,
-        do: state,
-        else: search(rest, selected, used, upper, quorum, state)
+      if slot.required, do: state, else: search_slots(rest, matched, context, state)
     else
       state
     end
@@ -326,6 +442,17 @@ defmodule RequestSeal.Quorum.Evaluation do
 
   defp better?(nil, _), do: true
   defp better?({best, _}, candidate), do: candidate > best
+
+  defp remember(selected, quorum, state) do
+    chosen = Map.values(selected)
+    {count, state} = count(chosen, quorum.unit, state)
+    score = {count, map_size(selected)}
+    {met?, state} = mode_met?(count, chosen, quorum, state)
+
+    if met? and better?(state.best, score),
+      do: %{state | best: {score, selected}},
+      else: state
+  end
 
   defp mode_met?(count, _, %{mode: {:threshold, n}}, state), do: {count >= n, state}
 
@@ -354,7 +481,7 @@ defmodule RequestSeal.Quorum.Evaluation do
   defp count(records, unit, state), do: count_slots(Enum.map(records, & &1.slot), unit, state)
 
   defp count_slots(slots, {:role, [shared_principal: false]}, state) do
-    edges = Enum.group_by(slots, & &1.role, & &1.principal)
+    edges = Enum.group_by(slots, & &1.role, &{&1.principal, nil})
 
     {matching, state} =
       edges
@@ -372,27 +499,28 @@ defmodule RequestSeal.Quorum.Evaluation do
 
   defp count_slots(slots, unit, state), do: {unit_bound(slots, unit), state}
 
-  defp augment(role, edges, matching, seen, state) do
+  defp augment(vertex, edges, matching, seen, state) do
     state = spend(state)
 
-    Enum.reduce_while(Map.fetch!(edges, role), {:unmatched, seen, state}, fn principal,
-                                                                             {:unmatched, seen,
-                                                                              state} ->
+    Enum.reduce_while(Map.get(edges, vertex, []), {:unmatched, seen, state}, fn {key, record},
+                                                                            {:unmatched, seen,
+                                                                             state} ->
       state = spend(state)
 
       cond do
-        Map.has_key?(seen, principal) ->
+        Map.has_key?(seen, key) ->
           {:cont, {:unmatched, seen, state}}
 
-        not Map.has_key?(matching, principal) ->
-          {:halt, {:matched, Map.put(matching, principal, role), state}}
+        not Map.has_key?(matching, key) ->
+          {:halt, {:matched, Map.put(matching, key, {vertex, record}), state}}
 
         true ->
-          seen = Map.put(seen, principal, true)
+          seen = Map.put(seen, key, true)
+          {occupied, _} = Map.fetch!(matching, key)
 
-          case augment(Map.fetch!(matching, principal), edges, matching, seen, state) do
+          case augment(occupied, edges, matching, seen, state) do
             {:matched, updated, state} ->
-              {:halt, {:matched, Map.put(updated, principal, role), state}}
+              {:halt, {:matched, Map.put(updated, key, {vertex, record}), state}}
 
             {:unmatched, seen, state} ->
               {:cont, {:unmatched, seen, state}}
@@ -401,45 +529,41 @@ defmodule RequestSeal.Quorum.Evaluation do
     end)
   end
 
-  defp bindings?(selected, bindings, state) do
+  defp bindings?(selected, bindings, partial?, state) do
     Enum.reduce_while(bindings, {true, state}, fn binding, {true, state} ->
       state = spend(state)
-      if binding?(selected, binding), do: {:cont, {true, state}}, else: {:halt, {false, state}}
+
+      if binding?(selected, binding, partial?),
+        do: {:cont, {true, state}},
+        else: {:halt, {false, state}}
     end)
   end
 
-  defp binding?(selected, {:nested, [outer: outer, inner: inner]}) do
+  defp binding?(selected, {:nested, [outer: outer, inner: inner]}, partial?) do
     with {:ok, outer} <- Map.fetch(selected, outer),
          {:ok, inner} <- Map.fetch(selected, inner) do
       Enum.all?(["signature-input", "signature"], fn field ->
         MapSet.member?(outer.covered, ~s["#{field}";key="#{inner.label}"])
       end)
     else
-      _ -> false
+      _ -> partial?
     end
   end
 
-  defp binding?(selected, {:same_parameter, name, slots}) do
-    case Enum.uniq(Enum.map(slots, &get_parameter(selected, &1, name))) do
-      [value] when value != nil -> true
-      _ -> false
-    end
-  end
+  defp binding?(selected, {:same_parameter, name, slots}, partial?) do
+    values =
+      for id <- slots, Map.has_key?(selected, id) do
+        selected[id].verification.signature.parameters[name]
+      end
 
-  defp get_parameter(selected, id, name) do
-    case Map.fetch(selected, id) do
-      {:ok, candidate} -> candidate.verification.signature.parameters[name]
-      :error -> nil
-    end
+    (partial? or length(values) == length(slots)) and nil not in values and
+      length(Enum.uniq(values)) <= 1
   end
 
   defp negotiate([], _candidates, _entries, _deadline), do: :not_requested
 
   defp negotiate(requests, candidates, entries, deadline) do
-    qualified =
-      candidates
-      |> Enum.reject(&(&1.key == :unknown))
-      |> Map.new(&{&1.label, &1.verification.signature.parameters})
+    qualified = Map.new(candidates, &{&1.label, &1.verification.signature.parameters})
 
     inputs = Map.new(entries)
 
@@ -462,6 +586,8 @@ defmodule RequestSeal.Quorum.Evaluation do
 
     :fulfilled
   end
+
+  defp claim(_, %{replay: :not_required}, _), do: :not_required
 
   defp claim(candidates, quorum, deadline) do
     replay = quorum.replay
@@ -491,14 +617,16 @@ defmodule RequestSeal.Quorum.Evaluation do
     end
   end
 
-  defp clocks(quorum), do: Enum.map(quorum.slots, & &1.policy.freshness.clock)
+  defp clocks(quorum),
+    do: for(%{policy: %{freshness: %{clock: clock}}} <- quorum.slots, do: clock)
 
   defp scope(%{replay: %{scope: :namespace}}), do: :namespace
 
   defp scope(quorum), do: {:principals, Enum.map(quorum.slots, & &1.principal)}
 
-  defp identifier({:nonce, :shared}), do: :nonce
-  defp identifier(identifier), do: identifier
+  defp identifier(:not_required), do: :not_required
+  defp identifier(%{identifier: {:nonce, :shared}}), do: :nonce
+  defp identifier(%{identifier: identifier}), do: identifier
 
   defp spend(nil), do: nil
 
@@ -517,5 +645,5 @@ defmodule RequestSeal.Quorum.Evaluation do
   defp unwrap({:error, %Error{} = error}), do: throw({:quorum, error})
   defp ensure(true, _, _), do: :ok
   defp ensure(_, reason, layer), do: fail(reason, layer)
-  defp fail(reason, layer), do: throw({:quorum, Error.new(reason, layer)})
+  defp fail(reason, layer, detail \\ nil), do: throw({:quorum, Error.new(reason, layer, detail)})
 end

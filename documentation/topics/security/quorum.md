@@ -7,10 +7,10 @@ SPDX-License-Identifier: Apache-2.0
 
 Use a quorum when several trusted signers must approve the same request.
 Give each signer slot its own full verification policy. One signature cannot
-satisfy two slots, and two labels for the same key cannot count twice. Use a
-shared nonce when the signers coordinate on an attempt. Use mandatory operation
-components when independent signatures should approve the same single-use
-operation.
+satisfy two slots, and two labels for the same key cannot count twice. Choose
+the quorum's replay policy explicitly. Use a shared nonce when the signers
+coordinate on an attempt. Use mandatory operation components when independent
+signatures should approve the same single-use operation.
 
 This example requires two distinct Ed25519 signers and claims the operation
 once, using its method and target. It uses an empty GET request so there is no
@@ -64,18 +64,26 @@ components = ~s[("@method" "@target-uri")]
     }
   })
 
-{:ok, %Quorum.Verification{count: 2}} = RequestSeal.verify_quorum(signed, quorum, [])
+{:ok, %Quorum.Verification{count: 2} = verdict} = RequestSeal.verify_quorum(signed, quorum, [])
+[%{label: "review", slot: :review}, %{label: "build", slot: :build}] = verdict.qualifying
 {:error, %RequestSeal.Error{reason: :replayed}} =
   RequestSeal.verify_quorum(signed, quorum, [])
 Enum.each(handles, fn handle -> :ok = Custody.Local.release(handle) end)
 :ok = GenServer.stop(store)
 ```
 
-Every required slot must qualify. In a threshold policy, `:unit` says whether to count distinct keys,
-configured principals, or roles. Every assigned signature needs a known key identity in all counting
-modes. Use `{:role, shared_principal: false}` to require distinct principals across counted roles.
-Principal and role facts come from a slot's trusted resolver configuration. HMAC handles need explicit
-opaque equivalence identities for independent signing.
+Every required slot must qualify. `:unit` selects distinct keys, configured principals, or roles.
+Use `{:role, shared_principal: false}` to require distinct principals across counted roles.
+The verdict lists selected slots in `satisfied`, selected label and slot pairs in `qualifying`,
+and the single-signature verdicts by label in `signatures`. `nonqualifying` lists failed slot
+checks, including labels ignored by policy, with a reason and layer. The principal and role in
+each qualifying entry are the slot's configured counting values.
+
+Key counting requires known equivalence. For principal or role counting, at most one unknown HMAC
+class can count alongside public keys. A verified known symmetric signature can displace an
+unknown-only label because the two may use the same secret. A label observed both as known and
+unknown connects its known class to the shared unknown class. Configure a common
+`key_identity_salt` or a consistent opaque equivalence identity to establish HMAC key independence.
 
 Nested bindings can require the outer signer to cover both inner signature dictionary members.
 Same-parameter bindings require a common authenticated value among their referenced slots. Pass parsed
@@ -93,15 +101,26 @@ coverage in every slot, including a checked Content-Digest for requests with bod
 in every slot for each structured operation field. Adding an optional signer cannot change the replay key
 of an otherwise accepted request.
 
-The verifier reads each distinct slot clock once, after wire admission, and applies every slot's
-freshness rules at the largest second or upper endpoint returned. Any two signatures assigned
-together must be fresh at that instant under their slot policies.
+Every slot sets `replay: :not_required` in its single-signature policy. Select
+`replay: :not_required` on the quorum to evaluate signatures without a store. A second
+evaluation of the same message can also succeed. These quorum slots can use
+`freshness: :not_evaluated` or any configured freshness policy. Composite claims
+require finite freshness in every slot.
 
-Verification admits up to 128 eligible label-slot pairs. Construction checks required and bound slots,
-distinct counted units, and label and tag selectors to determine whether a satisfying assignment can fit
-that limit. Extra signatures on the wire can exhaust it even when the policy is valid. Use label or tag
-selectors to constrain matching. A supplied absolute monotonic deadline bounds callbacks and assignment,
-and caps the replay store deadline. A remaining interval above 4,294,967,295 milliseconds is invalid.
+The verifier reads each distinct configured clock once, after wire admission. Slots with
+freshness checks use the largest second or upper endpoint returned. Unevaluated slots
+supply no clock and report `:not_evaluated`.
+
+With a replay claim, verification admits up to 128 eligible label-slot pairs. Construction
+checks whether a satisfying assignment fits that limit. Additional wire signatures can exhaust
+it. Without replay, verification admits up to 64 labels across 16 slots, subject to each slot's
+signature limit. Assignment uses augmenting-path matching for policies without bindings or exclusive
+principal-to-role counting. The 16,384-work-unit assignment cap also covers the search used for
+policies with those constraints.
+
+An absolute monotonic deadline bounds callbacks, assignment, and any store call. The default is
+the replay timeout for a quorum that claims replay state, and 5,000 milliseconds without one.
+A remaining interval above 4,294,967,295 milliseconds is invalid.
 
 The replay store refuses a claim whose retention ends at or before its greatest sweep cutoff, even if
 verification started before the sweep. The verifier returns a replay receipt by default. See [caller

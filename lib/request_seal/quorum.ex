@@ -5,7 +5,8 @@ defmodule RequestSeal.Quorum do
   Each slot has its own generic verification policy, a required flag, and
   optional label and authenticated tag selectors. Slots declare trusted
   principals and roles when the counting unit needs them. One key identity
-  class can fill at most one slot. The quorum owns one composite replay claim.
+  class can fill at most one slot. The quorum selects whether to make a composite
+  replay claim.
   """
   alias RequestSeal.{Error, Policy, SignatureFields}
   alias RequestSeal.Quorum.Evaluation
@@ -24,7 +25,7 @@ defmodule RequestSeal.Quorum do
           slots: [map()],
           unexpected: :ignore | :reject,
           invalid: :ignore | :reject,
-          replay: map(),
+          replay: :not_required | map(),
           bindings: [term()],
           key_identity_salt: <<_::256>> | nil,
           max_signatures: 1..64
@@ -42,7 +43,7 @@ defmodule RequestSeal.Quorum do
   unselected label or a label which fails all selector-eligible policies.
 
   Each of 1 to 16 slots requires a unique atom `:id`, a generic `:policy`
-  with finite freshness and `replay: :not_required`, and a Boolean
+  with `replay: :not_required`, and a Boolean
   `:required`. Optional `:label` and `:tag` limit matching signatures.
   A tag selector is a Structured Fields String of 1 to 256 printable ASCII bytes.
   Verification reads each distinct slot clock once and applies every slot's
@@ -51,7 +52,10 @@ defmodule RequestSeal.Quorum do
   `:principal` is a trusted binary for principal and role units, and
   `:role` is a trusted atom for role units.
 
-  `:replay` supplies a bounded namespace, store, timeout, and optional encoding
+  Set `replay: :not_required` to evaluate signatures without claiming replay state.
+  The slot policies then control freshness independently of replay.
+  For a claim, each slot must have finite freshness and `:replay` supplies
+  a bounded namespace, store, timeout, and optional encoding
   and retention end, as in the library-built replay policy. Choose
   `identifier: {:nonce, :shared}` or `identifier: {:operation, ordered_ids}`
   and `scope: :namespace` or `scope: :principals`. The latter requires a
@@ -65,8 +69,9 @@ defmodule RequestSeal.Quorum do
   `{:same_parameter, name, slot_ids}` constraints. Names are `"nonce"`,
   `"tag"` or `"created"`. Both kinds require every referenced slot.
   `:max_signatures` defaults to 16 and may be 1 to 64.
-  Policies whose mandatory work already exceeds 128 label-slot checks are
-  refused. Additional signatures on the wire can exhaust that budget.
+  With a claim, policies whose mandatory work already exceeds 128 label-slot
+  checks are refused. Additional signatures on the wire can exhaust that
+  budget. Without a claim, the limit is 64 labels across 16 slots.
   """
   @spec new(map()) :: {:ok, t()} | {:error, Error.t()}
   def new(attrs) when is_map(attrs) and not is_struct(attrs) do
@@ -97,25 +102,24 @@ defmodule RequestSeal.Quorum do
       Enum.all?(quorum.bindings, fn binding ->
         binding?(binding, Enum.map(quorum.slots, & &1.id))
       end) and
-      admission_possible?(quorum) and
-      replay?(quorum.replay, quorum.slots)
+      replay?(quorum.replay, quorum.slots) and
+      admission_possible?(quorum)
   end
 
   def valid?(_), do: false
 
   @doc false
-  def verification_budget, do: @verification_budget
+  def verification_budget(%__MODULE__{replay: :not_required}), do: 64 * 16
+  def verification_budget(%__MODULE__{}), do: @verification_budget
 
   @doc false
   def selector_matches?(slot, label, tag),
     do: slot[:label] in [nil, label] and slot[:tag] in [nil, tag]
 
+  defp admission_possible?(%{replay: :not_required}), do: true
+
   defp admission_possible?(quorum) do
-    bound_slots =
-      Enum.flat_map(quorum.bindings, fn
-        {:nested, [outer: outer, inner: inner]} -> [outer, inner]
-        {:same_parameter, _, ids} -> ids
-      end)
+    bound_slots = binding_slots(quorum.bindings)
 
     {required, optional} =
       Enum.split_with(quorum.slots, &(&1.required or &1.id in bound_slots))
@@ -154,6 +158,16 @@ defmodule RequestSeal.Quorum do
     else
       _ -> false
     end
+  end
+
+  @doc false
+  def binding_slots(bindings) do
+    bindings
+    |> Enum.flat_map(fn
+      {:nested, [outer: outer, inner: inner]} -> [outer, inner]
+      {:same_parameter, _, ids} -> ids
+    end)
+    |> MapSet.new()
   end
 
   defp required_roles_possible?(%{
@@ -231,8 +245,11 @@ defmodule RequestSeal.Quorum do
     end
   end
 
+  defp replay?(:not_required, _slots), do: true
+
   defp replay?(replay, slots) do
     Commitment.settings?(replay) and
+      Enum.all?(slots, &finite?(&1.policy.freshness)) and
       (replay.scope == :namespace or
          (replay.scope == :principals and Enum.all?(slots, &Claim.bounded?(&1[:principal])))) and
       replay_identifier?(replay.identifier, slots)
@@ -269,7 +286,7 @@ defmodule RequestSeal.Quorum do
       field in [:id, :policy, :required, :label, :tag, :principal, :role]
     end) and
       name?(id) and is_boolean(required) and Policy.valid?(policy) and
-      policy.replay == :not_required and finite?(policy.freshness) and
+      policy.replay == :not_required and
       (policy.content == :not_required or policy.content.kind == :content) and
       (slot[:label] == nil or SignatureFields.label?(slot.label)) and
       tag?(slot[:tag]) and

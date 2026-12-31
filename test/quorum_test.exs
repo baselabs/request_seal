@@ -209,11 +209,15 @@ defmodule RequestSeal.QuorumTest do
     end
 
     signed = sign_outer.(inner, both, "inner")
-    assert {:ok, %{count: 2}} = RequestSeal.verify_quorum(signed, policy, [])
+    expected_bindings = [{{:nested, [outer: :outer, inner: :inner]}, :satisfied}]
+
+    assert {:ok, %{count: 2, bindings: ^expected_bindings}} =
+             RequestSeal.verify_quorum(signed, policy, [])
+
     assert [{:count, 1}] = :ets.lookup(table, :count)
   end
 
-  test "policy requires one composite claim, mandatory coverage, and a live deadline", ctx do
+  test "policy requires a replay choice, mandatory claim coverage, and a live deadline", ctx do
     slot = slot(ctx, :main, "primary", true)
     valid = quorum(ctx, @operation, [slot])
 
@@ -266,11 +270,11 @@ defmodule RequestSeal.QuorumTest do
     assert :ets.lookup(:sys.get_state(ctx.pid).table, :count) == [{:count, 0}]
     :atomics.put(clock_reads, 1, 0)
 
-    assert {:ok, %{assignments: assignments, count: 2}} =
+    assert {:ok, %{signatures: signatures, count: 2}} =
              RequestSeal.verify_quorum(intersecting, policy, [])
 
-    assert assignments.one.freshness.now == @now + 5
-    assert assignments.two.freshness.now == @now + 5
+    assert signatures["one"].freshness.now == @now + 5
+    assert signatures["two"].freshness.now == @now + 5
     assert :atomics.get(clock_reads, 1) == 1
 
     [slot | rest] = slots
@@ -282,15 +286,104 @@ defmodule RequestSeal.QuorumTest do
     :atomics.put(clock_reads, 1, 0)
     distinct = put_in(distinct.replay[:spend], :caller)
 
-    assert {:ok, %{assignments: assignments, replay: pending}} =
+    assert {:ok, %{signatures: signatures, replay: pending}} =
              RequestSeal.verify_quorum(intersecting, distinct, [])
 
-    assert assignments.one.freshness.now == @now + 5
-    assert assignments.two.freshness.now == @now + 5
+    assert signatures["one"].freshness.now == @now + 5
+    assert signatures["two"].freshness.now == @now + 5
     assert length(pending.clocks) == 2
     assert :atomics.get(clock_reads, 1) == 1
     assert {:error, %{reason: :expired, layer: :freshness}} = Replay.spend(pending)
     assert :atomics.get(clock_reads, 1) == 2
+  end
+
+  test "replay is explicit and freshness may be unevaluated only without a claim", ctx do
+    first = sign(ctx.message, ctx.keys, "primary", "one", "attempt")
+    signed = sign(first, ctx.keys, "optional", "two", "attempt")
+    reads = :atomics.new(1, [])
+
+    clock = fn ->
+      :atomics.add(reads, 1, 1)
+      {@now, @now + 5}
+    end
+
+    evaluated = slot(ctx, :one, "primary", true)
+    evaluated = put_in(evaluated.policy.freshness.clock, clock)
+    unevaluated = slot(ctx, :two, "optional", true)
+    unevaluated = put_in(unevaluated.policy.freshness, :not_evaluated)
+    policy = quorum(ctx, @operation, [evaluated, slot(ctx, :two, "optional", true)])
+    explicit = Map.from_struct(%{policy | slots: [evaluated, unevaluated]})
+
+    assert {:error, %{reason: :invalid_quorum}} = Quorum.new(Map.delete(explicit, :replay))
+    assert {:error, %{reason: :invalid_quorum}} = Quorum.new(explicit)
+    assert {:ok, no_claim} = Quorum.new(%{explicit | replay: :not_required})
+
+    for _ <- 1..2 do
+      assert {:ok, %{count: 2, replay: :not_required, signatures: signatures}} =
+               RequestSeal.verify_quorum(signed, no_claim, [])
+
+      assert signatures["one"].freshness.now == @now + 5
+      assert signatures["two"].freshness == :not_evaluated
+    end
+
+    assert :atomics.get(reads, 1) == 2
+    assert :ets.lookup(:sys.get_state(ctx.pid).table, :count) == [{:count, 0}]
+    assert {:ok, %{replay: %Replay.Receipt{}}} = RequestSeal.verify_quorum(signed, policy, [])
+    assert {:error, %{reason: :replayed}} = RequestSeal.verify_quorum(signed, policy, [])
+  end
+
+  test "quorum verdicts retain selected slot evidence and ignored signature failures", ctx do
+    first = sign(ctx.message, ctx.keys, "primary", "accepted", "attempt")
+    second = sign(first, ctx.keys, "optional", "bad", "attempt")
+    signed = sign(second, ctx.keys, "third", "unselected", "attempt")
+    {_, key} = ctx.keys["primary"]
+    {:ed25519, public} = key.material
+
+    accepted =
+      ctx
+      |> slot(:main, "primary", true)
+      |> Map.merge(%{label: "accepted", principal: "review@example.test", role: :review})
+
+    invalid = ctx |> slot(:optional, nil, false) |> Map.put(:label, "bad")
+    resolver = fn _ -> {:ok, %{algorithm: "ed25519", key: key}} end
+    invalid = put_in(invalid.policy.key_resolver, resolver)
+    policy = quorum(ctx, @operation, [accepted, invalid])
+    policy = %{policy | replay: :not_required}
+
+    assert {:ok, %Quorum.Verification{} = result} =
+             RequestSeal.verify_quorum(signed, policy, [])
+
+    assert result.profile == %{name: :rfc9421}
+    assert result.mode == :all
+    assert result.unit == :key
+    assert result.required == [:main]
+    assert result.satisfied == [:main]
+    assert result.count == 1
+
+    assert result.qualifying == [
+             %{label: "accepted", slot: :main, principal: "review@example.test", role: :review}
+           ]
+
+    assert %{"accepted" => %{signature: %{covered: [~s["@method"], ~s["@target-uri"]]}}} =
+             result.signatures
+
+    assert result.nonqualifying == [
+             %{label: "bad", slot: :optional, reason: :invalid_signature, layer: :crypto},
+             %{label: "unselected", slot: nil, reason: :unexpected_signature, layer: :quorum}
+           ]
+
+    assert result.bindings == :not_required
+    assert result.negotiation == :not_requested
+    assert result.replay == :not_required
+    assert result.principal == :unattributed
+    assert result.authorization == :not_evaluated
+    assert :binary.match(:erlang.term_to_binary(result), public) == :nomatch
+    refute Map.has_key?(result, :assignments)
+
+    inspected = inspect(result)
+    refute inspected =~ "accepted"
+    refute inspected =~ "review@example.test"
+    refute inspected =~ "unselected"
   end
 
   test "principal scope comes from all configured slots and role counts obey principal sharing",
@@ -502,14 +595,147 @@ defmodule RequestSeal.QuorumTest do
       end)
 
     policy = quorum(ctx, @operation, slots, {:threshold, 2})
+    units = [:principal, {:role, shared_principal: true}, {:role, shared_principal: false}]
 
-    for unit <- [:principal, {:role, shared_principal: true}, {:role, shared_principal: false}] do
-      assert {:error, %{reason: :quorum_not_met}} =
-               RequestSeal.verify_quorum(message, %{policy | unit: unit}, [])
+    for replay <- [:not_required, policy.replay] do
+      policy = %{policy | replay: replay}
+
+      for unit <- units do
+        assert {:error, %{reason: :quorum_not_met}} =
+                 RequestSeal.verify_quorum(message, %{policy | unit: unit}, [])
+      end
+
+      assert {:ok, %{count: 1}} =
+               RequestSeal.verify_quorum(message, %{policy | mode: :any}, [])
+    end
+  end
+
+  test "unknown observations merge labels and their known HMAC identities transitively", ctx do
+    {signed, known_slots, bridge_slots} =
+      Enum.reduce([:first, :second], {ctx.message, [], []}, fn id, {message, known, bridges} ->
+        label = Atom.to_string(id)
+        material = {:hmac, :crypto.strong_rand_bytes(32)}
+        signer = hmac_handle(material, equivalence: label)
+        unknown = hmac_handle(material, [])
+        signed = sign_hmac(message, signer, label)
+        slot = hmac_slot(ctx, id, label, signer, true)
+        bridge = hmac_slot(ctx, :"unknown_#{id}", label, unknown, false)
+        {signed, [slot | known], [bridge | bridges]}
+      end)
+
+    policy = quorum(ctx, @operation, known_slots, {:threshold, 2})
+
+    for replay <- [:not_required, Map.put(policy.replay, :spend, :caller)] do
+      policy = %{policy | replay: replay}
+      bridged = %{policy | slots: known_slots ++ bridge_slots}
+      assert {:ok, %{count: 2}} = RequestSeal.verify_quorum(signed, policy, [])
+
+      assert {:error, %{reason: :quorum_not_met, layer: :quorum}} =
+               RequestSeal.verify_quorum(signed, bridged, [])
+    end
+  end
+
+  test "unknown HMAC evidence counts beside Ed25519 but has only one capacity", ctx do
+    first = hmac_handle({:hmac, :crypto.strong_rand_bytes(32)}, [])
+    second = hmac_handle({:hmac, :crypto.strong_rand_bytes(32)}, [])
+    signed = ctx.message |> sign_hmac(first, "first") |> sign_hmac(second, "second")
+    mixed = sign(signed, ctx.keys, "primary", "public", "attempt")
+    first_slot = hmac_slot(ctx, :first, "first", first, false)
+    second_slot = hmac_slot(ctx, :second, "second", second, false)
+
+    public_slot =
+      ctx
+      |> slot(:public, "primary", false)
+      |> Map.merge(%{label: "public", principal: "public"})
+
+    policy = quorum(ctx, @operation, [first_slot, second_slot], {:threshold, 2})
+
+    for replay <- [:not_required, Map.put(policy.replay, :spend, :caller)] do
+      policy = %{policy | unit: :principal, replay: replay}
+
+      assert {:error, %{reason: :quorum_not_met}} = RequestSeal.verify_quorum(signed, policy, [])
+
+      mixed_policy = %{policy | slots: [first_slot, second_slot, public_slot]}
+
+      assert {:ok, %{count: 2, signatures: signatures}} =
+               RequestSeal.verify_quorum(mixed, mixed_policy, [])
+
+      assert Map.has_key?(signatures, "public")
+      assert Map.has_key?(signatures, "first") != Map.has_key?(signatures, "second")
+    end
+  end
+
+  test "two known symmetric classes count when an unknown-only label is present", ctx do
+    first = hmac_handle({:hmac, :crypto.strong_rand_bytes(32)}, equivalence: "first")
+    second = hmac_handle({:hmac, :crypto.strong_rand_bytes(32)}, equivalence: "second")
+    unknown = hmac_handle({:hmac, :crypto.strong_rand_bytes(32)}, [])
+
+    signed =
+      ctx.message
+      |> sign_hmac(first, "first")
+      |> sign_hmac(second, "second")
+      |> sign_hmac(unknown, "unknown")
+
+    known = [
+      hmac_slot(ctx, :first, "first", first, false),
+      hmac_slot(ctx, :second, "second", second, false)
+    ]
+
+    optional = hmac_slot(ctx, :unknown, "unknown", unknown, false)
+    policy = quorum(ctx, @operation, known ++ [optional], {:threshold, 2})
+
+    for replay <- [:not_required, Map.put(policy.replay, :spend, :caller)] do
+      policy = %{policy | unit: :principal, replay: replay}
+
+      assert {:ok, %{count: 2, signatures: signatures}} =
+               RequestSeal.verify_quorum(signed, policy, [])
+
+      assert Enum.sort(Map.keys(signatures)) == ["first", "second"]
+      required = %{policy | slots: known ++ [%{optional | required: true}]}
+
+      assert {:error, %{reason: :ambiguous_key_identity, layer: :quorum}} =
+               RequestSeal.verify_quorum(signed, required, [])
+    end
+  end
+
+  test "eight flexible slots leave the first label for the only slot that requires it", ctx do
+    names = for i <- 1..9, do: "signer-#{i}"
+
+    keys =
+      Map.new(names, fn name ->
+        {:ok, handle} = Local.generate("ed25519", [])
+        {:ok, key} = Custody.public_key(handle)
+        on_exit(fn -> Local.release(handle) end)
+        {name, {handle, key}}
+      end)
+
+    ctx = %{ctx | keys: keys}
+
+    signed =
+      Enum.reduce(names, ctx.message, fn name, message ->
+        sign(message, keys, name, name, "attempt")
+      end)
+
+    slots =
+      Enum.map(1..8, &slot(ctx, :"flex_#{&1}", nil, true)) ++
+        [Map.put(slot(ctx, :restricted, nil, true), :label, "signer-1")]
+
+    policy = quorum(ctx, @operation, slots, {:threshold, 9})
+
+    for replay <- [:not_required, policy.replay] do
+      assert {:ok, %{count: 9, qualifying: qualifying, satisfied: satisfied}} =
+               RequestSeal.verify_quorum(signed, %{policy | replay: replay}, [])
+
+      assert satisfied == Enum.map(slots, & &1.id)
+      assert List.last(qualifying).label == "signer-1"
+      assert List.last(qualifying).slot == :restricted
     end
 
-    assert {:ok, %{count: 1}} =
-             RequestSeal.verify_quorum(message, %{policy | mode: :any}, [])
+    binding = {:same_parameter, "nonce", [:flex_1, :restricted]}
+    bound = %{policy | bindings: [binding], replay: :not_required}
+
+    assert {:ok, %{count: 9, bindings: [{^binding, :satisfied}]}} =
+             RequestSeal.verify_quorum(signed, bound, [])
   end
 
   defmodule FailedIdentity do
@@ -565,6 +791,13 @@ defmodule RequestSeal.QuorumTest do
     assert {:error, %{reason: :quorum_not_met}} = RequestSeal.verify_quorum(at_limit, policy, [])
 
     for _ <- 1..128 do
+      assert_received :resolved
+    end
+
+    assert {:error, %{reason: :quorum_not_met}} =
+             RequestSeal.verify_quorum(over_limit, %{policy | replay: :not_required}, [])
+
+    for _ <- 1..144 do
       assert_received :resolved
     end
 
@@ -687,17 +920,20 @@ defmodule RequestSeal.QuorumTest do
 
     refute_receive {:resolver, _}
 
-    result =
-      Task.async(fn ->
-        deadline = System.monotonic_time(:millisecond) + 1000
-        RequestSeal.verify_quorum(signed, policy, deadline: deadline)
-      end)
+    for replay <- [policy.replay, :not_required] do
+      result =
+        Task.async(fn ->
+          deadline = System.monotonic_time(:millisecond) + 1000
+          RequestSeal.verify_quorum(signed, %{policy | replay: replay}, deadline: deadline)
+        end)
 
-    assert_receive {:resolver, pid}, 1000
-    {:links, [worker]} = Process.info(pid, :links)
-    assert {:error, %{reason: :deadline}} = Task.await(result, 3000)
-    refute Process.alive?(pid)
-    refute Process.alive?(worker)
+      assert_receive {:resolver, pid}, 1000
+      {:links, [worker]} = Process.info(pid, :links)
+      assert {:error, %{reason: :deadline}} = Task.await(result, 3000)
+      refute Process.alive?(pid)
+      refute Process.alive?(worker)
+    end
+
     assert {:ok, 0} = Replay.ETS.sweep(ctx.pid, @now + 120)
   end
 
@@ -792,6 +1028,25 @@ defmodule RequestSeal.QuorumTest do
     after
       :trace.session_destroy(session)
     end
+  end
+
+  defp hmac_handle(material, opts) do
+    {:ok, handle} = Local.new("hmac-sha256", material, opts)
+    on_exit(fn -> Local.release(handle) end)
+    handle
+  end
+
+  defp hmac_slot(ctx, id, label, handle, required) do
+    slot = slot(ctx, id, nil, required)
+    resolver = fn _ -> {:ok, %{algorithm: "hmac-sha256", key: handle}} end
+    policy = %{slot.policy | algorithms: ["hmac-sha256"], key_resolver: resolver}
+    Map.merge(slot, %{policy: policy, label: label, principal: label, role: id})
+  end
+
+  defp sign_hmac(message, handle, label) do
+    spec = %{label: label, components: @components, algorithm: "hmac-sha256", expires_in: 60}
+    {:ok, signed} = RequestSeal.sign(message, spec, handle, clock: fn -> @now end)
+    signed
   end
 
   defp sign(message, keys, keyid, label, nonce, {created, expires} \\ {@now, @now + 60}) do
