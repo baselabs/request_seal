@@ -97,7 +97,7 @@ First npm release of `@request-seal/core`, published without provenance.
 - Sign and verify HTTP messages with explicit algorithms, frozen policies, layered verifications and canonical facts. Handle signing enforces `signingTimeout` (default 5,000 ms) and reports `signer_algorithm_mismatch` or `signing_failed` with a bounded custody source.
 - Parse and fulfill RFC 9421 Accept-Signature with caller-owned signers.
 - Compute and check RFC 9530 digests, including bounded incremental SHA-2 through the Node hasher subpath.
-- Sign and verify source-bound Web Bot Auth protocol-00 requests with trusted agent provenance, nested coverage evidence and profile-separated replay protection.
+- Add source-bound Web Bot Auth protocol-00 signing and verification, trusted agent provenance, nested coverage evidence, and profile-separated replay protection.
 - Sign and verify compact JWS, and encrypt and decrypt JWE, with one-level nesting, explicit policies and separately branded results. OpenSSL interoperability covers RSA-OAEP (SHA-1 and SHA-256), A128GCMKW and A256GCMKW (empty AAD), and direct A128GCM and A256GCM in both directions.
 - Hold private keys in confined local key handles or a caller-selected OpenSSH agent, with DER, PEM and JWK import, thumbprints, opaque identities and deadline containment.
 - Fetch keys from bounded JWKS, directory and CIMD sources through `./discovery-node`, with pinned-address TLS, IANA address denial, manual redirects, cancellation, body ceilings and caller-owned caches.
