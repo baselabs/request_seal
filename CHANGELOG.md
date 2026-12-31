@@ -24,7 +24,7 @@
 - Bind Plug tenant context to a signed path and pass it into Ash scope mapping.
 - Integrate RequestSeal key handles with AshOnetime token custody.
 - Support ash_hooks 4.x alongside 3.x.
-- Seal ash_hooks signing and sender keys in a tenant-bound, host-owned Ash store. Rotate the key-encryption key without changing webhook signatures. See the [webhook key custody guide](https://request-seal.hexdocs.pm/2.0.0/webhook-key-custody.html).
+- Seal ash_hooks signing and sender keys in a tenant-bound, host-owned Ash store. Rotate the key-encryption key without changing webhook signatures.
 - Classify Req and Finch delivery as answered, refused, or unknown, with caller-selected additional unknown statuses.
 - Record a signed Req attempt before transport with `on_signed:` and preserve refusal evidence with `single_attempt:`.
 - Parse canonical HTTP signature bases and inspect the ordered components.
