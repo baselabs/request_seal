@@ -8,8 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 Use this page when configuring a receiver to fetch trusted public keys over HTTPS. The examples
 fetch a JWKS, use it in a verification policy, and cache and remove keys.
 
-An HTTPS JWKS fetcher, an explicit verification policy using its keys, and a caller-owned cache with key
-removal. Install RequestSeal and choose a trusted HTTPS publisher. Set `JWKS_URL` in your environment to
+Install RequestSeal and choose a trusted HTTPS publisher. Set `JWKS_URL` in your environment to
 your trusted publisher's HTTPS endpoint. System CA roots and public addresses are the defaults; for an
 approved private publisher, set `JWKS_CA_FILE` to a PEM CA file and `JWKS_PERMITTED_ADDRESSES` to
 comma-separated IP addresses. Select the source independently of message-supplied key IDs.
@@ -150,8 +149,7 @@ The HTTP parser skips at most four interim 1xx responses. Field values are trimm
 horizontal tab under RFC 9110 Section 5.6.3. Cache-Control honors quoted strings and escapes under
 [RFC 9110 Section 5.6.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.4) and
 [RFC 9111 Section 5.2](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2). A malformed
-content length, transfer encoding, content encoding, or media type rejects with `:invalid_response`
-.
+content length, transfer encoding, content encoding, or media type rejects with `:invalid_response`.
 
 ## Errors
 
@@ -165,5 +163,5 @@ the bounded error. `:transport_unavailable` means the `:ssl` application is not 
 `:invalid_options` for out-of-range options such as a `negative_ttl` above 300.
 
 Module docs: `RequestSeal.Discovery`, `RequestSeal.Discovery.Source`,
-`RequestSeal.Discovery.KeySet`, `RequestSeal.Discovery.Resolution`, `RequestSeal.Discovery.Cache`
-, `RequestSeal.Discovery.Error`.
+`RequestSeal.Discovery.KeySet`, `RequestSeal.Discovery.Resolution`, `RequestSeal.Discovery.Cache`,
+`RequestSeal.Discovery.Error`.

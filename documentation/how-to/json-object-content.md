@@ -12,7 +12,7 @@ Decode bounded JSON objects consistently, or have JWE decryption decode them onl
 authentication. With `content: :object`, a decoding failure returns only an error, with no
 plaintext or partial object.
 
-Install RequestSeal in your Mix project, then run these blocks in `iex -S mix` :
+Install RequestSeal in your Mix project, then run these blocks in `iex -S mix`:
 
 ```elixir
 {:request_seal, "~> 2.0"}
@@ -21,8 +21,8 @@ Install RequestSeal in your Mix project, then run these blocks in `iex -S mix` :
 ## Decode object bytes
 
 `RequestSeal.JOSE.decode_object/2` accepts decoded JSON bytes, not compact JOSE or a Base64url
-segment. It parses; it does not authenticate the bytes. Its only option is the required `max_bytes:`
-, an integer from 1 through 1,048,576.
+segment. It parses; it does not authenticate the bytes. Its only option is the required `max_bytes:`,
+an integer from 1 through 1,048,576.
 
 ```elixir
 {:ok, %{"active" => true, "count" => 3, "note" => nil}} =
@@ -135,7 +135,7 @@ items =
 
 ## Error reasons
 
-`decode_object/2` returns bounded `RequestSeal.JOSE.Error` structs, all at layer `:input` :
+`decode_object/2` returns bounded `RequestSeal.JOSE.Error` structs, all at layer `:input`:
 `:invalid_options` for missing, extra, duplicate, or invalid options; `:invalid_header` for
 malformed JSON, invalid UTF-8, floats, or a nonobject root; `:duplicate_member` for repeated names;
 and `:limit` for exceeded byte, depth, container, string, or integer bounds. None is retryable. JWE

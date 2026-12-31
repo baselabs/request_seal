@@ -84,7 +84,7 @@ dependency inventory; callers still choose which release and dependencies they t
 ## Compare the package with Hex
 
 Fetch the same version directly from Hex into a separate directory and compare the complete tarball
-bytes, using Hex's [package fetch command](https://hexdocs.pm/hex/Mix.Tasks.Hex.Package.html) :
+bytes, using Hex's [package fetch command](https://hexdocs.pm/hex/Mix.Tasks.Hex.Package.html):
 
 ```sh
 mkdir "$assets_dir/hex"

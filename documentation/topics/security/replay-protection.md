@@ -8,8 +8,8 @@ SPDX-License-Identifier: Apache-2.0
 Use this page to decide how your verifier rejects repeated signed requests and retains claims. It
 covers commitments, store choices, sweeps, and store migration.
 
-A verifier that accepts each signed nonce once, rejects duplicates, and reclaims expired claims.
-Install RequestSeal; this example defines its own key, request, and policy and uses a local ETS
+The example builds a verifier that accepts each signed nonce once, rejects duplicates, and reclaims
+expired claims. Install RequestSeal; the example defines its own key, request, and policy and uses a local ETS
 store. This local example applies
 [RFC 9421 Section 7.2.2](https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2.2) with one trusted
 key in one namespace.
@@ -106,8 +106,8 @@ freshness, and content checks, with authenticated facts, and accepts 1 to 256 re
 ## Spend a claim after checking the request
 
 Set `spend: :caller` in the replay map to derive the claim without contacting the store. RFC 9421,
-Web Bot Auth, and quorum verification return a `RequestSeal.Replay.Pending` in `verification.replay`
-. Once your request checks pass, call `RequestSeal.Replay.spend(verification.replay)`.
+Web Bot Auth, and quorum verification return a `RequestSeal.Replay.Pending` in `verification.replay`.
+Once your request checks pass, call `RequestSeal.Replay.spend(verification.replay)`.
 
 Spending samples the configured trusted clock once and checks the signed freshness windows again.
 For a quorum, those are the windows of the assigned signatures. A successful spend returns the same
@@ -135,7 +135,7 @@ RequestSeal.Replay.ETS.sweep(replay_pid, retain_until)
 
 Use a trusted clock consistent with verification. Retention ends at the first rejected second: the
 minimum of expiration plus skew and created plus max-age plus skew plus one. Multi-node operators
-sweep at `now - max_internode_skew`, so a claim remains while any verifier can still accept it. Use
+sweep at the current time minus the maximum internode skew, so a claim remains while any verifier can still accept it. Use
 one freshness bound per namespace; duplicate claims never extend retention. Claims never evict
 entries, and no RequestSeal adapter schedules a background sweep.
 

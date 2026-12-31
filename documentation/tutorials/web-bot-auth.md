@@ -9,8 +9,8 @@ Follow this tutorial to sign a Web Bot Auth agent request, verify it against a h
 authenticate an agent URL with trusted HTTPS discovery.
 
 Install RequestSeal; the held-key example needs no framework or network. The implemented revision is
-[draft-ietf-webbotauth-httpsig-protocol-00](https://www.ietf.org/archive/id/draft-ietf-webbotauth-httpsig-protocol-00.html)
-; select this revision explicitly when checking interoperability.
+[draft-ietf-webbotauth-httpsig-protocol-00](https://www.ietf.org/archive/id/draft-ietf-webbotauth-httpsig-protocol-00.html);
+select this revision explicitly when checking interoperability.
 
 ## Set up the key and request
 
@@ -243,7 +243,7 @@ ID, authority or target URI coverage, and its matching dictionary `Signature-Age
 Legacy string fields reject. Signing adds the matching member and always covers authority and agent
 identity; extra `components:` adds coverage. HMAC is forbidden.
 
-Signing lifetimes are positive and at most 86,400 seconds; verification bounds `expires - created` by the
+Signing lifetimes are positive and at most 86,400 seconds; verification bounds the lifetime (expiration minus creation) by the
 policy's optional `max_lifetime` (default 86,400 seconds, at most 604,800).
 `RequestSeal.WebBotAuth.verify/3` accepts `timeout:` (default 5,000 ms) as one deadline for trust and
 discovery. Published test keys reject by default.

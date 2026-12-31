@@ -100,8 +100,8 @@ interval. The `legacy` flag omits the entry's original start facts to exercise t
 Format `request-seal-conformance-case/1` requires `id`, `surface`, `class`, `evidence_class`,
 `source`, `inputs` and `expected`. Source identity contains `document`, `section` and `url`.
 Evidence is `published_vector` or `reviewed_derivation`; the latter requires `derivation`. Every
-`positive` reference must name an existing case other than itself and requires `reviewed_derivation`
-. Authored rejection cases name their `positive` baseline and describe one defect, derived from the
+`positive` reference must name an existing case other than itself and requires `reviewed_derivation`.
+Authored rejection cases name their `positive` baseline and describe one defect, derived from the
 cited clause before executing either implementation.
 
 Classes are `byte_exact`, `verify_only` and `rejection`. Byte-exact outputs compare encoded bytes
@@ -168,8 +168,7 @@ with `core/replay.retention_exceeded` before commitment or storage.
 
 Direct store calls keep the existing invalid-claim failure; negative retention ends remain
 already-expired claims. Policy max-age above the clock maximum rejects with `core/input.invalid_policy`;
-skew retains its existing integer range of 0..86,400 seconds. These contracts are recorded in CHANGELOG
-0.3.0. Retention is the minimum present freshness end: expiration plus skew, or creation plus max-age
+skew retains its existing integer range of 0..86,400 seconds. Retention is the minimum present freshness end: expiration plus skew, or creation plus max-age
 plus skew plus one. Expiration is exclusive; max-age accepts its final second.
 
 ## AES-KW source ledger
@@ -215,12 +214,11 @@ runtime dependencies.
 
 ## Native JOSE policy and isolation
 
-`scripts/import_native_jose.py` derives policy cases from the existing public
+`scripts/import_native_jose.py` derives policy cases from public
 RFC and pinned peer vectors without calling RequestSeal. Positive signature,
 ciphertext and plaintext bytes remain independently sourced. Rejection headers
 change one public predicate and retain the original signature; these cases
-assert admission refusal, not a newly signed vector. Every compact-bearing
-manifest has its own exact path in the secret scanner allowlist.
+assert admission refusal, not a newly signed vector.
 
 `jwe.protected/v1` uses the token and `policy: {"expected": {"pairs": [...]}, "permitted": [...]}`.
 It exercises actual JWE admission with no selected key. Acceptance means steps through protected
@@ -235,7 +233,7 @@ headers can select an identical outcome, with the declared call count checked ex
 
 Different outcomes for identical headers are ambiguous and fail rather than assuming concurrent callback
 order. Malformed items without resolver entries pass directly to the library for positional admission
-refusal. Deadlines are generous harness budgets; budget overruns belong to the timing-controlled suite
+refusal. The runner allows ample time for these cases; budget overruns belong to the timing-controlled suite
 tests.
 
 A key entry contains `algorithm: {"kind": "jwe", "name": "A256KW"}`, `capabilities: ["unwrap"]`,
@@ -313,9 +311,6 @@ bytes. A build error fails either comparison. Message construction matches the p
 ordered field occurrences, authoritative request method/target/scheme/authority, or response status and
 recursively constructed related request. Existing signature fields remain single occurrences.
 
-This format preserves every published base and transformation expectation; separating transformations
-corrects the adapter's comparison of a built-base result to a boolean and makes each check count once.
-
 ## Canonical Verification
 
 `expected.verification` has the fixed members `label`, `signature`, `profile`, `content`,
@@ -342,8 +337,8 @@ This reference governs the format. Verification objects use RFC 8785 sorted keys
 remain ordered. Batch counts use `{"int":"..."}` rather than bare integers. The source origin for
 public HTTP examples is `local-http`. Deterministic HTTP signing (HMAC, Ed25519, RSA v1.5) and JWS
 signing (HS256, EdDSA, RS256) compare exact output bytes; ECDSA and RSA-PSS use verification only.
-Positive key imports include the RFC 7638 public thumbprint. Per-item overrides and separate
-non-applicable counts supersede implicit adapter outcomes.
+Positive key imports include the RFC 7638 public thumbprint. A manifest states per-item overrides
+and non-applicable counts explicitly.
 
 ## Operation identity surfaces
 

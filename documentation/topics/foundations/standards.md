@@ -69,7 +69,7 @@ verified signatures, with one assignment-independent replay claim. See the
 Generic RFC 9421 requires caller-supplied coverage, algorithm, freshness, replay, and trust policy.
 Web Bot Auth protocol-00 selects its exact dictionary-member `Signature-Agent` representation,
 labels, tags, discovery types, and nested coverage. Another source revision cannot silently broaden
-these predicates. Source-bound acceptance is an accepted architectural decision, and the
+these predicates. The
 [testing guide](../../../CONTRIBUTING.md#what-each-kind-of-evidence-establishes) distinguishes
 published vectors, independent construction, and deployed-peer evidence.
 
@@ -84,16 +84,14 @@ Sources include [RFC 9421 Sections 2.3, 2.5, 3.3.6, and
 3.1](https://www.rfc-editor.org/rfc/rfc8037.html#section-3.1).
 
 Application profiles live in extension packages through the bounded extension
-surface. Core standards are not
-weakened to accommodate conflicting examples. Definitive source evidence is
-required before advertising an ambiguity-dependent rule as conformant.
+surface. When a published example conflicts with its standard, the core follows
+the standard.
 
 ## Provenance
 
-Store immutable public captures with original source URL, retrieval time, content digest,
-license and source revision before deriving corpus cases. Store release receipts separately
-from human guides. Independent published vectors and local examples have distinct labels.
-No secret, customer payload, or private source belongs in the public corpus.
+Each corpus source records its original URL, retrieval time, content digest, license and
+revision. Published vectors and locally constructed examples carry distinct labels. Every
+private key in the corpus is published test material.
 
 ## Conformance corpus
 

@@ -115,8 +115,8 @@ key closure.
 | The `RequestSeal.Policy` types named `signer` and `verify_fun` | Removed; use `RequestSeal.KeyHandle.t()` or `RequestSeal.PublicKey.t()` for key parameters. |
 
 No key-closure compatibility path remains. Malformed signing or wrapping functions reject with
-`:invalid_options`; resolver function keys and `unwrap:` entries reject with `:key_resolver_failed`
-. Matching handle algorithms is explicit: HTTP `"ed25519"` and JOSE `{:jws, "EdDSA"}` are separate
+`:invalid_options`; resolver function keys and `unwrap:` entries reject with `:key_resolver_failed`.
+Matching handle algorithms is explicit: HTTP `"ed25519"` and JOSE `{:jws, "EdDSA"}` are separate
 selections.
 
 ```elixir

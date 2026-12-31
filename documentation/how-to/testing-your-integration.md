@@ -16,7 +16,7 @@ real keys and RequestSeal in your tests.
 
 Create keys inside the test and release them when it ends. In an ExUnit `setup` block, call
 `RequestSeal.Custody.Local.release/1` from `on_exit/1`. The examples below check results with
-pattern matches so they run anywhere; in your tests, write the same checks with `assert` :
+pattern matches so they run anywhere; in your tests, write the same checks with `assert`:
 
 ```elixir
 {:ok, handle} = RequestSeal.Custody.Local.generate("ed25519", [])

@@ -72,8 +72,8 @@ default inspection already hides them.
 ## Observe with telemetry
 
 RequestSeal emits a versioned `:telemetry` contract (`RequestSeal.Telemetry` documents every event
-name and key): a stop event for `RequestSeal.verify/3` and Web Bot Auth verification with `outcome`
-, `reason`, `layer`, and `detail`, plus a claim event for every replay commitment and a stop
+name and key): a stop event for `RequestSeal.verify/3` and Web Bot Auth verification with `outcome`,
+`reason`, `layer`, and `detail`, plus a claim event for every replay commitment and a stop
 event for the shared custody signing path. Metadata carries only closed reason and layer atoms,
 never labels, key IDs, URLs, or bytes, so a handler can record it unredacted. Attach a named module
 function; `:telemetry` warns that anonymous handlers carry a performance penalty:
@@ -199,7 +199,7 @@ end
 ```
 
 Signing failures follow the same shape. A released key handle reports `:signing_failed` with the
-custody reason in `source` :
+custody reason in `source`:
 
 ```elixir
 :ok = RequestSeal.Custody.Local.release(handle)
@@ -217,7 +217,7 @@ reason listed in `RequestSeal.Error`.
 
 ## Retry rules
 
-Retry only an error whose struct says `retryable: true` : custody `:deadline_exceeded` or
+Retry only an error whose struct says `retryable: true`: custody `:deadline_exceeded` or
 `:custodian_unavailable`, JOSE `:deadline_exceeded`, and the discovery reasons in the table above.
 Retrying never authorizes repeating an application operation; decide that separately.
 
@@ -227,8 +227,9 @@ the same reason, or as a replay. `:store_unavailable` confirms the call stored n
 rejected and ask the sender to sign a new one. Both reasons take the same HTTP status and retry
 signal.
 
-Next: [signing and verifying](../../tutorials/signing-and-verifying.md) for the full policy, [replay protection](replay-protection.md) for store failures, and [key custody](key-custody.md) for handle lifecycles.
+See [signing and verifying](../../tutorials/signing-and-verifying.md) for the full policy, [replay protection](replay-protection.md) for store failures, and [key custody](key-custody.md) for handle lifecycles.
 
+## Custody and decoding failures
 
 `Custody.derive/4` has a third result shape: `{:cleanup_required, cleanup, error}`. It means a commit
 result was lost and destruction of the possibly committed child is unconfirmed. The enclosed bounded
@@ -280,8 +281,8 @@ module's `reason` type. Each module documents their meanings.
 ### RequestSeal.Discovery.Error
 
 `:invalid_source`, `:invalid_options`, `:domain_not_found`, `:transport_unavailable`,
-`:resolution_failed`, `:address_denied`, `:connect_failed`, `:tls_failed`, `:deadline_exceeded`
-, `:redirect_denied`, `:redirect_limit`, `:unexpected_status`, `:unexpected_media_type`,
+`:resolution_failed`, `:address_denied`, `:connect_failed`, `:tls_failed`, `:deadline_exceeded`,
+`:redirect_denied`, `:redirect_limit`, `:unexpected_status`, `:unexpected_media_type`,
 `:limit`, `:invalid_response`, `:invalid_key_set`, `:client_id_mismatch`,
 `:ambiguous_key_source`, `:directory_unsigned`, `:directory_signature_invalid`, `:unknown_key`,
 `:revoked_key`, `:source_unavailable`, `:cache_overloaded`.

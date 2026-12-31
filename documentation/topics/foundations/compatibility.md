@@ -29,7 +29,7 @@ Within a major release line, a release never removes or incompatibly changes:
 - **Wire behavior:** the bytes RequestSeal signs and emits for a given input, algorithm
   tokens, and which inputs verification accepts or rejects, except for security fixes
   (below).
-- **Behaviours:** the `RequestSeal.Custody` and `RequestSeal.Replay` callbacks,
+- **Behaviors:** the `RequestSeal.Custody` and `RequestSeal.Replay` callbacks,
   including their timeout and cancellation context.
 - **Telemetry:** the events in `RequestSeal.Telemetry`, their measurement keys and
   units, their metadata keys, and the meaning of each value.

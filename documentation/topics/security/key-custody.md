@@ -9,8 +9,8 @@ Use this page when choosing how to create, import, and supervise key handles for
 decryption. It covers custody options, deadlines, and release.
 
 Create signing and decryption handles, verify exact bytes, and release keys when their owner no
-longer needs them. Install RequestSeal as described in the [README](../../../README.md#installation)
-, then run these examples in `iex -S mix`. Ed25519 follows
+longer needs them. Install RequestSeal as described in the [README](../../../README.md#installation),
+then run these examples in `iex -S mix`. Ed25519 follows
 [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032.html); public JWK thumbprints follow
 [RFC 7638](https://www.rfc-editor.org/rfc/rfc7638.html) and
 [RFC 8037](https://www.rfc-editor.org/rfc/rfc8037.html).
@@ -175,8 +175,8 @@ and compact JWS and JWE are at most 1,048,576 bytes.
 `Body.new/1` (`max_bytes:`) and `RequestSeal.Plug.Capture` (`max_body_bytes:`) use caller-selected
 limits. The custody `max_bytes:` option changes none of these.
 
-[OpenSSH caps the whole agent message at 256 KiB](https://github.com/openssh/openssh-portable/blob/V_9_9_P1/ssh-agent.c)
-, including protocol overhead, so payloads slightly under 262,144 bytes are the practical limit.
+[OpenSSH caps the whole agent message at 256 KiB](https://github.com/openssh/openssh-portable/blob/V_9_9_P1/ssh-agent.c),
+including protocol overhead, so payloads slightly under 262,144 bytes are the practical limit.
 Observed with OpenSSH 9.9 and Ed25519: 262,000 bytes signed successfully; 262,200 returned
 `:custodian_protocol`. Raising `max_bytes:` does not raise the agent's limit.
 
@@ -316,7 +316,7 @@ holder can become unavailable between a successful fetch and signing.
 
 The explicit signature form accepts a handle without generating or reordering your signature
 parameters. It follows
-[RFC 9421 Section 2.3](https://www.rfc-editor.org/rfc/rfc9421.html#section-2.3) :
+[RFC 9421 Section 2.3](https://www.rfc-editor.org/rfc/rfc9421.html#section-2.3):
 
 ```elixir
 {:ok, message} = RequestSeal.Message.request("GET", "https://example.com/", [], nil)
@@ -352,8 +352,8 @@ reports use bounded atom reasons; private reason terms are discarded before the 
 Unknown abnormal reasons become `:owner_failure`; `:badarg`, `:badarith`, `:function_clause`,
 and `:undef` remain recognizable. Normal and shutdown exits retain their lifecycle meaning.
 
-Module docs: `RequestSeal.Custody`, `RequestSeal.Custody.Local`, `RequestSeal.Custody.Local.Owner`
-, `RequestSeal.Custody.SSHAgent`, `RequestSeal.KeyHandle`, `RequestSeal.PublicKey`,
+Module docs: `RequestSeal.Custody`, `RequestSeal.Custody.Local`, `RequestSeal.Custody.Local.Owner`,
+`RequestSeal.Custody.SSHAgent`, `RequestSeal.KeyHandle`, `RequestSeal.PublicKey`,
 `RequestSeal.Custody.Error`.
 
 ## Bind a key purpose and approve exact covered values

@@ -127,8 +127,8 @@ Primitive support for published CBC agreement stages does not enable CBC in JWE.
 
 ## Options and bounds
 
-JWS algorithms are `RS256`, `PS256`, `PS384`, `PS512`, `HS256`, `ES256`, `ES384`, and `EdDSA`
-. JWE encryption uses `RSA-OAEP-256`, `RSA-OAEP`, `A128KW`, `A256KW`, `ECDH-ES`,
+JWS algorithms are `RS256`, `PS256`, `PS384`, `PS512`, `HS256`, `ES256`, `ES384`, and `EdDSA`.
+JWE encryption uses `RSA-OAEP-256`, `RSA-OAEP`, `A128KW`, `A256KW`, `ECDH-ES`,
 `ECDH-ES+A128KW`, or `ECDH-ES+A256KW`; decryption also admits `A128GCMKW`, `A256GCMKW`, and
 `dir`; content encryption is `A128GCM` or `A256GCM`.
 
@@ -174,7 +174,7 @@ key-management success both hold.
 ## Embedded signature keys
 
 Under `embedded_key: :refuse`, `jwk` rejects, and resolvers may return only a public key or a `:verify`
-custody handle. Resolver key closures are removed. For the RFC 9449 DPoP key primitive, select
+custody handle. A resolver cannot return a key closure. For the RFC 9449 DPoP key primitive, select
 `:require`. The protected `jwk` must be a public RSA object (only `kty`, `n`, `e`, 2,048 to 8,192 bits),
 EC object (only `kty`, `crv`, `x`, `y`, P-256/P-384), or OKP Ed25519 object (only `kty`, `crv`, `x`).
 
@@ -287,5 +287,5 @@ applies to single and batch decryption. Omitting `content:` or selecting `:binar
 [Strict object content](../how-to/json-object-content.md) shows runnable success and rejection
 examples, including batch positions.
 
-For fresh keys use [generation and derivation](../topics/security/key-generation-and-derivation.md)
-; for changed 1.x call shapes see [the 2.0 upgrade](../how-to/upgrading-to-2.0.md).
+For fresh keys use [generation and derivation](../topics/security/key-generation-and-derivation.md);
+for changed 1.x call shapes see [the 2.0 upgrade](../how-to/upgrading-to-2.0.md).

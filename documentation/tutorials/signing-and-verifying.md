@@ -18,7 +18,7 @@ RFC 9421 [Section 2.2.3](https://www.rfc-editor.org/rfc/rfc9421.html#section-2.2
 authority host and omits default ports (HTTP 80 and HTTPS 443). Covering `@authority` without
 `@scheme` or `@target-uri` can accept the same signature across `http://example.com`,
 `http://example.com:80`, `https://example.com`, and `https://example.com:443` when other covered
-values match. Cover `@scheme` (or `@target-uri` ) whenever scheme matters; the examples below cover
+values match. Cover `@scheme` (or `@target-uri`) whenever scheme matters; the examples below cover
 `@scheme`.
 
 ```elixir
@@ -193,7 +193,7 @@ Supply the fields and authoritative origin without inferring them from headers:
   })
 ```
 
-For exact signature metadata, the original `sign/4` contract remains available.
+To control the exact signature metadata, pass `sign/4` an explicit signature input.
 It accepts a serialized Inner List or `StructuredFields.Value` and appends the
 signature fields without generating parameters. This example intentionally omits
 freshness; the earlier freshness policy would reject it:

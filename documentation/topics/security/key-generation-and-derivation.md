@@ -13,7 +13,7 @@ material into caller memory. Derive deterministic children from an imported root
 and receive a usable handle only after atomic commitment. You own each handle's
 lifetime and any cleanup obligation.
 
-Install RequestSeal in your Mix project, then run the examples in `iex -S mix` :
+Install RequestSeal in your Mix project, then run the examples in `iex -S mix`:
 
 ```elixir
 {:request_seal, "~> 2.0"}
@@ -114,8 +114,8 @@ signing profile.
 The custodian's `derive/3` callback creates an uncommitted child with its final owner and deadline.
 `commit/3` atomically commits it under the same deadline. Uncommitted children refuse operations
 with `:unavailable` and destroy themselves at deadline or owner death. Only an acknowledged commit
-returns `{:ok, child}`. A custodian implementing derivation must implement `derive/3`, `commit/3`
-, and confirmed, idempotent `release/2` together. Callers use `Custody.derive/4`, not those
+returns `{:ok, child}`. A custodian implementing derivation must implement `derive/3`, `commit/3`,
+and confirmed, idempotent `release/2` together. Callers use `Custody.derive/4`, not those
 callbacks directly.
 
 ## Handle uncertain commitment and cleanup

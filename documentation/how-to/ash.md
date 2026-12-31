@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 Use this guide to map a verified Web Bot Auth key to an actor and tenant for an
 authorization-enabled Ash read.
 
-The example defines a resource with tenant isolation and a reader policy. Install Ash (`>= 3.39.2
+The example defines a resource with tenant isolation and a reader policy. Install Ash (`>= 3.43.0
 and < 4.0.0`) and RequestSeal; all keys and request values are defined below. This example uses the
 public [Ash scope contract](https://hexdocs.pm/ash/3.37.2/Ash.Scope.html) and
 [Ash policies](https://hexdocs.pm/ash/3.37.2/policies.html).

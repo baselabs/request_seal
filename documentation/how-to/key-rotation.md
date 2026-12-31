@@ -128,5 +128,4 @@ When verifiers fetch keys from a JWKS URI or a key directory, publish the new ke
 
 For decryption keys, generate or import the new recipient handle, check it with
 `RequestSeal.Custody.public_key/1`, let your JWE key resolver choose among the configured handles,
-and release the old handle once no message for it can still arrive. See [JOSE](../tutorials/jose.md)
-.
+and release the old handle once no message for it can still arrive. See [JOSE](../tutorials/jose.md).

@@ -9,24 +9,21 @@ Read this overview when integrating RequestSeal or implementing a compatible con
 the library boundary, wire representation, verification policy, and caller ownership of keys and
 application decisions.
 
-RequestSeal is one framework-independent Elixir library for signing and verifying HTTP messages and
-generic compact JOSE, with Web Bot Auth protocol-00 and an explicit named-profile extension surface. The
-lossless message value model (the Message/occurrence/body/transport portion of the lossless-HTTP
-decision) is implemented by `RequestSeal.Message`, `FieldOccurrence`, `Body`, and `TransportFacts`; their
-module documentation is the API reference.
+RequestSeal is a framework-independent Elixir library for signing and verifying HTTP messages and
+generic compact JOSE, with Web Bot Auth protocol-00 and an explicit named-profile extension surface.
+`RequestSeal.Message`, `FieldOccurrence`, `Body`, and `TransportFacts` represent a message without
+losing field order, repeats or exact bytes.
 
-Structured Fields parsing, serialization, and explicit type schemas are implemented by
-`RequestSeal.StructuredFields`; its module documentation defines limits and errors. RFC 9421
-signature-base construction is implemented by `RequestSeal.SignatureBase`; its module documentation
-defines component rules, input forms, limits, and errors. Generic single-label RFC 9421 signing and
-verification are implemented by `RequestSeal` with explicit `RequestSeal.Policy`; their module
-documentation defines the current API.
+`RequestSeal.StructuredFields` parses and serializes Structured Fields under explicit type schemas.
+`RequestSeal.SignatureBase` builds RFC 9421 signature bases. `RequestSeal` signs and verifies one
+selected label under an explicit `RequestSeal.Policy`. Each module's documentation defines its input
+forms, limits, and errors.
 
-Signature negotiation is implemented by `RequestSeal.AcceptSignature`. Caller-owned custody, bounded
-discovery, nonce replay, optional Req/Finch and Plug/Phoenix adapters, Ash scope mapping, generic compact
-JWS/JWE, and one-level JWS-in-JWE nesting are implemented. Web Bot Auth protocol-00 signing and
-verification are implemented by `RequestSeal.WebBotAuth`, composing explicit trust, discovery, nested
-coverage, and, under required replay, one claim over a single selected signature's covered values.
+`RequestSeal.AcceptSignature` negotiates signatures. The library also includes caller-owned custody,
+bounded discovery, replay protection, optional Req, Finch, Plug and Phoenix adapters, Ash scope mapping,
+compact JWS and JWE, and one-level JWS-in-JWE nesting. `RequestSeal.WebBotAuth` signs and verifies Web
+Bot Auth protocol-00 with explicit trust, discovery and nested coverage. Its required replay makes one
+claim over a single selected signature's covered values.
 
 ## Core concepts
 
@@ -40,9 +37,9 @@ coverage, and, under required replay, one claim over a single selected signature
 ## Application responsibilities
 
 - **Decide access.** A verification result states facts about a signature; your application, or Ash policies, decide what the caller may do.
-- **Choose trust for you.** Every policy names its algorithms, keys, covered components, freshness, body integrity, and replay rules. Keys come from your resolver or from discovery sources you configure; a key ID or URL in a request never selects one by itself.
-- **Run in the background.** Loading the library starts no process, pool, store, or network fetch. You start and supervise key holders, replay stores, discovery caches, and HTTP pools.
-- **Validate JWT claims.** The JOSE modules handle compact JWS and JWE envelopes only.
+- **Choose trust.** Every policy names its algorithms, keys, covered components, freshness, body integrity, and replay rules. Keys come from your resolver or from discovery sources you configure; a key ID or URL in a request never selects one by itself.
+- **Start and supervise processes.** Loading the library starts no process, pool, store, or network fetch. You start and supervise key holders, replay stores, discovery caches, and HTTP pools.
+- **Validate JWT claims.** The JOSE modules handle compact JWS and JWE envelopes and apply no claims policy.
 
 ## Architectural contract
 
@@ -83,8 +80,7 @@ approve an embedded public signature key.
 Single and batch JWE opens share admission/resolution, unwrap, and authentication budgets. Batch
 decryption groups exact handles into one custody call each, with a sensitive coordinator owning sinks and
 results and a bounded pool of sensitive AEAD workers. Published vectors and reciprocal Node
-WebCrypto/OpenSSL checks exercise these generic contracts. Node WebCrypto is an independent verifier for
-tests, not a TypeScript product.
+WebCrypto/OpenSSL checks exercise these generic contracts.
 
 JWS/JWE serialization stays separate from RFC 9421 signature bases and Structured
 Fields. Shared custody, exact final-body ownership, resource limits, and safe
@@ -217,7 +213,7 @@ Named profiles are immutable source-bound definitions:
 
 There is no permissive fallback from one profile to another. Source revision selection is explicit
 in configuration and result data. Web Bot Auth accepts only the selected draft's field
-representation and predicates. Source-bound acceptance is an accepted architectural decision. The
+representation and predicates. The
 `RequestSeal.Profile` extension surface, covered by the major-version compatibility policy, consists
 of package-namespaced names, bounded metadata, explicit verification predicates, and consumer
 allowlists. A profile stamp records selection, not proof that an extension's rules ran.
@@ -302,7 +298,7 @@ raw generated or derived material.
 Replay protection is an optional port where applicable. In callback-based nonce mode, the caller
 supplies the commitment function. In built-in nonce and operation modes, RequestSeal derives the
 commitment from trusted scope and authenticated values. See ADR 0042 (stable operation identity) and
-ADR 0043 (quorum replay commitment). The replay behaviour has these callback declaration reference
+ADR 0043 (quorum replay commitment). The replay behavior has these callback declaration reference
 fragments.
 
 ```text

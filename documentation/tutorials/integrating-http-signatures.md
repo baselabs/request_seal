@@ -336,7 +336,7 @@ signed agent request
 ```
 
 Verify against the public key's thumbprint, a hash identifying that key. This held-key policy trusts
-the key without attributing ownership of `agent.example` :
+the key without attributing ownership of `agent.example`:
 
 ```elixir
 {:ok, agent_policy} =

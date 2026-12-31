@@ -17,7 +17,7 @@ Install Req (`~> 0.7.4`) and Finch (`>= 0.25.0 and < 0.26.0`), and run the recei
 
 Generate a key and select acceptance rules once. A signing specification requires `label`,
 `algorithm`, `components`, and a positive `expires_in`. Req and Finch share the defaults of
-`RequestSeal.sign/4` : creation time, a fresh random nonce per attempt, and the algorithm parameter
+`RequestSeal.sign/4`: creation time, a fresh random nonce per attempt, and the algorithm parameter
 (omitted for JWS tuples). Key ID, tag, and digest default to nil; field schemas default to `%{}`.
 Full explicit specs remain supported.
 

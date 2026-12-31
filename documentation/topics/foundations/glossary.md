@@ -52,4 +52,3 @@ Use this glossary to look up the HTTP, custody, replay, and verification terms u
 | Content digest | Hash of the HTTP message content; distinct from a selected representation's digest. |
 | Counterpart | A specific independent implementation or deployed peer used for interoperability evidence. |
 | Conformance corpus | Source-attributed positive and negative wire cases with deterministic expected results. |
-| Evidence resolution | Design term with no API: obtaining definitive bytes or rules where source text or examples conflict. |
