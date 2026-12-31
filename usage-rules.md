@@ -74,8 +74,8 @@ dependencies.
     [Bounded Authority guide](documentation/how-to/bounded-authority.md) and
     [service guide](documentation/how-to/service-profile.md).
 15. Reserve idempotency after verification and application authorization, before the effect.
-    Use `RequestSeal.Idempotency.prepare(message, policy, "sig", opts)` with required nonce
-    replay, then `RequestSeal.Idempotency.reserve(store, record, timeout: 1_000)`. On
+    Use `RequestSeal.Idempotency.prepare(message, policy, "sig", opts)` with nonce replay spent
+    during verification, then `RequestSeal.Idempotency.reserve(store, record, timeout: 1_000)`. On
     `{:reserved, reservation}`, commit under the same durable operation key before calling
     `RequestSeal.Idempotency.store/4`. A `{:stored, response}` result serves the old response.
     Never run the effect for `:in_progress`, `:conflict`, or a store error. See

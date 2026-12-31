@@ -31,17 +31,17 @@ Use this glossary to look up the HTTP, custody, replay, and verification terms u
 | Key resolver | The policy's caller function selecting an authoritative algorithm and a public key or custody handle. An explicitly required embedded JWS key is approved with `:embedded`. Selection establishes no identity. |
 | Agent trust function | The Web Bot Auth policy's `agents` function mapping a `Signature-Agent` location and type to a trusted source or key set before attribution. |
 | Verification result | The facts established by a successful verification (`RequestSeal.Verification`); `authorization` is always `:not_evaluated`. |
-| Principal | The verified attribution in a result. Generic results are `:unattributed`; Web Bot Auth reports an agent or a held key. |
+| Principal | The verified attribution in a result. Generic results are `:unattributed`, Web Bot Auth reports an agent or a held key, and Bounded Authority profiles report the configured principal. |
 | Held key | A public key the verifier configured directly; verification attributes only its thumbprint, never an agent URL. |
 | Thumbprint | The RFC 7638 SHA-256 JWK thumbprint identifying a public key; Web Bot Auth uses it as the key ID. |
-| Possession proof | A signed key-directory response; it proves possession of the listed keys, not the identity of their owner. |
+| Possession proof | A signature covering the key directory proves possession of the signing key. The caller's source policy supplies trust in the directory. |
 | Profile stamp | The descriptive profile name in a result; consumers allowlist the profiles they trust. |
 | Replay namespace | The caller's trust and tenant scope under which replay claims are unique. |
 | Retention end | The first second at which a replay claim may be swept; `RequestSeal.Policy` defines how it is derived. |
 | Error layer | The check that rejected a message, such as `:fields`, `:policy`, `:crypto`, `:content`, `:freshness`, or `:replay`. |
 | Correlation | A random token in an error that lets logs and reports refer to one failure without recording its inputs. |
-| Replay claim | An atomic claim using a caller-supplied commitment bound to a verified nonce, challenge, or transaction identifier and caller-defined security scope; expiry controls retention. |
-| Handle identity | The identity of a custody handle's key (`RequestSeal.Custody.identity/1`), compared with `RequestSeal.KeyIdentity.same?/2`: public components for asymmetric keys, an opaque custodian-supplied value for symmetric keys that RequestSeal never derives. |
+| Replay claim | An atomic claim from a caller commitment or library-derived nonce or operation key. The caller selects its scope and the retention end governs expiry. |
+| Handle identity | The identity of a custody handle's key. Use `RequestSeal.Custody.identity/1` for public components or a custodian-supplied identity, or `identity/2` for a symmetric tag under a trusted salt. Compare using `RequestSeal.KeyIdentity.same?/2`. |
 | Envelope | Source-selected authenticated unit: HTTP signatures and required nested signatures, or explicitly selected generic JOSE nesting. |
 | Transport evidence | Caller-declared HTTP version and TLS facts (`evidence: :declared`); a declaration cannot prove a connection's security prerequisites. |
 | Recipient integrity | Successful authenticated decryption under an approved recipient key; independently required origin and request association remain separate. |

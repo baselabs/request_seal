@@ -276,8 +276,8 @@ A request with no signature fields at all rejects with `:missing_signature_input
 `:no_web_bot_auth_signature` means signatures are present but none carries `tag="web-bot-auth"`.
 `:invalid_keyid` means the key ID is not a SHA-256 JWK thumbprint. `:missing_required_component` means
 authority or target URI coverage, or the matching `signature-agent` member, is not covered.
-`:unexpected_signature` means `untagged: :reject` found another label, or required replay found more than
-one selected signature.
+`:unexpected_signature` means `untagged: :reject` found another label, or callback replay found more
+than one selected signature. Library-built replay can claim a shared scope and identity across labels.
 
 Protocol-00 appendix examples contain member-label and lifetime contradictions. [Testing and evidence](../../CONTRIBUTING.md#web-bot-auth-evidence) explains which published bytes verify generically and which profile checks reject them. Local examples establish construction and configured verification, not acceptance by a deployed agent provider.
 
