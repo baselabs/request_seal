@@ -9,7 +9,7 @@
 - Build nonce and operation replay commitments from verified facts.
 - Reserve verified idempotency keys and retrieve stored responses for repeated operations.
 - Record unsigned requests for freshly signed retries with `RequestSeal.Journal`.
-- Claim replay in two stores together during a storage migration.
+- Require both replay stores to admit a claim during a storage migration.
 - Capture and independently check public-key HTTP verification records.
 - Check public-key thumbprints during custody import and screen verification against a caller-owned deny set.
 - Bind key use to a caller-selected purpose and enforce single-use admission for local HTTP signing.
@@ -57,7 +57,7 @@
 - Recheck retained directory proof signers when selecting a key, including when cached responses are revalidated.
 - Merge matching 304 response metadata without extending the original key or proof lifetime.
 - Parse quoted Cache-Control arguments without treating embedded commas as directive separators.
-- Enforce the signature-base byte limit in both construction and component inspection.
+- Refuse a nonce longer than 1,024 bytes during signature-base construction and component inspection.
 
 ### Security
 
@@ -105,7 +105,6 @@ Advisory: [GHSA-vj55-78vg-59wf](https://github.com/baselabs/request_seal/securit
 - The optional ash_onetime requirement rises from `~> 1.5` to `~> 1.9 and >= 1.9.2`, the oldest release with everything `RequestSeal.Replay.AshOnetime` relies on: AshSql 0.8.6 or later (0.8.4 and 0.8.5 were retired for a security issue), AshPostgres 2.15.2 or later, and the cleanup fixes that keep nonce retention running.
 - A [compatibility and deprecation policy](https://request-seal.hexdocs.pm/1.0.0/compatibility.html) states what 1.x keeps stable, what a minor release may add, how security fixes may tighten acceptance, and how APIs are deprecated. `RequestSeal.Profile` is covered by it. `RequestSeal.KeyHandle`'s `ref`, `RequestSeal.Digest`'s hash contexts and `RequestSeal.KeyIdentity`'s fields are implementation state outside it. The telemetry contract covers measurement units and the meaning of each value.
 - `SECURITY.md` declares supported versions: the latest 1.x minor receives security fixes; 0.x receives none, and 0.x releases affected by a published advisory are retired on Hex.
-- Documentation describes current behavior only, with complete public specs, and the guides and Livebooks were brought up to date with this release.
 
 ### Fixed
 
@@ -122,21 +121,19 @@ Advisory: [GHSA-vj55-78vg-59wf](https://github.com/baselabs/request_seal/securit
 - Discovery trims only space and horizontal tab around HTTP field values (RFC 9110 Section 5.6.3), so other whitespace no longer turns a malformed field into a valid one.
 - CIMD discovery sources reject a root-only `/` client identifier (draft-ietf-oauth-client-id-metadata-document-03 Section 3).
 - The documentation states that `origin: :connection` trusts the sender's Host line and shows a declared origin for production (RFC 9421 Section 7.4.3, RFC 9110 Section 7.4).
-- The optional Ash integration requires `ash >= 3.37.2` (EEF-CVE-2026-96581, EEF-CVE-2026-114214). Advisories in test and development tooling (Bandit, phoenix_html, jose, AshPostgres) are resolved in the repository's locks; none of them is a runtime dependency of the package.
+- The optional Ash integration requires `ash >= 3.37.2` (EEF-CVE-2026-96581, EEF-CVE-2026-114214).
 
 ## 0.5.2 - 2026-10-16
 
 ### Changed
 
-- Architectural decision records moved out of the public repository and package into the maintainer's private records; the published documentation no longer references them. The architecture and threat model describe the accepted decisions in place (source-bound profiles, the extension surface, the atomic replay envelope), and the public document list shrank accordingly. No library behavior changed.
-- `RequestSeal.Plug.Verify`'s `{:halt, status}` rejection now sets the halted flag before sending the response instead of after. The wire behavior is identical (Plug reads the flag only after the pipeline returns); `register_before_send` callbacks now observe the final halted state. The Plug transport test harness reports its observed connection from a `before_send` hook, so the report strictly precedes the response bytes and can no longer be lost when a client closes the connection immediately after receiving a rejection.
+- `RequestSeal.Plug.Verify`'s `{:halt, status}` rejection now sets the halted flag before sending the response instead of after. The wire behavior is identical (Plug reads the flag only after the pipeline returns); `register_before_send` callbacks now observe the final halted state.
 
 ## 0.5.1 - 2026-10-16
 
 ### Fixed
 
-- A JWKS key whose `alg` names an algorithm RequestSeal does not verify with — an encryption key (`"RSA-OAEP"`, `"A128GCM"`), or a signing name outside both the HTTP and JOSE registries (`"ES512"`) — is now skipped, and the rest of the key set still fetches and resolves. Previously any out-of-registry `alg` rejected the whole set with `:invalid_key_set`, so a publisher's JWKS that mixed signing keys with an encryption key was unusable. A malformed non-string `alg` still rejects the whole set. The `:max_keys` bound still counts every listed key.
-- The Plug target-fidelity test suite no longer flakes on saturated CI runners: each real-Bandit-transport assertion drains the helper's per-request reports so the mailbox never backs up between iterations, and the observed-result window is 15 seconds (a starved handler process can trail the client's received response by more than the previous 5-second window; the identical 0.5.0 tree passed one lane and failed a cold-cache rerun of another purely on this timing). No library code changed.
+- A JWKS key whose `alg` names an algorithm RequestSeal does not verify with is now skipped, and the rest of the key set still fetches and resolves. Previously any out-of-registry `alg` rejected the whole set with `:invalid_key_set`, so a publisher's JWKS that mixed signing keys with an encryption key was unusable. A malformed non-string `alg` still rejects the whole set. The `:max_keys` bound still counts every listed key.
 
 ## 0.5.0 - 2026-10-16
 
@@ -149,9 +146,9 @@ Advisory: [GHSA-vj55-78vg-59wf](https://github.com/baselabs/request_seal/securit
 
 - `RequestSeal.Replay.Postgres.ddl_index/1` returns a `CREATE INDEX` statement on `retain_until` for the replay table, so caller-scheduled sweeps delete through an index instead of a scan that grows with the table. Execute it once beside `ddl/1`; it accepts table names of at most 46 bytes so the derived index identifier (17 more bytes) fits PostgreSQL's 63-byte name limit.
 - `RequestSeal.verify_quorum/3` accepts an absolute monotonic `:deadline` option and reports expiry with the retryable `:deadline` reason at `:quorum`.
-- A versioned telemetry contract (ADR 0006): `RequestSeal.Telemetry` documents the v1 events — `[:request_seal, :verify, :stop]`, `[:request_seal, :verify_quorum, :stop]`, `[:request_seal, :web_bot_auth, :verify, :stop]`, `[:request_seal, :replay, :claim]`, and `[:request_seal, :custody, :sign, :stop]` — each with a native-unit `:duration` measurement and low-cardinality `outcome`/`reason`/`layer`/`detail` metadata only; no label, key ID, URL, byte, or exception text ever appears. The `:telemetry` package (`~> 1.0`, no transitive dependencies) becomes the library's single required dependency. Both signing forms emit the custody event: generated-spec function signers now run through the shared custody signing path, which also applies its documented 1–1,024-byte signature bound to them (previously only the explicit form enforced it for function signers).
-- `RequestSeal.Plug.Verify` accepts a `:name` option (atom, or 1..256-byte binary): a later Verify on the same connection reuses the first result when its `:name` and `:label` are equal, even when the `:policy` value is a rebuilt-equivalent policy whose function fields make `==` fail — the name is the caller's explicit assertion that the policy is the same. A repeat with a different name, no name, or a different label still fails closed `:already_verified`.
-- Discovery caches revalidate conditionally: when a `:jwks_uri` or `:directory` source serves an `ETag`, refetches send `If-None-Match` (RFC 9111) and an unchanged source's 304 keeps the stored key set while extending freshness under the 304's own cache directives (the stored representation's lifetime persists when the 304 omits them, per RFC 9111 Section 3.2; a 304 naming a different validator rejects `:invalid_response`, per Section 4.3.4; a kept key still expires at its own `exp` or the directory proof's bound, whichever it reached first). The stored validator is visible as `RequestSeal.Discovery.KeySet`'s new `etag` field. Validators never cross a redirect (they identify their own request target) and CIMD sources always revalidate unconditionally — a CIMD document's 304 says nothing about the nested JWKS it names. An unsolicited 304 (no conditional was sent) rejects `:unexpected_status` as before.
+- A versioned telemetry contract (ADR 0006): `RequestSeal.Telemetry` documents the v1 events (`[:request_seal, :verify, :stop]`, `[:request_seal, :verify_quorum, :stop]`, `[:request_seal, :web_bot_auth, :verify, :stop]`, `[:request_seal, :replay, :claim]`, and `[:request_seal, :custody, :sign, :stop]`), each with a native-unit `:duration` measurement and low-cardinality `outcome`/`reason`/`layer`/`detail` metadata only; no label, key ID, URL, byte, or exception text ever appears. The `:telemetry` package (`~> 1.0`, no transitive dependencies) becomes the library's single required dependency. Both signing forms emit the custody event: generated-spec function signers now run through the shared custody signing path, which also applies its documented 1 to 1,024-byte signature bound to them (previously only the explicit form enforced it for function signers).
+- `RequestSeal.Plug.Verify` accepts a `:name` option (atom, or 1..256-byte binary): a later Verify on the same connection reuses the first result when its `:name` and `:label` are equal, even when the `:policy` value is a rebuilt-equivalent policy whose function fields make `==` fail. The name is the caller's explicit assertion that the policy is the same. A repeat with a different name, no name, or a different label still fails closed `:already_verified`.
+- Discovery caches revalidate conditionally: when a `:jwks_uri` or `:directory` source serves an `ETag`, refetches send `If-None-Match` (RFC 9111) and an unchanged source's 304 keeps the stored key set while extending freshness under the 304's own cache directives (the stored representation's lifetime persists when the 304 omits them, per RFC 9111 Section 3.2; a 304 naming a different validator rejects `:invalid_response`, per Section 4.3.4; a kept key still expires at its own `exp` or the directory proof's bound, whichever it reached first). The stored validator is visible as `RequestSeal.Discovery.KeySet`'s new `etag` field. Validators never cross a redirect (they identify their own request target) and CIMD sources always revalidate unconditionally: a CIMD document's 304 says nothing about the nested JWKS it names. An unsolicited 304 (no conditional was sent) rejects `:unexpected_status` as before.
 
 ### Changed
 
@@ -167,11 +164,10 @@ Closed error reasons that callers may match on changed as follows (old → new).
 - `RequestSeal.JOSE.JWS.sign/4` and `RequestSeal.JOSE.JWE.encrypt/4` with a header that is not a list of `{name, value}` pairs: `:limit` → `:invalid_header`. More than 64 pairs stays `:limit`.
 - `RequestSeal.WebBotAuth.sign/4` with an invalid caller-supplied `:agent` location, such as a non-HTTPS URL: `:invalid_signature_agent` at `:fields` → `:invalid_options` at `:input`. An invalid existing `Signature-Agent` field keeps `:invalid_signature_agent`.
 - Verify and sign entry points are total: an unexpected internal fault returns the new closed reason `:internal` at the new layer `:internal`, with the exception class (the raised exception's module, or `:exit`/`:throw`) in `detail`; previously such a fault escaped `RequestSeal.verify/3`, `verify_quorum/3`, Web Bot Auth verification, or `sign/4` as an uncaught exception. The crypto layer's blanket rescue is narrowed to OTP's argument/runtime error classes, so logic-defect classes surface as `:internal` instead of masking as input reasons; the `[:request_seal, :verify, :stop]` telemetry event makes them observable. `RequestSeal.Error`'s `retryable` field widens from the literal `false` to `boolean()` (`:deadline` is the only retryable reason).
-- DNS resolution failures split: an authoritative NXDOMAIN on every queried family returns the new nonretryable `:domain_not_found` (a configuration error — the configured host does not exist), while every other `:resolution_failed` becomes retryable (possibly-transient resolver trouble). `RequestSeal.Discovery.Error`'s retryable set gains `:resolution_failed`.
-- JWKS keys may assert `alg` with standard RFC 7517 JOSE names (`"EdDSA"`, `"RS256"`, ...) as well as HTTP registry identifiers; either spelling normalizes once at import to its standard JOSE name, and `{:jws, name}` tuples in algorithm allowlists match either asserted spelling in `RequestSeal.Discovery.KeySet.lookup/3` and directory signature verification — including `PS256` and `PS384`, which exist only as JOSE names. An `alg` outside both registries still rejects the whole set `:invalid_key_set`.
-- `RequestSeal.JOSE.Nested.verify/4` accepts an inner JWS carrying a non-JOSE `cty` (for example `application/json`); only values naming another JOSE envelope reject `:nesting_depth` — `application/jose`, `application/jose+json`, the per-structure `application/jws` and `application/jwe`, and RFC 7519's `application/jwt` (abbreviated `JWT`), case-insensitively, with RFC 7515 Section 4.1.10's abbreviation rule and media-type parameters ignored for the classification. Previously any inner `cty` rejected.
+- DNS resolution failures split: an authoritative NXDOMAIN on every queried family returns the new nonretryable `:domain_not_found` (the configured host does not exist), while every other `:resolution_failed` becomes retryable (possibly-transient resolver trouble). `RequestSeal.Discovery.Error`'s retryable set gains `:resolution_failed`.
+- JWKS keys may assert `alg` with standard RFC 7517 JOSE names (`"EdDSA"`, `"RS256"`, ...) as well as HTTP registry identifiers; either spelling normalizes once at import to its standard JOSE name, and `{:jws, name}` tuples in algorithm allowlists match either asserted spelling in `RequestSeal.Discovery.KeySet.lookup/3` and directory signature verification, including `PS256` and `PS384`, which exist only as JOSE names. An `alg` outside both registries still rejects the whole set `:invalid_key_set`.
+- `RequestSeal.JOSE.Nested.verify/4` accepts an inner JWS carrying a non-JOSE `cty` (for example `application/json`); only values naming another JOSE envelope reject `:nesting_depth`: `application/jose`, `application/jose+json`, the per-structure `application/jws` and `application/jwe`, and RFC 7519's `application/jwt` (abbreviated `JWT`), case-insensitively, with RFC 7515 Section 4.1.10's abbreviation rule and media-type parameters ignored for the classification. Previously any inner `cty` rejected.
 - Signature-base hot path: field-value OWS trimming uses binary parts instead of integer-list round-trips (the 1 MiB / 256-component base measures ~2.5× faster at p50, ~5× at p99), message builder counting is single-pass, and a verification validates the message once instead of ~5× (the parse/build/check internals gained validated fast paths used by the verification pipeline; the public entry points validate exactly as before).
-- Development and test dependency refresh within pins: ash 3.34.6 → 3.36.1, ash_hooks 2.0.3 → 2.0.4, ash_onetime 1.5.0 → 1.6.0 (lockfile only; no package requirement changed). Development-only additions: dialyxir in the declared gate (static analysis with an exact-entry `.dialyzer_ignore.exs`; the CI latest lane caches the PLT) and a grouped Dependabot configuration for the two Mix environments and GitHub Actions.
 
 ### Fixed
 
@@ -184,24 +180,21 @@ Closed error reasons that callers may match on changed as follows (old → new).
 - The Plug delivery adapter's replay-digest comparison hashes the retained bytes directly instead of finalizing the shared incremental hash state, so post-verification body reads keep updating a live state instead of relying on undocumented OTP crypto reuse semantics.
 - `RequestSeal.AcceptSignature.fulfill/5` reports the underlying signing failure's bounded reason in the error's `detail` when it returns `:negotiation_unfulfillable`.
 - `RequestSeal.AshHooks.Http.request/5` returns `{:error, {:terminal, :request_seal_signing_failed}}` for a malformed options container instead of raising out of the ash_hooks callback.
-- `corpus/index.json`'s `elixir_release` now follows the package version, and the declared gate fails whenever it differs from `v` plus the `mix.exs` version. At the v0.4.1 tag the corpus was identical to v0.4.0's, `elixir_release: "v0.4.0"` included, so the corpus release workflow refused the tag and v0.4.1 has no corpus release. The field follows the package version from this change on; this release publishes its corpus once the gate passes.
-- Development and test dependency Bandit moved to `~> 1.13.1`, pulling thousand_island to 1.6.0, clearing `mix hex.audit` advisories EEF-CVE-2026-105659 (HIGH) and EEF-CVE-2026-105660 (MEDIUM) against Bandit 1.12.5. Bandit is a test-only dependency and ships in no published package; no package requirement changed. The notebook toolchain's Bandit override moved with it.
-- The internal signature-fields component parser's `inner/1` (used by policies, adapters, and Web Bot Auth) returns one error shape — `{:error, %RequestSeal.StructuredFields.Error{}}` — instead of also returning a bare `:error`; every in-tree caller is updated in the same pass and the Plug target check no longer relies on an internal match that could raise.
 - `RequestSeal.Digest.check_stream/3` rejects an invalid message with `{:error, %RequestSeal.Digest.Error{reason: :invalid_message}}`; it previously surfaced the same reason as a `RequestSeal.StructuredFields.Error` through the field parser. `check/3` is unchanged.
-- `RequestSeal.Custody`'s `identity/1` callback specification admits the documented `{:error, reason}` return that function-signer and JOSE custodian bridges produce (a callback_type_mismatch found by the new static analysis).
+- `RequestSeal.Custody`'s `identity/1` callback specification admits the documented `{:error, reason}` return that function-signer and JOSE custodian bridges produce.
 
 ### Documentation
 
-- `RequestSeal.sign/4` now states that its explicit form preserves caller metadata beyond what `verify/3` accepts — a `nonce` above verification's 1,024-byte bound still signs and is rejected by the verifier with `:limit` — and that callers signing for RequestSeal verifiers should keep nonces within that bound. The Req adapter documents that cross-origin credential stripping is monotonic across the redirect chain. `Message.request/5` documents that a generated `content-digest` occurrence counts toward the combined 1,024 field bound. The key-custody guide states that CEKs cannot be zeroized on the BEAM and names the process-level mitigation; the key-discovery guide covers qualified `no-cache` spellings and interim 1xx responses.
+- `RequestSeal.sign/4` now states that its explicit form preserves caller metadata beyond what `verify/3` accepts: a `nonce` above verification's 1,024-byte bound still signs and is rejected by the verifier with `:limit`. Callers signing for RequestSeal verifiers should keep nonces within that bound. The Req adapter documents that cross-origin credential stripping is monotonic across the redirect chain. `Message.request/5` documents that a generated `content-digest` occurrence counts toward the combined 1,024 field bound. The key-custody guide states that CEKs cannot be zeroized on the BEAM and names the process-level mitigation; the key-discovery guide covers qualified `no-cache` spellings and interim 1xx responses.
 
 - Every public function now documents its parameters, options with defaults and bounds, return shape, the error reasons it can return, and executed doctest examples. `RequestSeal.Req.attach/2`, `RequestSeal.Req.verification/1`, the `RequestSeal.Finch` functions, `RequestSeal.JOSE.JWS.sign/4`, `RequestSeal.JOSE.KeyManagement.wrap/4` and `unwrap/4`, and `RequestSeal.JOSE.Nested.verify/4` had no documentation before. Replay store callbacks are documented on each adapter.
 - `RequestSeal.Ash.Scope`'s type now admits `replay: :claimed`, which `RequestSeal.Ash.scope/2` already produced.
 - New guides: diagnose and handle errors, rotate signing keys, and test your integration. New Livebooks: core signing and verification, a Plug webhook receiver, Web Bot Auth, and JOSE; the RFC 9421 notebook now verifies the published vector through RequestSeal.
-- Corrected documentation: size limits of `Body` and Plug capture, the spec-form nonce option, Web Bot Auth `max_lifetime`, the Req redirect default, the TypeScript package name (`@request-seal/core`), SECURITY.md's description of the library and its private vulnerability reporting route (GitHub's "Report a vulnerability"), and the release runbook.
+- Corrected documentation: size limits of `Body` and Plug capture, the spec-form nonce option, Web Bot Auth `max_lifetime`, the Req redirect default, the TypeScript package name (`@request-seal/core`), SECURITY.md's description of the library and its private vulnerability reporting route (GitHub's "Report a vulnerability").
 
 ## 0.4.1 - 2026-10-10
 
-- `RequestSeal.Custody.sign/3`, `verify/4`, `RequestSeal.Crypto.sign/4` and `verify/5` accept `max_bytes:` (1–16,777,216, default 1,048,576). The default and the existing `:invalid_data` rejection are unchanged. Out-of-range or non-integer values reject with `:invalid_options` before handle, capability, or algorithm validation. `unwrap/3` does not accept it. `Crypto.max_bytes_ceiling/0` exposes the shared ceiling.
+- `RequestSeal.Custody.sign/3`, `verify/4`, `RequestSeal.Crypto.sign/4` and `verify/5` accept `max_bytes:` (1 to 16,777,216, default 1,048,576). The default and the existing `:invalid_data` rejection are unchanged. Out-of-range or non-integer values reject with `:invalid_options` before handle, capability, or algorithm validation. `unwrap/3` does not accept it. `Crypto.max_bytes_ceiling/0` exposes the shared ceiling.
 - Direct `Custody.Local.sign/4`, `Local.verify/5`, `Custody.SSHAgent.sign/4`, and `SSHAgent.verify/5` callback calls (outside `RequestSeal.Custody`) accept up to the 16,777,216-byte ceiling; `Local` previously stopped at 1 MiB. They reject larger or nonbinary inputs with the bare reason `{:error, :invalid_data}` before reading the key reference, so such inputs no longer report `:key_mismatch` or a `RequestSeal.Crypto.Error` struct first. The public `RequestSeal.Custody` and `RequestSeal.Crypto` functions are unchanged for callers that pass no `max_bytes:`.
 - Third-party custodians that sign with `Crypto.sign/4` or verify with `Crypto.verify/5` must pass `max_bytes: RequestSeal.Crypto.max_bytes_ceiling()`; custody has already enforced the caller's bound.
 - The SSH-agent custodian forwards larger requests unchanged. [OpenSSH caps the whole agent message at 256 KiB](https://github.com/openssh/openssh-portable/blob/V_9_9_P1/ssh-agent.c), including protocol overhead, so the practical payload limit is slightly under 262,144 bytes. Observed with OpenSSH 9.9 and Ed25519: 262,000 bytes signed successfully; 262,200 returned `:custodian_protocol`.
@@ -210,7 +203,7 @@ Closed error reasons that callers may match on changed as follows (old → new).
 ## 0.4.0 - 2026-10-10
 
 - Accept an algorithm-bound `RequestSeal.KeyHandle` in the explicit
-  `RequestSeal.sign/4` form. `signing_timeout` accepts 1–300,000 ms, default 5,000.
+  `RequestSeal.sign/4` form. `signing_timeout` accepts 1 to 300,000 ms, default 5,000.
   The existing arity-two function signer stays synchronous and preserves its
   existing errors and wire bytes.
 - A handle/spec algorithm mismatch in that form returns reason
@@ -243,10 +236,7 @@ Closed error reasons that callers may match on changed as follows (old → new).
 
 ## 0.3.1 - 2026-10-09
 
-- Tighten corpus validators to skip `.DS_Store` only for empty regular files or
-  files starting with Finder metadata magic; reject other contents and directories.
-  Refuse release packaging if any `.DS_Store` exists and exclude the name from tar
-  as a second guard.
+- Exclude `.DS_Store` files from the corpus archive. Library behavior is unchanged.
 
 ## 0.3.0 - 2026-10-09
 
@@ -255,11 +245,8 @@ Closed error reasons that callers may match on changed as follows (old → new).
   Section 4.2.7. Pin the affected HTTP WG cases to rejection.
 - Enforce RFC 3986 Section 3.2.2 IP-literal grammar for message authorities:
   accept IPv6 and IPvFuture, reject bracketed IPv4 forms and zone identifiers.
-- Add a canonical conformance corpus, source provenance, digest inventory, full
-  batch execution, rejection rule mapping, and mutation checks.
-- Execute all twelve RFC 9421 signature bases and five Appendix B.4
-  transformations independently; correct rejection inputs to isolate one defect.
-- Publish deterministic checksummed corpus assets from release tags.
+- Add a language-neutral conformance corpus with source provenance and a digest
+  inventory, published as a checksummed archive beside each release.
 - Bound caller clocks and replay sweeps at 253,402,300,799 Unix seconds;
   retain the Structured Fields wire integer range. ETS and Postgres sweeps now
   reject negative inputs. Generic verification rejects negative caller clocks.
@@ -275,7 +262,6 @@ Closed error reasons that callers may match on changed as follows (old → new).
   manually (replace `replay_claims` with the caller-selected table name):
   `DELETE FROM "replay_claims" WHERE retain_until > 253402300799;`
 - Reserve hyphenated core profile package names.
-- Document the separate TypeScript package in progress and corpus vendoring.
 
 ## 0.2.0 - 2026-10-09
 
@@ -307,11 +293,9 @@ Includes executable guides, published-vector checks, and Livebooks.
 - Bind inbound webhook policy resolution to tenant and key reference.
 - Validate durable replay claims before encoding and anchor retention to the
   database transaction clock; retain spent nonces across indeterminate timeouts.
-- Preserve portable replay guide coverage and require optional integration
-  metadata and Elixir 1.20 or newer for publishing.
 - Added optional `RequestSeal.Replay.AshOnetime` for independently committed durable nonce claims, deadline propagation, and ash_onetime-managed retention and cleanup. It is the recommended durable store; `Replay.Postgres` remains available.
 - Added `RequestSeal.AshHooks.Http` for final-byte RFC 9421 signing through ash_hooks' bounded transport, and `RequestSeal.AshHooks.verify_signature/4` for Provider delegation. Added executable webhook and durable replay examples.
-- Optional ash_onetime `~> 1.5` and ash_hooks `~> 2.0` run on the latest Elixir lane; Elixir 1.18/1.19 omit them. Raised the Ash dependency floor to 3.34.3.
+- Optional ash_onetime `~> 1.5` and ash_hooks `~> 2.0` require Elixir 1.20 or newer. The Ash dependency floor is 3.34.3.
 - Req and Finch accept the same defaulted signing specs as `RequestSeal.sign/4`, with fresh nonces per attempt and unchanged full-spec wire bytes.
 - Plug verification accepts zero-arity policy functions and policy MFAs, validates their results per request, and contains callback failures.
 - Req and Finch reject the `:nonce` option; selected nonces regenerate per attempt or invocation.
@@ -322,18 +306,15 @@ Includes executable guides, published-vector checks, and Livebooks.
 - Added lossless request/response builders and framework-free spec signing shared with the Req and Finch adapters. The quick start uses exact body bytes and an explicit verification policy.
 - Custody runners and middle processes now set sensitivity before every operation. JWE handle-binding failures follow the same random-CEK authentication path and complete error as OAEP/GCM failures; direct unwrap rejects empty OAEP plaintext with `:decryption_failed`. Added recipient-handle guides and startup health checks.
 - Added algorithm-bound local RSA-OAEP and RSA-OAEP-256 decryption custody, private PEM/PKCS #8 DER/JWK import, and `RequestSeal.Custody.unwrap/3`; JWE resolvers accept unwrap handles while retaining random-CEK fallback and identical OAEP/GCM failure errors.
-- Added executable installation and integration examples, task-oriented guides, and grouped API documentation. Documentation metadata is retained in hidden HTML comments; the documentation check requires byte-identical tested Elixir examples.
-- The TypeScript counterpart and npm package remain deferred; this release targets the Elixir library.
+- Added executable installation and integration examples, task-oriented guides, Livebooks, and grouped API documentation.
 - JOSE protected headers now use compact JSON with top-level members in caller order.
-- Feature-adaptive public-key encoding supports Elixir 1.18 or newer on OTP 27 or newer, tested in CI on Elixir/OTP pairs 1.18.4/27, 1.19.5/28, and 1.20.4/29. PKCS #8 v2 (OneAsymmetricKey) containers reject. CI validates all three pairs and optional client floors on the floor toolchain.
-- Added fixed-seed parser, signature, and replay properties with 300 runs per property, real cryptography, and caller-provisioned PostgreSQL storm checks.
+- Feature-adaptive public-key encoding supports Elixir 1.18 or newer on OTP 27 or newer. PKCS #8 v2 (OneAsymmetricKey) containers reject.
 - Compact and nested JOSE parsing stops at the first excess segment instead of allocating all attacker-supplied segments.
 - Discovery rejects trailing non-JSON whitespace according to [RFC 8259 Section 2](https://www.rfc-editor.org/rfc/rfc8259.html#section-2).
-- Added reproducible input-ceiling and RSA-OAEP failure-timing measurements; the threat model records the observed distributions.
 - Added a package-namespaced extension surface for named application profiles.
 - Added explicit directory-assigned discovery key IDs while retaining computed thumbprints for identity, revocation, and removal.
 - Added `RequestSeal.JOSE.JWS.sign_protected/4` for caller-serialized protected JSON bytes with the same bounds and header rejections as `Header.json/1`.
-- Added explicit Web Bot Auth protocol-00 signing and source-bound verification with nested coverage and whole-envelope replay; deployed-verifier acceptance remains open.
+- Added explicit Web Bot Auth protocol-00 signing and source-bound verification with nested coverage and whole-envelope replay.
 - `RequestSeal.Verification` inspection no longer shows `principal` for any profile; access authenticated principals explicitly.
 - Plug verification requires the original replay adapter and, after any replay read, full draining with a digest matching the complete captured body. Partial reads, unread-suffix tampering, and replaced adapters reject before key resolution. The configured RequestSeal body reader records invocation; custom readers that bypass both it and the adapter remain a documented caller-configuration boundary.
 - Invalid replay lengths return bounded errors without rewinding. Malformed response callback state produces an empty unsigned failure; absent callback state remains supported. Parameterized `set-cookie` coverage also rejects pending cookies.
@@ -363,6 +344,3 @@ Includes executable guides, published-vector checks, and Livebooks.
 - Digest `preferences/3` rejects sections other than `:headers` and `:trailers`.
 - Added lossless HTTP message constructors and validators for raw ordered fields, request-target forms, response linkage, explicit trailers, caller-owned body availability, and declared transport facts, with bounded errors and redacted inspection.
 - Added executable API documentation, published RFC inputs, and a captured HTTP exchange for message preservation and rejection tests.
-- Established the local Elixir library scaffold and exact development toolchain.
-- Defined HTTP signature and Web Bot Auth scope, architecture decisions, public technical explanations, and interoperability principles.
-- Added official-Livebook execution tooling and a published RFC signature learning notebook.
