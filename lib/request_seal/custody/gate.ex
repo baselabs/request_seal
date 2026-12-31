@@ -160,6 +160,9 @@ defmodule RequestSeal.Custody.Gate do
   @impl true
   def binding(ref, context), do: Holder.request(ref, context, :binding)
 
+  @doc false
+  def screening_key(ref, context), do: Holder.request(ref, context, :screening_key)
+
   @impl true
   def signing_assignment(ref, context), do: Holder.request(ref, context, :signing_assignment)
 
@@ -186,6 +189,9 @@ defmodule RequestSeal.Custody.Gate do
 
   defp operate(:binding, {inner, _}, context),
     do: {:ok, Custody.gate_binding!(inner, context)}
+
+  defp operate(:screening_key, {inner, _}, context),
+    do: {:ok, Custody.screening_key!(inner, context)}
 
   defp operate(:signing_assignment, {inner, _}, context) do
     Custody.gate_assignment!(inner, context)

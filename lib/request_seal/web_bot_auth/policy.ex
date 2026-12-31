@@ -35,6 +35,7 @@ defmodule RequestSeal.WebBotAuth.Policy do
     :content,
     :replay,
     deny: nil,
+    require_issued_for: nil,
     components: "()",
     max_lifetime: 86_400,
     unresolved: :reject,
@@ -55,6 +56,7 @@ defmodule RequestSeal.WebBotAuth.Policy do
           content: term(),
           replay: term(),
           deny: RequestSeal.DenySet.t() | nil,
+          require_issued_for: atom() | nil,
           components: binary(),
           max_lifetime: pos_integer(),
           unresolved: term(),
@@ -111,6 +113,10 @@ defmodule RequestSeal.WebBotAuth.Policy do
       the field is absent.
     * `:test_keys` - `:reject` (default) or `:allow`.
     * `:deny` - a caller-provided `RequestSeal.DenySet` or nil (default).
+    * `:require_issued_for` - a trusted purpose atom or nil (default). A held
+      key must carry the same `:issued_for` in its resolver result. Discovery
+      provides no purpose assignment. A mismatch returns
+      `:key_issued_for_mismatch` at the `:key` layer.
     * `:untagged` - `:ignore` (default; listed in `ignored`) or `:reject`.
     * `:max_signatures` - integer 1 to 64. Default 16.
     * `:field_schemas` - Structured Fields schemas, as in `RequestSeal.Policy`.
@@ -151,7 +157,7 @@ defmodule RequestSeal.WebBotAuth.Policy do
   def new(_), do: invalid()
   @doc false
   def valid?(%__MODULE__{} = p) do
-    p = Map.put_new(p, :deny, nil)
+    p = p |> Map.put_new(:deny, nil) |> Map.put_new(:require_issued_for, nil)
 
     Enum.sort(Map.keys(p)) == Enum.sort(Map.keys(%__MODULE__{})) and
       is_function(p.agents, 1) and (p.cache == nil or is_pid(p.cache)) and
@@ -178,6 +184,7 @@ defmodule RequestSeal.WebBotAuth.Policy do
            content: p.content,
            replay: p.replay,
            deny: p.deny,
+           require_issued_for: p.require_issued_for,
            max_signatures: p.max_signatures,
            field_schemas: p.field_schemas
          }) do

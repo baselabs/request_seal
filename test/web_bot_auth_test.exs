@@ -414,6 +414,41 @@ defmodule RequestSeal.WebBotAuthTest do
     assert result.signatures["agent"].principal.kind == :key
   end
 
+  test "required purpose applies to held credentials and refuses discovery without fallback" do
+    key = public("ed25519")
+    m = request("held-key")
+
+    for purpose <- [:crawler, :archive, nil] do
+      resolver = fn _ ->
+        result = %{algorithm: "ed25519", key: key}
+        {:ok, if(purpose, do: Map.put(result, :issued_for, purpose), else: result)}
+      end
+
+      p = policy(require_issued_for: :crawler, unresolved: {:held_keys, resolver})
+      assert {:ok, _} = WebBotAuth.verify(m, %{p | require_issued_for: nil})
+
+      if purpose == :crawler,
+        do: assert({:ok, _} = WebBotAuth.verify(m, p)),
+        else: assert_error(WebBotAuth.verify(m, p), :key_issued_for_mismatch, :key, nil)
+    end
+
+    owner = self()
+
+    resolver = fn _ ->
+      send(owner, :unexpected_held_lookup)
+      {:ok, %{algorithm: "ed25519", key: key, issued_for: :crawler}}
+    end
+
+    directory = request("directory")
+    assert {:ok, _} = WebBotAuth.verify(directory, policy())
+    p = policy(require_issued_for: :crawler, unresolved: {:held_keys, resolver})
+    assert_error(WebBotAuth.verify(directory, p), :key_issued_for_mismatch, :key, nil)
+    refute_received :unexpected_held_lookup
+
+    assert {:error, %{reason: :invalid_policy}} =
+             Policy.new(Map.put(policy_attrs(), :require_issued_for, true))
+  end
+
   test "directory-assigned IDs cannot misattribute the signing key" do
     wire_id = thumbprint("ed25519")
     actual_id = thumbprint("rsa-pss-sha512")

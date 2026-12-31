@@ -34,7 +34,8 @@ if Code.ensure_loaded?(Plug.Conn) do
         parameters), `:algorithm` (exact supported HTTP signature algorithm),
         `:parameters`, `:digest`, and `:field_schemas` (explicit field schema
         map). Optional `:issued_for` comes from trusted configuration and matches
-        the signer's purpose. `:parameters` contains exactly `:created` and `:alg` (Booleans),
+        the signer's purpose. An optional `:deny` set screens the signer before
+        signing. `:parameters` contains exactly `:created` and `:alg` (Booleans),
         `:expires_in` (positive seconds or nil, requiring created when present),
         `:nonce` (`:random` or nil), and `:keyid` and `:tag` (bounded strings or
         nil). The adapter generates selected metadata for each signing

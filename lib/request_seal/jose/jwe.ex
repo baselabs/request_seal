@@ -32,7 +32,7 @@ defmodule RequestSeal.JOSE.JWE do
   Recipient integrity establishes no sender identity, request association, claims
   validation, or authorization.
   """
-  alias RequestSeal.{Custody, KeyHandle, PublicKey, JOSE}
+  alias RequestSeal.{Custody, DenySet, KeyHandle, PublicKey, JOSE}
   alias JOSE.{Header, KeyManagement, Support}
   alias JOSE.JWE.Result
   alias KeyManagement.Agreement
@@ -77,6 +77,9 @@ defmodule RequestSeal.JOSE.JWE do
   ## Options
 
     * `:timeout` - integer milliseconds, 1 to 300,000. Default 5,000.
+    * `:deny` - a `RequestSeal.DenySet` or nil. An active set checks the
+      recipient's public fingerprint before key use or random draws.
+      Symmetric wrapping keys have no public fingerprint.
 
   ## Returns
 
@@ -96,9 +99,9 @@ defmodule RequestSeal.JOSE.JWE do
       `:invalid_iv`, `:invalid_tag` (malformed `iv`/`tag` additions),
       `:decryption_failed` (encrypted key with the wrong width for `alg`),
       `:entropy_failure`, `:signer_failed` (custody error, exception, or invalid
-      result; invalid public key), and `:deadline_exceeded` (the only retryable
-      reason). This function has no key resolver and does not return
-      `:key_resolver_failed`. Meanings: `RequestSeal.JOSE.Error`.
+      result; invalid public key), `:key_denied`, `:key_fingerprint_unknown`,
+      and `:deadline_exceeded` (the only retryable reason).
+      Meanings: `RequestSeal.JOSE.Error`.
 
   ## Examples
 
@@ -115,29 +118,31 @@ defmodule RequestSeal.JOSE.JWE do
           {:ok, binary()} | {:error, JOSE.Error.t()}
   def encrypt(header, plaintext, recipient, opts \\ []) do
     safe(fn ->
-      timeout = timeout(opts)
+      timeout = timeout(opts, [:timeout, :deny])
+      deny = Keyword.get(opts, :deny)
+      ensure(DenySet.valid?(deny), :invalid_options)
+      deadline = System.monotonic_time(:millisecond) + timeout
 
       worker(
         timeout,
-        fn ->
-          encrypt_internal(
-            header,
-            plaintext,
-            recipient,
-            System.monotonic_time(:millisecond) + timeout
-          )
-        end,
+        fn -> encrypt_internal(header, plaintext, recipient, deadline, deny) end,
         :signer_failed,
         :crypto
       )
     end)
   end
 
-  defp encrypt_internal(header, plaintext, recipient, deadline) do
+  defp encrypt_internal(header, plaintext, recipient, deadline, deny) do
     h = Header.from_pairs(header)
     alg = selected(h, :jwe, algorithms(:jwe_encrypt), encryption())
     bytes(plaintext)
     ensure(alg not in @ecdh or is_struct(recipient, PublicKey), :invalid_options)
+
+    case DenySet.check(deny, if(is_struct(recipient, PublicKey), do: recipient)) do
+      :ok -> :ok
+      {:error, :key_denied} -> fail(:key_denied)
+      {:error, :key_fingerprint_unknown} -> fail(:key_fingerprint_unknown)
+    end
 
     {cek, ek, additions} =
       if alg in @ecdh do

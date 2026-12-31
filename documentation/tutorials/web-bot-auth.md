@@ -260,6 +260,10 @@ Held-key mode waives field presence only when the field is absent; a present dic
 selected member. `untagged: :ignore` records unrelated labels in `ignored`; choose `:reject` to forbid
 them.
 
+Set policy `require_issued_for:` to the purpose your held-key resolver must
+return in `issued_for:`. Discovered keys have no trusted purpose assignment
+and fail this requirement with `:key_issued_for_mismatch`.
+
 ## Errors
 
 `RequestSeal.Error` remains bounded. `:agent_unresolved` identifies association failures such as

@@ -339,15 +339,19 @@ defmodule RequestSeal.JOSE.Support do
     end
   end
 
-  def sign(%KeyHandle{} = handle, alg, bytes, timeout, purpose) do
+  def sign(%KeyHandle{} = handle, alg, bytes, timeout, purpose, deny) do
     ensure(handle.algorithm == {:jws, alg}, :algorithm_mismatch, :key)
 
-    case Custody.sign(handle, bytes, timeout: timeout, issued_for: purpose, operation: :jws) do
+    opts = [timeout: timeout, issued_for: purpose, operation: :jws]
+
+    case Custody.sign_screened(handle, bytes, deny, opts) do
       {:ok, signature} -> signature
+      {:error, %{reason: :key_denied}} -> fail(:key_denied)
+      {:error, %{reason: :key_fingerprint_unknown}} -> fail(:key_fingerprint_unknown)
       {:error, %{reason: :deadline_exceeded}} -> fail(:deadline_exceeded, :crypto)
       _ -> fail(:signer_failed, :crypto)
     end
   end
 
-  def sign(_, _, _, _, _), do: fail(:invalid_options)
+  def sign(_, _, _, _, _, _), do: fail(:invalid_options)
 end

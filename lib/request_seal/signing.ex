@@ -21,7 +21,8 @@ defmodule RequestSeal.Signing do
           },
           required(:digest) => [binary()] | nil,
           required(:field_schemas) => map(),
-          optional(:issued_for) => atom() | nil
+          optional(:issued_for) => atom() | nil,
+          optional(:deny) => RequestSeal.DenySet.t() | nil
         }
 
   def protect(adapter, stage, attempt, fun) do
@@ -63,7 +64,7 @@ defmodule RequestSeal.Signing do
 
     ensure(
       is_map(s) and
-        Enum.sort(Map.keys(Map.delete(s, :issued_for))) ==
+        Enum.sort(Map.keys(Map.drop(s, [:issued_for, :deny]))) ==
           Enum.sort([:label, :components, :algorithm, :parameters, :digest, :field_schemas]),
       :invalid_options
     )
@@ -71,7 +72,8 @@ defmodule RequestSeal.Signing do
     ensure(
       SignatureFields.label?(s.label) and SignatureFields.algorithm?(s.algorithm) and
         is_binary(s.components) and Policy.schemas?(s.field_schemas) and
-        KeyHandle.purpose?(Map.get(s, :issued_for)),
+        KeyHandle.purpose?(Map.get(s, :issued_for)) and
+        RequestSeal.DenySet.valid?(Map.get(s, :deny)),
       :invalid_options
     )
 
@@ -298,7 +300,7 @@ defmodule RequestSeal.Signing do
 
   defp core_spec!(spec) do
     ensure(is_map(spec), :invalid_options)
-    base_keys = [:label, :algorithm, :components, :digest, :field_schemas, :issued_for]
+    base_keys = [:label, :algorithm, :components, :digest, :field_schemas, :issued_for, :deny]
     parameter_keys = [:created, :expires_in, :nonce, :alg, :keyid, :tag]
     nested? = Map.has_key?(spec, :parameters)
     allowed = base_keys ++ if(nested?, do: [:parameters], else: parameter_keys)
@@ -362,7 +364,8 @@ defmodule RequestSeal.Signing do
              label: spec.label,
              signature_input: input,
              algorithm: spec.algorithm,
-             issued_for: purpose
+             issued_for: purpose,
+             deny: Map.get(spec, :deny)
            },
            signer,
            field_schemas: spec.field_schemas,
@@ -386,10 +389,10 @@ defmodule RequestSeal.Signing do
   end
 
   # Both HTTP signing forms share output bounds and custody error normalization.
-  def custody_sign(handle, base, timeout, purpose) do
+  def custody_sign(handle, base, timeout, purpose, deny) do
     start = System.monotonic_time()
 
-    result = custody_sign_result(handle, base, timeout, purpose)
+    result = custody_sign_result(handle, base, timeout, purpose, deny)
 
     meta =
       case result do
@@ -406,8 +409,10 @@ defmodule RequestSeal.Signing do
     result
   end
 
-  defp custody_sign_result(handle, base, timeout, purpose) do
-    case Custody.sign(handle, base, timeout: timeout, issued_for: purpose, operation: :http) do
+  defp custody_sign_result(handle, base, timeout, purpose, deny) do
+    opts = [timeout: timeout, issued_for: purpose, operation: :http]
+
+    case Custody.sign_screened(handle, base, deny, opts) do
       {:ok, signature}
       when is_binary(signature) and byte_size(signature) in 1..@max_signature_bytes ->
         {:ok, signature}

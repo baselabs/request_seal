@@ -322,8 +322,11 @@ defmodule RequestSeal.Authentication do
       ensure(
         is_map(spec) and
           Enum.all?([:label, :signature_input, :algorithm], &Map.has_key?(spec, &1)) and
-          Enum.all?(Map.keys(spec), &(&1 in [:label, :signature_input, :algorithm, :issued_for])) and
-          KeyHandle.purpose?(Map.get(spec, :issued_for)),
+          Enum.all?(
+            Map.keys(spec),
+            &(&1 in [:label, :signature_input, :algorithm, :issued_for, :deny])
+          ) and
+          KeyHandle.purpose?(Map.get(spec, :issued_for)) and DenySet.valid?(Map.get(spec, :deny)),
         :invalid_options,
         :input
       )
@@ -361,7 +364,7 @@ defmodule RequestSeal.Authentication do
       match_algorithm(params, spec.algorithm, :input)
       {bytes, _components} = build(message, input, schemas)
 
-      signature = sign_bytes(signer, purpose, bytes, timeout)
+      signature = sign_bytes(signer, purpose, bytes, timeout, Map.get(spec, :deny))
 
       input_wire =
         case SF.serialize(
@@ -399,10 +402,19 @@ defmodule RequestSeal.Authentication do
     end)
   end
 
-  defp sign_bytes(%KeyHandle{} = handle, purpose, bytes, timeout) do
-    case RequestSeal.Signing.custody_sign(handle, bytes, timeout, purpose) do
-      {:ok, sig} -> sig
-      {:error, %Custody.Error{} = source} -> fail(:signing_failed, :crypto, nil, source)
+  defp sign_bytes(%KeyHandle{} = handle, purpose, bytes, timeout, deny) do
+    case RequestSeal.Signing.custody_sign(handle, bytes, timeout, purpose, deny) do
+      {:ok, sig} ->
+        sig
+
+      {:error, %{reason: :key_denied}} ->
+        fail(:key_denied, :input)
+
+      {:error, %{reason: :key_fingerprint_unknown}} ->
+        fail(:key_fingerprint_unknown, :input)
+
+      {:error, %Custody.Error{} = source} ->
+        fail(:signing_failed, :crypto, nil, source)
     end
   end
 

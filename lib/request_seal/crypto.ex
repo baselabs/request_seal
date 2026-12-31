@@ -34,7 +34,7 @@ defmodule RequestSeal.Crypto do
   and rejects noncanonical S. RSA signatures have the exact modulus width.
   Errors are bounded `RequestSeal.Crypto.Error` values and contain no input bytes.
   """
-  alias RequestSeal.PublicKey
+  alias RequestSeal.{DenySet, PublicKey}
   alias RequestSeal.Crypto.{Algorithm, Error, Support}
   import Support, only: [fail: 1, ensure: 2, bounded_binary?: 3]
   @type algorithm :: binary() | {:jws, binary()}
@@ -158,9 +158,10 @@ defmodule RequestSeal.Crypto do
   ## Options
 
     * `:max_bytes` - largest accepted `bytes` size, integer 1 to 16,777,216
-      (`max_bytes_ceiling/0`). Default `1_048_576`. It is the only option; any
-      other key, a duplicate, or an out-of-range or non-integer value returns
-      `:invalid_options`.
+      (`max_bytes_ceiling/0`). Default `1_048_576`.
+    * `:deny` - a `RequestSeal.DenySet` or nil. An active set requires a public
+      fingerprint and rejects a matching key before checking the signature.
+      Unknown or duplicate options return `:invalid_options`.
 
   ## Returns
 
@@ -172,7 +173,9 @@ defmodule RequestSeal.Crypto do
       outside 32 to 16,384 bytes), `:key_mismatch` (`key` does not fit `algorithm`
       or its restrictions forbid verification), and `:invalid_signature` (not a
       binary, wrong width, ECDSA r or s outside the curve order, noncanonical
-      Ed25519 S, or failed verification). Meanings: `RequestSeal.Crypto.Error`.
+      Ed25519 S, or failed verification), `:key_denied` (matching fingerprint),
+      and `:key_fingerprint_unknown` (HMAC under an active deny set).
+      Meanings: `RequestSeal.Crypto.Error`.
 
   ## Examples
 
@@ -196,6 +199,10 @@ defmodule RequestSeal.Crypto do
           :ok | {:error, Error.t()}
   def verify(algorithm, bytes, signature, key, opts \\ []) do
     Support.safe(:invalid_key, fn ->
+      ensure(Keyword.keyword?(opts), :invalid_options)
+      ensure(length(Keyword.get_values(opts, :deny)) <= 1, :invalid_options)
+      {deny, opts} = Keyword.pop(opts, :deny)
+      ensure(DenySet.valid?(deny), :invalid_options)
       max = max_bytes(opts)
       resolved = {_, spec} = Algorithm.resolve(algorithm)
       ensure(bounded_binary?(bytes, 0, max), :invalid_data)
@@ -212,6 +219,12 @@ defmodule RequestSeal.Crypto do
           _ ->
             fail(:invalid_key)
         end
+
+      case DenySet.check(deny, if(is_struct(key, PublicKey), do: key)) do
+        :ok -> :ok
+        {:error, :key_denied} -> fail(:key_denied)
+        {:error, :key_fingerprint_unknown} -> fail(:key_fingerprint_unknown)
+      end
 
       ensure(is_binary(signature), :invalid_signature)
       ensure(verify_bytes(spec, bytes, signature, material), :invalid_signature)

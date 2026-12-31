@@ -30,6 +30,8 @@ if Code.ensure_loaded?(Finch) do
     @type spec ::
             RequestSeal.signing_spec()
             | %{
+                optional(:deny) => RequestSeal.DenySet.t() | nil,
+                optional(:issued_for) => atom() | nil,
                 label: binary(),
                 components: binary(),
                 algorithm: RequestSeal.Crypto.algorithm(),
@@ -239,6 +241,7 @@ if Code.ensure_loaded?(Finch) do
           retained bytes (at most 16 MiB) and appended; an existing one must
           match exactly those algorithms and the bytes.
         * `:field_schemas` - explicit field schema map, default `%{}`.
+        * `:deny` - an optional `RequestSeal.DenySet`, checked before signing.
       * `signer` - a `RequestSeal.KeyHandle` whose algorithm equals the spec's
         and grants `:sign`. Custody uses monitored workers; the deadline or
         the caller's exit terminates their work.

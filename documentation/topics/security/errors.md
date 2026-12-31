@@ -310,8 +310,9 @@ module's `reason` type. Each module documents their meanings.
 ### RequestSeal.Crypto.Error
 
 `:certificate_not_valid_at`, `:invalid_certificate_chain`,
-`:invalid_data`, `:invalid_key`, `:invalid_options`, `:invalid_signature`, `:key_mismatch`,
-`:unsupported_algorithm`, `:unsupported_format`.
+`:invalid_data`, `:invalid_key`, `:invalid_options`, `:invalid_signature`,
+`:key_denied`, `:key_fingerprint_unknown`, `:key_mismatch`, `:unsupported_algorithm`,
+`:unsupported_format`.
 
 ### RequestSeal.StructuredFields.Error
 

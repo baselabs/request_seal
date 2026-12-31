@@ -40,6 +40,46 @@ defmodule RequestSeal.ClientAdaptersTest do
     )
   end
 
+  test "Req and Finch forward denial to custody before dispatch", %{handle: response_signer} do
+    alias RequestSeal.{Custody, DenySet, PublicKey}
+
+    {:ok, handle} = Custody.Local.generate("ed25519", [])
+    {:ok, key} = Custody.public_key(handle)
+    {:ok, thumbprint} = PublicKey.thumbprint(key)
+    {:ok, deny} = DenySet.new([thumbprint])
+    {:ok, empty} = DenySet.new([])
+    {origin, task} = Peer.start([:no_connection], response_signer)
+
+    spec = %{
+      label: "sig",
+      algorithm: "ed25519",
+      components: ~s[("@method")],
+      expires_in: 60,
+      nonce: nil
+    }
+
+    wire_request = Finch.build(:get, origin <> "/resource")
+    clock = fn -> 1_760_000_000 end
+    assert {:ok, signed} = RequestSeal.Finch.sign(wire_request, spec, handle, clock: clock)
+
+    allowed = Map.put(spec, :deny, empty)
+    assert {:ok, ^signed} = RequestSeal.Finch.sign(wire_request, allowed, handle, clock: clock)
+
+    denied = Map.put(spec, :deny, deny)
+
+    assert {:error, %Error{stage: :sign, source: %{reason: :key_denied}}} =
+             RequestSeal.Finch.sign(wire_request, denied, handle, clock: clock)
+
+    assert {:ok, req} = request(origin, handle, [], sign: denied, verify: :none, clock: clock)
+
+    assert {:error, %Error{stage: :sign, source: %{reason: :key_denied}}} =
+             Req.request(req)
+
+    assert_receive :no_connection, 1_500
+    Peer.finish(task)
+    assert :ok = Custody.release(handle)
+  end
+
   test "Req and Finch reject caller spend for response verification", %{handle: h} do
     pid = start_supervised!({RequestSeal.Replay.ETS, max_entries: 1})
     url = "http://example.test/resource"

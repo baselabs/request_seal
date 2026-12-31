@@ -1,7 +1,7 @@
 defmodule RequestSeal.DenySet do
   @moduledoc """
   An explicit caller-managed deny set indexed by RFC 7638 SHA-256 thumbprints.
-  Configure it on a signature verification policy or at custody import. A
+  Configure it for signing, verification, JWE encryption, or custody import. A
   configured set, even if empty, requires a verifiable public-key identity.
   """
 

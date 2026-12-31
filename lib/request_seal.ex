@@ -43,7 +43,8 @@ defmodule RequestSeal do
           required(:label) => binary(),
           required(:signature_input) => binary() | RequestSeal.StructuredFields.Value.t(),
           required(:algorithm) => RequestSeal.Crypto.algorithm(),
-          optional(:issued_for) => atom() | nil
+          optional(:issued_for) => atom() | nil,
+          optional(:deny) => RequestSeal.DenySet.t() | nil
         }
   @type signing_spec ::
           %{
@@ -58,7 +59,8 @@ defmodule RequestSeal do
             optional(:tag) => binary() | nil,
             optional(:digest) => [binary()] | nil,
             optional(:field_schemas) => map(),
-            optional(:issued_for) => atom() | nil
+            optional(:issued_for) => atom() | nil,
+            optional(:deny) => RequestSeal.DenySet.t() | nil
           }
           | parameterized_signing_spec()
 
@@ -76,7 +78,8 @@ defmodule RequestSeal do
           },
           optional(:digest) => [binary()] | nil,
           optional(:field_schemas) => map(),
-          optional(:issued_for) => atom() | nil
+          optional(:issued_for) => atom() | nil,
+          optional(:deny) => RequestSeal.DenySet.t() | nil
         }
 
   @doc """
@@ -288,7 +291,8 @@ defmodule RequestSeal do
 
   Both signing forms require an exact `:issued_for` match for assigned custody.
   Omission and nil select unassigned custody. A mismatch returns
-  `:issued_for_mismatch`. Purpose contributes no wire metadata.
+  `:issued_for_mismatch`. Either form accepts an optional `:deny` set. An
+  active set checks the custody key before signing under the same deadline.
 
   A `t:signing_spec/0` requires `:label`, `:algorithm`, serialized
   `:components` (an Inner List without list parameters), and `:expires_in` (a
@@ -343,7 +347,8 @@ defmodule RequestSeal do
     * `{:ok, %RequestSeal.Message{}}` - the message with the two signature
       header occurrences appended.
     * `{:error, %RequestSeal.Error{}}` - reasons this function can return, by layer:
-      * `:input` - `:invalid_options`, `:invalid_message`, `:limit`. Signing
+      * `:input` - `:invalid_options`, `:invalid_message`, `:limit`,
+        `:key_denied`, and `:key_fingerprint_unknown`. Signing
         spec only: `:unsupported_component` (a `host`, trailer, or unavailable
         component; `host` rejects even as a request-derived response component
         with a `;req` parameter), `:invalid_request` (covered `Content-Length` conflicts with

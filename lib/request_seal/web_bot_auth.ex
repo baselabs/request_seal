@@ -418,6 +418,7 @@ defmodule RequestSeal.WebBotAuth do
     do: fail(:agent_unresolved, :key, :unsupported_type)
 
   defp associated(agent, params, policy, deadline, interval) do
+    ensure(Map.get(policy, :require_issued_for) == nil, :key_issued_for_mismatch, :key)
     uri = URI.parse(agent.location)
 
     if agent.type == :directory do
@@ -567,6 +568,14 @@ defmodule RequestSeal.WebBotAuth do
           :agent_unresolved,
           :key,
           :unknown_key
+        )
+
+        purpose = Map.get(policy, :require_issued_for)
+
+        ensure(
+          purpose == nil or Map.get(held, :issued_for) == purpose,
+          :key_issued_for_mismatch,
+          :key
         )
 
         credential =
@@ -810,6 +819,8 @@ defmodule RequestSeal.WebBotAuth do
         identifiers, without parameters. Default `"()"`.
       * `:issued_for` - optional trusted local signing purpose atom. Omission
         and nil select unassigned signing.
+      * `:deny` - a `RequestSeal.DenySet` or nil. A set screens the declared
+        public key and the key bound to the signer.
     * `signer` - a `RequestSeal.KeyHandle` binding the chosen algorithm and
       granting `:sign`.
     * `opts` - keyword list.
@@ -831,7 +842,8 @@ defmodule RequestSeal.WebBotAuth do
       `:duplicate_label`, `:duplicate_parameter`, `:invalid_signature_input`,
       `:invalid_signature_field`, and from `RequestSeal.sign/4` `:label_in_use`,
       `:signature_base_failed`, `:signer_algorithm_mismatch`, `:signing_failed`,
-      `:issued_for_mismatch`, and `:signer_failed`. Other reasons: see
+      `:issued_for_mismatch`, `:key_denied`, `:key_fingerprint_unknown`,
+      and `:signer_failed`. Other reasons: see
       `RequestSeal.Error`.
 
   ## Examples
@@ -885,7 +897,8 @@ defmodule RequestSeal.WebBotAuth do
                 :expires,
                 :nonce,
                 :components,
-                :issued_for
+                :issued_for,
+                :deny
               ])
           ),
         :invalid_options,
@@ -914,6 +927,15 @@ defmodule RequestSeal.WebBotAuth do
           {:ok, kid} -> kid
           _ -> fail(:invalid_options, :input)
         end
+
+      deny = Map.get(spec, :deny)
+
+      case RequestSeal.DenySet.check(deny, spec.key) do
+        :ok -> :ok
+        {:error, :invalid_options} -> fail(:invalid_options, :input)
+        {:error, :key_denied} -> fail(:key_denied, :input)
+        {:error, :key_fingerprint_unknown} -> fail(:key_fingerprint_unknown, :input)
+      end
 
       PublicKey.bind!(spec.key, RequestSeal.Crypto.Algorithm.resolve(spec.algorithm))
       {message, extra} = signing_agent(message, spec)
@@ -949,7 +971,8 @@ defmodule RequestSeal.WebBotAuth do
           label: spec.label,
           signature_input: %{items | parameters: params},
           algorithm: spec.algorithm,
-          issued_for: Map.get(spec, :issued_for)
+          issued_for: Map.get(spec, :issued_for),
+          deny: deny
         },
         signer,
         field_schemas: field_schemas(Keyword.get(opts, :field_schemas, %{}))

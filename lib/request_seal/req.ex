@@ -211,7 +211,7 @@ if Code.ensure_loaded?(Req) do
     ## Options
 
       * `:sign` (required) - the signing specification described in
-        `RequestSeal.Finch.sign/4`.
+        `RequestSeal.Finch.sign/4`, including an optional `:deny` set.
       * `:signer` (required) - a `RequestSeal.KeyHandle`, as in
         `RequestSeal.Finch.sign/4`.
       * `:verify` (required) - `:none`, or a map with exactly `:policy` (a valid

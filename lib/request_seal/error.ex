@@ -65,6 +65,7 @@ defmodule RequestSeal.Error do
     (callback fault or malformed algorithm/key result).
     `:key_denied` (selected public key matched the deny set) and
     `:key_fingerprint_unknown` (an active deny set requires a public key).
+    Signing returns these same reasons at `:input`.
   * `:crypto`: `:invalid_signature` (cryptography rejects), `:signature_base_failed`
     (base construction rejects), `:verifier_failed` (custody verification failure
     or invalid key), `:signer_failed` (signature serialization failure).

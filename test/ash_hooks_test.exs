@@ -39,6 +39,34 @@ if Code.ensure_loaded?(AshHooks.Provider) do
       end
     end
 
+    test "the HTTP adapter refuses a retired key before delivery" do
+      alias RequestSeal.{Custody, DenySet, PublicKey}
+
+      {handle, key} = HooksTestSupport.key()
+      {:ok, thumbprint} = PublicKey.thumbprint(key)
+      {:ok, deny} = DenySet.new([thumbprint])
+      {:ok, empty} = DenySet.new([])
+      url = HooksTestSupport.start_receiver(HooksTestSupport.policy(key), self())
+      headers = %{"content-type" => "application/json", "webhook-id" => "event-deny"}
+      spec = HooksTestSupport.spec()
+
+      opts = fn set ->
+        signing = [spec: Map.put(spec, :deny, set), signer: handle]
+        [request_seal: signing, validate_destination: false]
+      end
+
+      assert {:error, {:terminal, :request_seal_signing_failed}} =
+               RequestSeal.AshHooks.Http.request(:post, url, headers, "{}", opts.(deny))
+
+      refute_received {:hooks_received, _, _, _, _}
+
+      assert {:ok, %{status: 204}} =
+               RequestSeal.AshHooks.Http.request(:post, url, headers, "{}", opts.(empty))
+
+      assert_receive {:hooks_received, {:ok, _}, :ok, "{}", _fields}, 5_000
+      assert :ok = Custody.release(handle)
+    end
+
     test "bounded transport authority is used for target URI coverage" do
       {handle, key} = HooksTestSupport.key()
       on_exit(fn -> RequestSeal.Custody.Local.release(handle) end)

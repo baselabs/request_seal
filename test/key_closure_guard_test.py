@@ -86,9 +86,9 @@ class KeyClosureGuardTest(unittest.TestCase):
             ("Plug response signer", "lib/request_seal/plug/sign_response.ex", "    def init(opts)",
              "match?(%KeyHandle{}, opts[:signer])", "is_function(opts[:signer], 2)"),
             ("JWS signer", "lib/request_seal/jose/jws.ex", "  def sign(header,",
-             "Support.sign(signer, alg, base, timeout, purpose)", "callback(fn -> signer.({:jws, alg}, base) end, :signer_failed, :crypto)"),
+             "Support.sign(signer, alg, base, timeout, purpose, deny)", "callback(fn -> signer.({:jws, alg}, base) end, :signer_failed, :crypto)"),
             ("JWS exact protected signer", "lib/request_seal/jose/jws.ex", "  def sign_protected(",
-             "Support.sign(signer, alg, base, timeout, purpose)", "callback(fn -> signer.({:jws, alg}, base) end, :signer_failed, :crypto)"),
+             "Support.sign(signer, alg, base, timeout, purpose, deny)", "callback(fn -> signer.({:jws, alg}, base) end, :signer_failed, :crypto)"),
             ("JWS verification key", "lib/request_seal/jose/jws.ex", "  defp verify_internal(",
              "      case key do", "      case key do\n        fun when is_function(fun, 3) -> fun.({:jws, alg}, base, signature)"),
             ("JWE wrapper", "lib/request_seal/jose/jwe.ex", "  defp wrap_recipient(",
@@ -97,9 +97,9 @@ class KeyClosureGuardTest(unittest.TestCase):
             ("JWE unwrapper", "lib/request_seal/jose/jwe/resolver.ex", "  defp normalize(_, _)",
              "  defp normalize(_, _)",
              "  defp normalize({:ok, %{algorithm: a, unwrap: unwrap}}, a) when is_function(unwrap, 2), do: unwrap.(a, <<>>)\n  defp normalize(_, _)"),
-            ("shared JOSE signer", "lib/request_seal/jose/support.ex", "  def sign(_, _, _, _, _)",
-             "  def sign(_, _, _, _, _), do: fail(:invalid_options)",
-             "  def sign(signer, alg, bytes, _, _), do: signer.({:jws, alg}, bytes)"),
+            ("shared JOSE signer", "lib/request_seal/jose/support.ex", "  def sign(_, _, _, _, _, _)",
+             "  def sign(_, _, _, _, _, _), do: fail(:invalid_options)",
+             "  def sign(signer, alg, bytes, _, _, _), do: signer.({:jws, alg}, bytes)"),
         ]
         sources = self.sources()
         self.assertEqual([], violations(sources))

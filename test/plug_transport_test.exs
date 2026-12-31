@@ -829,6 +829,28 @@ defmodule RequestSeal.PlugTransportTest do
     end
   end
 
+  test "response signing refuses a denied key before sending a response signature" do
+    alias RequestSeal.{Custody, DenySet, PublicKey}
+
+    {:ok, handle} = Custody.Local.generate("ed25519", [])
+    {:ok, key} = Custody.public_key(handle)
+    {:ok, thumbprint} = PublicKey.thumbprint(key)
+    {:ok, deny} = DenySet.new([thumbprint])
+
+    spec = %{T.spec(~s[("@status")]) | label: "res", digest: nil}
+    {origin, _} = T.start(owner: self(), sign: Map.put(spec, :deny, deny), signer: handle)
+    assert {:ok, reply} = Finch.request(Finch.build(:get, origin <> "/foo"), __MODULE__.Pool)
+    assert reply.status == 503
+    assert reply.body == ""
+    refute Enum.any?(reply.headers, fn {name, _} -> name in ["signature", "signature-input"] end)
+    assert_receive {:sent, conn}, 5_000
+
+    assert %Error{reason: :signing_failed, source: %{reason: :key_denied}} =
+             conn.private.request_seal.error
+
+    assert :ok = Custody.release(handle)
+  end
+
   test "response date and content length are supplied before signing and signer failure strips signatures",
        %{handle: h} do
     s = %{T.spec(~s[("@status" "date" "content-length" "content-digest")]) | label: "res"}

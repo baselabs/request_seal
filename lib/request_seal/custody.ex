@@ -549,14 +549,17 @@ defmodule RequestSeal.Custody do
       :ok
   """
   @spec sign(KeyHandle.t(), binary(), keyword()) :: {:ok, binary()} | {:error, Error.t()}
-  def sign(handle, bytes, opts \\ []) do
+  def sign(handle, bytes, opts \\ []), do: sign_screened(handle, bytes, nil, opts)
+
+  @doc false
+  def sign_screened(handle, bytes, deny, opts) do
     operation(
       handle,
       :sign,
       opts,
       fn max ->
         data!(bytes, max)
-        [bytes]
+        [bytes, deny]
       end,
       [:timeout, :max_bytes, :issued_for, :operation, :declared_digest]
     )
@@ -620,6 +623,9 @@ defmodule RequestSeal.Custody do
       unassigned custody.
     * `:operation` - `:http` for canonical HTTP bases, `:jws` for compact JWS
       signing input, or `:raw` (the default) for unassigned, ungated custody.
+    * `:deny` - a `RequestSeal.DenySet` or nil. An active set requires the
+      custodian's public key and screens it under the verification deadline.
+      A custodian verifier must also approve the signature when present.
 
   Unknown, duplicate, out-of-range, or non-integer options return
   `:invalid_options` before handle or capability validation.
@@ -637,7 +643,8 @@ defmodule RequestSeal.Custody do
       `:invalid_signature` (`signature` is not a binary, or it does
       not verify), `:limit` (`signature` exceeds 16,384 bytes),
       `:deadline_exceeded`, `:key_not_found` (local holder released or stopped),
-      and `:custodian_failure`. Key-binding reasons pass through from the
+      `:key_denied`, `:key_fingerprint_unknown`, and `:custodian_failure`.
+      Key-binding reasons pass through from the
       custodian or from `RequestSeal.Crypto.verify/5`: `:key_mismatch` (a
       retained algorithm, purpose, or key type differs from the supplied one),
       `:invalid_key`, and `:no_public_key` (a custodian without `c:verify/5` that
@@ -664,8 +671,12 @@ defmodule RequestSeal.Custody do
       :ok
   """
   @spec verify(KeyHandle.t(), binary(), binary(), keyword()) :: :ok | {:error, Error.t()}
-  def verify(handle, bytes, signature, opts \\ []),
-    do: verify_operation(handle, bytes, signature, :custodian, opts)
+  def verify(handle, bytes, signature, opts \\ []) do
+    case verify_operation(handle, bytes, signature, :configured, opts) do
+      {:ok, %PublicKey{}} -> :ok
+      result -> result
+    end
+  end
 
   @doc false
   def verify_bound(handle, bytes, signature, deny, opts),
@@ -680,9 +691,17 @@ defmodule RequestSeal.Custody do
         data!(bytes, max)
         ensure(is_binary(signature), :invalid_signature)
         ensure(byte_size(signature) <= 16_384, :limit)
+
+        mode =
+          case {mode, Keyword.get(opts, :deny)} do
+            {:configured, nil} -> :custodian
+            {:configured, deny} -> {:public, deny}
+            {mode, _} -> mode
+          end
+
         [bytes, signature, mode]
       end,
-      [:timeout, :max_bytes, :issued_for, :operation]
+      [:timeout, :max_bytes, :issued_for, :operation, :deny]
     )
   end
 
@@ -903,6 +922,7 @@ defmodule RequestSeal.Custody do
         timeout = Support.timeout(opts, allowed)
         max = Support.max_bytes(Keyword.take(opts, [:max_bytes]))
         digest = Keyword.get(opts, :declared_digest)
+        ensure(RequestSeal.DenySet.valid?(Keyword.get(opts, :deny)), :invalid_options)
 
         ensure(
           not Keyword.has_key?(opts, :declared_digest) or match?(<<_::256>>, digest),
@@ -1105,7 +1125,7 @@ defmodule RequestSeal.Custody do
     # The wrapper's worker is the immediate caller of the inner operation.
     # Its death cancels inner work while the original deadline still applies.
     inner = bind_context(%{context | owner: self()}, handle)
-    invoke(handle, :sign, [bytes], inner)
+    invoke(handle, :sign, [bytes, nil], inner)
   end
 
   defp invoke(handle, :verify, [bytes, signature, :custodian], context) do
@@ -1126,7 +1146,11 @@ defmodule RequestSeal.Custody do
     callback? = function_exported?(handle.custodian, :verify, 5)
     ensure(callback? or context.issued_for == nil, :unsupported_operation)
     ensure(RequestSeal.DenySet.valid?(deny), :invalid_options)
-    public = verification_key!(handle, context, :public)
+
+    public =
+      if deny == nil,
+        do: verification_key!(handle, context, :public),
+        else: screening_key!(handle, context)
 
     with :ok <- RequestSeal.DenySet.check(deny, public),
          :ok <- approve_verification(handle, bytes, signature, context, callback?),
@@ -1137,12 +1161,19 @@ defmodule RequestSeal.Custody do
     end
   end
 
-  defp invoke(handle, :sign, [bytes], context) do
+  defp invoke(handle, :sign, [bytes, deny], context) do
     unless handle.custodian in @signing_holders do
       Support.declared_digest!(bytes, context.declared_digest)
     end
 
-    check_signing_assignment!(handle, context)
+    if deny == nil do
+      check_signing_assignment!(handle, context)
+    else
+      ensure(RequestSeal.DenySet.valid?(deny), :invalid_options)
+      public = screening_key!(handle, context)
+      Support.unwrap(RequestSeal.DenySet.check(deny, public))
+    end
+
     normalize(:sign, handle.custodian.sign(handle.ref, handle.algorithm, bytes, context))
   end
 
@@ -1172,7 +1203,7 @@ defmodule RequestSeal.Custody do
         else: context
 
     bytes = Support.confirmation_challenge()
-    signature = Support.unwrap(invoke(handle, :sign, [bytes], context))
+    signature = Support.unwrap(invoke(handle, :sign, [bytes, nil], context))
     verification_key = Support.unwrap(PublicKey.import(public.material, :raw))
     verify_public(handle.algorithm, bytes, signature, verification_key) |> Support.unwrap()
   end
@@ -1237,10 +1268,17 @@ defmodule RequestSeal.Custody do
     end
   end
 
+  @doc false
+  def screening_key!(handle, context), do: verification_key!(handle, context, :screened)
+
+  defp verification_key!(%KeyHandle{custodian: Gate} = handle, context, :screened),
+    do: Support.unwrap(Gate.screening_key(handle.ref, context))
+
   defp verification_key!(handle, context, mode) do
     case assignment_interface(handle.custodian) do
       :binding ->
-        read_binding!(handle, context) || fail(:unsupported_operation)
+        public = read_binding!(handle, context)
+        if mode == :screened, do: public, else: public || fail(:unsupported_operation)
 
       :assignment ->
         fail(:unsupported_operation)

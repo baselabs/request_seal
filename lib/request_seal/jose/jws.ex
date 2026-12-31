@@ -42,6 +42,8 @@ defmodule RequestSeal.JOSE.JWS do
     * `:timeout` - integer milliseconds, 1 to 300,000. Default 5,000.
     * `:issued_for` - required for an assigned handle. Omission and nil select
       unassigned custody.
+    * `:deny` - a `RequestSeal.DenySet` or nil. An active set screens the
+      signing handle before key use under the same deadline.
 
   ## Returns
 
@@ -56,7 +58,8 @@ defmodule RequestSeal.JOSE.JWS do
       `:compression_unsupported`, `:unsupported_header`, `:algorithm_not_permitted`,
       `:algorithm_mismatch` (handle bound to another algorithm), `:signer_failed`
       (signer error, exception, malformed result, or unusable handle), and
-      `:deadline_exceeded` (the only retryable reason). Meanings:
+      `:key_denied`, `:key_fingerprint_unknown` (including HS256 under an
+      active set), and `:deadline_exceeded` (the only retryable reason). Meanings:
       `RequestSeal.JOSE.Error`.
 
   ## Examples
@@ -84,14 +87,14 @@ defmodule RequestSeal.JOSE.JWS do
         ) :: {:ok, binary()} | {:error, RequestSeal.JOSE.Error.t()}
   def sign(header, payload, signer, opts \\ []) do
     safe(fn ->
-      {timeout, purpose} = signing_options(opts, signer)
+      {timeout, purpose, deny} = signing_options(opts, signer)
       bytes(payload)
       ensure(payload != "", :detached_payload)
       {protected, h} = Header.serialize(header)
       alg = selected(h, :jws, algorithms(:jws))
       base = protected <> "." <> b64(payload)
       bytes(base)
-      signature = Support.sign(signer, alg, base, timeout, purpose)
+      signature = Support.sign(signer, alg, base, timeout, purpose, deny)
       compact = base <> "." <> b64(signature)
       bytes(compact)
       {:ok, compact}
@@ -122,6 +125,7 @@ defmodule RequestSeal.JOSE.JWS do
     * `:timeout` - integer milliseconds, 1 to 300,000. Default 5,000.
     * `:issued_for` - required for an assigned handle. Omission and nil select
       unassigned custody.
+    * `:deny` - a `RequestSeal.DenySet` or nil, as in `sign/4`.
 
   ## Returns
 
@@ -131,7 +135,8 @@ defmodule RequestSeal.JOSE.JWS do
       `:invalid_header` (including JSON that is not an object or is not valid),
       `:duplicate_member`, `:unsupported_critical_header`,
       `:compression_unsupported`, `:unsupported_header`, `:algorithm_not_permitted`,
-      `:algorithm_mismatch`, `:signer_failed`, and `:deadline_exceeded`. Meanings:
+      `:algorithm_mismatch`, `:signer_failed`, `:key_denied`,
+      `:key_fingerprint_unknown`, and `:deadline_exceeded`. Meanings:
       `RequestSeal.JOSE.Error`.
 
   ## Examples
@@ -158,14 +163,14 @@ defmodule RequestSeal.JOSE.JWS do
           {:ok, binary()} | {:error, RequestSeal.JOSE.Error.t()}
   def sign_protected(protected_json, payload, signer, opts \\ []) do
     safe(fn ->
-      {timeout, purpose} = signing_options(opts, signer)
+      {timeout, purpose, deny} = signing_options(opts, signer)
       bytes(payload)
       ensure(payload != "", :detached_payload)
       h = Header.json(protected_json)
       alg = selected(h, :jws, algorithms(:jws))
       base = b64(protected_json) <> "." <> b64(payload)
       bytes(base)
-      signature = Support.sign(signer, alg, base, timeout, purpose)
+      signature = Support.sign(signer, alg, base, timeout, purpose, deny)
       compact = base <> "." <> b64(signature)
       bytes(compact)
       {:ok, compact}
@@ -173,16 +178,17 @@ defmodule RequestSeal.JOSE.JWS do
   end
 
   defp signing_options(opts, signer) do
-    timeout = timeout(opts, [:timeout, :issued_for])
+    timeout = timeout(opts, [:timeout, :issued_for, :deny])
     purpose = Keyword.get(opts, :issued_for)
-    ensure(KeyHandle.purpose?(purpose), :invalid_options)
+    deny = Keyword.get(opts, :deny)
+    ensure(KeyHandle.purpose?(purpose) and RequestSeal.DenySet.valid?(deny), :invalid_options)
 
     case signer do
       %KeyHandle{issued_for: assigned} -> ensure(purpose == assigned, :issued_for_mismatch, :key)
       _ -> ensure(purpose == nil, :issued_for_mismatch, :key)
     end
 
-    {timeout, purpose}
+    {timeout, purpose, deny}
   end
 
   @doc """
@@ -343,14 +349,8 @@ defmodule RequestSeal.JOSE.JWS do
 
         %RequestSeal.KeyHandle{} = handle ->
           ensure(handle.issued_for == purpose, :issued_for_mismatch, :key)
-          opts = [timeout: p.timeout, issued_for: purpose, operation: :jws]
-
-          if deny == nil do
-            RequestSeal.Custody.verify(handle, base, signature, opts)
-          else
-            with {:ok, _} <- RequestSeal.Custody.verify_bound(handle, base, signature, deny, opts),
-                 do: :ok
-          end
+          opts = [timeout: p.timeout, issued_for: purpose, operation: :jws, deny: deny]
+          RequestSeal.Custody.verify(handle, base, signature, opts)
       end
 
     case result do
