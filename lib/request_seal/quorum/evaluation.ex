@@ -503,8 +503,8 @@ defmodule RequestSeal.Quorum.Evaluation do
     state = spend(state)
 
     Enum.reduce_while(Map.get(edges, vertex, []), {:unmatched, seen, state}, fn {key, record},
-                                                                            {:unmatched, seen,
-                                                                             state} ->
+                                                                                {:unmatched, seen,
+                                                                                 state} ->
       state = spend(state)
 
       cond do
