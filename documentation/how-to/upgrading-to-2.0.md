@@ -421,7 +421,8 @@ spend. See [replay protection](../topics/security/replay-protection.md).
 | Req can rewrap an unretained enumerable as a stream tuple. | Pass the enumerable itself. The transport consumes it once. Keep `request_body: {:retain, max_bytes}` if signing needs the bytes. |
 | Req and Finch accept a function signer and report a callback fault as `:signing_failed`. | Keep matching `RequestSeal.Adapter.Error` at `:sign`. Supply a handle. A custody operation can report `:signing_failed` with a bounded `Custody.Error` in `source`. Purpose or algorithm mismatch is `:invalid_options` with the corresponding core error in `source`. |
 
-Additive. `Req.classify/2` and `Finch.classify/3` return `:answered`, `:refused`, or `:unknown`.
+Additive. `RequestSeal.Req.classify/2` and `RequestSeal.Finch.classify/3` return `:answered`,
+`:refused`, or `:unknown`.
 Pass the exact sent Finch request to its classifier. An ordinary Req transport error is unknown.
 When using Req `single_attempt: true`, a confirmed refusal can return `:request_not_sent` at
 `:transport`. If you use `single_attempt:` or `on_signed:`, set Req `retry: false`, `redirect: false`,
