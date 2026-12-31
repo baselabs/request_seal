@@ -317,7 +317,7 @@ defmodule RequestSeal.Replay do
 
     * `message`, `verification`, `scope`, and `identifier` - as in `key/4`.
       Framed keys also accept `:namespace` scope with a named namespace.
-    * `opts` - `encoding: :digest` (default) gives the legacy 32-byte key.
+    * `opts` - `encoding: :digest` (default) gives the 32-byte key.
       `encoding: :framed` gives the exact typed frame, at most 1,536 bytes.
       With framed encoding, pass `namespace:` to match the required policy or
       to store an extended key. Omission encodes an empty namespace for
