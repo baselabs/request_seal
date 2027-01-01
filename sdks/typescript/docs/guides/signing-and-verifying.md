@@ -153,6 +153,9 @@ Verify each label you accept with `verify(message, policy, { label })`. Each sig
 its complete policy; coverage is never pooled. Mapping the verified key to application identity or
 authority is the application's job.
 
+When one request needs several independent signers, use a [quorum](quorum.md). It counts distinct
+signers and spends one replay claim for all of them.
+
 ## Respond to a rejection
 
 Every failure is a `Result` with a bounded `error`. Branch on `error.kind` and `error.reason`;

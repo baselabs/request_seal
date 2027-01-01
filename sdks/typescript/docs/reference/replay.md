@@ -46,6 +46,24 @@ Strings are encoded as UTF-8, the encoding of Elixir string literals. Web Bot Au
 principal from the verified agent identifier or the held key's thumbprint, and the credential from
 the held-key answer.
 
+### Quorum claims
+
+[`verifyQuorum`](../guides/quorum.md) spends one library claim for all its signatures. Its `replay`
+policy has the members above, with two differences:
+
+- `scope` is `"namespace"`, or `"principals"` for the principals of all configured slots. An optional
+  slot counts even when nobody signs for it.
+- `identifier` names a value that every signature that passes a slot policy must share. A
+  difference, or a nonce that all of them lack, returns `replay_identity_mismatch`. Every slot policy
+  must require the operation components, with one schema for each `sf` or `key` field.
+
+Every slot needs bounded freshness. The claim is kept to the latest policy bound among the signatures on
+that message. Another set of signers can have a later bound, so a sweep can remove the claim while their
+signatures are still valid, and they can then claim the same operation again. Set `retainUntil`
+to a time after which no signer signs the operation whenever signer sets can differ.
+
+A pending claim rereads every slot clock when it is spent and rechecks every signature's times.
+
 ### Key bytes
 
 `LP(x)` is the byte length of `x` as a four-byte big-endian integer, followed by `x`.
@@ -65,6 +83,8 @@ framed = "request-seal replay framed v1" || LP(namespace) || LP(profile) || LP(s
 | Symmetric key scope with a salt | `key`, `LP("symmetric")`, `LP(salt)`, `LP(tag)` | The same |
 | Principal scope | `principal`, `LP(principal)` | The same |
 | Credential scope | `credential`, `LP(purpose)`, `LP(credential)` | The same |
+| Namespace scope of a quorum or `Replay.key` | `namespace` | The same |
+| Principals scope of a quorum | `principals`, then `LP(principal)` for each slot, sorted by bytes with repeats kept | The same |
 | Nonce identity | `nonce`, `LP(nonce)` | The same |
 | Operation identity | `operation`, then `LP(identifier ": " value)` for each component | `operation`, then `LP(identifier)`, `LP(value)` for each component |
 

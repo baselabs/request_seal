@@ -7,6 +7,8 @@
 - Let callers verify RFC 9421 and Web Bot Auth signatures before atomically spending the derived replay claim with `Replay.spend`.
 - Add `Fingerprint.digest` for one-shot framed SHA-256 and `Fingerprint.init`, `update`, and `finish` for reusable incremental states. The `node-hasher` entry point adds `createNodeFingerprintHasher` for the incremental port.
 - Build replay keys in the library. A replay policy with `scope` (`"key"`, `"principal"`, or `"credential"`) and `identifier` (`"nonce"` or `{operation: [...]}`) needs no `commitment` and claims the key bytes that RequestSeal for Elixir 2.0.0 builds. `encoding` selects a 32-byte digest or a framed key; `retainUntil` fixes the retention end. [Key bytes and rules](docs/reference/replay.md#library-keys)
+- Verify several independent signatures on one message with `Quorum.create` and `verifyQuorum`. A quorum counts distinct keys, principals, or roles, binds signatures to each other, checks `Accept-Signature` requests, and spends one replay claim with the key bytes that RequestSeal for Elixir 2.0.0 builds. Set `retainUntil` when different signers can approve one operation. [Quorum guide](docs/guides/quorum.md)
+- Add the `verifyQuorum` telemetry event, one for each call.
 - Add `Replay.key` to build the same key from a verified message without a claim.
 - Resolver answers accept the trusted facts `issuedFor`, `credentialId`, `identity`, and `replayScope`, and policies accept `requireIssuedFor`. [Trusted key facts](docs/reference/sign-and-verify.md#trusted-key-facts)
 - Web Bot Auth accepts several selected signatures with a library replay key when they share one signer and one use. They spend one claim.
@@ -23,6 +25,7 @@
 - **Breaking type change:** `Freshness.clock` and the `clock` that a `DiscoveryFetch` callback receives have the type `() => ClockReading`, a number or `readonly [lower, upper]`. A clock that returns a number needs no change. If your code calls one of these clocks, handle the pair.
 - **Breaking type change:** `FreshnessFacts` requires `checked`, `Policy` requires `keyIdentitySalt`, and `Resolution` requires `notBefore`. Add the members if you build or compare these types. `serializeVerification()` omits `checked`, so its bytes do not change.
 - The error vocabulary adds `core/key.key_identity_changed`. Update exhaustive matches; the status mapping recommends 500.
+- The error vocabulary adds `core/input.invalid_quorum`, `core/negotiation.negotiation_unfulfilled`, and `core/quorum.ambiguous_key_identity`, `binding_unsatisfied`, `deadline`, `nonqualifying_signature`, `quorum_not_met`, and `unexpected_signature`. Update exhaustive matches; the [status mapping](docs/guides/signing-and-verifying.md#reason-to-http-status-recommendation) lists each one.
 - JSON and inspection of a `Policy` show only `algorithms`, `extraComponents`, and `maxSignatures`. Read the other members from the policy itself.
 - Web Bot Auth reads the freshness clock once for each selected signature. The times, the agent's key, and the signature are judged at that reading, so an advancing clock no longer rejects a signature during verification.
 - A key set's `keys` shows the keys valid at the fetch, and `lookup` can also find a key that has started since. Use `lookup` to select a key.
@@ -38,7 +41,7 @@
 - The error vocabulary adds `core/key.algorithm_mismatch`, `core/key.key_issued_for_mismatch`, `core/replay.ambiguous_replay_scope`, `core/replay.replay_identity_mismatch`, and `core/replay.limit` for library keys and trusted key facts.
 - `Claim.create` and caller stores can receive a framed key of up to 1,536 bytes. If your store column or port limits keys to 256 bytes, raise the limit before you select `encoding: "framed"`.
 - A shared namespace uses one key form. To move a `commitment` policy to a library key, stop the old verifiers and wait for their claims to end. [Steps](docs/reference/replay.md#change-the-key-form)
-- `TelemetryEvent` discriminates events by name. `replayPair` events include `operation` and `position`. Account for the new event if your subscriber exhaustively handles event names.
+- `TelemetryEvent` discriminates events by name. `replayPair` events include `operation` and `position`. Account for this event and `verifyQuorum` if your subscriber exhaustively handles event names.
 
 ## 0.6.0 - 2026-11-30
 

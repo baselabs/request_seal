@@ -101,7 +101,7 @@ caller-built message under an explicit policy independently of the Fetch adapter
 | PostgreSQL replay store, with `pg` 8.23.1 | `@request-seal/core/replay-postgres` | A real PostgreSQL 18 server in CI. |
 | OpenSSH agent custody | `@request-seal/core/custody-ssh-agent` | A real `ssh-agent`, with signatures checked by OpenSSL. |
 | RequestSeal for Elixir 1.0.0 | HTTP and JWS algorithms, JWE, Web Bot Auth directories, replay claims | A [two-way exchange](../reference/reciprocity.md) in CI. |
-| RequestSeal for Elixir 2.0.0 | Shared PostgreSQL replay table and library replay keys | [Table creation, claims, sweeps, and signed requests](reciprocity.md#shared-replay-table) in both directions. |
+| RequestSeal for Elixir 2.0.0 | Shared PostgreSQL replay table and library replay keys | [Table creation, claims, sweeps, signed requests, and quorums](reciprocity.md#shared-replay-table) in both directions. |
 | `http-message-signatures` 1.0.6 | RFC 9421 wire format | The [migration guide](../guides/migrating-from-http-message-signatures.md) tests. |
 
 ## Supported versions

@@ -199,6 +199,72 @@ A caller abort during the replay stage reports nonretryable `store_timeout`, sin
 the claim may already have committed. An abort during an earlier stage reports the
 retryable `custody/deadline_exceeded` deadline instead.
 
+## Quorum verification
+
+`verifyQuorum(message, quorum, {context?, timeoutMs?, acceptSignature?})` checks several signatures on one
+message and returns a branded QuorumVerification. The [quorum guide](../guides/quorum.md) has a
+complete program and explains the choices. `Quorum.create(attrs)` copies and brands the policy
+without calling a callback. Any malformed or impossible choice returns `invalid_quorum` at `input`.
+
+| Quorum member | Values |
+| --- | --- |
+| `mode` | `"all"`, `"any"`, or `{threshold}`, an integer from 1 through the lower of the slot count and `maxSignatures`. |
+| `unit` | `"key"`, `"principal"`, or `{role: {sharedPrincipal}}` with a boolean. |
+| `slots` | 1 to 16 slots with distinct IDs. |
+| `unexpected`, `invalid` | `"ignore"` or `"reject"`. |
+| `replay` | `"not_required"`, or one [quorum claim](replay.md#quorum-claims). |
+| `bindings` | Optional, at most 64 distinct `{nested: {outer, inner}}` or `{sameParameter: {name, slots}}` values. The name is `"nonce"`, `"tag"`, or `"created"`. |
+| `maxSignatures` | Optional, 1 through 64. The default is 16. |
+| `keyIdentitySalt` | Optional, 32 bytes or null. It applies to every slot, and a slot policy's own salt must be null or equal to it. |
+
+| Slot member | Values |
+| --- | --- |
+| `id` | A name of at most 255 characters other than `nil`, `true`, and `false`. |
+| `policy` | A Policy with `replay: "not_required"`. Its content is `"not_required"` or has kind `"content"`. |
+| `required` | A boolean. Every required slot must be filled. |
+| `label`, `tag` | Optional selectors. The slot checks only signatures with this label and this signed `tag`. |
+| `principal` | 1 to 256 bytes or a string. Principal and role units need it, and so does the `"principals"` replay scope. |
+| `role` | A name under the same rule as `id`. Role units need it. |
+
+Slot order never decides the selection. Slots are filled in ID order and labels are tried in order, both
+by code point, with labels from `acceptSignature` first. The result has the most units, then the most slots.
+
+### Quorum limits and deadline
+
+A message with more signatures than `maxSignatures`, or than the `maxSignatures` of any slot policy,
+returns `limit` at `input` before a clock or resolver runs. A quorum with a claim checks at most 128
+pairs of a label and a slot, and `Quorum.create` refuses one whose required signatures need more. Without
+a claim the limit is 64 labels for 16 slots. The assignment search stops after 16,384 steps; it
+returns a met quorum found by then, and otherwise `limit`.
+
+Each distinct slot clock is read once. Every slot is judged at the largest upper bound.
+
+`context` and `timeoutMs` set the deadline; with both, the earlier one applies. With neither, it is the
+claim's `timeoutMs`, or 5,000 milliseconds without a claim. An expired deadline returns `deadline`
+at `quorum`. If the claim's own `timeoutMs` ends first, the result is `store_timeout` at `replay`.
+Without a receipt, treat the claim as possibly spent.
+
+`acceptSignature` takes the value that `AcceptSignature.parse` returns. Another value returns
+`invalid_accept_signature` at `negotiation`.
+
+### Quorum verdict
+
+| Member | Meaning |
+| --- | --- |
+| `profile`, `mode`, `unit` | `{name: "rfc9421"}` and the configured choices. |
+| `required`, `satisfied` | Required and filled slot IDs in configured order. |
+| `count` | The number of distinct units. |
+| `qualifying` | The selected `{label, slot, principal, role}` of each filled slot. |
+| `signatures` | The Verification of each selected label. |
+| `nonqualifying` | Each failed `{label, slot, reason, layer}` check. The slot is null when no slot selects the label. |
+| `bindings` | `"not_required"`, or each configured binding with `satisfied: true`. |
+| `negotiation` | `"not_requested"` or `"fulfilled"`. |
+| `replay` | `"not_required"`, a receipt, or a pending claim. |
+| `principal`, `authorization` | Always `"unattributed"` and `"not_evaluated"`. |
+
+JSON and inspection show `profile`, `mode`, `unit`, `required`, `satisfied`, `count`, `replay`,
+`principal`, and `authorization` only. A Quorum shows `mode`, `unit`, and `maxSignatures`.
+
 ## Per-call primitive and custody byte bounds
 
 RequestSeal for Elixir 1.0.0 exposes `max_bytes` on crypto and custody signing and verification.

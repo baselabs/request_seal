@@ -12,7 +12,7 @@ Adapter errors can carry the underlying error in `error.source`; the [adapter se
 
 ## core
 
-Returned by `sign`, `verify`, Web Bot Auth, Accept-Signature, and policy construction. `layer` says which stage failed.
+Returned by `sign`, `verify`, `verifyQuorum`, Web Bot Auth, Accept-Signature, and policy construction. `layer` says which stage failed.
 
 | Reason | Meaning | What to do |
 | --- | --- | --- |
@@ -53,8 +53,9 @@ Returned by `sign`, `verify`, Web Bot Auth, Accept-Signature, and policy constru
 | `core/input.invalid_options` | An options object has an unknown key or a bad value. | Fix the options. |
 | `core/input.invalid_policy` | A policy is missing a choice, has an unknown key, or has a bad value. | Fix the policy. |
 | `core/input.invalid_profile` | A profile stamp is malformed or reserved, or generic `verify` received `profile` or `principal`. | Fix the stamp or options. |
+| `core/input.invalid_quorum` | A quorum is missing a choice, has an unknown member or a bad value, or can never be met within its limits. `verifyQuorum` also returns it for a value that `Quorum.create` did not brand. | Fix the quorum. |
 | `core/input.invalid_request` | Signing covers `content-length`, and the message's `Content-Length` disagrees with its body. | Fix the message. |
-| `core/input.limit` | An input exceeds a size, count, or depth bound. | Reject, or send less. |
+| `core/input.limit` | An input exceeds a size, count, or depth bound, or a quorum exceeds its checks or search steps. | Reject, or send less. |
 | `core/input.signer_algorithm_mismatch` | An exact-input spec's KeyHandle is bound to another algorithm. | Use a handle for the spec's algorithm. |
 | `core/internal.internal` | An unexpected fault inside the library; `detail` names the bounded exception class. Not marked retryable. | Report it; the same input is not retried blindly. |
 | `core/input.unsupported_component` | Signing would cover a component it refuses (`host`, `;tr`, or `;req` on a request), or a generated base cannot be built. | Cover `@authority` instead of `host`, or fix the components. |
@@ -67,6 +68,7 @@ Returned by `sign`, `verify`, Web Bot Auth, Accept-Signature, and policy constru
 | `core/negotiation.inapplicable_component` | An Accept-Signature request names a component that cannot apply to its target. | Reject the Accept-Signature field. |
 | `core/negotiation.invalid_accept_signature` | An Accept-Signature value is malformed. | Reject the field or fix the option. |
 | `core/negotiation.negotiation_unfulfillable` | Fulfillment could not produce a requested signature: the chooser refused or the signer failed. | Check the chooser and signer. |
+| `core/negotiation.negotiation_unfulfilled` | No qualifying signature meets one of the `acceptSignature` requests. | Reject; the sender signs with the requested label, components, and parameters. |
 | `core/policy.algorithm_mismatch` | The sender's `alg` parameter differs from the resolved key's algorithm. | Reject the request. |
 | `core/policy.algorithm_not_permitted` | The algorithm is not in your policy's `algorithms`. | Reject; have the sender use an agreed algorithm from your allowlist. |
 | `core/policy.invalid_keyid` | A Web Bot Auth `keyid` is not an RFC 7638 thumbprint. | Reject the request. |
@@ -75,6 +77,12 @@ Returned by `sign`, `verify`, Web Bot Auth, Accept-Signature, and policy constru
 | `core/policy.test_key_rejected` | The key is a published example key. | Reject; allow only with `testKeys: "allow"` in tests. |
 | `core/policy.unexpected_component` | The signature covers a component that `extraComponents: "reject"` refuses. | Reject unexpected coverage; change the policy only when the integration contract changes. |
 | `core/policy.unexpected_signature` | A signature lacks the `web-bot-auth` tag under `untagged: "reject"`, or a replay policy with a `commitment` has more than one selected signature. | A `commitment` needs exactly one selected signature. Use a library replay key for nested envelopes. |
+| `core/quorum.ambiguous_key_identity` | A required quorum slot has only signatures whose HMAC key custody cannot identify. | Set `keyIdentitySalt` on the quorum, or state the key's identity. |
+| `core/quorum.binding_unsatisfied` | No choice of signatures satisfies the quorum's bindings. | Reject the request. |
+| `core/quorum.deadline` | Quorum verification ran out of time or was cancelled. | Answer with a transient error, or allow more time. The claim may have been stored. |
+| `core/quorum.nonqualifying_signature` | A signature failed every slot that selects it, and the quorum rejects such signatures. `detail` is the reason of the last failed slot in ID order. | Reject the request. |
+| `core/quorum.quorum_not_met` | The valid signatures do not fill the required slots or the needed number of units. | Reject; the missing signers sign the request. |
+| `core/quorum.unexpected_signature` | No slot selects a signature, and the quorum rejects such signatures. | Reject the request. |
 | `core/replay.ambiguous_replay_scope` | The policy or `Replay.key` needs a signer scope that is absent or unusable, or the selected Web Bot Auth signatures have different scopes. | Return `replayScope`, `credentialId`, or an identifiable key from the resolver, as the policy scope requires. |
 | `core/replay.commitment_failed` | Your commitment threw or returned anything but 1 to 256 bytes. | Fix the commitment. |
 | `core/replay.install_mismatch` | The store reports that its target belongs to another install or lacks a required database object. | Fix the store's installation. |
@@ -84,7 +92,7 @@ Returned by `sign`, `verify`, Web Bot Auth, Accept-Signature, and policy constru
 | `core/replay.maintenance_undeclared` | The store reports that no live maintenance registration exists. | Register the store's maintenance. |
 | `core/replay.maintenance_unverified` | The store reports that its maintenance lacks a current verified result. | Verify the store's maintenance. |
 | `core/replay.missing_replay_identifier` | Replay protection is required and the signature has no nonce, or a component of the operation identity is absent. | The sender adds a nonce, or covers and sends every operation component. |
-| `core/replay.replay_identity_mismatch` | Selected Web Bot Auth signatures name different uses, or one lacks the nonce or operation value the scope requires. | The sender signs every selected signature with one nonce and one operation. |
+| `core/replay.replay_identity_mismatch` | Selected Web Bot Auth signatures, or the qualifying signatures of a quorum, name different uses, or one lacks the nonce or operation value. | The sender signs every selected signature with one nonce and one operation. |
 | `core/replay.replayed` | The signature was already used. | Reject the request. |
 | `core/replay.retention_exceeded` | The claim would have to be kept past the largest supported time (253,402,300,799), or the policy's `retainUntil` ends before the signature does. | Reject; shorten the signature window or move `retainUntil` later. |
 | `core/replay.store_failed` | The replay store failed or is full; the claim may or may not have landed. | Answer with a transient error; the sender signs again. |

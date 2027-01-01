@@ -71,7 +71,11 @@ export type QuorumReplayPolicy = Readonly<{
   encoding?: "digest" | "framed";
   /** Who atomically spends the claim. Defaults to verification. */
   spend?: "verification" | "caller";
-  /** Fixed exclusive retention end in Unix seconds. Defaults to the latest slot freshness bound. */
+  /**
+   * Fixed exclusive retention end in Unix seconds. Set it whenever different signers can approve one
+   * operation. The default is the latest policy bound among the signatures on the message, so after
+   * a sweep other signatures with a later bound can claim the operation again.
+   */
   retainUntil?: number;
 }>;
 /** A branded policy for several independent signatures on one message. */

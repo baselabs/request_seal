@@ -18,6 +18,8 @@ Look up the HTTP, custody, verification and replay terms used in the SDK.
 | Verification | The frozen result of a successful `verify`: the label, signature, profile, principal, freshness, content, and replay facts, with `authorization: "not_evaluated"`. | [Signing and verification](sign-and-verify.md) |
 | Authentication, authorization | Authentication is what a Verification establishes: these covered bytes were signed by a key you trust, under your policy. Authorization is your decision about what that sender may do; the library never makes it. | [Threat model](../design/threat-model.md#verification-and-result-boundaries) |
 | Principal | Who a Verification attributes the signature to: `"unattributed"` for generic verification, an agent principal when a trusted Web Bot Auth source vouched for the key, or a held-key principal. | [Signing and verification](sign-and-verify.md) |
+| Quorum | A policy for several independent signatures on one message: slots, what to count, and one replay claim. | [Quorums](../guides/quorum.md) |
+| Slot | One place in a quorum, with its own verification policy and the principal or role it stands for. | [Quorum verification](sign-and-verify.md#quorum-verification) |
 | Profile | The contract a Verification was checked under: `rfc9421`, `web_bot_auth`, or an extension stamp. | [Extension profiles](profiles.md) |
 | KeyHandle | A custody handle that can sign, verify, or unwrap without ever returning the private key. `Custody.local`, `createKeyHandle`, and `createSshAgent` create them. | [Key custody](../guides/key-custody.md) |
 | Custodian | Trusted code behind a KeyHandle, such as a key service or hardware module, wrapped by `createKeyHandle`. | [Key custody](../guides/key-custody.md#hardware-vaults-and-key-services) |
@@ -26,7 +28,7 @@ Look up the HTTP, custody, verification and replay terms used in the SDK.
 | Result | Every fallible operation returns `{ ok: true, value }` or `{ ok: false, error }`. Errors carry a bounded `kind`, `reason`, and, for some kinds, `layer`. | [Error vocabulary](error-parity.md) |
 | Replay claim | One atomic record in a replay store, keyed by your namespace and a library or caller key, that lets a signature be accepted once. | [Replay protection](../guides/replay-protection.md) |
 | Commitment | Your callback that turns authenticated facts into the 1 to 256 bytes that identify "the same request" for replay. It replaces the library key. | [Caller keys](replay.md#caller-keys) |
-| Replay scope | The verified signer that a library replay key belongs to: a key, a principal, or a credential. | [Signer scope](replay.md#signer-scope) |
+| Replay scope | The verified signer that a library replay key belongs to: a key, a principal, or a credential. A quorum uses all its configured principals or the namespace. | [Signer scope](replay.md#signer-scope) |
 | Replay store | A caller-owned port with atomic `claim` and `sweep`; `createMemoryStore` and the PostgreSQL `createStore` provide two. | [Replay](replay.md) |
 | Discovery source | A described location of public keys: a key directory, a JWKS URI, or a client metadata document. | [Key discovery](../guides/key-discovery.md#sources-and-key-sets) |
 | Key set | The validated keys from one discovery response, looked up by RFC 7638 thumbprint for the algorithms you allow. | [Key discovery](../guides/key-discovery.md#sources-and-key-sets) |

@@ -258,4 +258,5 @@ assert.ok(!again.ok && again.error.kind === "core" && again.error.reason === "re
 
 - [Signing and verifying](signing-and-verifying.md) explains the other five policy choices.
 - [Web Bot Auth](web-bot-auth.md) covers agent identity.
+- [Quorums](quorum.md) spend one claim for several signers.
 - [Testing](testing.md) explains how to prove your store refuses a replay under concurrency.

@@ -43,6 +43,7 @@ await h.value.release();
 | Event | Emitted by | Outcomes |
 | --- | --- | --- |
 | `verify` | `verify` | `ok`, `error` |
+| `verifyQuorum` | `verifyQuorum`, once for the whole quorum | `ok`, `error` |
 | `webBotAuthVerify` | `WebBotAuth.verify` | `ok`, `error` |
 | `replayClaim` | the required-replay commit every profile shares | `claimed`, `already_claimed`, `error` |
 | `custodySign` | the shared custody signing path of both `sign` forms | `ok`, `error` |
@@ -60,7 +61,7 @@ Every event is a frozen object with these fields.
 | `outcome` | the closed outcome vocabulary above |
 | `reason` | the parity rule id exactly as the caller receives it (`core/fields.unknown_label`, `custody/deadline_exceeded`), or `null` on success |
 | `layer` | the error's layer (`fields`, `internal`, …), or `null` |
-| `detail` | the error's bounded detail (an exception class for `core/internal.internal`), or `null` |
+| `detail` | the error's bounded detail (an exception class for `core/internal.internal`, a reason for `core/quorum.nonqualifying_signature`), or `null` |
 | `durationMs` | monotonic milliseconds covering the emitting call |
 
 `replayPair` also carries `operation` (`claim` or `sweep`) and `position`

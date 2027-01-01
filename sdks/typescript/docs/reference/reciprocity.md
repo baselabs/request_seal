@@ -143,7 +143,11 @@ each library claims. It repeats this for a Web Bot Auth request and for an exten
 string revision, and shows that an Elixir atom revision builds another key. It also sends one
 request to both libraries at the same time: one accepts it.
 
-The published `replay.commitment/v1` corpus cases use quorum verification. This package does not
-implement quorum, so its conformance report does not include that surface.
+Quorums cross in the same way. A request with two signers meets a quorum in one library and is
+`replayed` in the other, for both scopes (`namespace` and `principals`), identifiers, and encodings. A copy
+without the optional signature and with another label stays `replayed`. With four valid signatures
+for three slots, both libraries report the same count, filled slots, and selected labels.
+
+The published `replay.commitment/v1` corpus cases are not part of this package's conformance report.
 
 [rfc-replay]: https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2.2
