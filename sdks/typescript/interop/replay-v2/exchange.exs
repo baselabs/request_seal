@@ -444,6 +444,97 @@ defmodule ApprovalExchange do
   defp unhex(text), do: Base.decode16!(text, case: :lower)
 end
 
+defmodule RecordExchange do
+  alias RequestSeal.{Discovery, Message, Policy, PublicKey, VerificationRecord, WebBotAuth}
+
+  @now 1_735_689_600
+
+  # Record the peer's signed request with this library's own verification.
+  def create(%{"kind" => kind} = input) do
+    headers = Enum.map(input["fields"], fn [name, value] -> {name, value} end)
+    {:ok, message} = Message.request("GET", "https://example.com/orders", headers, "")
+    {:ok, record} = kind |> verified(input, message) |> VerificationRecord.from_verification()
+    {:ok, bytes} = VerificationRecord.encode(record)
+    hex(bytes)
+  end
+
+  # Decode, encode and reverify the peer's bytes.
+  def check(%{"record" => record}) do
+    with {:ok, decoded} <- VerificationRecord.decode(unhex(record)),
+         {:ok, bytes} <- VerificationRecord.encode(decoded),
+         :ok <- VerificationRecord.reverify(bytes) do
+      hex(bytes)
+    else
+      {:error, reason} -> Atom.to_string(reason)
+    end
+  end
+
+  defp verified("ed25519", _, message), do: verify(message, "ed25519", public("ed25519"))
+
+  # The rsaEncryption key of RFC 9421 Appendix B.1.2 with PSS-only use and three restrictions.
+  defp verified("rsa-pss", _, message) do
+    %{material: {:rsa, modulus, exponent}} = public("rsa_pss")
+    {:ok, key} = PublicKey.import({:rsa_pss, modulus, exponent}, :raw)
+    verify(message, "rsa-pss-sha512", %{key | algorithm: "PS512", use: "sig", operations: ["verify"]})
+  end
+
+  defp verified("extension", _, message) do
+    profile = %{name: {:example, :request}, source: "édition", enabled: true, limit: -5, note: nil}
+    %{verify(message, "ed25519", public("ed25519")) | profile: profile}
+  end
+
+  defp verified("directory", input, message) do
+    {:ok, _} = Application.ensure_all_started(:ssl)
+
+    {:ok, source} =
+      Discovery.Source.new(%{
+        type: :directory,
+        location: input["location"],
+        cacerts: [unhex(input["ca"])],
+        permitted_addresses: [{127, 0, 0, 1}]
+      })
+
+    {:ok, set} = Discovery.fetch(source, clock: fn -> @now end)
+
+    {:ok, policy} =
+      WebBotAuth.Policy.new(%{
+        algorithms: ["ed25519"],
+        agents: fn _ -> {:ok, set} end,
+        cache: nil,
+        freshness: %{clock: fn -> @now end, max_age: 60, skew: 0},
+        content: :not_required,
+        replay: :not_required
+      })
+
+    {:ok, %{signatures: %{"s" => verification}}} = WebBotAuth.verify(message, policy, capture: true)
+    verification
+  end
+
+  defp verify(message, algorithm, key) do
+    {:ok, policy} =
+      Policy.new(%{
+        algorithms: [algorithm],
+        components: "()",
+        key_resolver: fn _ -> {:ok, %{algorithm: algorithm, key: key}} end,
+        content: :not_required,
+        freshness: :not_evaluated,
+        replay: :not_required
+      })
+
+    {:ok, verification} = RequestSeal.verify(message, policy, label: "s", capture: true)
+    verification
+  end
+
+  defp public(name) do
+    path = Path.expand("../../conformance/sources/rfc9421/keys/#{name}_public.pem", __DIR__)
+    {:ok, key} = PublicKey.import(File.read!(path), :pem)
+    key
+  end
+
+  defp hex(bytes), do: Base.encode16(bytes, case: :lower)
+  defp unhex(text), do: Base.decode16!(text, case: :lower)
+end
+
 # Hold the shared lock around one operation so that both peers start together.
 with_barrier = fn input, operation ->
   barrier = Map.get(input, "barrier")
@@ -509,6 +600,12 @@ try do
 
         %{"operation" => "mac"} = input ->
           ApprovalExchange.mac(input)
+
+        %{"operation" => "record"} = input ->
+          RecordExchange.create(input)
+
+        %{"operation" => "reverify"} = input ->
+          RecordExchange.check(input)
 
         %{"operation" => "state_tables"} ->
           StoredExchange.create(conn, state_tables)

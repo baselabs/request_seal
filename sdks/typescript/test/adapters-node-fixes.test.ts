@@ -386,6 +386,35 @@ test("matches trusted CIDRs and mapped peers and parses Forwarded tokens", async
     await close(server);
   }
 });
+test("a denied key signs no response", async () => {
+  const handle = value(await api.Custody.generate("ed25519", {}));
+  const thumbprint = value(await value(await handle.publicKey()).thumbprint());
+  const sets = [[thumbprint], []].map((entries) => value(api.DenySet.create(entries)));
+  const results: api.Result<api.Message>[] = [];
+  const server = createServer((_req, res) => {
+    void (async () => {
+      const result = await N.signResponse(
+        res,
+        { label: "sig", algorithm: "ed25519", components: '("@status")', expiresIn: 60, deny: sets[results.length] },
+        handle,
+        { body: text("signed") },
+      );
+      results.push(result);
+      if (!res.writableEnded) res.end();
+    })();
+  });
+  const port = await listen(server);
+  const request = "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+  try {
+    assert.doesNotMatch(await rawRequest(port, request), /^signature/im);
+    refused(results[0]!, "signing_failed");
+    assert.match(await rawRequest(port, request), /^signature:/im);
+    value(results[1]!);
+  } finally {
+    await close(server);
+    await handle.release();
+  }
+});
 test("uses one response clock, omits prohibited lengths, and ends with signed bytes", async () => {
   const h = await key();
   let status = 200;

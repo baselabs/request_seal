@@ -4,12 +4,15 @@ import {createHmac} from 'node:crypto';
 import {resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {readFile} from 'node:fs/promises';
-import {Claim, Custody, Fingerprint, Gate, Idempotency, Journal, Message, Policy, Profile, PublicKey, Quorum, Replay, WebBotAuth, buildSignatureBase, ok, ruleId, sign, verify, verifyQuorum, withDeadline, type KeyHandle, type Message as HttpMessage, type ReplayClaim, type ReplayStore, type Result} from '../src/index.ts';
+import {Claim, Custody, DiscoverySource, Fingerprint, Gate, Idempotency, Journal, Message, Policy, Profile, PublicKey, Quorum, Replay, VerificationRecord, WebBotAuth, buildSignatureBase, ok, ruleId, sign, verify, verifyQuorum, withDeadline, type KeyHandle, type Message as HttpMessage, type ReplayClaim, type ReplayStore, type Result} from '../src/index.ts';
 import * as responses from '../src/idempotency/postgres.ts';
 import * as journals from '../src/journal/postgres.ts';
+import {importRecordKey} from '../src/public_key.ts';
 import {createStore, ddl, ddlIndex} from '../src/replay/postgres.ts';
 import type {Connection, Pool} from '../interop/replay/pg.mjs';
 import {cleanupReplay} from './support/replay-cleanup.ts';
+import {keys, response, trusting} from './support/directory.ts';
+import {peer as httpsPeer} from './support/discovery-peer.ts';
 import {requireHex, spawnPeer} from './support/peer-process.ts';
 import {databaseClock, untilClock, waitingOnLock} from './support/postgres.ts';
 import * as state from './support/stored-state.ts';
@@ -653,6 +656,96 @@ test('approvals, commitments and MAC tags agree between TypeScript and Elixir 2.
     assert.equal(await child.waitExit(5000), 0);
   } catch (error) {bodyFailed = true; throw error;}
   finally {
+    for (const handle of owned) await handle.release();
+    await cleanupReplay({...(peer ? {peer} : {}), control, claimant, db, table, bodyFailed});
+  }
+});
+
+test('verification records agree between TypeScript and Elixir 2.0.0', {timeout: 60000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
+  const url = process.env.REQUESTSEAL_REPLAY_PG_URL;
+  assert.ok(url, 'The reciprocal qualification job requires PostgreSQL');
+  const {pool} = await import('../interop/replay/pg.mjs');
+  const db = pool(url), table = 'record_v2_' + crypto.randomUUID().replaceAll('-', '');
+  const control = await db.connect(), claimant = await db.connect(), owned: KeyHandle[] = [];
+  let peer: ReturnType<typeof spawnPeer> | undefined;
+  let server: Awaited<ReturnType<typeof httpsPeer>> | undefined;
+  let bodyFailed = false;
+  try {
+    await requireHex({cwd, signal: t.signal});
+    const child = spawnPeer('mix', ['run', '--no-compile', '--no-deps-check', 'exchange.exs', table, 'elixir'], {cwd, signal: t.signal});
+    peer = child;
+    await child.waitLine(line => line === 'READY=2.0.0', 15000);
+    const send = async (request: Record<string, unknown>): Promise<unknown> => {
+      const answer = child.waitLine(line => line.startsWith('RESULT='), 10000);
+      child.write(JSON.stringify(request) + '\n');
+      return JSON.parse((await answer).slice('RESULT='.length));
+    };
+    const encode = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex');
+    /** Each library records its own verification of one signed request, then checks the other's bytes. */
+    const agree = async (kind: string, signed: HttpMessage, verification: unknown, extra: Record<string, unknown> = {}) => {
+      const local = value(await VerificationRecord.encode(value(await VerificationRecord.fromVerification(verification))));
+      const fields = signed.fields.map(field => [field.name, new TextDecoder().decode(field.value)]);
+      const remote = new Uint8Array(Buffer.from(String(await send({operation: 'record', kind, fields, ...extra})), 'hex'));
+      assert.equal(encode(remote), encode(local), `${kind}: both libraries write the same record`);
+      assert.equal(value(await VerificationRecord.reverify(remote)), true);
+      assert.equal(encode(value(await VerificationRecord.encode(value(await VerificationRecord.decode(remote))))), encode(remote));
+      assert.equal(await send({operation: 'reverify', record: encode(local)}), encode(local));
+      const changed = new Uint8Array(local);
+      changed[20] = changed[20]! ^ 1;
+      assert.equal(await send({operation: 'reverify', record: encode(changed)}), 'invalid_record');
+      assert.equal((await VerificationRecord.reverify(changed)).ok, false);
+      return JSON.parse(new TextDecoder().decode(local)).record as Readonly<Record<string, unknown>>;
+    };
+    const pem = (name: string) => readFile(`conformance/sources/rfc9421/keys/${name}.pem`, 'utf8');
+    const request = async () => value(await Message.request('GET', 'https://example.com/orders', [], ''));
+    const signedBy = async (algorithm: string, name: string) => {
+      const handle = value(await Custody.local(algorithm, await pem(`${name}_private`)));
+      owned.push(handle);
+      return value(await sign(await request(), {label: 's', algorithm, signatureInput: `("@method" "@authority");created=${now};keyid="exchange"`}, handle));
+    };
+    const accepting = (algorithm: string, key: PublicKey) => value(Policy.create({
+      algorithms: [algorithm], components: '()', keyResolver: () => ok({algorithm, key}), freshness: 'not_evaluated', content: 'not_required', replay: 'not_required',
+    }));
+
+    const publicKey = value(await PublicKey.import(await pem('ed25519_public'), 'pem')), signed = await signedBy('ed25519', 'ed25519');
+    await agree('ed25519', signed, value(await verify(signed, accepting('ed25519', publicKey), {label: 's', capture: true})));
+
+    // The corpus holds the same RSA key as a PSS-only SPKI with its restrictions.
+    const wire = JSON.parse(await readFile('../../corpus/cases/verification_record/capture-restricted-rsa-pss.json', 'utf8')) as {expected: {bytes: {b64: string}}};
+    const restricted = JSON.parse(Buffer.from(wire.expected.bytes.b64, 'base64url').toString()).record.key as Readonly<Record<string, unknown>>;
+    const pssOnly = value(await importRecordKey(restricted)), rsa = await signedBy('rsa-pss-sha512', 'rsa_pss');
+    const kept = await agree('rsa-pss', rsa, value(await verify(rsa, accepting('rsa-pss-sha512', pssOnly), {label: 's', capture: true})));
+    assert.deepEqual(kept.key, restricted);
+
+    const [inputs, signatures] = value(Profile.dictionaries(signed, 16));
+    assert.equal(inputs.length, 1);
+    const stamp: object = {name: ['example', 'request'], source: 'édition', enabled: true, limit: -5, note: null};
+    const extended = value(await Profile.verifyLabel(signed, accepting('ed25519', publicKey), 's', inputs[0]![1], signatures.s, stamp, {capture: true}));
+    assert.deepEqual((await agree('extension', signed, extended)).profile, {...stamp, revision: 'édition'});
+
+    // Both libraries fetch the same signed directory over HTTPS.
+    const crawler = await keys(), {Discovery: Network} = await import('../src/discovery/node.ts');
+    const directory: Awaited<ReturnType<typeof httpsPeer>> = await httpsPeer((_request, reply) => {
+      const {body, fields} = response(`127.0.0.1:${directory.port}`, [crawler], [crawler], now);
+      reply.writeHead(200, {...Object.fromEntries(fields), 'content-length': body.length});
+      reply.end(body);
+    });
+    server = directory;
+    const location = `https://127.0.0.1:${directory.port}`, handle = value(await Custody.local('ed25519', crawler.secret.export({format: 'jwk'})));
+    owned.push(handle);
+    const source = value(DiscoverySource.create({type: 'directory', location, cacerts: [directory.ca], permittedAddresses: ['127.0.0.1']}));
+    const set = value(await Network.fetch(source, {clock: () => now}));
+    const crawled = value(await WebBotAuth.sign(await request(), {
+      label: 's', agent: {location, type: 'directory'}, key: crawler.key, algorithm: 'ed25519', created: now, expires: now + 60, nonce: null,
+    }, handle));
+    const policy = trusting(() => ok(set), {freshness: {clock: () => now, maxAge: 60, skew: 0}});
+    const agent = value(await WebBotAuth.verify(crawled, policy, {capture: true})).signatures.s;
+    assert.deepEqual((await agree('directory', crawled, agent, {location, ca: encode(directory.ca)})).directory, {fetched_at: now, origin: location});
+    child.end();
+    assert.equal(await child.waitExit(5000), 0);
+  } catch (error) {bodyFailed = true; throw error;}
+  finally {
+    await server?.close();
     for (const handle of owned) await handle.release();
     await cleanupReplay({...(peer ? {peer} : {}), control, claimant, db, table, bodyFailed});
   }

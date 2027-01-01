@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as api from '../src/index.ts';
 import {createStore, ddl, ddlIndex} from '../src/replay/postgres.ts';
-import {approval, context, ed25519, http, refused, text, value} from './support/custody.ts';
+import {approval, context, ed25519, gateInput, http, now, refused, text, value} from './support/custody.ts';
 import {live, url, waitingOnLock, whileHeld} from './support/postgres.ts';
 import type {Pool} from '../interop/replay/pg.mjs';
 
@@ -43,5 +43,28 @@ test('a claim that waits past the deadline releases no signature', live, async t
     const next = await handle.sign('ed25519', approved.base, context(), http);
     if (!next.ok) refused(next, 'custody/gate_spent');
     assert.equal(await rows(a, table), 1);
+  });
+});
+
+test('a denied key spends neither a decision nor a replay claim', live, async t => {
+  await database(async ([pool], [store], table) => {
+    const a = await approval(), handle = await ed25519(t)({issuedFor: 'release', admission: {...a.config, once: {store, namespace: text('release-keys')}}});
+    const key = value(await handle.publicKey()), deny = value(api.DenySet.create([value(await key.thumbprint())])), empty = value(api.DenySet.create([]));
+    const spec = {label: 'sig', algorithm: 'ed25519', signatureInput: gateInput, issuedFor: 'release'};
+    refused(await api.sign(a.request, {...spec, deny}, handle), 'core/input.key_denied');
+    assert.equal(await rows(pool, table), 0);
+    const signed = value(await api.sign(a.request, {...spec, deny: empty}, handle));
+    assert.equal(await rows(pool, table), 1);
+
+    const verify = (denied: api.DenySet) => api.verify(signed, value(api.Policy.create({
+      algorithms: ['ed25519'], components: '("@method" "@path")', keyResolver: () => api.ok({algorithm: 'ed25519', key}),
+      freshness: {clock: () => now, maxAge: 60, skew: 0, requireExpires: true}, content: 'not_required', deny: denied,
+      replay: {identifier: 'nonce', scope: 'key', namespace: text('orders'), store, timeoutMs: 5000},
+    })), {label: 'sig'});
+    refused(await verify(deny), 'core/key.key_denied');
+    assert.equal(await rows(pool, table), 1);
+    value(await verify(empty));
+    assert.equal(await rows(pool, table), 2);
+    refused(await verify(empty), 'core/replay.replayed');
   });
 });

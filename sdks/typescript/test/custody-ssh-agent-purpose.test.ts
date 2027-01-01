@@ -78,8 +78,10 @@ socketTest('each agent handle proves possession with fresh bytes after its publi
     try {
       const {key} = await create('fresh'), thumbprint = value(await key.thumbprint());
       refused(await SSHAgent.create('ed25519', relay, key, {expectedThumbprint: 'A'.repeat(43)}), 'custody/key_mismatch');
+      for (const options of [{}, {expectedThumbprint: thumbprint}, {expectedThumbprint: 'A'.repeat(43)}])
+        refused(await SSHAgent.create('ed25519', relay, key, {...options, deny: value(api.DenySet.create([thumbprint]))}), 'custody/key_denied');
       assert.equal(closed.length, 0, 'the agent was not contacted');
-      for (const options of [{expectedThumbprint: 'short'}, {expectedThumbprint: undefined}, {issuedFor: 'nil'}, {issuedFor: true}])
+      for (const options of [{expectedThumbprint: 'short'}, {expectedThumbprint: undefined}, {deny: [thumbprint]}, {deny: undefined}, {issuedFor: 'nil'}, {issuedFor: true}])
         refused(await SSHAgent.create('ed25519', relay, key, options), 'custody/invalid_options');
       for (let i = 0; i < 2; i++) value(await value(await SSHAgent.create('ed25519', relay, key, {expectedThumbprint: thumbprint})).release());
       await Promise.all(closed);
@@ -116,6 +118,10 @@ socketTest('an assigned agent key keeps its purpose and states only a key the ag
       const compact = value(await api.JWS.sign([['alg', 'EdDSA']], text('manifest'), jws, {issuedFor: 'release'}));
       value(await api.JWS.verify(compact, {algorithms: ['EdDSA'], timeout: 5000, requireIssuedFor: 'release', key_resolver: () => api.ok({algorithm: 'EdDSA', key: jws})}));
       value(await plain.sign('ed25519', text('ordinary bytes'), context()));
+      const spec = {label: 'sig', algorithm: 'ed25519', signatureInput: '("@method");created=1700000000'}, denied = value(api.DenySet.create([value(await key.thumbprint())]));
+      value(await api.sign(await message(), {...spec, deny: value(api.DenySet.create([]))}, plain));
+      refused(await api.sign(await message(), {...spec, deny: denied}, plain), 'core/input.key_denied');
+      refused(await handle.verify('ed25519', signature, base, context(), {...http, deny: denied}), 'custody/key_denied');
       assert.equal(value(await handle.confirm(key, context(), {issuedFor: 'release'})), true);
       refused(await handle.confirm(key, context()), 'custody/issued_for_mismatch');
       refused(await handle.confirm(otherKey, context(), {issuedFor: 'release'}), 'custody/key_mismatch');
