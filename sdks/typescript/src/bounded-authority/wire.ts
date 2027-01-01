@@ -346,10 +346,8 @@ export async function verifyWire(
       ...request, keyid, principal: resolved.principal, created, expires,
       ...(resolved.credentialId === undefined ? {} : { credentialId: resolved.credentialId, issuedFor: resolved.issuedFor }),
     });
-    const retention = value(claimRetention(
-      "commitment" in settings ? "signature" : settings.retainUntil ?? "policy", [fresh], windowSeconds,
-    ));
     if ("commitment" in settings) {
+      const retention = value(claimRetention("signature", [fresh], windowSeconds));
       replay = await completeReplay(callbackKey(settings, facts), retention, settings, context, [policy.freshness.clock], [fresh]);
     } else {
       const scope = replayScope(settings.scope, resolved);
@@ -357,6 +355,7 @@ export async function verifyWire(
         : signedLines(message, signature.input, settings.identifier.operation, {});
       if (operation === null) fail("missing_replay_identifier", "replay");
       const use = operation === undefined ? { nonce: facts.identifier } : { operation };
+      const retention = value(claimRetention(settings.retainUntil ?? "policy", [fresh], windowSeconds));
       markAtomKind(stamp);
       replay = await completeReplay(libraryKey(settings, stamp, scope, use),
         retention, settings, context, [policy.freshness.clock], [fresh]);

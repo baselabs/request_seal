@@ -312,6 +312,11 @@ test("replay spends once, pending claims recheck once, and generic stamps keep b
     assert.equal(reads, 2);
     const scope = value(ServicePolicy.create({ ...options, replay: { ...settings, scope: "credential" } }));
     refusal(await verifyServiceRequest(signed, scope), "core/replay.ambiguous_replay_scope");
+    const early = { ...settings, retainUntil: 159 };
+    const earlyScope = value(ServicePolicy.create({ ...options, replay: { ...early, scope: "credential" } }));
+    refusal(await verifyServiceRequest(signed, earlyScope), "core/replay.ambiguous_replay_scope");
+    const earlyEnd = value(ServicePolicy.create({ ...options, replay: early }));
+    refusal(await verifyServiceRequest(signed, earlyEnd), "core/replay.retention_exceeded");
     refusal(ServicePolicy.create({ ...options, replay: { ...settings, identifier: { operation: ['"idempotency-key"'] } } }),
       "core/input.invalid_policy");
     const second = value(ServicePolicy.create({
