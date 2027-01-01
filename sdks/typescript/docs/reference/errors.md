@@ -12,7 +12,7 @@ Adapter errors can carry the underlying error in `error.source`; the [adapter se
 
 ## core
 
-Returned by `sign`, `verify`, `verifyQuorum`, Bounded Authority, Web Bot Auth, Accept-Signature, and policy construction. `layer` says which stage failed.
+Returned by `sign`, `verify`, `verifyQuorum`, Bounded Authority, Web Bot Auth, Accept-Signature, policy construction, and `requestScope`. `layer` says which stage failed.
 
 | Reason | Meaning | What to do |
 | --- | --- | --- |
@@ -439,13 +439,13 @@ Returned by `VerificationRecord`. Neither reason says which check failed. See [v
 
 ## adapter
 
-Returned by the Node HTTP and Fetch adapters. `stage` names the step and `attempt` the client attempt. `source` is set only when the adapter wraps a failed core, custody, or message Result, such as a rejected verification or signature; it is null when the adapter's own check failed, when the underlying error has another kind, or when an unexpected exception was caught. An expired Context is returned as `custody/deadline_exceeded`, not wrapped.
+Returned by the Node HTTP and Fetch adapters. `stage` names the step and `attempt` the client attempt. `source` is set only when the adapter wraps a failed core, custody, or message Result, such as a rejected verification or signature; it is null when the adapter's own check failed, when the underlying error has another kind, or when an unexpected exception was caught. An expired Context normally returns `custody/deadline_exceeded`. Signed-path scope reports `adapter/tenant_lookup_timeout`.
 
 | Reason | Meaning | What to do |
 | --- | --- | --- |
 | `adapter/already_scoped` | Another call has already attempted to bind this request. Any earlier binding is revoked. | Call `scopeRequest` once and use `requestScope` to read the stored result. |
-| `adapter/ambiguous_path` | The captured path contains an empty, dot, encoded, or otherwise unsafe segment. | Send literal URI-unreserved segments. |
 | `adapter/already_verified` | The request was already verified, or verification is in progress. | Read `verification(req)`. |
+| `adapter/ambiguous_path` | The captured path contains an empty, dot, encoded, or otherwise unsafe segment. | Send literal URI-unreserved segments. |
 | `adapter/body_uninspected` | A nonempty body lacks one matching Content-Type or cannot be inspected as a supported JSON object or form. | Send a well-formed body with one matching Content-Type. |
 | `adapter/body_unavailable` | The body could not be read whole, its length disagrees with `Content-Length`, or a Fetch response policy requires content. | Check framing. If response integrity is required, use Node HTTP rather than disabling the digest check on Fetch. |
 | `adapter/cross_origin_redirect` | A redirect leaves the origin and is not in `allowedOrigins`. | Follow only origins your application explicitly trusts; otherwise reject. |

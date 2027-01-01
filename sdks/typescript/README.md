@@ -33,6 +33,7 @@ RequestSeal refused the copies and the edit. Whether the original order was a go
 | How long it works | Until the key is rotated or expires, often months. | Inside the freshness window your verifier sets, for example 60 seconds. |
 | Agents and crawlers calling your site | The User-Agent header and IP ranges. Any client can send any User-Agent. | Web Bot Auth: the agent signs, you check its key against agent directories you chose to trust, and you get the verified agent. |
 | Bounded Authority calls | The service and client agree on the authenticated fields and track request use. | Management and decision profiles share replay claims with Elixir. Decision responses bind to the signed request. |
+| Tenant routes on Node | The service needs the tenant for a verified request. | Bind the verified principal to the tenant in the signed path and refuse competing selectors. [Node HTTP guide](docs/guides/node-http.md#bind-the-tenant-from-the-signed-path) |
 | Who sets the rules | Often the request itself, for example a header that names its own key. | Your policy: algorithms, keys, signed parts, freshness, body checks and replay. A key ID or URL in a request never picks the key. |
 
 **Where RequestSeal adds little**

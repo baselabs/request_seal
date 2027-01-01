@@ -12,7 +12,22 @@ A signature covers bytes. By the time a framework has parsed a request, the raw 
 
 Capture owns the request stream. A second data listener, or a flowing consumer reading while capture reads, returns `parser_order`. A declared `Content-Length` that disagrees with the retained bytes returns `body_unavailable`.
 
-`verifyRequest(req, policy, { label })` (plus optional `context`, `representation`, and `digestState`) returns `{ capture, verification, bytes }`. `bytes` are copies of the authenticated body. Parse those bytes, not the original stream: the stream is consumed. The adapter allows one verification per request, so a second call returns `already_verified`. `verification(req)` returns the stored result, `already_verified` while an attempt is still running, or `not_captured` before any attempt.
+`verifyRequest(req, policy, { label })` (plus optional `context`, `representation`, and `digestState`) returns `{ capture, message, verification, bytes }`. `bytes` are copies of the retained body. Parse them after your content checks pass. The adapter allows one verification per request, so a second call returns `already_verified`. `verification(req)` returns the stored result, `already_verified` while an attempt is still running, or `not_captured` before any attempt.
+
+## Bind the tenant from the signed path
+
+For a route such as `/tenants/acme/orders`, compile a `PathScope` at startup with
+`template: "/tenants/:tenant/orders"`, `tenant: "tenant"`, and a `principalTenant`
+lookup backed by trusted tenant assignments. Capture before middleware rewrites
+the URL. After `verifyRequest` succeeds, await `scopeRequest(req, scope)` in the
+mounted handler. Return a refusal if either call fails.
+
+Use the accepted `tenant` as input to your application's authorization check.
+Later handlers can read the stored binding with `requestScope(req)`. Parse the
+verified body from `verified.value.bytes` and read route captures from the binding.
+The [decision exchange program](bounded-authority.md) runs this sequence over
+Node HTTP. See the [scope reference](../reference/adapters.md#node-signed-path-scope)
+for coverage, selectors, and lookup deadlines.
 
 ## A plain Node server
 

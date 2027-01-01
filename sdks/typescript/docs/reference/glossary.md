@@ -53,5 +53,6 @@ Look up the HTTP, custody, verification and replay terms used in the SDK.
 | Snapshot | Response bytes you fetched yourself, turned into a key set with `Discovery.resolver.fromSnapshot`. | [Key discovery](../guides/key-discovery.md#snapshots-the-path-for-any-runtime) |
 | Agent | In Web Bot Auth, an automated client that signs its requests and names its key directory in `Signature-Agent`. | [Web Bot Auth](../guides/web-bot-auth.md) |
 | Capture | The Node adapter's retained copy of an incoming request's line, headers, and body, taken before any parser runs. | [Node HTTP](../guides/node-http.md#why-capture-comes-first) |
+| Path scope | The tenant and captures from a verified request's signed path, after the configured lookup confirms the tenant belongs to the principal. | [Node signed-path scope](adapters.md#node-signed-path-scope) |
 | Conformance corpus | The shared, checksummed set of published vectors and expected outcomes that both language implementations execute. | [Corpus format](corpus-format.md) |
 | Runtime limitation | A declared, exactly scoped case where a runtime's WebCrypto or transport disagrees with the corpus, reported instead of loosening a check. | [Runtime matrix](runtime-matrix.md) |

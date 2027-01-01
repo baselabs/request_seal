@@ -89,3 +89,6 @@ Generate a fresh signature for a retry. Keep the original idempotency key when
 retrying the same operation and use [stored responses](stored-responses.md) to
 return its previous answer. Share a replay store with Elixir instances by using
 the same namespace, scope, identifier, and encoding on both sides.
+
+For a management route that names a tenant, [bind it from the signed path](node-http.md#bind-the-tenant-from-the-signed-path)
+after verification.

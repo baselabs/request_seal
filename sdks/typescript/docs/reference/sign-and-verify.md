@@ -197,6 +197,8 @@ extension stamps selected through `Profile.verifyLabel`. The principal is
 Generic callers narrow `principal` before use, checking for `"unattributed"`
 and then the `kind` discriminator: `"agent"` or `"key"` for Web Bot Auth, or a
 two-item array for Bounded Authority, whose `value` is what your key resolver returned.
+Use [signed-path scope](adapters.md#node-signed-path-scope) when a Node handler
+needs the verified principal's tenant from the request path.
 
 `digest(bytes, algorithms, {maxBytes?})` returns RFC 9530 dictionary bytes using
 captured WebCrypto, with a 16 MiB hard work ceiling; `maxBytes` lowers it. `DigestState.create(kind, algorithms,

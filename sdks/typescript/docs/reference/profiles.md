@@ -174,3 +174,5 @@ All three return a `Verification` with a principal of the form
 `{kind: ["baselabs", role], value: principal}`, where the role is
 `service_principal`, `authority_principal`, or `authority_response_principal`.
 `Profile.verifyLabel` keeps `principal: "unattributed"` for extension stamps.
+Node can [bind scope](adapters.md#node-signed-path-scope) from the verified
+target URI of either built-in request profile.

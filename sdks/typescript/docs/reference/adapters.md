@@ -11,10 +11,10 @@ grant no authorization. The core imports no Node modules. Node transports and SS
 package subpaths. Adapter errors are `{kind: "adapter", reason, adapter, stage, attempt, source,
 correlation, retryable: false}`.
 
-`stage` is `attach`, `capture`, `sign`, `transport`, or `verify`. `attempt` counts client attempts
+`stage` is `attach`, `capture`, `sign`, `transport`, `verify`, or `scope`. `attempt` counts client attempts
 (0 before the first). `source` carries the underlying core, custody, or message error. A signing `digest_mismatch` is
-reported as `digest_conflict`. An expired or canceled Context is not wrapped: it returns
-`custody/deadline_exceeded` directly.
+reported as `digest_conflict`. Capture, verification, and delivery return an expired or canceled
+Context as `custody/deadline_exceeded`. Signed-path scope reports `tenant_lookup_timeout` at `scope`.
 
 ## Node HTTP
 
@@ -66,7 +66,7 @@ mismatch rejects. Caller transformations after a read remain outside this check;
 verification authenticates captured bytes, not parser output.
 
 `verifyRequest(req, policy, {label, context?, representation?, digestState?})` returns `{capture,
-verification, bytes}`. Byte access returns copies. Concurrent or repeated verification is refused.
+message, verification, bytes}`. Byte access returns copies. Concurrent or repeated verification is refused.
 `verification(req)` retrieves successful core or Web Bot Auth facts, or the stored bounded rejection
 after a verification attempt; it returns `already_verified` while an attempt is still running and
 `not_captured` before any attempt. Required layers still follow the core Policy.
@@ -455,7 +455,7 @@ Public errors omit runtime diagnostics, addresses, and stacks.
 | --- | --- |
 | `@request-seal/core` | Portable messages, policies, signatures, JOSE, discovery snapshots, replay, and telemetry |
 | `@request-seal/core/fetch` | Fetch signing; verification only on the measured Deno version |
-| `@request-seal/core/node-http` | Node HTTP/1 and HTTP/2 clients, capture, and verification |
+| `@request-seal/core/node-http` | Node HTTP/1 and HTTP/2 clients, capture, verification, and signed-path scope |
 | `@request-seal/core/node-hasher` | Incremental SHA-2 hashing using Node's crypto module |
 | `@request-seal/core/discovery-node` | Bounded HTTPS key retrieval on Node |
 | `@request-seal/core/replay-postgres` | Replay claims over your PostgreSQL query function |
@@ -475,3 +475,47 @@ With a matching origin, the adapter verifies the request using the policy's cano
 authority and the captured raw target, including a trailing `?`. `VerifiedRequest.message`
 is that canonical message for a profile and the captured message for generic verification.
 Link an authority response to `VerifiedRequest.message`. See [the exchange guide](../guides/bounded-authority.md).
+
+## Node signed-path scope
+
+`PathScope.create` compiles a privately branded, frozen policy. Import it with
+`scopeRequest` and `requestScope` from `@request-seal/core/node-http`.
+
+| Option | Contract |
+| --- | --- |
+| `template` | A leading slash followed by 1 to 2,048 bytes and at most 64 segments. Literal segments use 1 to 128 URI-unreserved ASCII characters, excluding `.` and `..`. A final `*` accepts zero or more safe segments. Each `:name` captures one segment. Capture names start with `a-z`, use `a-z`, `0-9`, and `_`, and are unique and at most 32 characters. |
+| `tenant` | The required capture that supplies the tenant. |
+| `validator` | `"token"` (default) allows 1 to 128 characters from `a-z`, `0-9`, `_`, and `-` per capture. `"uuid"` requires lowercase UUID text in 8-4-4-4-12 hex groups. |
+| `refuseNames` | Adds up to 64 case-sensitive names of 1 to 256 UTF-8 bytes. The defaults are `tenant`, `tenant_id`, and the `tenant` capture name. |
+| `refuseHeaders` | Adds up to 64 lowercase HTTP field names of 1 to 256 bytes. The defaults are `x-tenant` and `x-tenant-id`. |
+| `principalTenant` | `(principal, context)` returns `ok(tenant)` synchronously or asynchronously. The tenant must equal the path capture exactly. |
+| `lookupTimeoutMs` | An integer from 1 to 30,000 (default 1,000). The lookup receives a child context bounded by this duration and the optional caller context. |
+
+`scopeRequest(req, scope, {context}?)` requires a successful `verifyRequest`.
+Generic signatures must cover `@path` without parameters. The built-in service
+and authority request verifiers establish path coverage through `@target-uri`.
+Web Bot Auth results are ineligible.
+
+Scope checks the captured origin-form path for safe segments and compares its spelling
+with the live route. With Express it joins `baseUrl` and the path of `url`, allowing
+the `/` Express inserts when the mount consumes the whole path. It then matches and
+validates the template, checks both captured and current headers, and compares and
+validates the query. A trailing bare `?` is part of the captured query spelling.
+
+Form-style queries decode names and values as strict UTF-8 and allow up to 32 keys
+per nested name, including the root. Scope checks every original name, including its
+bracketed members. Empty bodies pass. A nonempty body requires one captured and one
+current `Content-Type` with the same value. Scope accepts JSON objects under
+`application/json` or `application/*+json`, checking every member at every depth,
+including duplicates. URL-encoded forms use the query's name and encoding rules.
+
+The principal lookup starts after these checks. Scope rechecks live routing and headers
+before accepting a lookup result. The first call stores a frozen `{tenant, captures}`
+on success or a bounded refusal. Another call stores `already_scoped`, replacing any
+binding and preventing an in-flight lookup from binding. `requestScope(req)` returns
+the stored Result or `core/binding.scope_unbound` before a result is available.
+
+Scope refusals have stage `scope`, attempt `0`, and a null source. Bindings and
+policies omit tenant, capture names, path, and principal from JSON and inspection.
+Use the [Node HTTP guide](../guides/node-http.md#bind-the-tenant-from-the-signed-path)
+to connect a binding to your application's authorization.

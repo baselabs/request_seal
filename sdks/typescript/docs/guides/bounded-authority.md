@@ -9,6 +9,7 @@ Use the decision profiles to send an authenticated request and check that the si
 response answers that exact request. The server verifies the request with a trusted
 client key, spends its nonce, and signs the response against the verified request
 message. The client links its original signed request when it verifies the reply.
+The server binds the tenant named in the signed path to the verified principal.
 
 This program runs both sides over loopback HTTP. It models a TLS proxy with a pinned
 loopback peer that supplies the public origin. In deployment, configure your actual
@@ -23,7 +24,7 @@ import {
   AuthorityPolicy, AuthorityResponsePolicy, Custody, Message, createMemoryStore, ok,
   serializeVerification, signAuthorityRequest, signAuthorityResponse, verifyAuthorityResponse, type Result,
 } from "@request-seal/core";
-import { capture, verifyRequest } from "@request-seal/core/node-http";
+import { capture, PathScope, requestScope, scopeRequest, verifyRequest } from "@request-seal/core/node-http";
 
 function must<T>(result: Result<T>): T {
   assert.ok(result.ok, JSON.stringify(result));
@@ -52,11 +53,24 @@ const responsePolicy = must(AuthorityResponsePolicy.create({
   freshness, testKeys: "reject",
   keyResolver: ({ keyid }) => ok(keyid === "server" ? { key: serverKey, principal: "decision-service" } : null),
 }));
+const assignedTenants = new Map([["requester", installation]]);
+const pathScope = must(PathScope.create({
+  template: "/tenants/:tenant/decisions", tenant: "tenant", validator: "uuid",
+  principalTenant(principal) {
+    if (principal === "unattributed" || !("value" in principal)) throw new Error("principal unavailable");
+    const tenant = assignedTenants.get(principal.value);
+    if (tenant === undefined) throw new Error("tenant unassigned");
+    return ok(tenant);
+  },
+}));
 
 async function serve(incoming: IncomingMessage, outgoing: ServerResponse) {
   const result = await verifyRequest(incoming, requestPolicy, { label: "ba-authority" });
   if (!result.ok) { outgoing.statusCode = 401; outgoing.end(); return; }
+  const scoped = await scopeRequest(incoming, pathScope);
+  if (!scoped.ok) { outgoing.statusCode = 403; outgoing.end(); return; }
   const admitted = result.value;
+  const { tenant } = must(requestScope(incoming));
   // Apply your authorization and check any grant and proof before making the decision.
   const response = must(await Message.response(202, [["content-type", "application/vnd.api+json"]],
     '{"data":[]}', { request: admitted.message }));
@@ -64,7 +78,7 @@ async function serve(incoming: IncomingMessage, outgoing: ServerResponse) {
     keyid: "server", version, requestId: "req_abcdefghijklmnopqrstuvwxyz",
     location: "/api/operations/decision-1", retryAfter: 2,
     provenance: {
-      operation: "decisions.create", tenant: installation, consumerIdentity: installation,
+      operation: "decisions.create", tenant, consumerIdentity: installation,
       consumerCredential: installation, build: "a".repeat(40), contract: "current-v1.0.0",
     },
   }, serverSigner));
@@ -83,7 +97,7 @@ const listener = server.address();
 assert.ok(listener && typeof listener === "object");
 
 try {
-  const unsigned = must(await Message.request("POST", origin + "/api/decisions?",
+  const unsigned = must(await Message.request("POST", origin + "/tenants/" + installation + "/decisions?",
     [["content-type", "application/json"]], '{"operation":"check"}'));
   const signed = must(await signAuthorityRequest(unsigned, {
     origin, version, keyid: "client", installation: installation + ".1", idempotencyKey: "decision-1", grant: null,
@@ -106,6 +120,7 @@ try {
     fields.push([incoming.rawHeaders[i]!, incoming.rawHeaders[i + 1]!]);
   const response = must(await Message.response(incoming.statusCode, fields, Buffer.concat(bytes), { request: signed }));
   const verified = must(await verifyAuthorityResponse(response, responsePolicy));
+  assert.equal(Reflect.get(verified.profile, "tenant"), installation);
   assert.deepEqual(JSON.parse(new TextDecoder().decode(must(serializeVerification(verified)))).principal,
     { kind: ["baselabs", "authority_response_principal"], value: "decision-service" });
 } finally {
