@@ -15,6 +15,7 @@ import {
   encodeBase64,
   withDeadline,
   type Result,
+  type DiscoveryFetch,
 } from "../src/index.ts";
 import { createServer } from "node:net";
 import { spawn } from "node:child_process";
@@ -1382,7 +1383,7 @@ test(
       if (sent !== undefined) conditional.push(String(sent));
       if (sent === etag) {
         // RFC 9110 Section 15.4.5: the 304 answers the conditional request.
-        r.writeHead(304, [["date", date()], ["cache-control", "max-age=30"]]);
+        r.writeHead(304, [["date", date()], ["etag", etag], ["cache-control", "max-age=30"]]);
         r.end();
         return;
       }
@@ -1394,15 +1395,7 @@ test(
       ]);
       r.end(jwks());
     });
-    const fetcher = (s: unknown, o: { clock: () => number; validators?: { etag: string; lifetime: number } }) =>
-      o.validators
-        ? NodeDiscovery.fetchWithValidators(
-            s,
-            o.validators.etag,
-            o.validators.lifetime,
-            o,
-          )
-        : NodeDiscovery.fetch(s, o);
+    const fetcher: DiscoveryFetch = (s, o) => NodeDiscovery.fetchWithValidators(s, o.validators, o);
     try {
       const s = config(p);
       // The first fetch stores the validator with the set.
@@ -1412,24 +1405,21 @@ test(
       // A direct conditional fetch answers 304: no keys, stored lifetime
       // renewed by the 304's own max-age.
       const revalidated = value(
-        await NodeDiscovery.fetchWithValidators(s, etag, 99, {
-          clock,
-        }),
+        await NodeDiscovery.fetchWithValidators(s, Discovery.validators(first), { clock }),
       );
       assert.ok("notModified" in revalidated && revalidated.notModified === true);
       assert.equal("notModified" in revalidated ? revalidated.etag : undefined, etag);
       assert.equal("notModified" in revalidated ? revalidated.expiresAt : undefined, now + 30);
       // Without the 304's directives, the stored lifetime persists.
       const bare = await peer((_q, r) => {
-        r.writeHead(304, [["date", date()]]);
+        r.writeHead(304, [["date", date()], ["etag", etag]]);
         r.end();
       });
       try {
         const persisted = value(
           await NodeDiscovery.fetchWithValidators(
             config(bare),
-            etag,
-            120,
+            { etag, freshness: [["cache-control", "max-age=120"]] },
             { clock },
           ),
         );
@@ -1451,7 +1441,7 @@ test(
       });
       try {
         refused(
-          await NodeDiscovery.fetchWithValidators(config(swapped), etag, 60, { clock }),
+          await NodeDiscovery.fetchWithValidators(config(swapped), { etag, freshness: [] }, { clock }),
           "invalid_response",
         );
       } finally {
@@ -1493,8 +1483,7 @@ test(
                 redirectScope: "any_https",
               }),
             ),
-            etag,
-            60,
+            { etag, freshness: [] },
             { clock },
           ),
         );
@@ -1513,7 +1502,7 @@ test(
       const c = value(
         createCache({
           clock,
-          fetch: fetcher as never,
+          fetch: fetcher,
         }),
       );
       const before = requests;
@@ -1545,7 +1534,7 @@ test(
       const dead = value(
         createCache({
           clock,
-          fetch: fetcher as never,
+          fetch: fetcher,
         }),
       );
       try {

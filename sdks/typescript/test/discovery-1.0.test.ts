@@ -39,11 +39,14 @@ networkTest(`RFC 9111 corrected age includes real TLS response delay: ${mode}`, 
       return sampled;
     } };
     const set = value(mode === "conditional"
-      ? await NodeDiscovery.fetchWithValidators(source, '"v1"', 300, options)
+      ? await NodeDiscovery.fetchWithValidators(source, { etag: '"v1"', freshness: [] }, options)
       : await NodeDiscovery.fetch(source, options));
-    if ("keys" in set) assert.ok(set.keys[kid]);
+    if ("keys" in set) {
+      assert.ok(set.keys[kid]);
+      if (mode === "key-expiry") assert.equal(set.keys[kid].expiresAt, epoch + 90);
+    }
     // max(Age + response_delay, response_time - Date); both requests have their own delay.
-    assert.equal(set.expiresAt, epoch + (mode === "nested" ? 240 : mode === "outer-clamp" ? 30 : mode === "max-ttl" ? 50 : mode === "key-expiry" ? 90 : 200));
+    assert.equal(set.expiresAt, epoch + (mode === "nested" ? 240 : mode === "outer-clamp" ? 30 : mode === "max-ttl" ? 50 : 200));
     if (mode === "ordinary") assert.equal(set.fetchedAt, epoch + 40);
   } finally { await p.close(); }
 });

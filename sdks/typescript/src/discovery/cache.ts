@@ -1,4 +1,5 @@
 import { ok, err, type Result } from "../result.ts";
+import { snapshotData } from "../brand.ts";
 import { discoveryError } from "../errors/types.ts";
 import {
   withDeadline,
@@ -20,11 +21,17 @@ import {
   isKeySet,
   keySet,
   lookup,
+  resolution,
   setFacts,
+  validators as storedValidators,
+  validKeys,
   type KeySet,
   type NotModified,
   type Resolution,
 } from "./body.ts";
+import { parseAddress } from "./address.ts";
+import { expiry, freshnessHeaders, readFreshness, type DiscoveryValidators } from "./headers.ts";
+import { validSeconds } from "../replay/claim.ts";
 import type { ClockReading } from "../freshness.ts";
 import { algorithms } from "../crypto/algorithm.ts";
 import {
@@ -42,7 +49,7 @@ export type DiscoveryFetch = (
   options: {
     clock: () => ClockReading;
     context: Context;
-    validators?: Readonly<{etag: string; lifetime: number}>;
+    validators: DiscoveryValidators | null;
   },
 ) => Promise<Result<KeySet | NotModified>>;
 /** A caller-owned bounded cache of discovery key sets and failures. */
@@ -143,38 +150,57 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
       }
       return keySet({ ...set, keys: Object.freeze(keys) }, { ...facts, candidates });
     }
-    function store(e: Enrollment, result: Result<KeySet | NotModified>, clock: () => ClockReading, snapshot = false): Result<KeySet> {
+    function revalidate(
+      value: unknown,
+      current: KeySet,
+      validators: DiscoveryValidators | null,
+      observedAt: number,
+    ): KeySet {
+      const a = unwrap(snapshotData(value, ["notModified", "etag", "fetchedAt", "expiresAt", "freshness", "address"]), "source_unavailable");
+      const { fetchedAt, expiresAt } = a;
+      ensure(
+        a.notModified === true && validators !== null && a.etag === validators.etag &&
+          validSeconds(fetchedAt) && fetchedAt >= current.fetchedAt &&
+          typeof expiresAt === "number" && Number.isSafeInteger(expiresAt) && expiresAt >= 0,
+        "source_unavailable",
+      );
+      const fields = readFreshness(a.freshness);
+      // A custom transport supplies expiry, including its request delay. Validate the
+      // merged HTTP fields here without replacing that transport's time calculation.
+      expiry(fields, current.source, [fetchedAt, fetchedAt]);
+      const reported = a.address === null || !Object.hasOwn(a, "address")
+        ? null
+        : parseAddress(a.address)?.canonical;
+      ensure(reported !== undefined, "source_unavailable");
+      const address = current.source.addressOrder === "lowest" ? reported : null;
+      const oldFacts = setFacts(current);
+      const candidates = new Map<string, readonly Resolution[]>();
+      for (const [id, entries] of oldFacts.candidates)
+        candidates.set(id, entries.map((entry) => resolution({ ...entry, address })));
+      const facts = { ...oldFacts, candidates, freshness: freshnessHeaders(fields) };
+      return keySet({
+        ...current,
+        address,
+        fetchedAt,
+        expiresAt: Math.min(expiresAt, ...facts.proofs.map((proof) => proof.expires)),
+        keys: validKeys(facts, current.source, [Math.min(observedAt, fetchedAt), fetchedAt]),
+      }, facts);
+    }
+    function store(
+      e: Enrollment,
+      result: Result<KeySet | NotModified>,
+      clock: () => ClockReading,
+      snapshot = false,
+      validators: DiscoveryValidators | null = null,
+    ): Result<KeySet> {
       const [lower, upper] = clockValue(clock);
-      if (result.ok && "notModified" in result.value && result.value.notModified === true) {
-        // RFC 9111 Section 4.3.4: the stored representation stays; the 304's
-        // own freshness directives and validator replace the stored ones. The
-        // set never claims freshness beyond its earliest still-live key.
-        const current = e.set;
-        if (
-          !current ||
-          sourceIdentity(current.source) !== sourceIdentity(e.source)
-        )
-          return err(discoveryError("source_unavailable"));
-        const fresh = result.value;
-        const set = filter(current, e);
-        const earliest = Object.values(set.keys).reduce(
-          (bound, key) => Math.min(bound, key.expiresAt),
-          Infinity,
-        );
-        const merged = keySet({
-          ...set,
-          etag: fresh.etag,
-          fetchedAt: fresh.fetchedAt,
-          expiresAt: Math.min(fresh.expiresAt, earliest),
-        }, setFacts(set));
-        e.fetchedAtHighWater = Math.max(
-          e.fetchedAtHighWater ?? merged.fetchedAt,
-          merged.fetchedAt,
-        );
-        delete e.failureUntil;
-        if (merged.expiresAt > Math.max(upper, merged.fetchedAt)) e.set = merged;
-        else delete e.set;
-        return ok(merged);
+      if (result.ok && !isKeySet(result.value)) {
+        try {
+          ensure(e.set, "source_unavailable");
+          result = ok(revalidate(result.value, e.set, validators, lower));
+        } catch {
+          result = err(discoveryError("source_unavailable"));
+        }
       }
       if (result.ok) {
         ensure(
@@ -222,7 +248,7 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
         // source answers 304 and its key set stays put. A CIMD document is not
         // the key set itself. A 304 on a CIMD document leaves the nested JWKS
         // unchecked, so CIMD sources always revalidate unconditionally.
-        let validators: Readonly<{etag: string; lifetime: number}> | undefined;
+        let validators: DiscoveryValidators | null = null;
         const stored = e.set;
         if (stored && stored.etag !== null && e.source.type !== "cimd") {
           const [, upper] = clockValue(clock);
@@ -232,11 +258,7 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
           const published = [...setFacts(stored).candidates.values()].flat();
           const alive =
             published.length > 0 && published.every((key) => upper < key.expiresAt);
-          if (alive)
-            validators = Object.freeze({
-              etag: stored.etag,
-              lifetime: Math.max(stored.expiresAt - stored.fetchedAt, 0),
-            });
+          if (alive) validators = storedValidators(stored);
         }
         flight = {
           controller,
@@ -248,7 +270,7 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
                 fetcher(e.source, {
                   clock,
                   context: c,
-                  ...(validators ? {validators} : {}),
+                  validators,
                 }),
               );
               result =
@@ -267,7 +289,7 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
                 controller.signal.aborted
               )
                 return err(discoveryError("source_unavailable"));
-              return store(e, result, clock);
+              return store(e, result, clock, false, validators);
             } catch (error) {
               return failure(error, "source_unavailable");
             } finally {
@@ -308,8 +330,11 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
     }
     async function resolveWith(s: unknown, kid: unknown, input: unknown, decision?: unknown): Promise<Result<Resolution>> {
         try {
+          ensure(!closed, "source_unavailable");
           ensure(isDiscoverySource(s), "invalid_source");
-          const a = options(input, ["algorithms", "clock", "context", "timeoutMs"]);
+          const a = options(input, ["algorithms", "clock", "context", "timeoutMs", "fetch"]);
+          const fetch = Object.hasOwn(a, "fetch") ? a.fetch : true;
+          ensure(typeof fetch === "boolean", "invalid_options");
           const choices = algorithmList(
             Object.hasOwn(a, "algorithms")
               ? a.algorithms
@@ -343,12 +368,14 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
             );
           }
           ensure(!context || remainingMs(context) > 0, "deadline_exceeded");
-          const e = enroll(s);
+          const e = fetch ? enroll(s) : enrolled.get(sourceIdentity(s));
+          ensure(e, "not_cached");
           ensure(e.source.keyId === "directory" ||
             (!e.removed.has(kid) && !e.source.revoked.includes(kid)), "revoked_key");
           const [lower, upper] = now;
           if (e.set && upper < e.set.expiresAt && !expired(e.set, kid, lower))
             return await lookup(e.set, kid, choices, decisionNow);
+          ensure(fetch, "not_cached");
           ensure(
             e.failureUntil === undefined || upper >= e.failureUntil,
             "source_unavailable",

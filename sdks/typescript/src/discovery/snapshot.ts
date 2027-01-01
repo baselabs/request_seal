@@ -17,7 +17,7 @@ import {
   type Resolution,
 } from "./body.ts";
 import type { Interval } from "../freshness.ts";
-import { fields, expiry, header, mediaType, type Headers } from "./headers.ts";
+import { fields, expiry, freshnessHeaders, header, mediaType, responseEtag, type Headers } from "./headers.ts";
 import { possessionProof } from "./proof.ts";
 import { ensure, unwrap, failure, interval } from "./support.ts";
 import { decodeBody } from "./gzip.ts";
@@ -66,6 +66,8 @@ export async function fromResource(
   nested = false,
   context?: Context,
   requestedAt = at[0],
+  address: string | null = null,
+  redirected = false,
 ): Promise<Result<KeySet>> {
   try {
     ensure(!context || remainingMs(context) > 0, "deadline_exceeded");
@@ -100,32 +102,34 @@ export async function fromResource(
     const proofSigners = Object.freeze([...new Set(proven.proofs.map((proof) => proof.signer))].sort());
     const candidates = new Map<string, readonly Resolution[]>();
     for (const [id, entries] of parsed)
-      candidates.set(id, entries.map((entry) => resolution({ ...entry, proof: proven.proof, proofSigners })));
-    const facts = { candidates, proofs: proven.proofs, fetchedLower: at[0] };
+      candidates.set(id, entries.map((entry) => resolution({ ...entry, address, proof: proven.proof, proofSigners })));
+    const facts = {
+      candidates,
+      proofs: proven.proofs,
+      fetchedLower: at[0],
+      finalUrl: sourceUrl(location).href,
+      redirected,
+      freshness: freshnessHeaders(fs),
+    };
     const keys = validKeys(facts, source, at);
     const expiresAt = Math.min(
       expiry(fs, source, at, requestedAt),
       outerExpiry ?? Infinity,
       ...proven.proofs.map((proof) => proof.expires),
-      ...Object.values(keys).map((entry) => entry.expiresAt),
     );
     const bodyRevision = await revision(decoded);
     ensure(!context || remainingMs(context) > 0, "deadline_exceeded");
-    const storedEtag = header(fs, "etag");
-    ensure(
-      storedEtag === null || storedEtag.length <= 512,
-      "invalid_response",
-    );
     return ok(
       keySet({
         source,
         origin: sourceOrigin(sourceUrl(location)),
+        address,
         keys,
         fetchedAt: at[1],
         expiresAt,
         revision: bodyRevision,
         proof: proven.proof,
-        etag: storedEtag,
+        etag: source.type === "cimd" ? null : responseEtag(fs),
       }, facts),
     );
   } catch (e) {

@@ -1,5 +1,6 @@
 import { ok, type Result } from "../result.ts";
-import { ensure, failure } from "./support.ts";
+import { DISCOVERY_MAX_PERMITTED_ADDRESSES } from "../constants.ts";
+import { ensure, failure, list, options, unwrap } from "./support.ts";
 // Pinned RequestSeal v1.0.0 Discovery.Address conservative IANA policy.
 // https://www.iana.org/assignments/iana-ipv4-special-registry/
 // https://www.iana.org/assignments/iana-ipv6-special-registry/
@@ -113,4 +114,30 @@ export function sameAddress(a: unknown, b: unknown): boolean {
   const x = parseAddress(a),
     y = parseAddress(b);
   return !!x && !!y && x.family === y.family && x.number === y.number;
+}
+
+/** Check an address against discovery's public-address policy and exact exceptions. */
+export function checkAddress(address: unknown, input: unknown = {}): Result<true> {
+  try {
+    const opts = options(input, ["permitted"]);
+    const permitted = Object.hasOwn(opts, "permitted")
+      ? permittedAddresses(opts.permitted, "invalid_options")
+      : [];
+    ensure(unwrap(addressAllowed(address, permitted), "address_denied"), "address_denied");
+    return ok(true);
+  } catch (error) {
+    return failure(error, "invalid_options");
+  }
+}
+
+/** Copy the bounded exact-address exception list using the shared parser. */
+export function permittedAddresses(
+  input: unknown,
+  reason: "invalid_options" | "invalid_source",
+): readonly string[] {
+  return Object.freeze(Array.from(list(input, DISCOVERY_MAX_PERMITTED_ADDRESSES, 0, reason), (ip) => {
+    const parsed = parseAddress(ip);
+    ensure(parsed, reason);
+    return parsed.canonical;
+  }));
 }

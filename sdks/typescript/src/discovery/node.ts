@@ -15,6 +15,7 @@ import {
   type Context,
 } from "../context.ts";
 import { discoveryError } from "../errors/types.ts";
+import { snapshotData } from "../brand.ts";
 import { encodeBase64 } from "../bytes.ts";
 import { Discovery as CoreDiscovery } from "./index.ts";
 import {
@@ -25,7 +26,7 @@ import {
   isDiscoverySource,
   DiscoverySource as CoreSource,
 } from "./source.ts";
-import { addressAllowed } from "./address.ts";
+import { addressAllowed, parseAddress } from "./address.ts";
 import {
   ensure,
   unwrap,
@@ -36,7 +37,10 @@ import {
   sslError,
   list,
 } from "./support.ts";
-import { fields, header, expiry, hasFreshness, mediaType } from "./headers.ts";
+import {
+  fields, header, expiry, freshnessFields, freshnessHeaders, mediaType, mergeFreshness,
+  readFreshness, responseEtag, validEtag,
+} from "./headers.ts";
 import { bodyDocument, type KeySet, type NotModified } from "./body.ts";
 import { fromResource } from "./snapshot.ts";
 import { decodeBody } from "./gzip.ts";
@@ -49,10 +53,12 @@ type Resource = {
   encoded: Uint8Array;
   decoded: Uint8Array;
   location: string;
+  address: string | null;
+  redirected: boolean;
 } | {
   notModified: true;
   fields: ReturnType<typeof fields>;
-  location: string;
+  address: string | null;
 };
 function remaining(context: Context): void {
   ensure(remainingMs(context) > 0, "deadline_exceeded");
@@ -229,13 +235,21 @@ async function connected(
   context: Context,
   servers?: readonly string[],
 ): Promise<TLSSocket> {
-  const addresses = await resolve(normalizedHost(url), context, servers);
+  let addresses = await resolve(normalizedHost(url), context, servers);
   ensure(
     addresses.every((ip) =>
       unwrap(addressAllowed(ip, source.permittedAddresses), "address_denied"),
     ),
     "address_denied",
   );
+  if (source.addressOrder === "lowest") {
+    const lowest = addresses.map((ip) => parseAddress(ip)!).reduce((best, next) =>
+      next.family < best.family || next.family === best.family && next.number < best.number
+        ? next
+        : best,
+    );
+    addresses = [lowest.canonical];
+  }
   let last: unknown = discoveryError("connect_failed");
   for (const ip of addresses) {
     try {
@@ -259,8 +273,12 @@ async function get(
   status: number;
   fs: ReturnType<typeof fields>;
   encoded: Uint8Array;
+  address: string | null;
 }> {
   const socket = await connected(url, source, context, servers);
+  const address = source.addressOrder === "lowest"
+    ? parseAddress(socket.remoteAddress)?.canonical ?? null
+    : null;
   // HTTPS receives only an already connected, peer-checked TLS socket. No proxy,
   // pooled connection or late DNS lookup participates in this private agent.
   const agent = new Agent({
@@ -409,7 +427,7 @@ async function get(
           if (res.statusCode !== 200) {
             cleanup();
             res.destroy();
-            done({ status: res.statusCode, fs, encoded: new Uint8Array() });
+            done({ status: res.statusCode, fs, encoded: new Uint8Array(), address });
             return;
           }
           ensure(length === null || Number(length) <= source.maxBytes, "limit");
@@ -442,7 +460,7 @@ async function get(
                 offset += chunk.length;
               }
               cleanup();
-              done({ status: res.statusCode!, fs, encoded });
+              done({ status: res.statusCode!, fs, encoded, address });
             } catch (error) {
               cleanup();
               fail(error);
@@ -487,7 +505,7 @@ async function resource(
   hops = 0,
   etag?: string | null,
 ): Promise<Resource> {
-  const { status, fs, encoded } = await get(
+  const { status, fs, encoded, address } = await get(
     url,
     source,
     context,
@@ -513,7 +531,7 @@ async function resource(
   // conditional this client sent; an unsolicited 304 falls through to the
   // unexpected-status rejection below.
   if (status === 304 && typeof etag === "string")
-    return { notModified: true, fields: fs, location: url.href };
+    return { notModified: true, fields: fs, address };
   if (status !== 200) throw discoveryError("unexpected_status", status);
   mediaType(fs, source.type);
   const decoded = await decodeBody(
@@ -525,7 +543,7 @@ async function resource(
     context,
   );
   remaining(context);
-  return { fields: fs, encoded, decoded, location: url.href };
+  return { fields: fs, encoded, decoded, location: url.href, address, redirected: hops > 0 };
 }
 /** Fetch a discovery key set with bounded HTTPS, address, and redirect policies, unconditionally. A `validators` option is accepted and ignored, so this function wires directly as a cache's fetch callback; use `fetchWithValidators` for conditional revalidation. */
 export async function fetch(
@@ -538,34 +556,25 @@ export async function fetch(
     return err(discoveryError("invalid_response"));
   return r as Result<KeySet>;
 }
-/** Conditionally fetch a discovery key set (RFC 9111 Section 4.3.4): send `If-None-Match` with the stored validator, and an unchanged source answers 304 as a `NotModified` outcome instead of a key set. `storedLifetime` seconds persist when the 304 carries no freshness directives of its own. */
+/** Fetch with `Discovery.validators(set)`. A matching 304 returns merged freshness without keys. */
 export async function fetchWithValidators(
   source: unknown,
-  etag: unknown,
-  storedLifetime: unknown,
+  validators: unknown,
   input: unknown = {},
 ): Promise<Result<KeySet | NotModified>> {
   try {
-    ensure(
-      typeof etag === "string" &&
-        etag.length >= 1 &&
-        etag.length <= 512 &&
-        Number.isSafeInteger(storedLifetime) &&
-        (storedLifetime as number) >= 0,
-      "invalid_options",
-    );
-  } catch (e) {
-    return failure(e);
+    if (validators === null) return await conditional(source, input, undefined);
+    const { etag, freshness } = unwrap(snapshotData(validators, ["etag", "freshness"]), "invalid_options");
+    ensure(validEtag(etag), "invalid_options");
+    return await conditional(source, input, { etag, fields: readFreshness(freshness) });
+  } catch {
+    return err(discoveryError("invalid_options"));
   }
-  return conditional(source, input, {
-    etag: etag as string,
-    lifetime: storedLifetime as number,
-  });
 }
 async function conditional(
   source: unknown,
   input: unknown,
-  validator: {etag: string; lifetime: number} | undefined,
+  validator: {etag: string; fields: ReturnType<typeof fields>} | undefined,
 ): Promise<Result<KeySet | NotModified>> {
   try {
     ensure(isDiscoverySource(source), "invalid_source");
@@ -585,7 +594,6 @@ async function conditional(
       "invalid_options",
     );
     const clock = Object.hasOwn(a, "clock") ? a.clock : systemClock;
-    const [requestedAt] = clockValue(clock);
     let servers: readonly string[] | undefined;
     if (Object.hasOwn(a, "dnsServers")) {
       servers = Object.freeze(
@@ -623,36 +631,36 @@ async function conditional(
     );
     const result = await run(context, async () => {
       try {
-        const outer = await resource(
-          sourceUrl(source.location),
-          source,
-          context,
-          servers,
-          0,
-          validator?.etag,
-        );
-        const at = clockValue(clock);
+        const url = sourceUrl(source.location);
+        // A composite CIMD representation cannot be revalidated by one ETag.
+        const sent = source.type === "cimd" ? undefined : validator;
+        let [requestedAt] = clockValue(clock);
+        let outer = await resource(url, source, context, servers, 0, sent?.etag);
         if ("notModified" in outer) {
-          // RFC 9111 Sections 3.2 and 4.3.4: a 304's own directives
-          // recalculate freshness; without them the stored representation's
-          // lifetime persists. A different strong validator identifies a
-          // different representation, so it cannot renew this one.
-          const updated = header(outer.fields, "etag");
-          ensure(updated === null || updated.length <= 512, "invalid_response");
-          ensure(
-            updated === null || updated === validator!.etag,
-            "invalid_response",
-          );
-          const fresh: NotModified = Object.freeze({
-            notModified: true,
-            etag: validator!.etag,
-            fetchedAt: at[1],
-            expiresAt: hasFreshness(outer.fields)
-              ? expiry(outer.fields, source, at, requestedAt)
-              : Math.max(Math.min(at[0], requestedAt) + validator!.lifetime, at[0]),
-          });
-          return ok(fresh);
+          const tag = responseEtag(outer.fields);
+          if (tag !== null) {
+            ensure(sent && tag === sent.etag, "invalid_response");
+            const at = clockValue(clock);
+            const merged = mergeFreshness(sent.fields, freshnessFields(outer.fields));
+            const fresh: NotModified = {
+              notModified: true,
+              etag: tag,
+              fetchedAt: at[1],
+              expiresAt: expiry(merged, source, at, requestedAt),
+              freshness: freshnessHeaders(merged),
+            };
+            Object.defineProperty(fresh, "address", { value: outer.address });
+            remaining(context);
+            return ok(Object.freeze(fresh));
+          }
+          // An unidentified 304 cannot establish this representation. The
+          // unconditional request gets a new clock sample under the same deadline.
+          remaining(context);
+          [requestedAt] = clockValue(clock);
+          outer = await resource(url, source, context, servers);
+          ensure(!("notModified" in outer), "invalid_response");
         }
+        const at = clockValue(clock);
         if (source.type === "cimd") {
           const doc = bodyDocument(outer.decoded, source);
           ensure(doc.client_id === source.location, "client_id_mismatch");
@@ -697,6 +705,8 @@ async function conditional(
               true,
               context,
               nestedRequestedAt,
+              nested.address,
+              nested.redirected,
             );
             remaining(context);
             return result;
@@ -713,6 +723,8 @@ async function conditional(
           false,
           context,
           requestedAt,
+          outer.address,
+          outer.redirected,
         );
         remaining(context);
         return result;

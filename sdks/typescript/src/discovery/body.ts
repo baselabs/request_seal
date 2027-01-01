@@ -28,10 +28,24 @@ import {
   systemClock,
   list,
 } from "./support.ts";
+import type { DiscoveryValidators, Headers } from "./headers.ts";
 /** Discovery proof status. @inline */
 export type Proof = "signed" | "unsigned" | "not_applicable";
 /** A conditional revalidation outcome: the stored representation is unchanged (RFC 9111 Section 4.3.4). */
-export type NotModified = Readonly<{notModified: true; etag: string; fetchedAt: number; expiresAt: number}>;
+export type NotModified = Readonly<{
+  /** Discriminant for a response without a new representation. */
+  notModified: true;
+  /** The same ETag sent on the conditional request. */
+  etag: string;
+  /** The upper bound of the response clock reading. */
+  fetchedAt: number;
+  /** HTTP freshness after merging the stored and received fields. */
+  expiresAt: number;
+  /** The merged Cache-Control, Date, Expires, and Age fields. */
+  freshness: Headers;
+  /** The canonical address of the responding peer, when recorded. */
+  address?: string | null;
+}>;
 /** A branded resolved public key with origin, proof, and expiration facts. */
 export type Resolution = Readonly<{
   key: PublicKey;
@@ -43,6 +57,8 @@ export type Resolution = Readonly<{
   origin: string;
   sourceType: DiscoverySource["type"];
   location: string;
+  /** The canonical address of the peer that served the key set, when recorded. */
+  address: string | null;
   /** The upper bound of the clock reading when the key arrived. */
   fetchedAt: number;
   /** The first second at which the key is valid: its `nbf` and the directory proof, or 0. */
@@ -68,6 +84,9 @@ type SetFacts = Readonly<{
   proofs: readonly ProofFact[];
   /** The lower bound of the clock reading when the set arrived. */
   fetchedLower: number;
+  finalUrl: string;
+  redirected: boolean;
+  freshness: Headers;
 }>;
 const resolutions = new WeakSet<object>(),
   sets = new WeakMap<object, SetFacts>();
@@ -97,6 +116,8 @@ export function resolution(data: Resolution): Resolution {
 export type KeySet = Readonly<{
   source: DiscoverySource;
   origin: string;
+  /** The canonical address of the peer that served the key set, when recorded. */
+  address: string | null;
   /** The keys that were valid when the set was fetched. `lookup` also finds keys that became valid later. */
   keys: Readonly<Record<string, Resolution>>;
   /** The upper bound of the clock reading when the set arrived. */
@@ -122,6 +143,15 @@ export function algorithmList(input: unknown): readonly SigningAlgorithm[] {
     ensure(r.ok, 'invalid_options');
     return selection(r.value) as SigningAlgorithm;
   }));
+}
+
+/** Return the conditional request validator only for the configured representation. */
+export function validators(set: unknown): DiscoveryValidators | null {
+  if (!isKeySet(set) || set.etag === null || set.source.type === "cimd") return null;
+  const { finalUrl, freshness, redirected } = setFacts(set);
+  return !redirected && finalUrl === sourceUrl(set.source.location).href
+    ? Object.freeze({ etag: set.etag, freshness })
+    : null;
 }
 
 export function keySet(data: Omit<KeySet, "lookup">, facts: SetFacts): KeySet {
@@ -400,6 +430,7 @@ export async function bodyKeys(
         origin: sourceOrigin(sourceUrl(location)),
         sourceType: source.type,
         location,
+        address: null,
         fetchedAt: upper,
         notBefore,
         expiresAt,

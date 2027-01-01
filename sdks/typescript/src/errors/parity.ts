@@ -1715,6 +1715,21 @@ const entries = [
     "layer": "crypto",
     "reason": "quorum_not_met",
     "rule_id": "jose/crypto.quorum_not_met"
+  },
+  {
+    "kind": "discovery",
+    "reason": "key_not_valid_at",
+    "rule_id": "discovery/key_not_valid_at"
+  },
+  {
+    "kind": "discovery",
+    "reason": "embedded_key_mismatch",
+    "rule_id": "discovery/embedded_key_mismatch"
+  },
+  {
+    "kind": "discovery",
+    "reason": "not_cached",
+    "rule_id": "discovery/not_cached"
   }
 ] as const;
 
@@ -2542,6 +2557,18 @@ const retryableRules = {
       "line": 534
     },
     "unknown_key": {
+      "kind": "constant",
+      "value": false
+    },
+    "key_not_valid_at": {
+      "kind": "constant",
+      "value": false
+    },
+    "embedded_key_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "not_cached": {
       "kind": "constant",
       "value": false
     }

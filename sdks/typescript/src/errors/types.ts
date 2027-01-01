@@ -78,6 +78,13 @@ export function discoveryError(reason: Reason<'discovery'>, status?: number): Di
   const retryable = rule.kind === 'constant' ? rule.value : Number.isInteger(status) && status! >= rule.minimum && status! <= rule.maximum;
   return freeze({kind: 'discovery', reason, retryable});
 }
+/** Interpret only a branded discovery refusal as a discovery resolver outcome. */
+export function discoveryKeyOutcome(error: unknown): 'unknown_key' | 'key_resolver_failed' | undefined {
+  if (!isRequestSealError(error) || error.kind !== 'discovery') return undefined;
+  return error.reason === 'unknown_key' || error.reason === 'revoked_key' || error.reason === 'key_not_valid_at'
+    ? 'unknown_key'
+    : 'key_resolver_failed';
+}
 export function joseError(reason: Reason<'jose'>, layer: Layer<'jose'>): JoseError {
   reason = reasonFor('jose', reason);
   if (!ERROR_PARITY.some(e => e.kind === 'jose' && e.layer === layer && e.reason === reason)) throw new TypeError('Unknown JOSE error pair');

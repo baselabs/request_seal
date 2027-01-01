@@ -2,7 +2,7 @@ import { ok, type Result } from "../result.ts";
 import { encodeBase64Url } from "../bytes.ts";
 import { thumbprintId } from "../deny_set.ts";
 import { certificate } from "./certificate.ts";
-import { parseAddress } from "./address.ts";
+import { permittedAddresses } from "./address.ts";
 import { ensure, failure, options, inspectable, list } from "./support.ts";
 /** Supported discovery source kinds. @inline */
 export type SourceType = "directory" | "jwks_uri" | "cimd";
@@ -13,6 +13,8 @@ export type DiscoverySource = Readonly<{
   keyId: "thumbprint" | "directory";
   cacerts: "os" | readonly Uint8Array[];
   permittedAddresses: readonly string[];
+  /** Resolver order with fallback, or only the numerically lowest admitted address. */
+  addressOrder: "resolver" | "lowest";
   revoked: readonly string[];
   requireSignedDirectory: boolean;
   maxRedirects: number;
@@ -44,12 +46,13 @@ export function isDiscoverySource(s: unknown): s is DiscoverySource {
 export function sourceIdentity(s: DiscoverySource): string {
   return sources.get(s)!;
 }
-function validDirectoryId(v: unknown): v is string {
+/** Check the directory identifier syntax without wrapping the boolean. */
+export function validDirectoryId(v: unknown): v is string {
   return (
     typeof v === "string" &&
     v.length >= 1 &&
     v.length <= 256 &&
-    /^[\x20-\x7e]+$/.test(v)
+    !/[^\x20-\x7e]/.test(v)
   );
 }
 /** Check whether a string is a valid directory key identifier. */
@@ -127,6 +130,7 @@ export function createSource(input: unknown): Result<DiscoverySource> {
         "keyId",
         "cacerts",
         "permittedAddresses",
+        "addressOrder",
         "revoked",
         "requireSignedDirectory",
         "redirectScope",
@@ -212,13 +216,9 @@ export function createSource(input: unknown): Result<DiscoverySource> {
     const addresses = Object.hasOwn(a, "permittedAddresses")
       ? a.permittedAddresses
       : [];
-    const permittedAddresses = Object.freeze(
-      Array.from(list(addresses, 16, 0, "invalid_source"), (ip) => {
-        const p = parseAddress(ip);
-        ensure(p, "invalid_source");
-        return p.canonical;
-      }),
-    );
+    const permitted = permittedAddresses(addresses, "invalid_source");
+    const addressOrder = Object.hasOwn(a, "addressOrder") ? a.addressOrder : "resolver";
+    ensure(addressOrder === "resolver" || addressOrder === "lowest", "invalid_source");
     const revocations = Object.hasOwn(a, "revoked") ? a.revoked : [];
     const revoked = Object.freeze(
       Array.from(list(revocations, 256, 0, "invalid_source"), (v) => {
@@ -237,7 +237,8 @@ export function createSource(input: unknown): Result<DiscoverySource> {
       type: a.type,
       location,
       keyId,
-      permittedAddresses,
+      permittedAddresses: permitted,
+      addressOrder,
       revoked,
       requireSignedDirectory: signed,
       redirectScope: scope,

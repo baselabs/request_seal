@@ -26,6 +26,7 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
     'gate_unavailable', 'gate_mismatch', 'gate_spent', 'gate_store_failed', 'gate_unrecorded', 'unavailable'];
   const denials = ['key_denied', 'key_fingerprint_unknown'], recordReasons = ['not_accepted', 'invalid_record'];
   const joseRules = ['input.deadline_exceeded', 'input.unexpected_member', 'input.protected_mismatch', 'input.unexpected_payload', 'input.payload_mismatch', 'crypto.quorum_not_met'];
+  const discoveryReasons = ['key_not_valid_at', 'embedded_key_mismatch', 'not_cached'] as const;
   const supplement = [
     {kind: 'core', layer: 'replay', reason: 'store_indeterminate', rule_id: 'core/replay.store_indeterminate'},
     {kind: 'replay', reason: 'store_indeterminate', rule_id: 'replay/store_indeterminate'},
@@ -42,6 +43,7 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
     {kind: 'custody', reason: 'key_denied', rule_id: 'custody/key_denied'},
     ...recordReasons.map(reason => ({kind: 'verification_record', reason, rule_id: `verification_record/${reason}`})),
     ...joseRules.map(rule => ({kind: 'jose', layer: rule.split('.')[0], reason: rule.split('.')[1], rule_id: `jose/${rule}`})),
+    ...discoveryReasons.map(reason => ({kind: 'discovery', reason, rule_id: `discovery/${reason}`})),
   ];
   // Elixir RequestSeal 2.0.0 is built from this commit. Read only the declarations
   // and adapter outcomes that supply the new vocabulary, independently of the generator.
@@ -85,6 +87,13 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
   for (const reason of custodyReasons) retryable.custody[reason] = {kind: 'constant', value: reason === 'gate_unavailable'};
   for (const reason of denials) retryable.core[reason] = retryable.jose[reason] = retryable.custody[reason] = {kind: 'constant', value: false};
   for (const rule of joseRules) retryable.jose[rule.split('.')[1]!] = {kind: 'constant', value: rule === 'input.deadline_exceeded'};
+  for (const reason of discoveryReasons) {
+    assert.match(source('lib/request_seal/discovery/error.ex'), new RegExp(`\\b${reason}\\b`));
+    retryable.discovery[reason] = {kind: 'constant', value: false};
+    const error = discoveryError(reason);
+    assert.equal(isRequestSealError(error), true);
+    assert.equal(error.retryable, false);
+  }
   for (const [kind, reasons] of Object.entries({...kinds, verification_record: recordReasons}))
     retryable[kind] = Object.fromEntries(reasons.map(reason => [reason, {kind: 'constant', value: false}]));
   assert.deepEqual(ERROR_RETRYABLE, retryable);

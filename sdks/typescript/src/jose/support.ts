@@ -10,7 +10,7 @@ import { JWE_ALGORITHMS } from "../crypto/algorithm.ts";
 import { random as randomBytes } from "../crypto/jose.ts";
 import { denyOption, type DenySet } from "../deny_set.ts";
 import { JOSE_MAX_PLAINTEXT_BYTES } from "../constants.ts";
-import { joseError, isRequestSealError } from "../errors/types.ts";
+import { discoveryKeyOutcome, joseError, isRequestSealError } from "../errors/types.ts";
 import type { PublicKey } from "../public_key.ts";
 import { err, ok, type Result } from "../result.ts";
 import { validPurpose } from "../replay/frame.ts";
@@ -211,7 +211,7 @@ export function alive(c: Context): void {
 export function resolution(result: unknown, algorithm: string): Resolution {
   const r = snapshotOptions(result, ["ok", "value", "error"]);
   need(r.ok, "key_resolver_failed", "key");
-  if (r.value.ok === false) fail("unknown_key", "key");
+  if (r.value.ok === false) fail(discoveryKeyOutcome(r.value.error) ?? "unknown_key", "key");
   need(r.value.ok === true && Object.hasOwn(r.value, "value"), "key_resolver_failed", "key");
   const entry = snapshotOptions(r.value.value, ["algorithm", "key", "unwrap"]);
   // An entry without an algorithm is malformed. A mismatch names a present, different one.

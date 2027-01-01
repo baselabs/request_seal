@@ -46,7 +46,7 @@ import { identifierBytes, libraryKey, operationLines, parseScope, sameScope, typ
 import { validPurpose } from "./replay/frame.ts";
 import { callbackKey, completeReplay } from "./replay/verification.ts";
 import { readClock, checkFreshness, type Interval } from "./freshness.ts";
-import { coreError, custodyError, isRequestSealError } from "./errors/types.ts";
+import { coreError, custodyError, discoveryKeyOutcome, isRequestSealError } from "./errors/types.ts";
 import { ok, err, type Result } from "./result.ts";
 async function freshness(
   params: Readonly<Record<string, unknown>>,
@@ -445,6 +445,8 @@ export async function checkLabel(
   }
   // Callback failures are data. Only run's own cancellation may carry a deadline.
   const resolved = snapshotOptions(resolution.value, ["ok", "value", "error"]);
+  if (resolved.ok && resolved.value.ok === false)
+    fail(discoveryKeyOutcome(resolved.value.error) ?? "key_resolver_failed", "key");
   ensure(resolved.ok && resolved.value.ok === true && Object.hasOwn(resolved.value, "value"), "key_resolver_failed", "key");
   ensure(resolved.value.value !== null, "unknown_key", "key");
   const binding = resolverAnswer(resolved.value.value);

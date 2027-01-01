@@ -21,6 +21,8 @@ export type AgentPrincipal = Readonly<{
     proof: Proof;
     fetchedAt: number;
     revision: string | null;
+    /** Connected peer recorded by the discovery transport. */
+    address: string | null;
   }>;
 }>;
 /** A verified held-key principal identified by its thumbprint. */

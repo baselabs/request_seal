@@ -341,3 +341,6 @@ Results are frozen on construction. `deepFreeze` returns a Result containing a s
 | jose | input | unexpected_payload | jose/input.unexpected_payload |
 | jose | input | payload_mismatch | jose/input.payload_mismatch |
 | jose | crypto | quorum_not_met | jose/crypto.quorum_not_met |
+| discovery |  | key_not_valid_at | discovery/key_not_valid_at |
+| discovery |  | embedded_key_mismatch | discovery/embedded_key_mismatch |
+| discovery |  | not_cached | discovery/not_cached |

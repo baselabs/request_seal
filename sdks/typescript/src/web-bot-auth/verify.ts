@@ -224,6 +224,7 @@ async function associated(
         proof: r.proof,
         fetchedAt: r.fetchedAt,
         revision: r.revision,
+        address: r.address,
       }),
     }),
     credential: null,

@@ -7,6 +7,50 @@ import type { DiscoverySource } from "./source.ts";
 import type { Interval } from "../freshness.ts";
 /** Ordered discovery response header names and string or byte values. */
 export type Headers = readonly (readonly [string, string | Uint8Array])[];
+/** The ETag and HTTP fields used to revalidate a single representation. */
+export type DiscoveryValidators = Readonly<{
+  /** An RFC 9110 entity tag of at most 512 wire bytes. */
+  etag: string;
+  /** The response's Cache-Control, Date, Expires, and Age fields. */
+  freshness: Headers;
+}>;
+const freshnessNames = new Set(["cache-control", "date", "expires", "age"]);
+
+/** Validate an entity tag represented as an HTTP byte string (RFC 9110 Section 8.8.3). */
+export function validEtag(input: unknown): input is string {
+  return typeof input === "string" && input.length <= 512 &&
+    /^(?:W\/)?"[\x21\x23-\x7e\x80-\xff]*"$/.test(input);
+}
+
+/** An absent, malformed, or ambiguous ETag provides no validator. */
+export function responseEtag(fs: readonly Field[]): string | null {
+  const tags = values(fs, "etag");
+  return tags.length === 1 && validEtag(tags[0]) ? tags[0] : null;
+}
+
+/** Store only freshness fields, using immutable HTTP byte strings. */
+export function freshnessHeaders(fs: readonly Field[]): Headers {
+  return Object.freeze(freshnessFields(fs).map((field) =>
+    Object.freeze([field.name.toLowerCase(), String.fromCharCode(...field.value)] as const)));
+}
+
+/** The fields used to calculate the representation's HTTP freshness. */
+export function freshnessFields(fs: readonly Field[]): readonly Field[] {
+  return fs.filter((field) => freshnessNames.has(field.name.toLowerCase()));
+}
+
+/** Snapshot and validate the freshness portion supplied by a caller. */
+export function readFreshness(input: unknown): readonly Field[] {
+  const fs = fields(input);
+  ensure(fs.every((field) => freshnessNames.has(field.name.toLowerCase())), "invalid_response");
+  return fs;
+}
+
+/** Replace every stored occurrence of a name updated by the 304. */
+export function mergeFreshness(stored: readonly Field[], update: readonly Field[]): readonly Field[] {
+  const names = new Set(update.map((field) => field.name.toLowerCase()));
+  return [...stored.filter((field) => !names.has(field.name.toLowerCase())), ...update];
+}
 /** RFC 9110 Section 5.6.3: HTTP optional whitespace is only SP / HTAB. */
 export function trimOws(value: string): string {
   return value.replace(/^[ \t]+|[ \t]+$/g, "");
@@ -105,27 +149,24 @@ export function expiry(
   at: Interval,
   requestedAt = at[0],
 ): number {
-  const controls = values(fs, "cache-control")
-    .join(",")
-    .toLowerCase()
-    .split(",")
-    .map(trimOws);
-  return expiryFromControls(fs, source, at, controls, requestedAt);
+  return expiryFromControls(fs, source, at, values(fs, "cache-control").flatMap(directives), requestedAt);
 }
-/** RFC 9111 Section 4.3.4: whether a response carries freshness directives of its own. */
-export function hasFreshness(fs: readonly Field[]): boolean {
-  if (header(fs, "expires") !== null) return true;
-  const controls = values(fs, "cache-control")
-    .join(",")
-    .toLowerCase()
-    .split(",")
-    .map(trimOws);
-  // Only freshness-changing names count: max-age, no-cache, no-store. A
-  // directive like `public` leaves the stored lifetime in force.
-  return controls.some((v) => {
-    const name = trimOws(v.split("=", 1)[0]!);
-    return name === "no-store" || name === "no-cache" || name === "max-age";
-  });
+/** Split a Cache-Control list at commas outside quoted arguments (RFC 9110 Section 5.6.4). */
+function directives(field: string): string[] {
+  const parts: string[] = [];
+  let start = 0, quoted = false;
+  for (let i = 0; i < field.length; i++) {
+    const character = field[i];
+    if (quoted && character === "\\") i++;
+    else if (character === '"') quoted = !quoted;
+    else if (character === "," && !quoted) {
+      parts.push(trimOws(field.slice(start, i)));
+      start = i + 1;
+    }
+  }
+  ensure(!quoted, "invalid_response");
+  parts.push(trimOws(field.slice(start)));
+  return parts;
 }
 function expiryFromControls(
   fs: readonly Field[],
@@ -134,9 +175,15 @@ function expiryFromControls(
   controls: readonly string[],
   requestedAt: number,
 ): number {
-  const ages = controls
-    .filter((v) => v.startsWith("max-age="))
-    .map((v) => v.slice(8).replace(/^"+|"+$/g, ""));
+  const ages = controls.flatMap((control) => {
+    const equals = control.indexOf("=");
+    if (trimOws(equals < 0 ? control : control.slice(0, equals)).toLowerCase() !== "max-age")
+      return [];
+    const value = equals < 0 ? "" : trimOws(control.slice(equals + 1));
+    return [value.startsWith('"') && value.endsWith('"')
+      ? value.slice(1, -1).replace(/\\(.)/g, "$1")
+      : value];
+  });
   ensure(ages.length <= 1, "invalid_response");
   const date = httpDate(header(fs, "date"), upper), base = date ?? upper;
   let ttl = source.minTtl;
@@ -155,7 +202,7 @@ function expiryFromControls(
   // member can itself contain commas). Match the directive name before any "=",
   // so every spelling still forces revalidation.
   const revalidate = controls.some((v) => {
-    const name = trimOws(v.split("=", 1)[0]!);
+    const name = trimOws(v.split("=", 1)[0]!).toLowerCase();
     return name === "no-store" || name === "no-cache";
   });
   const lifetime = revalidate ? 0 : Math.min(ttl, source.maxTtl);
