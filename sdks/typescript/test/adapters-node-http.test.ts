@@ -118,10 +118,8 @@ test("rejects partial replay before key resolution and refuses a second verifica
       assert.equal(resolutions, 0);
       stream.resume();
       await once(stream, "end");
-      assert.equal(
-        (await adapter.verifyRequest(req, policy, { label: "sig" })).ok,
-        true,
-      );
+      const verified = value(await adapter.verifyRequest(req, policy, { label: "sig" }));
+      assert.equal(verified.message, c.message);
       const again = await adapter.verifyRequest(req, policy, { label: "sig" });
       assert.equal(again.ok, false);
       if (!again.ok) assert.equal(again.error.reason, "already_verified");

@@ -417,8 +417,9 @@ test("authority request mutations enforce exact headers, labels, versions and wi
     const differentlySealed = value(await sign(read, { label: "other", signatureInput: '("@method")', algorithm: "ed25519" }, handle));
     refusal(await signAuthorityRequest(differentlySealed, authority, handle, signing), "core/profile.unexpected_label");
 
+    // Published Web Bot Auth protocol-00 directory example, Section 5.2.1.
     const published = value(await PublicKey.import({
-      kty: "OKP", crv: "Ed25519", x: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      kty: "OKP", crv: "Ed25519", x: "JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs",
     }));
     const keyResolver = () => ok({ key: published, principal: "fixture" });
     refusal(await verifyAuthorityRequest(authorityGet, value(AuthorityPolicy.create({ ...policyOptions(key), keyResolver }))),
