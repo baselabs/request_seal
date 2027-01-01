@@ -1854,6 +1854,82 @@ const entries = [
     "layer": "input",
     "reason": "body_unavailable",
     "rule_id": "core/input.body_unavailable"
+  },
+  {
+    "kind": "adapter",
+    "reason": "unverified",
+    "rule_id": "adapter/unverified"
+  },
+  {
+    "kind": "adapter",
+    "reason": "path_not_covered",
+    "rule_id": "adapter/path_not_covered"
+  },
+  {
+    "kind": "adapter",
+    "reason": "path_rewritten",
+    "rule_id": "adapter/path_rewritten"
+  },
+  {
+    "kind": "adapter",
+    "reason": "ambiguous_path",
+    "rule_id": "adapter/ambiguous_path"
+  },
+  {
+    "kind": "adapter",
+    "reason": "template_mismatch",
+    "rule_id": "adapter/template_mismatch"
+  },
+  {
+    "kind": "adapter",
+    "reason": "invalid_scope",
+    "rule_id": "adapter/invalid_scope"
+  },
+  {
+    "kind": "adapter",
+    "reason": "scope_in_header",
+    "rule_id": "adapter/scope_in_header"
+  },
+  {
+    "kind": "adapter",
+    "reason": "scope_in_query",
+    "rule_id": "adapter/scope_in_query"
+  },
+  {
+    "kind": "adapter",
+    "reason": "invalid_query",
+    "rule_id": "adapter/invalid_query"
+  },
+  {
+    "kind": "adapter",
+    "reason": "scope_in_body",
+    "rule_id": "adapter/scope_in_body"
+  },
+  {
+    "kind": "adapter",
+    "reason": "body_uninspected",
+    "rule_id": "adapter/body_uninspected"
+  },
+  {
+    "kind": "adapter",
+    "reason": "tenant_mismatch",
+    "rule_id": "adapter/tenant_mismatch"
+  },
+  {
+    "kind": "adapter",
+    "reason": "tenant_lookup_timeout",
+    "rule_id": "adapter/tenant_lookup_timeout"
+  },
+  {
+    "kind": "adapter",
+    "reason": "already_scoped",
+    "rule_id": "adapter/already_scoped"
+  },
+  {
+    "kind": "core",
+    "layer": "binding",
+    "reason": "scope_unbound",
+    "rule_id": "core/binding.scope_unbound"
   }
 ] as const;
 
@@ -2248,6 +2324,10 @@ const retryableRules = {
       "value": false
     },
     "origin_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "scope_unbound": {
       "kind": "constant",
       "value": false
     }
@@ -3023,6 +3103,62 @@ const retryableRules = {
       "value": false
     },
     "request_not_sent": {
+      "kind": "constant",
+      "value": false
+    },
+    "unverified": {
+      "kind": "constant",
+      "value": false
+    },
+    "path_not_covered": {
+      "kind": "constant",
+      "value": false
+    },
+    "path_rewritten": {
+      "kind": "constant",
+      "value": false
+    },
+    "ambiguous_path": {
+      "kind": "constant",
+      "value": false
+    },
+    "template_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_scope": {
+      "kind": "constant",
+      "value": false
+    },
+    "scope_in_header": {
+      "kind": "constant",
+      "value": false
+    },
+    "scope_in_query": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_query": {
+      "kind": "constant",
+      "value": false
+    },
+    "scope_in_body": {
+      "kind": "constant",
+      "value": false
+    },
+    "body_uninspected": {
+      "kind": "constant",
+      "value": false
+    },
+    "tenant_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "tenant_lookup_timeout": {
+      "kind": "constant",
+      "value": false
+    },
+    "already_scoped": {
       "kind": "constant",
       "value": false
     }

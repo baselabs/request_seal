@@ -365,3 +365,18 @@ Results are frozen on construction. `deepFreeze` returns a Result containing a s
 | core | profile | test_key_rejected | core/profile.test_key_rejected |
 | core | profile | origin_mismatch | core/profile.origin_mismatch |
 | core | input | body_unavailable | core/input.body_unavailable |
+| adapter |  | unverified | adapter/unverified |
+| adapter |  | path_not_covered | adapter/path_not_covered |
+| adapter |  | path_rewritten | adapter/path_rewritten |
+| adapter |  | ambiguous_path | adapter/ambiguous_path |
+| adapter |  | template_mismatch | adapter/template_mismatch |
+| adapter |  | invalid_scope | adapter/invalid_scope |
+| adapter |  | scope_in_header | adapter/scope_in_header |
+| adapter |  | scope_in_query | adapter/scope_in_query |
+| adapter |  | invalid_query | adapter/invalid_query |
+| adapter |  | scope_in_body | adapter/scope_in_body |
+| adapter |  | body_uninspected | adapter/body_uninspected |
+| adapter |  | tenant_mismatch | adapter/tenant_mismatch |
+| adapter |  | tenant_lookup_timeout | adapter/tenant_lookup_timeout |
+| adapter |  | already_scoped | adapter/already_scoped |
+| core | binding | scope_unbound | core/binding.scope_unbound |

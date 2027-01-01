@@ -19,6 +19,7 @@ Returned by `sign`, `verify`, `verifyQuorum`, Bounded Authority, Web Bot Auth, A
 | `core/binding.actor_unbound` | Not returned here. | None. |
 | `core/binding.invalid_binding` | Not returned here. | None. |
 | `core/binding.invalid_verification` | A value passed as a Verification is not one this library produced. | Pass the Verification from `verify` unchanged. |
+| `core/binding.scope_unbound` | The Node request has no completed path-scope attempt. | Call `scopeRequest` after successful `verifyRequest` and await the result. |
 | `core/binding.tenant_unbound` | Not returned here. | None. |
 | `core/binding.unattributed` | Not returned here. | None. |
 | `core/content.body_unavailable` | A required digest check, or digest generation while signing, needs body bytes the message does not hold. | Supply the required retained bytes, completed digest state, or full representation. Keep required content checks enabled. |
@@ -442,21 +443,35 @@ Returned by the Node HTTP and Fetch adapters. `stage` names the step and `attemp
 
 | Reason | Meaning | What to do |
 | --- | --- | --- |
+| `adapter/already_scoped` | Another call has already attempted to bind this request. Any earlier binding is revoked. | Call `scopeRequest` once and use `requestScope` to read the stored result. |
+| `adapter/ambiguous_path` | The captured path contains an empty, dot, encoded, or otherwise unsafe segment. | Send literal URI-unreserved segments. |
 | `adapter/already_verified` | The request was already verified, or verification is in progress. | Read `verification(req)`. |
+| `adapter/body_uninspected` | A nonempty body lacks one matching Content-Type or cannot be inspected as a supported JSON object or form. | Send a well-formed body with one matching Content-Type. |
 | `adapter/body_unavailable` | The body could not be read whole, its length disagrees with `Content-Length`, or a Fetch response policy requires content. | Check framing. If response integrity is required, use Node HTTP rather than disabling the digest check on Fetch. |
 | `adapter/cross_origin_redirect` | A redirect leaves the origin and is not in `allowedOrigins`. | Follow only origins your application explicitly trusts; otherwise reject. |
 | `adapter/digest_conflict` | Signing found an existing `Content-Digest` that disagrees. | Remove or fix the existing digest. |
 | `adapter/invalid_options` | Options are malformed, or used in the wrong order. | Fix the call. |
+| `adapter/invalid_query` | The live query differs from the captured query, or the captured query has invalid encoding or nesting. | Preserve the query spelling and send valid UTF-8 form encoding with at most 32 keys per nested name. |
 | `adapter/invalid_request` | The request or URL is not acceptable here: on Fetch, a GET or HEAD with a body, an empty-query URL on Node below 24, or verification on a runtime outside `FETCH_VERIFICATION_RUNTIMES`; on Node, a URL with userinfo or a fragment, a method that is not a token, a value that is not a Node request, or `captureBody` on a request that is already captured. (A GET or HEAD body on the Node client is `invalid_options`.) | Fix the request, or verify on a supported runtime. |
+| `adapter/invalid_scope` | A captured segment fails the scope's token or UUID validator. | Send the expected lowercase capture format. |
 | `adapter/limit` | The body exceeds `maxBytes`. | Reject, or answer 413. |
 | `adapter/not_captured` | The request was not captured before verification. | Call `captureRequest` or `capture(server)` first. |
 | `adapter/not_final_step` | Not returned here. | None. |
 | `adapter/parser_order` | Another consumer read the request stream while capture owned it. | Capture before any body parser. |
+| `adapter/path_not_covered` | The successful verification does not establish signed path coverage for scope. | Cover `@path` or use a built-in Bounded Authority request profile. |
+| `adapter/path_rewritten` | The captured target is outside origin form or the live route differs from the captured path. | Send an origin-form target and preserve the route's path through middleware. |
 | `adapter/request_not_sent` | The only `signedRequest` transport call failed with proof that it wrote no request bytes. The stage is `transport`. | Check connectivity and the destination's certificate identity. |
 | `adapter/request_rejected` | Request verification failed. `source` holds the core error when verification returned one, and is null when an unexpected exception was caught. | Map `source` when present; otherwise treat it as a failed verification. |
 | `adapter/response_rejected` | Response verification failed. `source` holds the core error when verification returned one, and is null when an unexpected exception was caught. | Map `source` when present; otherwise treat it as a failed verification. |
+| `adapter/scope_in_body` | The captured JSON or form contains a refused selector name. | Supply the tenant only in the signed path. |
+| `adapter/scope_in_header` | A captured or live header has a refused selector name. | Supply the tenant only in the signed path. |
+| `adapter/scope_in_query` | A captured query name contains a refused selector name. | Supply the tenant only in the signed path. |
 | `adapter/signing_failed` | Signing or `onSigned` failed. A callback failure has a null `source`. A core or custody signing error is kept as `source` when present. | Check the source, spec, signer, or callback's approval. |
 | `adapter/single_attempt_required` | `onSigned` requires zero retries and redirects. The stage is `attach`. | Omit `maxRetries` and `maxRedirects` or set both to zero. |
+| `adapter/template_mismatch` | The captured path does not match the configured template. | Send the route covered by this scope policy. |
+| `adapter/tenant_lookup_timeout` | Principal lookup reached its deadline or the caller's context ended. | Check the lookup and the time budget. |
+| `adapter/tenant_mismatch` | The lookup failed to confirm the tenant in the captured path. | Reject the request and check the principal's tenant assignment. |
 | `adapter/unsupported_component` | Fetch signing covers a field the runtime controls (`host`, `content-length`, `accept-encoding`, `connection`, `transfer-encoding`, `trailer`, `keep-alive`, `proxy-connection`, `te`, `upgrade`, and `sec-fetch-mode` on Node) or a `;tr` component. Node response signing covers `transfer-encoding`, `connection`, `trailer`, `keep-alive`, `proxy-connection`, `te`, or `upgrade`. Fetch verification refuses a policy or signature covering `@request-target`, `@target-uri`, `@path`, `@query`, `cookie`, or a `bs` or `tr` parameter, because Fetch cannot show those bytes as sent. | For signing, cover `@authority` instead of `host` and `content-digest` instead of `content-length`. For verification of those components, use the Node HTTP adapter or core `verify` with a Message built from the wire. |
 | `adapter/unsupported_delivery` | The response cannot be signed as delivered: headers already sent, an informational status, or pending cookies covered. | Sign before writing the response. |
 | `adapter/untrusted_proxy` | The socket peer is not in `trustedProxies`. | Reject. Configure only infrastructure proxies whose addresses and forwarding behavior you control. |
+| `adapter/unverified` | The request has no successful `verifyRequest` result. | Capture and verify the request before binding its scope. |

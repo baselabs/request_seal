@@ -61,6 +61,11 @@ const supplement: Entry[] = [
       const [layer, reason] = rule.split('.') as [string, string];
       return {kind: 'core', layer, reason, rule_id: `core/${rule}`};
     }),
+  ...['unverified', 'path_not_covered', 'path_rewritten', 'ambiguous_path', 'template_mismatch', 'invalid_scope',
+    'scope_in_header', 'scope_in_query', 'invalid_query', 'scope_in_body', 'body_uninspected', 'tenant_mismatch',
+    'tenant_lookup_timeout', 'already_scoped']
+    .map(reason => ({kind: 'adapter', reason, rule_id: `adapter/${reason}`})),
+  {kind: 'core', layer: 'binding', reason: 'scope_unbound', rule_id: 'core/binding.scope_unbound'},
 ];
 const retryableSupplement: ReadonlySet<string> = new Set(['custody/gate_unavailable', 'jose/input.deadline_exceeded']);
 
