@@ -22,7 +22,7 @@ test('a claiming quorum cannot need more than 128 label and slot checks', () => 
   accepted(slots, replay);
   invalid(slots, replay, {mode: {threshold: 9}});
   accepted(slots, 'not_required', {mode: {threshold: 9}});
-  const required = slots.slice(0, 12).map(entry => ({...entry, required: true}));
+  const required = slots.slice(0, 12).map((entry): Attributes => ({...entry, required: true}));
   accepted(required.slice(0, 11), replay);
   invalid(required, replay);
   accepted(required.map(entry => ({...entry, label: entry.id})), replay);
