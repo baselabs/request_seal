@@ -70,7 +70,8 @@ export const discoveryBody: Surface = async (m, r) => {
       limits,
     });
     if (!source.ok) return source;
-    const headers = [["content-type", "application/json"]];
+    const media = i.kind === "directory" ? "application/http-message-signatures-directory+json" : "application/json";
+    const headers = [["content-type", media]];
     if (i.lookups !== undefined) {
       const expiresAt: unknown = decoded(i.expires_at, r);
       if (!Array.isArray(i.lookups) || typeof i.keyid !== 'string' || i.legacy !== false ||

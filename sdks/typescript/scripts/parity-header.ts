@@ -14,7 +14,7 @@ export const elixirOnlyRules: Readonly<Record<string, string>> = Object.freeze({
 const supplement: {entry: Entry; explanation: string}[] = [
   {
     entry: {kind: 'core', layer: 'input', reason: 'body_unavailable', rule_id: 'core/input.body_unavailable'},
-    explanation: 'TypeScript signing uses the input layer when a covered body is unavailable.',
+    explanation: 'The TypeScript Bounded Authority profiles check for a retained body at the input layer.',
   },
   {
     entry: {kind: 'core', layer: 'replay', reason: 'limit', rule_id: 'core/replay.limit'},

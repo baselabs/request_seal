@@ -13,6 +13,8 @@ function value<T>(result: Result<T>): T {
 }
 
 export const signedPath: Surface = async (manifest, resources) => {
+  if (Object.keys(manifest.inputs).sort().join() !== 'body,capture,components,headers,principal_tenant,target,template')
+    return {ok: false, loaderReason: 'invalid_manifest'};
   const i = decoded(manifest.inputs, resources);
   const target = Buffer.from(i.target).toString('latin1');
   const body = i.body === null ? '' : JSON.stringify(i.body);

@@ -29,7 +29,7 @@ export function prepareBatch(m: Record<string, any>, r: CorpusResources): {items
     'rfc7520-gcmkw/1': ['jwe.decrypt'],
   };
   if (Object.hasOwn(surfaces, b.item_format) && !surfaces[b.item_format]!.includes(m.surface)) return {reason: 'invalid_batch_surface'};
-  if (Object.hasOwn(m, 'overrides') && !b.item_format.startsWith('wycheproof-')) return {reason: 'unsupported_overrides'};
+  if (Object.hasOwn(m, 'overrides') && !(Object.hasOwn(surfaces, b.item_format) && b.item_format.startsWith('wycheproof-'))) return {reason: 'unsupported_overrides'};
   const source = r.reference({ref: {file: b.file, pointer: ''}});
   if (!source.ok) return {reason: 'invalid_source_reference'};
   const raw = sourcePlain(source.value), items: BatchItem[] = [];
@@ -86,7 +86,9 @@ export function prepareBatch(m: Record<string, any>, r: CorpusResources): {items
     if (items.some(i => !['item','list','dictionary'].includes(i.value.header_type) || (!Array.isArray(i.value.raw) && !Array.isArray(i.value.expected)))) return {reason: 'unexpected_item_shape'};
   }
   if (b.item_format.startsWith('wycheproof-')) {
-    for (const i of items) if (!overrides[i.id] && !['valid','invalid'].includes(i.value.result)) return {reason: 'unexpected_item_shape'};
+    const outcomes = b.item_format === 'wycheproof-x25519/1' || b.item_format === 'wycheproof-ecdh/1'
+      ? ['valid', 'invalid', 'acceptable'] : ['valid', 'invalid'];
+    for (const i of items) if (!overrides[i.id] && !outcomes.includes(i.value.result)) return {reason: 'unexpected_item_shape'};
   }
   return {items, notApplicable};
 }

@@ -174,8 +174,8 @@ export function extract(repo: string, commit: string, output: string, sourceRef 
   for (const match of coordinator.matchAll(/^  def expiry\([^\n]+\), do: \{:(\w+), :(\w+), nil\}$/gm)) {
     const reason = match[1]!, layer = match[2]!;
     const rule_id = `jose/${layer}.${reason}`;
-    if (found.entries.some(entry => entry.rule_id === rule_id)) continue;
-    found.entries.push({kind: 'jose', layer, reason, rule_id});
+    if (!found.entries.some(entry => entry.rule_id === rule_id))
+      found.entries.push({kind: 'jose', layer, reason, rule_id});
     const sites = found.sites.get('jose') ?? [];
     sites.push({rule_id, path: coordinatorPath, line: coordinator.slice(0, match.index).split('\n').length, expression: match[0], via: []});
     found.sites.set('jose', sites);
@@ -186,8 +186,8 @@ export function extract(repo: string, commit: string, output: string, sourceRef 
     const source = sources[path]!;
     const words = source.match(/@reasons ~w\(([\s\S]*?)\)a/)?.[1];
     const union = source.match(/@type reason ::([\s\S]*?)@type t/)?.[1];
-    const tuples = [...source.matchAll(/^  @spec[^\n]*(?:\n {8,}[^\n]+)*/gm)].flatMap(spec =>
-      [...spec[0].matchAll(/\{:error, :([a-z_]+)\}/g)].map(match => match[1]!));
+    const tuples = tuple ? [...source.matchAll(/^  @spec[^\n]*(?:\n {8,}[^\n]+)*/gm)].flatMap(spec =>
+      [...spec[0].matchAll(/\{:error, :([a-z_]+)\}/g)].map(match => match[1]!)) : [];
     const closed = tuple ? tuples : words ? words.trim().split(/\s+/) : union ? atoms(union) : atoms(source.match(/@type t ::([\s\S]*?)\nend/)?.[1] ?? '');
     const call_sites = found.sites.get(kind) ?? [];
     const entries = ['core', 'jose'].includes(kind)

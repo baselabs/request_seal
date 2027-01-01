@@ -4,6 +4,7 @@ import {built, manifestPolicy} from './sign-surfaces.ts';
 import {decoded} from './wire.ts';
 
 export const recordCapture: Surface = async (manifest, resources) => {
+  if (Object.keys(manifest.inputs).sort().join() !== 'append_fields,label,message') return {ok: false, loaderReason: 'invalid_manifest'};
   const handles: KeyHandle[] = [];
   try {
     const message = built(manifest, resources);

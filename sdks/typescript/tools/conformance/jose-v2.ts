@@ -9,7 +9,7 @@ import {publicMembers, symmetricWidth, type Jwk} from '../../src/custody/jwk.ts'
 import {joseError} from '../../src/errors/types.ts';
 import {parse} from '../../src/jose/header.ts';
 import {decoded, resolve} from './wire.ts';
-import type {BatchRunner} from './batch.ts';
+import type {BatchCheck, BatchItem} from './batch.ts';
 import type {CorpusCase, CorpusResources, Surface} from './loader.ts';
 
 type Cleanup = Readonly<{after: (release: () => unknown) => void}>;
@@ -69,8 +69,10 @@ const surfaces: Readonly<Record<string, Run>> = {
     const result = decodeJoseObject(decoded(inputs.bytes, resources), {max_bytes: decoded(inputs.max_bytes, resources)});
     return result.ok ? {result, facts: {object: taggedNumbers(result.value)}} : {result};
   },
-  'jws.verify': async (t, {inputs, policy = {}}, resources) =>
-    verified(await JWS.verify(decoded(inputs.compact, resources), await nativePolicy(t, policy, inputs, resources))),
+  'jws.verify': async (t, {inputs, policy = {}}, resources) => {
+    assert.ok(['compact,resolver', 'compact,key,resolver'].includes(Object.keys(inputs).sort().join()));
+    return verified(await JWS.verify(decoded(inputs.compact, resources), await nativePolicy(t, policy, inputs, resources)));
+  },
   'jws.verify_detached/v1': async (t, {inputs, policy = {}}, resources) =>
     verified(await JWS.verifyDetached(decoded(inputs.compact, resources), decoded(inputs.payload, resources), olderPolicy(t, policy, resolve(inputs.key, resources), resources))),
   'jws.verify_quorum/v1': async (_t, {inputs, policy = {}}, resources) => {
@@ -98,7 +100,10 @@ const surfaces: Readonly<Record<string, Run>> = {
 // The key-management vectors test single steps, with keys that no public operation takes: 24-byte key data and a
 // content key for AES-CBC. These steps are the library's own functions. They throw plain errors.
 const specOf = (jwe: unknown): Spec => value(resolveAlgorithm({jwe}, true));
-const hex = (input: unknown) => new Uint8Array(Buffer.from(String(input), 'hex'));
+function hex(input: unknown): Uint8Array<ArrayBuffer> {
+  if (typeof input !== 'string' || !/^(?:[0-9a-f]{2})*$/i.test(input)) throw new Error('Invalid hexadecimal bytes');
+  return new Uint8Array(Buffer.from(input, 'hex'));
+}
 const unb64 = (input: unknown) => new Uint8Array(Buffer.from(String(input), 'base64url'));
 function data(input: unknown, resources: CorpusResources): Uint8Array<ArrayBuffer> {
   const bytes: unknown = decoded(input, resources);
@@ -120,6 +125,7 @@ async function step(work: () => Promise<Uint8Array<ArrayBuffer>>): Promise<api.R
 async function wrongWidth(algorithm: string, key: Uint8Array): Promise<api.Result<never> | undefined> {
   if (symmetricWidth(specOf(algorithm), key.length)) return undefined;
   const handle = await api.Custody.local({jwe: algorithm}, {aes: key});
+  if (handle.ok) await handle.value.release();
   assert.equal(handle.ok ? 'accepted' : api.ruleId(handle.error), 'custody/invalid_key');
   return api.err(joseError('algorithm_mismatch', 'key'));
 }
@@ -242,17 +248,23 @@ const derived: typeof surfaces = {
       if (same) assert.deepEqual(same.outcome, outcome);
       outcomes.set(header, {left: (same?.left ?? 0) + 1, outcome});
     }
+    let unexpectedResolver = false;
     const result = await JWE.decryptMany(items.map(({token, expected}) => ({token, expected: pairs(expected, resources)})), {
       algorithms: ['RSA-OAEP', 'RSA-OAEP-256', 'A128KW', 'A256KW', 'A128GCMKW', 'A256GCMKW', 'dir', 'ECDH-ES', 'ECDH-ES+A128KW', 'ECDH-ES+A256KW'],
       encryption: ['A128GCM', 'A256GCM'], max_plaintext: 1_048_576, timeout: 30_000, resolve_timeout: 10_000, unwrap_timeout: 10_000,
       max_tokens: 10_000, max_total_input: 67_108_864, max_total_plaintext: 67_108_864, protected: {permitted: []},
       key_resolver: ({algorithm, header}: {algorithm: string; header: unknown}) => {
         const planned = outcomes.get(JSON.stringify(header));
-        assert.ok(planned && planned.left-- > 0, 'expected resolver call');
+        if (!planned || planned.left <= 0) {
+          unexpectedResolver = true;
+          throw new Error('Unexpected resolver call');
+        }
+        planned.left--;
         if (planned.outcome === 'raise') throw new Error('The corpus resolver fails');
         return planned.outcome === 'error' ? {ok: false} : api.ok({algorithm, key: handles.get(String((planned.outcome as Json).key))});
       },
     });
+    assert.equal(unexpectedResolver, false);
     assert.deepEqual([...outcomes.values()].map(({left}) => left), [...outcomes].map(() => 0), 'each resolver ran');
     if (!result.ok) return {result};
     return {result, facts: {results: result.value.map((item, index) =>
@@ -273,7 +285,9 @@ const formats: Readonly<Record<string, (item: Json, group: Json) => Promise<Item
     raw(await recover(specOf(group.keySize === 128 ? 'A128KW' : 'A256KW'), await wrappingKey(hex(v.key), 'unwrapKey'), hex(v.ct), 256, null, READABLE)))}),
   'wycheproof-ecdh/1': async (v, group) => ({expected: hex(v.shared), result: await step(async () => {
     const crv = group.curve === 'secp256r1' ? 'P-256' : 'P-384', width = crv === 'P-256' ? 32 : 48;
-    const peer = value(value(await PublicKey.import(hex(v.public), 'spki')).jwk());
+    const imported = await PublicKey.import(hex(v.public), 'spki');
+    if (!imported.ok) throw joseError('decryption_failed', 'crypto');
+    const peer = value(imported.value.jwk());
     assert.equal(peer.crv, crv);
     // Some published scalars have a sign byte, and some are short.
     const digits = String(v.private).replace(/^(?:00)+/, '');
@@ -306,7 +320,7 @@ function sourceNumbers(input: unknown): unknown {
   return Object.fromEntries(Object.entries(input).map(([key, value]) => [key, sourceNumbers(value)]));
 }
 export const extraJoseFormats = Object.keys(formats);
-export const extraJoseBatch: BatchRunner = async (item, manifest) => {
+export async function extraJoseBatch(item: BatchItem, manifest: Record<string, any>): Promise<BatchCheck> {
   const override = manifest.overrides?.[item.id];
   const expected = override?.outcome === 'reject' ? {rule_id: override.rule_id} : item.value.result ?? 'valid';
   try {
@@ -316,12 +330,12 @@ export const extraJoseBatch: BatchRunner = async (item, manifest) => {
     const actual = result.ok ? 'valid' : {rule_id: api.ruleId(result.error)};
     const ok = override?.outcome === 'reject' ? !result.ok && api.ruleId(result.error) === override.rule_id
       : expected === 'invalid' ? !result.ok
-      : expected === 'valid' && result.ok && Buffer.from(result.value).equals(bytes);
+      : (expected === 'valid' || expected === 'acceptable') && result.ok && Buffer.from(result.value).equals(bytes);
     return {ok, expected, actual};
   } catch {
     return {ok: false, expected, actual: 'unexpected_item_shape'};
   }
-};
+}
 
 export function extraJoseSurface(name: string): Surface {
   const run = surfaces[name] ?? keyManagement[name] ?? derived[name];
@@ -333,7 +347,7 @@ export function extraJoseSurface(name: string): Surface {
       if (!result.ok) return result;
       if (!facts) return {ok: false, loaderReason: 'invalid_manifest'};
       if (facts.valid === true) {
-        const {valid, ...rest} = facts;
+        const {valid: _valid, ...rest} = facts;
         return api.ok({valid: true, facts: rest});
       }
       return api.ok({facts});

@@ -214,7 +214,7 @@ function manifestValid(value: Record<string, unknown>): value is Record<string, 
     value.expected.valid === true && expected.every(k => ['valid', 'payload', 'public'].includes(k)) ||
     expected.length === 1 && Array.isArray(value.expected.keys) ||
     expected.every(k => ['retain_until', 'row'].includes(k)) && record(value.expected.retain_until)) return true;
-  return outcomeFields[value.surface]?.includes(expected.sort().join()) === true;
+  return Object.hasOwn(outcomeFields, value.surface) && outcomeFields[value.surface]!.includes(expected.sort().join());
 }
 // Keep the projections closed per surface. The comparator checks every member of the result.
 const outcomeFields: Readonly<Record<string, readonly string[]>> = {

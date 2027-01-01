@@ -27,8 +27,9 @@ test('extractor derives known call-site reasons from the real pinned reference w
     assert.ok(rules.has('jose/crypto.deadline_exceeded'));
     assert.ok(rules.has('jose/input.deadline_exceeded'));
     for (const layer of ['key', 'nesting', 'internal']) assert.equal(rules.has(`jose/${layer}.deadline_exceeded`), false);
-    const deadline = audit.sites.get('jose')?.find(site => site.rule_id === 'jose/input.deadline_exceeded');
-    assert.ok(deadline && deadline.path.endsWith('/jwe/coordinator.ex'));
+    const deadline = audit.sites.get('jose')?.find(site =>
+      site.rule_id === 'jose/input.deadline_exceeded' && site.path.endsWith('/jwe/coordinator.ex'));
+    assert.ok(deadline);
     assert.match(deadline.expression, /:deadline_exceeded, :input/);
     assert.deepEqual(actual, JSON.parse(before));
     assert.equal(await readFile(fixtureUrl, 'utf8'), before);

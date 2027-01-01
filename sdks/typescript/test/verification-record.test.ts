@@ -44,6 +44,12 @@ const signedBy = async (handle: api.KeyHandle) =>
 const encoded = async (verification: unknown, options: api.VerificationRecordOptions = {}) =>
   value(await VerificationRecord.encode(value(await VerificationRecord.fromVerification(verification, options))));
 
+test('an active deny set does not enable symmetric capture', async t => {
+  const capture = await verifyCase(t, source, cases + 'capture-symmetric.json');
+  const deny = value(api.DenySet.create([]));
+  refused(await api.verify(capture.message, capture.policy({deny}), {label: capture.label, capture: true}), 'core/input.invalid_options');
+});
+
 test('verification keeps nothing without capture and shows nothing with it', async t => {
   const c = await published(t), policy = c.policy(), events: api.TelemetryEvent[] = [];
   const telemetry = value(api.Telemetry.attach((event: api.TelemetryEvent) => {events.push(event);}));

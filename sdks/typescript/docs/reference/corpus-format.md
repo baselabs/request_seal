@@ -13,7 +13,7 @@ conformance/
 
 `index.json` and case manifests use canonical JSON (RFC 8785), without a trailing newline. Source files retain upstream bytes. Each origin includes SHA256SUMS, PROVENANCE.md, and its upstream license when applicable. Origins include rfc9421, rfc6979, rfc8032, rfc7515, rfc7516, rfc7520, wycheproof, httpwg-structured-fields, web-bot-auth, rfc7517, rfc8037, and local-keys. Locally generated test keys carry a provenance note and are never reused as operational secrets.
 
-Every source and case file is listed once, sorted by path, with a lowercase hexadecimal SHA-256. Consumers reject invalid digests, unlisted files, missing files, symlinks, duplicate cases, and path escapes. The root contains only index.json, sources/, and cases/. A regular file named exactly .DS_Store is skipped at the root or below sources/ or cases/ only when empty or carrying the Finder metadata signature; other entries by that name reject, even if listed. Each single case and asserted batch item executes exactly once. Executed plus not applicable plus consumer runtime limitations must equal listed for a complete run, and the named known-positive case must match successfully. The release tag, commit, and index SHA-256 are pinned together by the consuming repository.
+Every source and case file is listed once, sorted by path, with a lowercase hexadecimal SHA-256. Consumers reject invalid digests, unlisted files, missing files, symlinks, duplicate cases, and path escapes. The root contains only index.json, sources/, and cases/. A regular file named exactly .DS_Store is skipped at the root or below sources/ or cases/ only when empty or carrying the Finder metadata signature; other entries by that name reject, even if listed. Each supported and applicable outcome executes exactly once. The report accounts for every listed outcome and requires the named known-positive case to match. The release tag, commit, and index SHA-256 are pinned together by the consuming repository.
 
 ## Index
 
@@ -209,11 +209,14 @@ RFC 7748 X25519, and RFC 8037 ephemeral-key cases. An unfamiliar item format
 rejects with `unsupported_item_format`. A malformed source for a registered
 format rejects with `unexpected_item_shape`.
 
+An `acceptable` agreement vector must yield its published shared bytes unless
+the manifest pins it to a rejection.
+
 The corpus command runs JOSE, key management, derivation, and batch decryption
 alongside the other surfaces. Raw wrapped-key and recovered-byte vectors use
 the library's key-management operations with readable targets. The adapters
 validate counts and override references before execution.
-See the [published format contract](https://github.com/baselabs/request_seal/blob/baselabs_request_seal-v2.0.0/docs/reference/corpus-format.md)
+See the [published format contract](https://github.com/baselabs/request_seal/blob/baselabs_request_seal-v2.0.0/documentation/topics/conformance/corpus-format.md)
 for the complete surface and batch semantics.
 
 Message validation constructs the message and appended fields first, then applies
