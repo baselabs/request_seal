@@ -3,9 +3,9 @@ dist/
 *.tgz
 site-dist/
 test/.tmp-*/
-interop/replay/_build/
-interop/replay/deps/
-interop/replay/.cache/
+interop/replay-v2/_build/
+interop/replay-v2/deps/
+interop/replay-v2/.cache/
 interop/elixir/_build/
 interop/elixir/deps/
 interop/elixir/.cache/

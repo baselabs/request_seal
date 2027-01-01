@@ -840,7 +840,7 @@ class TypeScriptWorkflowTest(unittest.TestCase):
     def test_package_metadata_and_root_ownership(self):
         sdk = ROOT / "sdks/typescript"
         for duplicate in (".github", ".tool-versions", "scripts/toolchain.sh",
-                          "interop/elixir/.tool-versions", "interop/replay/.tool-versions"):
+                          "interop/elixir/.tool-versions", "interop/replay-v2/.tool-versions"):
             self.assertFalse((sdk / duplicate).exists(), duplicate)
         manifest = json.loads((sdk / "package.json").read_text())
         self.assertEqual("@request-seal/core", manifest["name"])
@@ -865,7 +865,7 @@ class TypeScriptWorkflowTest(unittest.TestCase):
                            if "node_modules" not in path.parts}
         self.assertEqual(npm_directories, {directory for ecosystem, directory in directories
                                           if ecosystem == "npm" and directory.startswith("sdks/typescript")})
-        self.assertIn(("mix", "sdks/typescript/interop/replay"), directories)
+        self.assertIn(("mix", "sdks/typescript/interop/replay-v2"), directories)
         self.assertEqual(1, sum(item["package-ecosystem"] == "github-actions" for item in updates))
 
     def test_elixir_docs_link_to_public_sdk_source_outside_the_hex_archive(self):
