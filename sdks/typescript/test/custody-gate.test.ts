@@ -342,7 +342,7 @@ test('a configuration is closed and belongs to an HTTP signing key', async t => 
 });
 
 test('an HTTP signature through an approval reports its refusal once', async t => {
-  const a = await approval(), events: api.TelemetryEvent[] = [], telemetry = value(api.Telemetry.attach(event => {events.push(event);}));
+  const a = await approval(), events: api.TelemetryEvent[] = [], telemetry = value(api.Telemetry.attach((event: api.TelemetryEvent) => {events.push(event);}));
   t.after(() => telemetry.detach());
   const wrapper = value(await api.Gate.wrap(await generated(t, 'ed25519', {issuedFor: 'release'}), a.config));
   const spec = {label: 'sig', algorithm: 'ed25519', signatureInput: gateInput, issuedFor: 'release'};

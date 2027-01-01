@@ -2,9 +2,10 @@
 // The library captures Web Crypto when it loads, so this runs in its own process.
 // Every call is forwarded to the engine.
 import assert from 'node:assert/strict';
+import type {webcrypto} from 'node:crypto';
 const created: CryptoKey[] = [], exported: string[] = [];
 const native = crypto.subtle;
-const generateKey = native.generateKey.bind(native) as (...args: unknown[]) => Promise<CryptoKey | CryptoKeyPair>;
+const generateKey = native.generateKey.bind(native) as (...args: unknown[]) => Promise<CryptoKey | webcrypto.CryptoKeyPair>;
 const exportKey = native.exportKey.bind(native) as (...args: unknown[]) => Promise<unknown>;
 Object.defineProperty(native, 'generateKey', {configurable: true, value: async (...args: unknown[]) => {
   const result = await generateKey(...args);

@@ -433,7 +433,7 @@ test('an imported key must have the expected thumbprint', async t => {
   refused(await api.Custody.local('ecdsa-p256-sha256', {...jwk, x: stranger.x, y: stranger.y}, {expectedThumbprint}), 'custody/key_mismatch');
   refused(await api.Custody.local('hmac-sha256', {hmac: new Uint8Array(secret)}, {expectedThumbprint}), 'custody/key_fingerprint_unknown');
   for (const bad of ['short', 7, undefined]) refused(await api.Custody.local('ecdsa-p256-sha256', jwk, {expectedThumbprint: bad}), 'custody/invalid_options');
-  const spki = createPublicKey({key: {kty, crv, x, y} as import('node:crypto').JsonWebKey, format: 'jwk'}), data = text('independent check');
+  const spki = createPublicKey({key: {kty, crv, x, y} as import('node:crypto').webcrypto.JsonWebKey, format: 'jwk'}), data = text('independent check');
   assert.equal(nodeVerify('sha256', data, {key: spki, dsaEncoding: 'ieee-p1363'}, value(await handle.sign('ecdsa-p256-sha256', data, context()))), true);
 });
 

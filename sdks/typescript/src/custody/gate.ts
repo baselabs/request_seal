@@ -295,7 +295,7 @@ async function finish(session: Session, admitted: GateAdmitted, signature: Uint8
 }
 /** Admit one base, sign it, and record the signature. Nothing runs after the first refusal. */
 export async function signAdmitted(
-  rules: GateRules, base: Uint8Array<ArrayBuffer>, context: Context, lifetime: Lifetime,
+  rules: GateRules, base: Uint8Array, context: Context, lifetime: Lifetime,
   sign: () => Promise<Result<Uint8Array<ArrayBuffer>>>,
 ): Promise<Result<Uint8Array<ArrayBuffer>>> {
   const session: Session = {rules, context, lifetime};
