@@ -11,7 +11,7 @@ import {ok, err, type Result} from '../result.ts';
 import {decodeUtf8, encodeUtf8} from '../runtime.ts';
 import {boundedText} from '../signature-fields.ts';
 import type {Verification} from '../verification.ts';
-import {FRAMED_DOMAIN, FRAMED_MAX_BYTES, operationComponents, prefixed, sameBytes, validPurpose} from './frame.ts';
+import {compareBytes, FRAMED_DOMAIN, FRAMED_MAX_BYTES, operationComponents, prefixed, sameBytes, validPurpose} from './frame.ts';
 
 const DIGEST_DOMAIN = 'request-seal replay v1';
 const MAX_IDENTITY_BYTES = 1_048_576;
@@ -22,6 +22,7 @@ const arrayLength = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint16
 export type KeyScope =
   | Readonly<{kind: 'key'; identity: KeyIdentity | undefined}>
   | Readonly<{kind: 'principal'; value: Uint8Array | undefined}>
+  | Readonly<{kind: 'principals'; values: readonly Uint8Array[]}>
   | Readonly<{kind: 'credential'; purpose: string | null | undefined; value: Uint8Array | undefined}>
   | Readonly<{kind: 'namespace'}>;
 export type OperationLines = readonly (readonly [string, string])[];
@@ -98,6 +99,8 @@ async function scopeBytes(scope: KeyScope | null, framed: boolean): Promise<Uint
       return der.ok ? keyScope('public', der.value) : undefined;
     }
     case 'principal': return scope.value && concat(encodeUtf8('principal'), prefixed(scope.value));
+    // A quorum's principals keep their repeats and are written in byte order.
+    case 'principals': return concat(encodeUtf8('principals'), ...[...scope.values].sort(compareBytes).map(prefixed));
     case 'credential': {
       if (!scope.value || scope.purpose === undefined) return undefined;
       const purpose = scope.purpose === null ? Uint8Array.of(0) : concat(Uint8Array.of(1), encodeUtf8(scope.purpose));
@@ -173,7 +176,7 @@ export function libraryKey(policy: KeySettings, profile: ProfileFacts, scope: Ke
     catch {return err(coreError('store_failed', 'replay'));}
   };
 }
-/** Whether two scopes name the same signer. Scopes without usable values never match. */
+/** Whether two scopes name the same signer. Scopes without usable values never match, and neither do plural ones. */
 export function sameScope(a: KeyScope | null, b: KeyScope | null): boolean {
   if (!a || !b || a.kind !== b.kind) return false;
   if (a.kind === 'namespace') return true;
@@ -181,7 +184,7 @@ export function sameScope(a: KeyScope | null, b: KeyScope | null): boolean {
     const same = b.kind === 'key' ? KeyIdentity.same(a.identity, b.identity) : undefined;
     return same !== undefined && same.ok && same.value;
   }
-  if (b.kind === 'key' || b.kind === 'namespace') return false;
+  if (a.kind === 'principals' || b.kind === 'key' || b.kind === 'namespace' || b.kind === 'principals') return false;
   if (!a.value || !b.value || !sameBytes(a.value, b.value)) return false;
   return a.kind !== 'credential' || b.kind === 'credential' && a.purpose !== undefined && a.purpose === b.purpose;
 }

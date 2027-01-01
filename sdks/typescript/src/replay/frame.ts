@@ -143,14 +143,15 @@ function canonicalSpki(bytes: Uint8Array): boolean {
   const der = publicSpki(jwk.value);
   return der.ok && sameBytes(der.value, bytes);
 }
+/** Byte order: the first differing byte decides, then the shorter value comes first. */
+export function compareBytes(a: Uint8Array, b: Uint8Array): number {
+  const length = Math.min(a.length, b.length);
+  for (let at = 0; at < length; at++)
+    if (a[at] !== b[at]) return a[at]! - b[at]!;
+  return a.length - b.length;
+}
 function ordered(fields: readonly Uint8Array[]): boolean {
-  return fields.every((field, i) => {
-    const next = fields[i + 1];
-    if (!next) return true;
-    for (let at = 0; at < field.length && at < next.length; at++)
-      if (field[at] !== next[at]) return field[at]! < next[at]!;
-    return field.length <= next.length;
-  });
+  return fields.every((field, i) => i === 0 || compareBytes(fields[i - 1]!, field) <= 0);
 }
 function scopeFrame(bytes: Uint8Array): boolean {
   if (isText(bytes, 'namespace')) return true;

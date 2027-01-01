@@ -1,7 +1,7 @@
 import { snapshotOptions } from "../brand.ts";
 import { withDeadline, releaseContext, remainingMs, run, type Context } from "../context.ts";
 import { coreError } from "../errors/types.ts";
-import { readClock, checkFreshness, type ClockReading, type FreshnessWindow } from "../freshness.ts";
+import { readClocks, checkFreshness, type ClockReading, type FreshnessWindow } from "../freshness.ts";
 import type { ReplayClaim, ReplayPending, ReplayReceipt, ReplayStore } from "../replay-port.ts";
 import { err, ok, type Result } from "../result.ts";
 import { emit, monotonicMs } from "../telemetry.ts";
@@ -20,7 +20,7 @@ export type KeyDerivation = (context: Context) => Promise<Result<Uint8Array>>;
 type PendingSettings = Readonly<{
   store: ReplayStore;
   timeoutMs: number;
-  clock: () => ClockReading;
+  clocks: readonly (() => ClockReading)[];
   windows: readonly FreshnessWindow[];
 }>;
 const pendingClaims = new WeakMap<ReplayPending, PendingSettings>();
@@ -41,10 +41,10 @@ function pending(claim: ReplayClaim, retainUntil: number, settings: PendingSetti
 /** Recheck signed freshness and atomically spend the exact claim returned by verification. */
 export async function spend(value: unknown): Promise<Result<ReplayReceipt>> {
   if (!isReplayPending(value)) return err(coreError("invalid_options", "input"));
-  const {store, clock, windows, timeoutMs} = pendingClaims.get(value)!;
+  const {store, clocks, windows, timeoutMs} = pendingClaims.get(value)!;
   return claimEvent(() =>
     runReplay(timeoutMs, undefined, async c => {
-      const now = readClock(clock);
+      const now = readClocks(clocks);
       if (!now.ok) return now;
       for (const window of windows) {
         const fresh = checkFreshness(window, now.value);
@@ -80,7 +80,7 @@ export async function completeReplay(
   retainUntil: number,
   policy: ReplaySettings,
   context: Context,
-  clock: () => ClockReading,
+  clocks: readonly (() => ClockReading)[],
   windows: readonly FreshnessWindow[],
 ): Promise<ReplayReceipt | ReplayPending> {
   const derive = async (c: Context): Promise<Result<ReplayClaim>> => {
@@ -96,7 +96,7 @@ export async function completeReplay(
     const claim = await runReplay(policy.timeoutMs, context, derive);
     if (!claim.ok) throw claim.error;
     return pending(claim.value, retainUntil, {
-      store: policy.store, timeoutMs: policy.timeoutMs, clock, windows,
+      store: policy.store, timeoutMs: policy.timeoutMs, clocks, windows,
     });
   }
 

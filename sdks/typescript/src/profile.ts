@@ -3,7 +3,7 @@ import { isMessage, Message } from "./message/index.ts";
 import { isPolicy, normalizeFreshness } from "./policy.ts";
 import { withDeadline, releaseContext } from "./context.ts";
 import { SF_MAX_INTEGER, SIGNATURE_MAX_BYTES, STRUCTURED_FIELDS_LIMITS, PROFILE_MAX_ATOM_CODE_POINTS, PROFILE_MAX_MEMBERS, PROFILE_MAX_VALUE_BYTES } from "./constants.ts";
-import { dictionaries as parseDictionaries, validInner, inner, label, ensure, boundedText } from "./signature-fields.ts";
+import { pairedDictionaries, validInner, inner, label, ensure, boundedText } from "./signature-fields.ts";
 import { verifyLabel as authenticateLabel, authenticationPreflight } from "./verify.ts";
 import { RESERVED_PACKAGES } from "./replay/frame.ts";
 import { coreError, isRequestSealError } from "./errors/types.ts";
@@ -64,18 +64,12 @@ function validSignatureInput(input: unknown): boolean {
 function dictionaries(message: unknown, max: number): Result<SignatureDictionaries> {
   try {
     ensure(isMessage(message) && Number.isSafeInteger(max) && max >= 1 && max <= STRUCTURED_FIELDS_LIMITS.maxMembers, "invalid_policy", "input");
-    const [inputs, signatures] = paired(message, max);
+    const [inputs, signatures] = pairedDictionaries(message, max);
     const entries = Object.freeze([...inputs].map(([k, v]) => Object.freeze([k, v] as const)));
     const lookup = Object.create(null) as Record<string, Item>;
     for (const [key, value] of signatures) lookup[key] = value as Item;
     return ok(Object.freeze([entries, Object.freeze(lookup)] as const));
   } catch (e) { return err(protectedError(e)); }
-}
-function paired(message: unknown, max: number) {
-  const values = parseDictionaries(message as Message, max);
-  const [inputs, signatures] = values;
-  ensure(inputs.size === signatures.size && [...inputs.keys()].every(k => signatures.has(k)), "label_mismatch", "fields");
-  return values;
 }
 /** Validate covered components and signature freshness before verification. */
 async function preflight(input: unknown, components: unknown, extra: "allow" | "reject", freshness: unknown): Promise<Result<FreshnessFacts | "not_evaluated">> {
@@ -161,7 +155,7 @@ async function verifyLabel(message: unknown, policy: unknown, selectedLabel: unk
     const validated = Message.create(message);
     ensure(validated.ok, "invalid_message", "input");
     const selectedSignature = signatureSnapshot(signature);
-    const [inputs, signatures] = paired(validated.value, policy.maxSignatures);
+    const [inputs, signatures] = pairedDictionaries(validated.value, policy.maxSignatures);
     ensure(inputs.has(selectedLabel), "unknown_label", "fields");
     const selectedInput = inputs.get(selectedLabel)!;
     ensure(equalParsed(input, selectedInput), "invalid_signature_input", "fields");

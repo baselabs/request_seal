@@ -31,7 +31,7 @@ import {
   type CoreDetail,
 } from "../errors/types.ts";
 import {
-  dictionaries,
+  pairedDictionaries,
   validInner,
   parameters,
   identities,
@@ -441,13 +441,7 @@ async function verifyWebBotAuthSpanned(
     const checked = Message.create(message);
     ensure(checked.ok, "invalid_message", "input");
     const m = checked.value;
-    const [inputs, signatures] = dictionaries(m, p.maxSignatures);
-    ensure(
-      JSON.stringify([...inputs.keys()].sort()) ===
-        JSON.stringify([...signatures.keys()].sort()),
-      "label_mismatch",
-      "fields",
-    );
+    const [inputs] = pairedDictionaries(m, p.maxSignatures);
     const selected = [...inputs].filter(
         ([, v]) => parameters(v).tag === "web-bot-auth",
       ),
@@ -563,14 +557,14 @@ async function verifyWebBotAuthSpanned(
         const { scope, use } = sharedUse(p.replay, m, p.fieldSchemas,
           selected.map(([label, input]) => ({ signature: results[label]!, input, signer: signers.get(label)! })));
         const end = retained(p.replay.retainUntil ?? "policy", windows, p.maxLifetime);
-        replay = await completeReplay(libraryKey(p.replay, WEB_BOT_AUTH_PROFILE, scope, use), end, p.replay, c, clock, windows);
+        replay = await completeReplay(libraryKey(p.replay, WEB_BOT_AUTH_PROFILE, scope, use), end, p.replay, c, [clock], windows);
       } else {
         // RFC 9421 Section 7.2.5 leaves labels uncovered. A set of signatures
         // also changes when captures are stripped or combined: claim one only.
         ensure(selected.length === 1, "unexpected_signature", "policy");
         const facts = callbackFacts(results[selected[0]![0]]!);
         const end = retained("signature", windows, p.maxLifetime);
-        replay = await completeReplay(callbackKey(p.replay, facts), end, p.replay, c, clock, windows);
+        replay = await completeReplay(callbackKey(p.replay, facts), end, p.replay, c, [clock], windows);
       }
       for (const [label] of selected) {
         const stamped = completed({ ...results[label]!, replay });

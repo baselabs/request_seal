@@ -65,6 +65,15 @@ export function boundedText(value: string, max: number): boolean {
   }
   return true;
 }
+/** Order well-formed text by code point. Surrogates stand for the code points above every other unit. */
+export function compareCodePoints(a: string, b: string): number {
+  const surrogate = (unit: number) => Number(unit >= 0xd800 && unit <= 0xdfff);
+  for (let i = 0; i < a.length && i < b.length; i++) {
+    const left = a.charCodeAt(i), right = b.charCodeAt(i);
+    if (left !== right) return surrogate(left) - surrogate(right) || left - right;
+  }
+  return a.length - b.length;
+}
 export function label(value: unknown): value is string {
   return (
     typeof value === "string" &&
@@ -234,6 +243,12 @@ export function dictionaries(
     new Map(read("signature-input").value) as Map<string, InnerList>,
     new Map(read("signature").value),
   ];
+}
+/** Both dictionaries, which must name the same labels. */
+export function pairedDictionaries(message: Message, max: number): [Map<string, InnerList>, Map<string, Member>] {
+  const [inputs, signatures] = dictionaries(message, max);
+  ensure(inputs.size === signatures.size && [...inputs.keys()].every((name) => signatures.has(name)), "label_mismatch", "fields");
+  return [inputs, signatures];
 }
 export function parameters(
   input: InnerList,

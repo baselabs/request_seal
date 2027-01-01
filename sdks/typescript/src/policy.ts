@@ -276,37 +276,45 @@ function replayCallbackPolicy(input: object, freshness: Policy["freshness"]): Re
     ...(hasSpend ? {spend: r.spend as "verification" | "caller"} : {}),
   });
 }
-/** Admission rules of a library key: every operation component must be mandatory. */
-function replayKeyPolicy(input: unknown, components: InnerList, freshness: Policy["freshness"]): ReplayKeyPolicy {
+/** Whether every claim under these freshness rules ends. */
+export function boundedFreshness(freshness: Policy["freshness"]): boolean {
+  return freshness !== "not_evaluated" && (freshness.requireExpires || freshness.maxAge !== null);
+}
+/** Whether a policy requires each operation component in every signature it accepts. */
+export function mandatoryOperation(operation: readonly string[], components: InnerList): boolean {
+  const covered = wireIdentifiers(components);
+  return covered !== null && operation.every((id) => covered.includes(id));
+}
+/** Settings of a claim whose key the library builds, with the scopes of one verifier. */
+export function libraryReplay<S extends string>(input: unknown, scopes: readonly S[]): Omit<ReplayKeyPolicy, "scope"> & Readonly<{ scope: S }> {
   const r = snapshotData(input, ["scope", "identifier", "namespace", "store", "timeoutMs", "encoding", "spend", "retainUntil"]);
   ensure(r.ok, "invalid_policy", "input");
   const a = r.value,
+    scope = scopes.find((choice) => choice === a.scope),
     hasEncoding = Object.hasOwn(a, "encoding"),
     hasSpend = Object.hasOwn(a, "spend"),
     hasRetention = Object.hasOwn(a, "retainUntil");
   ensure(
-    (a.scope === "key" || a.scope === "principal" || a.scope === "credential") &&
+    scope !== undefined &&
       boundedReplayBytes(a.namespace) &&
       integer(a.timeoutMs, 1, TIMEOUT_MAX_MS) &&
       (!hasEncoding || a.encoding === "digest" || a.encoding === "framed") &&
       (!hasSpend || a.spend === "verification" || a.spend === "caller") &&
-      (!hasRetention || integer(a.retainUntil, 1, CLOCK_MAX_SECONDS)) &&
-      freshness !== "not_evaluated" &&
-      (freshness.requireExpires || freshness.maxAge !== null),
+      (!hasRetention || integer(a.retainUntil, 1, CLOCK_MAX_SECONDS)),
     "invalid_policy",
     "input",
   );
   let identifier: ReplayIdentifier = "nonce";
   if (a.identifier !== "nonce") {
-    const operation = parseOperation(a.identifier), covered = wireIdentifiers(components);
-    ensure(operation && covered && operation.every((id) => covered.includes(id)), "invalid_policy", "input");
+    const operation = parseOperation(a.identifier);
+    ensure(operation, "invalid_policy", "input");
     identifier = Object.freeze({ operation });
   }
   const store = createReplayStore(a.store);
   ensure(store.ok, "invalid_policy", "input");
   const ns = new Uint8Array(a.namespace);
   return Object.freeze({
-    scope: a.scope,
+    scope,
     identifier,
     get namespace() {
       return new Uint8Array(ns);
@@ -317,6 +325,17 @@ function replayKeyPolicy(input: unknown, components: InnerList, freshness: Polic
     ...(hasSpend ? { spend: a.spend as "verification" | "caller" } : {}),
     ...(hasRetention ? { retainUntil: a.retainUntil as number } : {}),
   });
+}
+/** Admission rules of a library key: every operation component must be mandatory. */
+function replayKeyPolicy(input: unknown, components: InnerList, freshness: Policy["freshness"]): ReplayKeyPolicy {
+  const replay = libraryReplay(input, ["key", "principal", "credential"]);
+  ensure(
+    boundedFreshness(freshness) &&
+      (replay.identifier === "nonce" || mandatoryOperation(replay.identifier.operation, components)),
+    "invalid_policy",
+    "input",
+  );
+  return replay;
 }
 /** Snapshot, validate, and brand an explicit verification policy. */
 export function createPolicy(input: unknown): Result<Policy> {

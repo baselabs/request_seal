@@ -37,6 +37,18 @@ export function readClock(clock: () => unknown): Result<Interval> {
   return err(coreError("invalid_clock", "freshness"));
 }
 
+/** Read each distinct clock once. The interval contains every reading. */
+export function readClocks(clocks: readonly (() => unknown)[]): Result<Interval> {
+  let lower = Infinity, upper = -Infinity;
+  for (const clock of new Set(clocks)) {
+    const now = readClock(clock);
+    if (!now.ok) return now;
+    lower = Math.min(lower, now.value[0]);
+    upper = Math.max(upper, now.value[1]);
+  }
+  return upper >= 0 ? ok(Object.freeze([lower, upper] as const)) : err(coreError("invalid_clock", "freshness"));
+}
+
 /** Every bound uses the upper endpoint, so a wider interval never extends acceptance. */
 export function checkFreshness(
   window: FreshnessWindow,

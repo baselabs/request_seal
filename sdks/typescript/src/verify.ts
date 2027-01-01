@@ -11,6 +11,7 @@ import {
   isPolicy,
   type Policy,
   type Freshness,
+  type ContentPolicy,
 } from "./policy.ts";
 import { resolveAlgorithm, selection, type SigningAlgorithm } from "./crypto/algorithm.ts";
 import { Crypto } from "./crypto/index.ts";
@@ -18,10 +19,10 @@ import { isKeyHandle, type KeyHandle } from "./key_handle.ts";
 import { isPublicKey, type PublicKey } from "./public_key.ts";
 import { KeyIdentity, identitySalt, isKeyIdentity, saltedBy } from "./key_identity.ts";
 import { buildWithComponents } from "./signature-base/index.ts";
-import { digestField, checkDigest, isDigestState } from "./digest.ts";
+import { digestField, checkDigest, isDigestState, type DigestFacts } from "./digest.ts";
 import {
   label,
-  dictionaries,
+  pairedDictionaries,
   validInner,
   parameters,
   identities,
@@ -42,16 +43,17 @@ import { claimRetention } from "./replay/claim.ts";
 import { identifierBytes, libraryKey, operationLines, parseScope, sameScope, type KeyScope, type OperationLines } from "./replay/commitment.ts";
 import { validPurpose } from "./replay/frame.ts";
 import { callbackKey, completeReplay } from "./replay/verification.ts";
-import { readClock, checkFreshness } from "./freshness.ts";
+import { readClock, checkFreshness, type Interval } from "./freshness.ts";
 import { coreError, custodyError, isRequestSealError } from "./errors/types.ts";
 import { ok, err, type Result } from "./result.ts";
 async function freshness(
   params: Readonly<Record<string, unknown>>,
   policy: Freshness | "not_evaluated",
   context: Context,
+  at?: Interval,
 ): Promise<Verification["freshness"]> {
   if (policy === "not_evaluated") return policy;
-  const clock = await run(context, () => readClock(() => policy.clock()));
+  const clock = at ? ok(at) : await run(context, () => readClock(() => policy.clock()));
   if (!clock.ok && clock.error.kind === "custody" && clock.error.reason === "deadline_exceeded") throw clock.error;
   ensure(clock.ok, "invalid_clock", "freshness");
   const checked = checkFreshness({
@@ -64,7 +66,7 @@ async function freshness(
   return checked.value;
 }
 /** Internal coverage/freshness pipeline shared by selected verification and preflight. */
-export async function authenticationPreflight(input: InnerList, components: InnerList, extra: Policy["extraComponents"], freshnessPolicy: Policy["freshness"] | (() => Policy["freshness"]), context: Context): Promise<Verification["freshness"]> {
+export async function authenticationPreflight(input: InnerList, components: InnerList, extra: Policy["extraComponents"], freshnessPolicy: Policy["freshness"] | (() => Policy["freshness"]), context: Context, at?: Interval): Promise<Verification["freshness"]> {
   const covered = new Set(identities(input)),
     needed = new Set(identities(components));
   ensure(
@@ -78,15 +80,10 @@ export async function authenticationPreflight(input: InnerList, components: Inne
     "unexpected_component",
     "policy",
   );
-  return freshness(parameters(input), typeof freshnessPolicy === "function" ? freshnessPolicy() : freshnessPolicy, context);
+  return freshness(parameters(input), typeof freshnessPolicy === "function" ? freshnessPolicy() : freshnessPolicy, context, at);
 }
-async function content(
-  m: HttpMessage,
-  input: InnerList,
-  policy: Policy["content"],
-  options: Readonly<Record<string, unknown>>,
-): Promise<Verification["content"]> {
-  if (policy === "not_required") return policy;
+/** The signature must cover the whole digest field in the section the policy names. */
+function digestCoverage(input: InnerList, policy: ContentPolicy): void {
   const name = policy.kind === "content" ? "content-digest" : "repr-digest";
   ensure(
     input.value.some(
@@ -106,6 +103,12 @@ async function content(
     "digest_not_covered",
     "content",
   );
+}
+async function content(
+  m: HttpMessage,
+  policy: ContentPolicy,
+  options: Readonly<Record<string, unknown>>,
+): Promise<DigestFacts> {
   const expected = digestField(m, policy.kind, policy.section);
   if (!expected.ok) {
     if (expected.error.reason === "limit") fail("limit", "input");
@@ -141,6 +144,22 @@ async function content(
   }
   return checked.value;
 }
+/** Check the body once for each distinct digest rule when several signatures share the checks. */
+async function contentResult(
+  m: HttpMessage,
+  policy: ContentPolicy,
+  options: Readonly<Record<string, unknown>>,
+  checks?: Map<string, Result<DigestFacts>>,
+): Promise<Result<DigestFacts>> {
+  const rule = JSON.stringify([policy.kind, policy.section, [...policy.algorithms].sort()]);
+  const known = checks?.get(rule);
+  if (known) return known;
+  let result: Result<DigestFacts>;
+  try { result = ok(await content(m, policy, options)); }
+  catch (e) { result = err(bounded(e, "digest_unsupported", "content")); }
+  checks?.set(rule, result);
+  return result;
+}
 async function replay(
   params: Readonly<Record<string, unknown>>,
   algorithm: SigningAlgorithm,
@@ -174,7 +193,7 @@ async function replay(
     const scope: KeyScope | null = kind === "key" ? {kind, identity: signer.identity}
       : signer.scope?.kind === kind ? signer.scope : null;
     const use = identifier === "nonce" ? {nonce: params.nonce} : {operation: operationLines(identifier.operation, signer.components)};
-    return completeReplay(libraryKey(policy.replay, profile, scope, use), retainUntil, policy.replay, context, clock, [f]);
+    return completeReplay(libraryKey(policy.replay, profile, scope, use), retainUntil, policy.replay, context, [clock], [f]);
   }
   const facts: ReplayFacts = Object.freeze({
     identifier: params.nonce as string,
@@ -185,7 +204,7 @@ async function replay(
     expires: f.expires,
     profile,
   });
-  return completeReplay(callbackKey(policy.replay, facts), retainUntil, policy.replay, context, clock, [f]);
+  return completeReplay(callbackKey(policy.replay, facts), retainUntil, policy.replay, context, [clock], [f]);
 }
 const TRUST_MEMBERS = ["issuedFor", "credentialId", "identity", "replayScope"] as const;
 type ResolverAnswer = Readonly<Partial<Record<"algorithm" | "key" | typeof TRUST_MEMBERS[number], unknown>>>;
@@ -228,19 +247,27 @@ function signerFacts(
   }
   return {scope, identity: identity as KeyIdentity | undefined};
 }
+function unknownIdentity(): KeyIdentity {
+  const unknown = KeyIdentity.unknown();
+  ensure(unknown.ok, "verifier_failed", "crypto");
+  return unknown.value;
+}
 /** Compute an HMAC key's tag under the policy salt. A stated tag for that salt must still match. */
 async function saltedIdentity(
   key: KeyHandle, salt: Uint8Array, supplied: KeyIdentity | undefined, context: Context,
-): Promise<KeyIdentity | undefined> {
+): Promise<KeyIdentity> {
   const tag = await key.saltedIdentity(salt, context);
   const computed = tag.ok && tag.value.kind === "symmetric" ? tag.value : undefined;
-  if (!supplied || supplied.kind === "unknown") return computed;
+  if (!supplied || supplied.kind === "unknown") return computed ?? unknownIdentity();
   ensure(saltedBy(supplied, salt), "key_resolver_failed", "key");
   const same = computed && KeyIdentity.same(computed, supplied);
-  ensure(same && same.ok && same.value, "key_identity_changed", "key");
+  ensure(computed && same && same.ok && same.value, "key_identity_changed", "key");
   return computed;
 }
-/** Prove the key identity of a verified signature, or return undefined when custody cannot. */
+/**
+ * Prove the key identity of a verified signature. An unknown identity means custody cannot tell
+ * the key from another one; undefined means custody failed or contradicted the verified key.
+ */
 async function signerIdentity(
   key: unknown, exported: PublicKey | undefined, symmetric: boolean, salt: Uint8Array | null,
   supplied: KeyIdentity | undefined, context: Context,
@@ -275,6 +302,31 @@ async function signerIdentity(
   return undefined;
 }
 type ParsedSignature = Readonly<{input: InnerList; signature: Item}>;
+/** What several signature checks of one message share: the trusted time, the identity salt and equal results. */
+export type SharedChecks = Readonly<{
+  /** The reading that judges every signature, or null when no policy has a clock. */
+  now: Interval | null;
+  salt: Uint8Array | null;
+  /** Signature bases of one label by field schemas. */
+  bases: Map<string, ReturnType<typeof buildWithComponents>>;
+  digests: Map<string, Result<DigestFacts>>;
+}>;
+/** One verified signature with the facts that stay out of its Verification. */
+export type LabelEvidence = Readonly<{
+  verification: Verification;
+  /** The proven identity. It is always present under shared checks. */
+  identity: KeyIdentity | undefined;
+  /** The derived components in covered order. */
+  components: OperationLines;
+}>;
+function signatureBase(m: HttpMessage, input: InnerList, policy: Policy, shared: SharedChecks | undefined): ReturnType<typeof buildWithComponents> {
+  const build = () => buildWithComponents(m, input, { fieldSchemas: policy.fieldSchemas });
+  if (!shared) return build();
+  const schemas = JSON.stringify(Object.keys(policy.fieldSchemas).sort().map(name => [name, policy.fieldSchemas[name]]));
+  const base = shared.bases.get(schemas) ?? build();
+  shared.bases.set(schemas, base);
+  return base;
+}
 export async function verifyLabel(
   message: unknown,
   policy: unknown,
@@ -328,144 +380,159 @@ export async function verifyLabel(
     let input: InnerList, signature: Item;
     if (parsed) { input = parsed.input; signature = parsed.signature; }
     else {
-      const [inputs, signatures] = dictionaries(m, policy.maxSignatures);
-      ensure(JSON.stringify([...inputs.keys()].sort()) === JSON.stringify([...signatures.keys()].sort()), "label_mismatch", "fields");
+      const [inputs, signatures] = pairedDictionaries(m, policy.maxSignatures);
       ensure(inputs.has(a.label), "unknown_label", "fields");
       input = inputs.get(a.label)!; signature = signatures.get(a.label)! as Item;
     }
-    ensure(validInner(input), "invalid_signature_input", "fields");
-    const params = parameters(input);
-    ensure(
-      params.nonce === undefined ||
-        (typeof params.nonce === "string" &&
-          params.nonce.length <= SIGNATURE_MAX_BYTES),
-      "limit",
-      "input",
-    );
-    const fresh = await authenticationPreflight(input, policy.components, policy.extraComponents, policy.freshness, c.value);
-    ensure(
-      !Object.hasOwn(params, "alg") ||
-        policy.algorithms.some(a => typeof a === "string" && a === params.alg),
-      "algorithm_not_permitted",
-      "policy",
-    );
-    const resolution = await run(c.value, async (context) => {
-      try {
-        return ok(await policy.keyResolver(
-          Object.freeze({
-            keyid: (params.keyid ?? null) as string | null,
-            label: a.label as string,
-            tag: (params.tag ?? null) as string | null,
-          }),
-          context,
-        ));
-      } catch {
-        return err(coreError("key_resolver_failed", "key"));
-      }
-    });
-    if (!resolution.ok) {
-      if (resolution.error.kind === "custody" && resolution.error.reason === "deadline_exceeded") throw resolution.error;
-      fail("key_resolver_failed", "key");
-    }
-    // Callback failures are data. Only run's own cancellation may carry a deadline.
-    const resolved = snapshotOptions(resolution.value, ["ok", "value", "error"]);
-    ensure(resolved.ok && resolved.value.ok === true && Object.hasOwn(resolved.value, "value"), "key_resolver_failed", "key");
-    ensure(resolved.value.value !== null, "unknown_key", "key");
-    const {answer: binding, trusted} = resolverAnswer(resolved.value.value);
-    const selected = resolveAlgorithm(binding.algorithm),
-      algorithm = selected.ok ? selection(selected.value) as SigningAlgorithm : null,
-      key = binding.key;
-    ensure(
-      algorithm !== null &&
-        Object.hasOwn(binding, "algorithm") &&
-        Object.hasOwn(binding, "key") &&
-        (isPublicKey(key) || isKeyHandle(key)),
-      "key_resolver_failed",
-      "key",
-    );
-    ensure(selected.ok && (selected.value.family !== "hmac" || isKeyHandle(key)), "key_resolver_failed", "key");
-    const signer = signerFacts(binding, trusted, algorithm, policy.requireIssuedFor);
-    const keyScoped = policy.replay !== "not_required" && "scope" in policy.replay && policy.replay.scope === "key";
-    const symmetric = selected.value.family === "hmac";
-    let exported: PublicKey | undefined;
-    ensure(
-      !Object.hasOwn(params, "alg") || (typeof algorithm === "string" && params.alg === algorithm),
-      "algorithm_mismatch",
-      "policy",
-    );
-    ensure(
-      policy.algorithms.some(a => JSON.stringify(a) === JSON.stringify(algorithm)),
-      "algorithm_not_permitted",
-      "policy",
-    );
-    const base = buildWithComponents(m, input, { fieldSchemas: policy.fieldSchemas });
-    if (!base.ok)
-      fail("signature_base_failed", "crypto", base.error.reason as "limit");
-    const checked = await run(c.value, async (context) => {
-      try {
-        const sig = new Uint8Array(signature.value.value as Uint8Array),
-          data = new Uint8Array(base.value.bytes);
-        const r = isKeyHandle(key)
-          ? await key.verify(algorithm, sig, data, context)
-          : await Crypto.verify(algorithm, key, sig, data);
-        if (!r.ok) {
-          const rejected = (r.error.kind === "crypto" || r.error.kind === "custody") && r.error.reason === "invalid_signature";
-          return err(coreError(rejected ? "invalid_signature" : "verifier_failed", "crypto"));
-        }
-        if (!keyScoped || symmetric || !isKeyHandle(key)) return ok(true as const);
-        // The exported key identifies the signer only after it verifies the same signature.
-        const held = await key.publicKey(context);
-        const proof = held.ok ? await Crypto.verify(algorithm, held.value, sig, data) : held;
-        if (held.ok && proof.ok) {
-          exported = held.value;
-          return ok(true as const);
-        }
-        return err(coreError(!proof.ok && proof.error.kind === "crypto" && proof.error.reason === "invalid_signature" ? "invalid_signature" : "verifier_failed", "crypto"));
-      } catch {
-        return err(coreError("verifier_failed", "crypto"));
-      }
-    });
-    if (!checked.ok) {
-      if (checked.error.kind === "core" || (checked.error.kind === "custody" && checked.error.reason === "deadline_exceeded")) throw checked.error;
-      fail("verifier_failed", "crypto");
-    }
-    if (remainingMs(c.value) <= 0) throw custodyError("deadline_exceeded");
-    const contentResult = policy.content === "not_required" ? ok("not_required" as const) : await run(c.value, async () => {
-      try { return ok(await content(m, input, policy.content, a)); }
-      catch (e) { return err(bounded(e, "digest_unsupported", "content")); }
-    });
-    if (!contentResult.ok) {
-      if (contentResult.error.kind === "custody" && contentResult.error.reason === "deadline_exceeded") throw contentResult.error;
-      if (contentResult.error.kind === "core") throw contentResult.error;
-      fail("digest_unsupported", "content");
-    }
-    let identity: KeyIdentity | undefined;
-    if (keyScoped || signer.identity) {
-      const proven = await run(c.value, async context => {
-        try { return ok(await signerIdentity(key, exported, symmetric, policy.keyIdentitySalt, signer.identity, context)); }
-        catch (e) { return err(bounded(e, "key_resolver_failed", "key")); }
-      });
-      if (!proven.ok) throw proven.error;
-      identity = proven.value;
-    }
-    const replayFacts = await replay(params, algorithm, fresh, policy, c.value, profile, {scope: signer.scope, identity, components: base.value.components});
-    const result = completed({
-      label: a.label as string,
-      signature: {
-        algorithm,
-        covered: input.value.map(item => [item.value.value as string, item.parameters] as const),
-        parameters: input.parameters,
-        keyid: (params.keyid ?? null) as string | null,
-        crypto: "valid",
-      },
-      profile, content: contentResult.value, freshness: fresh,
-      replay: replayFacts, principal: "unattributed", authorization: "not_evaluated",
-    });
-    return result;
+    const evidence = await checkLabel(m, policy, a.label, {input, signature}, c.value, profile, a);
+    return ok(evidence.verification);
   } catch (e) {
     if (isRequestSealError(e) && e.kind === "custody" && e.reason === "deadline_exceeded") return err(e);
     return err(envelope(e));
   }
+}
+/** Check one parsed signature under one policy. It throws the bounded error of the first failed step. */
+export async function checkLabel(
+  m: HttpMessage,
+  policy: Policy,
+  name: string,
+  {input, signature}: ParsedSignature,
+  c: Context,
+  profile: ReplayFacts["profile"],
+  options: Readonly<Record<string, unknown>>,
+  shared?: SharedChecks,
+): Promise<LabelEvidence> {
+  ensure(validInner(input), "invalid_signature_input", "fields");
+  const params = parameters(input);
+  ensure(
+    params.nonce === undefined ||
+      (typeof params.nonce === "string" &&
+        params.nonce.length <= SIGNATURE_MAX_BYTES),
+    "limit",
+    "input",
+  );
+  const fresh = await authenticationPreflight(input, policy.components, policy.extraComponents, policy.freshness, c, shared?.now ?? undefined);
+  ensure(
+    !Object.hasOwn(params, "alg") ||
+      policy.algorithms.some(a => typeof a === "string" && a === params.alg),
+    "algorithm_not_permitted",
+    "policy",
+  );
+  const resolution = await run(c, async (context) => {
+    try {
+      return ok(await policy.keyResolver(
+        Object.freeze({
+          keyid: (params.keyid ?? null) as string | null,
+          label: name,
+          tag: (params.tag ?? null) as string | null,
+        }),
+        context,
+      ));
+    } catch {
+      return err(coreError("key_resolver_failed", "key"));
+    }
+  });
+  if (!resolution.ok) {
+    if (resolution.error.kind === "custody" && resolution.error.reason === "deadline_exceeded") throw resolution.error;
+    fail("key_resolver_failed", "key");
+  }
+  // Callback failures are data. Only run's own cancellation may carry a deadline.
+  const resolved = snapshotOptions(resolution.value, ["ok", "value", "error"]);
+  ensure(resolved.ok && resolved.value.ok === true && Object.hasOwn(resolved.value, "value"), "key_resolver_failed", "key");
+  ensure(resolved.value.value !== null, "unknown_key", "key");
+  const {answer: binding, trusted} = resolverAnswer(resolved.value.value);
+  const selected = resolveAlgorithm(binding.algorithm),
+    algorithm = selected.ok ? selection(selected.value) as SigningAlgorithm : null,
+    key = binding.key;
+  ensure(
+    algorithm !== null &&
+      Object.hasOwn(binding, "algorithm") &&
+      Object.hasOwn(binding, "key") &&
+      (isPublicKey(key) || isKeyHandle(key)),
+    "key_resolver_failed",
+    "key",
+  );
+  ensure(selected.ok && (selected.value.family !== "hmac" || isKeyHandle(key)), "key_resolver_failed", "key");
+  const signer = signerFacts(binding, trusted, algorithm, policy.requireIssuedFor);
+  const keyScoped = policy.replay !== "not_required" && "scope" in policy.replay && policy.replay.scope === "key";
+  const identified = keyScoped || shared !== undefined;
+  const symmetric = selected.value.family === "hmac";
+  let exported: PublicKey | undefined;
+  ensure(
+    !Object.hasOwn(params, "alg") || (typeof algorithm === "string" && params.alg === algorithm),
+    "algorithm_mismatch",
+    "policy",
+  );
+  ensure(
+    policy.algorithms.some(a => JSON.stringify(a) === JSON.stringify(algorithm)),
+    "algorithm_not_permitted",
+    "policy",
+  );
+  const base = signatureBase(m, input, policy, shared);
+  if (!base.ok)
+    fail("signature_base_failed", "crypto", base.error.reason as "limit");
+  const checked = await run(c, async (context) => {
+    try {
+      const sig = new Uint8Array(signature.value.value as Uint8Array),
+        data = new Uint8Array(base.value.bytes);
+      const r = isKeyHandle(key)
+        ? await key.verify(algorithm, sig, data, context)
+        : await Crypto.verify(algorithm, key, sig, data);
+      if (!r.ok) {
+        const rejected = (r.error.kind === "crypto" || r.error.kind === "custody") && r.error.reason === "invalid_signature";
+        return err(coreError(rejected ? "invalid_signature" : "verifier_failed", "crypto"));
+      }
+      if (!identified || symmetric || !isKeyHandle(key)) return ok(true as const);
+      // The exported key identifies the signer only after it verifies the same signature.
+      const held = await key.publicKey(context);
+      const proof = held.ok ? await Crypto.verify(algorithm, held.value, sig, data) : held;
+      if (held.ok && proof.ok) {
+        exported = held.value;
+        return ok(true as const);
+      }
+      return err(coreError(!proof.ok && proof.error.kind === "crypto" && proof.error.reason === "invalid_signature" ? "invalid_signature" : "verifier_failed", "crypto"));
+    } catch {
+      return err(coreError("verifier_failed", "crypto"));
+    }
+  });
+  if (!checked.ok) {
+    if (checked.error.kind === "core" || (checked.error.kind === "custody" && checked.error.reason === "deadline_exceeded")) throw checked.error;
+    fail("verifier_failed", "crypto");
+  }
+  if (remainingMs(c) <= 0) throw custodyError("deadline_exceeded");
+  const rule = policy.content;
+  if (rule !== "not_required") digestCoverage(input, rule);
+  const body = rule === "not_required" ? ok("not_required" as const) : await run(c, () => contentResult(m, rule, options, shared?.digests));
+  if (!body.ok) {
+    if (body.error.kind === "custody" && body.error.reason === "deadline_exceeded") throw body.error;
+    if (body.error.kind === "core") throw body.error;
+    fail("digest_unsupported", "content");
+  }
+  let identity: KeyIdentity | undefined;
+  if (identified || signer.identity) {
+    const proven = await run(c, async context => {
+      try { return ok(await signerIdentity(key, exported, symmetric, shared ? shared.salt : policy.keyIdentitySalt, signer.identity, context)); }
+      catch (e) { return err(bounded(e, "key_resolver_failed", "key")); }
+    });
+    if (!proven.ok) throw proven.error;
+    identity = proven.value;
+    ensure(!shared || identity, "verifier_failed", "crypto");
+  }
+  const replayFacts = await replay(params, algorithm, fresh, policy, c, profile, {scope: signer.scope, identity, components: base.value.components});
+  const result = completed({
+    label: name,
+    signature: {
+      algorithm,
+      covered: input.value.map(item => [item.value.value as string, item.parameters] as const),
+      parameters: input.parameters,
+      keyid: (params.keyid ?? null) as string | null,
+      crypto: "valid",
+    },
+    profile, content: body.value, freshness: fresh,
+    replay: replayFacts, principal: "unattributed", authorization: "not_evaluated",
+  });
+  if (!result.ok) throw result.error;
+  return {verification: result.value, identity, components: base.value.components};
 }
 
 /**
