@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   Custody, Discovery, DiscoverySource, Message, Policy, PublicKey, Telemetry,
-  createCache, isKeySet, isPinnedKeySet, isPinnedResolution, isResolution,
+  createCache, encodeBase64Url, isKeySet, isPinnedKeySet, isPinnedResolution, isResolution,
   ok, sign, verify, type Result, type TelemetryEvent,
 } from "../src/index.ts";
 import { discoveryError } from "../src/errors/types.ts";
@@ -146,15 +146,18 @@ test("pinned construction refuses accessors and snapshots entries at the call", 
 });
 
 test("a pinned history accepts exactly 4,096 distinct public keys", async () => {
-  const keys = [];
-  for (let index = 0; index < 4096; index++) {
-    const generated = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
-    assert.ok("publicKey" in generated);
-    const key = value(await PublicKey.import(await crypto.subtle.exportKey("jwk", generated.publicKey)));
-    keys.push({ id: String(index), key, validFrom: from, validBefore: before });
+  const last = { id: "4095", key: value(await PublicKey.import(published)), validFrom: from, validBefore: before };
+  const keys = [last];
+  for (let index = 0; index < 4095; index++) {
+    // Each reduced u-coordinate is an X25519 public key (RFC 7748 Section 5).
+    const x = new Uint8Array(32);
+    x.set([index & 255, index >> 8, 9]);
+    const key = value(await PublicKey.import({ kty: "OKP", crv: "X25519", x: encodeBase64Url(x) }));
+    keys.push({ ...last, id: String(index), key });
   }
   const set = value(await Discovery.pinned(keys));
-  assert.equal(value(set.keyAt("4095", from, { algorithms })).key, keys[4095]?.key);
+  assert.equal(value(set.keyAt("4095", from, { algorithms })).key, last.key);
+  refused(set.keyAt("4094", from, { algorithms }), "unknown_key");
 });
 
 test("a retired key verifies an earlier signature offline and misses are bounded", async () => {
