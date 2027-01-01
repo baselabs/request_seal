@@ -909,3 +909,80 @@ test('every encryption algorithm opens in both directions between TypeScript and
   } catch (error) {bodyFailed = true; throw error;}
   finally {await cleanupReplay({...(peer ? {peer} : {}), control, claimant, db, table, bodyFailed});}
 });
+
+test('derived keys and batch decryption agree between TypeScript and Elixir 2.0.0', {timeout: 60000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
+  const url = process.env.REQUESTSEAL_REPLAY_PG_URL;
+  assert.ok(url, 'The reciprocal qualification job requires PostgreSQL');
+  const {pool} = await import('../interop/replay/pg.mjs');
+  const db = pool(url), table = 'derive_v2_' + crypto.randomUUID().replaceAll('-', '');
+  const control = await db.connect(), claimant = await db.connect();
+  let peer: ReturnType<typeof spawnPeer> | undefined;
+  let bodyFailed = false;
+  try {
+    await requireHex({cwd, signal: t.signal});
+    const child = spawnPeer('mix', ['run', '--no-compile', '--no-deps-check', 'exchange.exs', table, 'elixir'], {cwd, signal: t.signal});
+    peer = child;
+    await child.waitLine(line => line === 'READY=2.0.0', 15000);
+    const send = async (request: Record<string, unknown>): Promise<unknown> => {
+      const answer = child.waitLine(line => line.startsWith('RESULT='), 10000);
+      child.write(JSON.stringify(request) + '\n');
+      return JSON.parse((await answer).slice('RESULT='.length));
+    };
+    const ikm = crypto.getRandomValues(new Uint8Array(64)), message = crypto.getRandomValues(new Uint8Array(40)), cek = crypto.getRandomValues(new Uint8Array(32));
+    const domains = [new TextEncoder().encode('tenant-é'), new Uint8Array([0]), crypto.getRandomValues(new Uint8Array(255))];
+    const parent = value(await Custody.local({derive: 'hkdf-sha256'}, {ikm}));
+    t.after(() => parent.release());
+    const derive = async (algorithm: string | Readonly<{jwe: string}>, domain: Uint8Array, curve?: string): Promise<KeyHandle> => {
+      const result = await Custody.derive(parent, algorithm, domain, curve ? {curve} : {});
+      assert.ok(result.ok, JSON.stringify(result));
+      t.after(() => result.value.release());
+      return result.value;
+    };
+    const answers = new Set<string>();
+    for (const domain of domains) {
+      const shared = {operation: 'derive', root: hex(ikm), domain: hex(domain)};
+      const agree = async (local: object, request: Record<string, unknown>) => {
+        assert.deepEqual(await send({...shared, ...request}), local, JSON.stringify(request));
+        answers.add(JSON.stringify(local));
+      };
+      const publicHalf = async (key: KeyHandle) => ({public_key: {...value(value(await key.publicKey()).jwk())}});
+      await agree(await publicHalf(await derive('ed25519', domain)), {kind: 'http', algorithm: 'ed25519'});
+      await agree({tag: hex(value(await (await derive('hmac-sha256', domain)).sign('hmac-sha256', message, context())))}, {kind: 'http', algorithm: 'hmac-sha256', message: hex(message)});
+      for (const jwe of ['A128KW', 'A256KW'])
+        await agree({wrapped: hex(value(await (await derive({jwe}, domain)).wrap({jwe}, cek, context())).encrypted_key)}, {kind: 'jwe', algorithm: jwe, cek: hex(cek)});
+      for (const curve of ['P-256', 'P-384', 'X25519'])
+        await agree(await publicHalf(await derive({jwe: 'ECDH-ES+A256KW'}, domain, curve)), {kind: 'jwe', algorithm: 'ECDH-ES+A256KW', curve});
+    }
+    assert.equal(answers.size, 7 * domains.length, 'each family and domain has its own key');
+
+    // Each side derives the recipient's key itself. One token has a changed tag, and one is for another domain.
+    const [domain, foreign] = domains as [Uint8Array, Uint8Array, Uint8Array], forged = 'jose/crypto.decryption_failed';
+    for (const [algorithm, curve] of [['A256KW', undefined], ['ECDH-ES+A256KW', 'X25519']] as const) for (const encryption of ['A128GCM', 'A256GCM'])
+      for (const sender of ['typescript', 'elixir'] as const) {
+        const own = await derive({jwe: algorithm}, domain, curve), other = await derive({jwe: algorithm}, foreign, curve);
+        const recipient = async (key: KeyHandle): Promise<KeyHandle | PublicKey> => curve ? value(await key.publicKey()) : key;
+        const remote = (name: Uint8Array) => ({root: hex(ikm), domain: hex(name), ...(curve ? {curve} : {})});
+        const items: {token: string; expected: {page: string}}[] = [], payloads: string[] = [];
+        for (let index = 0; index < 5; index++) {
+          const page = `p${index}`, payload = crypto.getRandomValues(new Uint8Array(20 + index)), header = [['alg', algorithm], ['enc', encryption], ['page', page]];
+          const key = index === 3 ? other : own, name = index === 3 ? foreign : domain;
+          const token = sender === 'typescript'
+            ? value(await JWE.encrypt(header, payload, await recipient(key)))
+            : String(await send({operation: 'jwe_encrypt', header, payload: hex(payload), key: curve ? value(value(await key.publicKey()).jwk()) : remote(name)}));
+          items.push({token: index === 1 ? segment(token, 4, b64(flipped(unb64(token.split('.')[4]!)))) : token, expected: {page}});
+          payloads.push(hex(payload));
+        }
+        const expected = payloads.map((payload, index) => index === 1 || index === 3 ? forged : {payload});
+        const open = async (): Promise<unknown> => {
+          if (sender === 'typescript') return send({operation: 'jwe_decrypt_many', algorithm, encryption, items, key: remote(domain)});
+          const results = value(await JWE.decryptMany(items, {algorithms: [algorithm], encryption: [encryption], max_plaintext: 1024, max_tokens: 16, max_total_input: 65536, max_total_plaintext: 65536,
+            timeout: 5000, resolve_timeout: 2000, unwrap_timeout: 2000, protected: {permitted: []}, key_resolver: () => ok({algorithm, key: own})}));
+          return results.map(result => result.ok ? {payload: hex(result.value.plaintext)} : ruleId(result.error));
+        };
+        assert.deepEqual(await open(), expected, [sender, algorithm, encryption].join(' '));
+      }
+    child.end();
+    assert.equal(await child.waitExit(5000), 0);
+  } catch (error) {bodyFailed = true; throw error;}
+  finally {await cleanupReplay({...(peer ? {peer} : {}), control, claimant, db, table, bodyFailed});}
+});

@@ -201,6 +201,54 @@ test('a zero X25519 agreement is refused when it encrypts and when it decrypts',
   } finally {await owner.release();}
 });
 
+// The published key-derivation cases use one root, one domain and these answers.
+const derivedFamilies: readonly Readonly<{name: string; algorithm: string | Readonly<{jwe: string}>; curve?: string; answer: string}>[] = [
+  {name: 'Ed25519', algorithm: 'ed25519', answer: 'jUP1Db_N_Z9roGBrzLZCF3BajXx7_ZYJBpxqZL4obLA'},
+  {name: 'HMAC-SHA256', algorithm: 'hmac-sha256', answer: 'TjlgHEpkfCALGcoz9o4hm-mBqtMQ9WshHnZm27lxkeU'},
+  {name: 'A128KW', algorithm: {jwe: 'A128KW'}, answer: 'XLFbDZgbaLzLraoqj_hajQDhLjl9SIDW'},
+  {name: 'A256KW', algorithm: {jwe: 'A256KW'}, answer: '7I8KJY_cI6iOYNZgzr19ba0ZKBHef-E0'},
+  {name: 'P-256', algorithm: {jwe: 'ECDH-ES+A256KW'}, curve: 'P-256', answer: '5uLx0SuNW9ZbrGxIyJQ2ZdIBFQ9I4aG1lqj-srRbXjM'},
+  {name: 'P-384', algorithm: {jwe: 'ECDH-ES+A256KW'}, curve: 'P-384', answer: 'U20s5ZAYOMFnzvKE9NSVJ5b9rU49dgUSCK2N_T3o17bvPR07p14YjGihnCTjF2cu'},
+  {name: 'X25519', algorithm: {jwe: 'ECDH-ES+A256KW'}, curve: 'X25519', answer: 'RHBAH7rSA5yCdleG9IZy7ysXbZZKAX-r9q2IGDuGMko'},
+];
+for (const {name, algorithm, curve, answer} of derivedFamilies)
+  test(`a derived ${name} key has its published value`, async () => {
+    const root = value(await Seal.Custody.local({derive: 'hkdf-sha256'}, {ikm: Uint8Array.from({length: 32}, (_, index) => index)}));
+    try {
+      const derived = await Seal.Custody.derive(root, algorithm, new TextEncoder().encode('example-domain'), curve ? {curve} : {});
+      const emptyMessage = name === 'Ed25519' ? limitation('custody/ed25519_empty_message') : undefined;
+      if (emptyMessage) {
+        // Custody checks a derived Ed25519 key as it checks an imported one, so this engine refuses both.
+        assert.equal(!derived.ok && derived.error.kind + '/' + derived.error.reason, emptyMessage.observed);
+        return;
+      }
+      if (!derived.ok) assert.fail(derived.error.kind + '/' + derived.error.reason);
+      const key = derived.value, context = value(Seal.withDeadline());
+      try {
+        const actual = algorithm === 'hmac-sha256' ? Seal.encodeBase64Url(value(await key.sign(algorithm, new TextEncoder().encode('derive probe'), context)))
+          : name.endsWith('KW') ? Seal.encodeBase64Url(value(await key.wrap(algorithm, Uint8Array.from({length: 16}, (_, index) => index), context)).encrypted_key)
+          : value(value(await key.publicKey()).jwk()).x;
+        assert.equal(actual, answer);
+      } finally {await key.release();}
+    } finally {await root.release();}
+  });
+
+test('a batch of JWEs gives each token its own result', async () => {
+  const first = value(await Seal.Custody.generate({jwe: 'A256KW'})), second = value(await Seal.Custody.generate({jwe: 'ECDH-ES'}, {curve: 'P-256'}));
+  try {
+    const bytes = payload(), seal = async (algorithm: string, recipient: unknown, encryption: string) => value(await Seal.JWE.encrypt([['alg', algorithm], ['enc', encryption]], bytes, recipient));
+    const wire = await seal('A256KW', first, 'A256GCM'), parts = wire.split('.'), tag = value(Seal.decodeBase64Url(parts[4])); tag[0]! ^= 1;
+    parts[4] = Seal.encodeBase64Url(tag);
+    const tokens = [wire, parts.join('.'), await seal('ECDH-ES', value(await second.publicKey()), 'A128GCM'), 'no token', await seal('A256KW', first, 'A128GCM')];
+    const results = value(await Seal.JWE.decryptMany(tokens.map(token => ({token, expected: {}})), {
+      algorithms: ['A256KW', 'ECDH-ES'], encryption: ['A128GCM', 'A256GCM'], timeout: 5000, max_plaintext: 1048576, ...openingBudgets, max_tokens: 5, max_total_input: 65536, max_total_plaintext: 65536,
+      protected: {permitted: []}, key_resolver: ({algorithm}: {algorithm: string}) => Seal.ok({algorithm, key: algorithm === 'A256KW' ? first : second}),
+    }));
+    assert.deepEqual(results.map(result => result.ok ? Seal.encodeBase64Url(result.value.plaintext) : result.error.reason),
+      [Seal.encodeBase64Url(bytes), 'decryption_failed', Seal.encodeBase64Url(bytes), 'invalid_serialization', Seal.encodeBase64Url(bytes)]);
+  } finally {await first.release(); await second.release();}
+});
+
 test('nested JOSE releases the authenticated inner payload and rejects deeper nesting', async () => {
   const pair = await keyPair('RSA-OAEP');
   const recipient = value(await Seal.Custody.local({jwe: 'RSA-OAEP-256'}, new Uint8Array(await crypto.subtle.exportKey('pkcs8', pair.privateKey)), {format: 'pkcs8'}));

@@ -611,6 +611,9 @@ defmodule JoseExchange do
   defp with_key(:recipient, _, operation), do: operation.(Process.get(:recipient))
   defp with_key(%{"kty" => _} = jwk, _, operation), do: operation.(public(jwk))
 
+  # A key that each library derives from the same root key for the same domain.
+  defp with_key(%{"root" => _} = input, algorithm, operation), do: child(input, {:jwe, algorithm}, operation)
+
   defp with_key(%{"aes" => secret}, algorithm, operation) do
     {:ok, handle} = Custody.Local.new({:jwe, algorithm}, {:aes, unhex(secret)})
 
@@ -619,6 +622,68 @@ defmodule JoseExchange do
     after
       :ok = Custody.release(handle)
     end
+  end
+
+  # The answer for a derived key is its public half, or the result of one operation with it.
+  def derive(%{"kind" => kind, "algorithm" => name} = input) do
+    algorithm = if kind == "jwe", do: {:jwe, name}, else: name
+
+    child(input, algorithm, fn handle ->
+      case input do
+        %{"message" => message} ->
+          {:ok, tag} = Custody.sign(handle, unhex(message))
+          %{tag: hex(tag)}
+
+        %{"cek" => cek} ->
+          {:ok, %{encrypted_key: wrapped}} = Custody.wrap(handle, unhex(cek))
+          %{wrapped: hex(wrapped)}
+
+        _ ->
+          {:ok, key} = Custody.public_key(handle)
+          {:ok, jwk} = PublicKey.export(key, :jwk)
+          %{public_key: jwk}
+      end
+    end)
+  end
+
+  defp child(%{"root" => root, "domain" => domain} = input, algorithm, operation) do
+    options = if curve = input["curve"], do: [timeout: 5_000, curve: curve], else: [timeout: 5_000]
+    {:ok, parent} = Custody.Local.new({:derive, "hkdf-sha256"}, {:ikm, unhex(root)})
+    {:ok, handle} = Custody.derive(parent, algorithm, unhex(domain), options)
+    :ok = Custody.release(parent)
+
+    try do
+      operation.(handle)
+    after
+      :ok = Custody.release(handle)
+    end
+  end
+
+  # One batch under one derived key, with an answer for each token in order.
+  def decrypt_many(%{"algorithm" => algorithm, "encryption" => encryption, "items" => items, "key" => key}) do
+    with_key(key, algorithm, fn handle ->
+      policy = %{
+        algorithms: [algorithm],
+        encryption: [encryption],
+        max_plaintext: 1_024,
+        max_tokens: 16,
+        max_total_input: 65_536,
+        max_total_plaintext: 65_536,
+        timeout: 5_000,
+        resolve_timeout: 2_000,
+        unwrap_timeout: 2_000,
+        protected: %{permitted: []},
+        key_resolver: fn _ -> {:ok, %{algorithm: algorithm, key: handle}} end
+      }
+
+      items = Enum.map(items, &%{token: &1["token"], expected: &1["expected"]})
+      {:ok, results} = JWE.decrypt_many(items, policy)
+
+      Enum.map(results, fn
+        {:ok, result} -> %{payload: hex(result.plaintext)}
+        {:error, error} -> "jose/#{error.layer}.#{error.reason}"
+      end)
+    end)
   end
 
   def release do
@@ -812,6 +877,12 @@ try do
 
         %{"operation" => "jwe_decrypt"} = input ->
           JoseExchange.decrypt(input)
+
+        %{"operation" => "jwe_decrypt_many"} = input ->
+          JoseExchange.decrypt_many(input)
+
+        %{"operation" => "derive"} = input ->
+          JoseExchange.derive(input)
 
         %{"operation" => "jwe_release"} ->
           JoseExchange.release()

@@ -23,7 +23,7 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
   assert.equal(kinds.idempotency!.length, 20);
   assert.equal(kinds.journal!.length, 18);
   const custodyReasons = ['issued_for_mismatch', 'digest_mismatch', 'key_fingerprint_unknown', 'gate_malformed_base', 'gate_coverage', 'gate_window', 'gate_denied',
-    'gate_unavailable', 'gate_mismatch', 'gate_spent', 'gate_store_failed', 'gate_unrecorded'];
+    'gate_unavailable', 'gate_mismatch', 'gate_spent', 'gate_store_failed', 'gate_unrecorded', 'unavailable'];
   const denials = ['key_denied', 'key_fingerprint_unknown'], recordReasons = ['not_accepted', 'invalid_record'];
   const joseRules = ['input.deadline_exceeded', 'input.unexpected_member', 'input.protected_mismatch', 'input.unexpected_payload', 'input.payload_mismatch', 'crypto.quorum_not_met'];
   const supplement = [
