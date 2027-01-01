@@ -6,7 +6,7 @@ defmodule Reciprocal do
   alias RequestSeal, as: S
   alias RequestSeal.{Custody, PublicKey, Message, Policy, Discovery, WebBotAuth}
   alias RequestSeal.Custody.Local
-  alias RequestSeal.JOSE.{JWS, JWE, Nested, KeyManagement}
+  alias RequestSeal.JOSE.JWS
   @components ~s[("@method" "@scheme" "@authority" "@path" "@query" "x-exchange")]
   def b(s), do: Base.url_decode64!(s, padding: false)
   def e(s), do: Base.url_encode64(s, padding: false)
@@ -25,7 +25,6 @@ defmodule Reciprocal do
   def selected(r) do
     case r["family"] do
     "jws" -> {:jws, r["algorithm"]}
-    "jwe" -> {:jwe, r["algorithm"]}
     _ -> r["algorithm"]
     end
   end
@@ -54,10 +53,6 @@ defmodule Reciprocal do
       secret = b(r["secret"])
       fn alg, bytes, signature -> S.Crypto.verify(alg, bytes, signature, {:hmac, secret}) end
     else v(PublicKey.import(r["jwk"], :jwk)) end
-  end
-  def jws_policy(r) do
-    k = verification_key(Map.put(r, "family", "jws"))
-    %{algorithms: [r["algorithm"]], timeout: 5000, key_resolver: fn _ -> {:ok, %{algorithm: r["algorithm"], key: k}} end}
   end
   def result({:ok, _}), do: %{"accepted" => true}
   def result({:error, error}), do: %{"accepted" => false, "rule" => rule(error)}
@@ -119,7 +114,7 @@ defmodule Reciprocal do
     %{"published" => true}
   end
   def dispatch(%{"op" => "selectors"}) do
-    %{"selectors" => %{"http" => S.Crypto.algorithms(), "jws" => RequestSeal.JOSE.Support.algorithms(:jws), "jwe" => RequestSeal.JOSE.Support.algorithms(:jwe), "encs" => RequestSeal.JOSE.Support.encryption()}}
+    %{"selectors" => %{"http" => S.Crypto.algorithms(), "jws" => RequestSeal.JOSE.Support.algorithms(:jws)}}
   end
   def dispatch(%{"op" => "directory.start"} = r) do
     [{:Certificate, cert, :not_encrypted}] = :public_key.pem_decode(b(r["cert"]))
@@ -170,48 +165,6 @@ defmodule Reciprocal do
         result(S.verify(message(r), policy, label: "sig"))
       end
     after if is_struct(k, RequestSeal.KeyHandle), do: Local.release(k) end
-  end
-  def dispatch(%{"op" => "prepare"} = r) do
-    if String.starts_with?(r["algorithm"], "RSA") do
-      {h, exported, _} = key(Map.put(r, "family", "jwe"))
-      Process.put({:recipient, r["id"]}, h)
-      Map.put(exported, "keyId", r["id"])
-    else
-      %{"secret" => e(:crypto.strong_rand_bytes(if(r["algorithm"] == "A128GCMKW", do: 16, else: 32)))}
-    end
-  end
-  def dispatch(%{"op" => "encrypt"} = r) do
-    recipient = cond do
-      String.starts_with?(r["algorithm"], "RSA") -> v(PublicKey.import(r["jwk"], :jwk))
-      r["algorithm"] == "dir" -> nil
-      true -> fn alg, cek -> KeyManagement.wrap(alg, cek, %{}, {:aes, b(r["secret"])}) end
-    end
-    # The JWE worker owns its fresh CEK. Provision direct custody through a local agent.
-    {:ok, direct} = Agent.start_link(fn -> nil end)
-    recipient = if r["algorithm"] == "dir", do: fn _, cek -> Agent.update(direct, fn _ -> cek end); {:ok, %{encrypted_key: "", header: %{}}} end, else: recipient
-    try do
-      header = [{"alg", r["algorithm"]}, {"enc", r["enc"]}] ++ if(r["family"] == "nested", do: [{"cty", "JWS"}], else: [])
-      token = v(JWE.encrypt(header, b(r["bytes"]), recipient))
-      secret = if r["algorithm"] == "dir", do: e(Agent.get(direct, & &1)), else: r["secret"]
-      Map.merge(%{"compact" => token}, if(secret, do: %{"secret" => secret}, else: %{}))
-    after Agent.stop(direct) end
-  end
-  def dispatch(%{"op" => "decrypt"} = r) do
-    h = if String.starts_with?(r["algorithm"], "RSA"), do: Process.get({:recipient, r["keyId"]})
-    resolver = if h, do: fn _ -> {:ok, %{algorithm: r["algorithm"], key: h}} end, else: fn _ -> {:ok, %{algorithm: r["algorithm"], unwrap: fn bytes, header -> KeyManagement.unwrap(r["algorithm"], bytes, header, {if(r["algorithm"] == "dir", do: :cek, else: :aes), b(r["secret"])}) end}} end
-    policy = %{algorithms: [r["algorithm"]], encryption: [r["enc"]], max_plaintext: 1048576, timeout: 5000, key_resolver: resolver}
-    try do
-      if r["family"] == "nested" do
-        case Nested.verify(r["compact"], policy, jws_policy(r |> Map.delete("secret") |> Map.put("algorithm", "EdDSA")), content_types: ["JWS"]) do
-          {:ok, x} -> payload({:ok, x.jws}, :payload)
-          error -> result(error)
-        end
-      else payload(JWE.decrypt(r["compact"], policy), :plaintext) end
-    after :ok end
-  end
-  def dispatch(%{"op" => "release"} = r) do
-    if h = Process.delete({:recipient, r["keyId"]}), do: Local.release(h)
-    %{"released" => true}
   end
   def dispatch(%{"op" => "claim"} = r) do
     {:ok, conn} = RequestSealReplayConnection.open()

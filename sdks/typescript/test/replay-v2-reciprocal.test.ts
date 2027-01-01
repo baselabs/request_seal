@@ -4,8 +4,10 @@ import {createHmac} from 'node:crypto';
 import {resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {readFile} from 'node:fs/promises';
-import {Claim, Custody, DiscoverySource, Fingerprint, Gate, Idempotency, JWS, Journal, Message, Policy, Profile, PublicKey, Quorum, Replay, VerificationRecord, WebBotAuth, buildSignatureBase, ok, ruleId, sign, verify, verifyQuorum, withDeadline, type JwsQuorumResult, type JwsResult, type KeyHandle, type Message as HttpMessage, type ReplayClaim, type ReplayStore, type Result} from '../src/index.ts';
+import {Claim, Custody, DiscoverySource, Fingerprint, Gate, Idempotency, JWE, JWS, Journal, Message, Nested, Policy, Profile, PublicKey, Quorum, Replay, VerificationRecord, WebBotAuth, buildSignatureBase, ok, ruleId, sign, verify, verifyQuorum, withDeadline, type JwsQuorumResult, type JwsResult, type KeyHandle, type Message as HttpMessage, type ReplayClaim, type ReplayStore, type Result} from '../src/index.ts';
 import * as responses from '../src/idempotency/postgres.ts';
+import {JWE_ALGORITHMS, JWE_ENCRYPTION_ALGORITHMS} from '../src/crypto/algorithm.ts';
+import {ENCRYPTION} from '../src/jose/support.ts';
 import * as journals from '../src/journal/postgres.ts';
 import {importRecordKey} from '../src/public_key.ts';
 import {createStore, ddl, ddlIndex} from '../src/replay/postgres.ts';
@@ -16,6 +18,7 @@ import {peer as httpsPeer} from './support/discovery-peer.ts';
 import {requireHex, spawnPeer} from './support/peer-process.ts';
 import {databaseClock, untilClock, waitingOnLock} from './support/postgres.ts';
 import {b64, flipped, segment, signed as tokenOf, signer as tokenSigner, unb64} from './support/jose-tokens.ts';
+import {jweMembers, jwsMembers} from './support/jose-policy.ts';
 import * as state from './support/stored-state.ts';
 import {digestKey, framedKey, join, lp, nonce as nonceIdentity, operationDigest, operationFramed, principal, principals, salted, text} from './support/replay-frames.ts';
 
@@ -826,6 +829,81 @@ test('embedded keys, detached payloads and JWS quorums agree between TypeScript 
       else if (form === 'detached') assert.equal(await both(issued, flipped(payload)), 'jose/crypto.invalid_signature');
       else assert.equal(await both({...issued, tokens: [token, token]}, payload), 'jose/crypto.quorum_not_met');
     }
+    child.end();
+    assert.equal(await child.waitExit(5000), 0);
+  } catch (error) {bodyFailed = true; throw error;}
+  finally {await cleanupReplay({...(peer ? {peer} : {}), control, claimant, db, table, bodyFailed});}
+});
+
+test('every encryption algorithm opens in both directions between TypeScript and Elixir 2.0.0', {timeout: 120000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
+  const url = process.env.REQUESTSEAL_REPLAY_PG_URL;
+  assert.ok(url, 'The reciprocal qualification job requires PostgreSQL');
+  const {pool} = await import('../interop/replay/pg.mjs');
+  const db = pool(url), table = 'jwe_v2_' + crypto.randomUUID().replaceAll('-', '');
+  const control = await db.connect(), claimant = await db.connect();
+  let peer: ReturnType<typeof spawnPeer> | undefined;
+  let bodyFailed = false;
+  try {
+    await requireHex({cwd, signal: t.signal});
+    const child = spawnPeer('mix', ['run', '--no-compile', '--no-deps-check', 'exchange.exs', table, 'elixir'], {cwd, signal: t.signal});
+    peer = child;
+    await child.waitLine(line => line === 'READY=2.0.0', 15000);
+    const send = async (request: Record<string, unknown>): Promise<unknown> => {
+      const answer = child.waitLine(line => line.startsWith('RESULT='), 10000);
+      child.write(JSON.stringify(request) + '\n');
+      return JSON.parse((await answer).slice('RESULT='.length));
+    };
+    const selectors = await send({operation: 'jwe_selectors'}) as Record<'decrypt' | 'encrypt' | 'encryption', string[]>;
+    assert.deepEqual(selectors.decrypt.toSorted(), JWE_ALGORITHMS.toSorted());
+    assert.deepEqual(selectors.encrypt.toSorted(), JWE_ENCRYPTION_ALGORITHMS.toSorted());
+    assert.deepEqual(selectors.encryption.toSorted(), ENCRYPTION.toSorted());
+
+    type Exchange = Readonly<{algorithm: string; encryption: string; curve?: string; members?: readonly (readonly [string, string])[]; nested?: boolean}>;
+    const payload = new Uint8Array([0, 255, 128, ...new TextEncoder().encode('{"édition":1}')]);
+    const exchange = async (sender: 'typescript' | 'elixir', {algorithm, encryption, curve, members = [], nested = false}: Exchange) => {
+      const label = [sender, algorithm, encryption, curve, nested ? 'nested' : ''].join(' ');
+      const header = [['alg', algorithm], ['enc', encryption], ...members, ...(nested ? [['cty', 'JWS']] : [])];
+      const shared = algorithm === 'A128KW' || algorithm === 'A256KW' ? crypto.getRandomValues(new Uint8Array(algorithm === 'A128KW' ? 16 : 32)) : undefined;
+      const author = tokenSigner(), content = nested ? new TextEncoder().encode(tokenOf(author, {alg: 'EdDSA', kid: 'first'}, payload)) : payload;
+      // The receiver makes the key. An AES key is shared, so each library puts it in its own custody.
+      const receives = sender === 'elixir', owned = receives || shared
+        ? value(shared ? await Custody.local({jwe: algorithm}, {aes: shared}) : await Custody.generate({jwe: algorithm}, curve ? {curve} : {bits: 2048, timeoutMs: 30000}))
+        : undefined;
+      try {
+        const published = shared ? {aes: hex(shared)} : owned ? value(value(await owned.publicKey()).jwk()) : await send({operation: 'jwe_recipient', algorithm, curve});
+        const token = receives
+          ? await send({operation: 'jwe_encrypt', header, payload: hex(content), key: published})
+          : value(await JWE.encrypt(header, content, shared ? owned : value(await PublicKey.import(published))));
+        assert.equal(typeof token, 'string', label);
+        const open = async (compact: string): Promise<unknown> => {
+          if (!receives) return send({operation: 'jwe_decrypt', algorithm, encryption, token: compact, ...(shared ? {key: published} : {}), ...(nested ? {signer: author.jwk} : {})});
+          const jwe = {algorithms: [algorithm], encryption: [encryption], max_plaintext: 1024, timeout: 5000, ...jweMembers('cty'), key_resolver: () => ok({algorithm, key: owned})};
+          if (!nested) {
+            const result = await JWE.decrypt(compact, jwe);
+            return result.ok ? {payload: hex(result.value.plaintext)} : ruleId(result.error);
+          }
+          const key = value(await PublicKey.import(author.jwk));
+          const jws = {algorithms: ['EdDSA'], timeout: 5000, ...jwsMembers('kid'), key_resolver: () => ok({algorithm: 'EdDSA', key})};
+          const result = await Nested.decrypt(compact, {jwe, jws}, {content_types: ['JWS']});
+          return result.ok ? {payload: hex(result.value.jws.payload)} : ruleId(result.error);
+        };
+        assert.deepEqual(await open(String(token)), {payload: hex(payload)}, label);
+        assert.equal(await open(segment(String(token), 4, b64(flipped(unb64(String(token).split('.')[4]!))))), 'jose/crypto.decryption_failed', label);
+        if (!receives && !shared) assert.equal(await send({operation: 'jwe_release'}), true);
+      } finally {await owned?.release();}
+    };
+    let pairs = 0;
+    for (const sender of ['typescript', 'elixir'] as const) {
+      for (const algorithm of JWE_ENCRYPTION_ALGORITHMS) for (const encryption of ENCRYPTION)
+        for (const curve of algorithm.startsWith('ECDH') ? ['P-256', 'P-384', 'X25519'] : [undefined]) {
+          await exchange(sender, {algorithm, encryption, ...(curve ? {curve} : {})});
+          pairs++;
+        }
+      await exchange(sender, {algorithm: 'ECDH-ES+A256KW', encryption: 'A256GCM', curve: 'X25519', members: [['apu', b64('Alice')], ['apv', b64('Bob')]]});
+      await exchange(sender, {algorithm: 'ECDH-ES', encryption: 'A128GCM', curve: 'P-256', members: [['apu', b64('Alice')]]});
+      await exchange(sender, {algorithm: 'ECDH-ES', encryption: 'A256GCM', curve: 'P-384', nested: true});
+    }
+    assert.equal(pairs, 2 * (4 + 4 + 18), 'each algorithm, content cipher and curve in both directions');
     child.end();
     assert.equal(await child.waitExit(5000), 0);
   } catch (error) {bodyFailed = true; throw error;}

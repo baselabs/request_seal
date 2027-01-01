@@ -537,7 +537,94 @@ end
 
 defmodule JoseExchange do
   alias RequestSeal.{Custody, PublicKey}
-  alias RequestSeal.JOSE.JWS
+  alias RequestSeal.JOSE.{JWE, JWS, Nested, Support}
+
+  def selectors,
+    do: %{
+      decrypt: Support.algorithms(:jwe),
+      encrypt: Support.algorithms(:jwe_encrypt),
+      encryption: Support.encryption()
+    }
+
+  # RFC 7516 compact encryption. The private key stays here, and the answer is its public half.
+  def recipient(%{"algorithm" => algorithm} = input) do
+    {:ok, handle} = Custody.Local.new({:jwe, algorithm}, private(input))
+    Process.put(:recipient, handle)
+    {:ok, key} = Custody.public_key(handle)
+    {:ok, jwk} = PublicKey.export(key, :jwk)
+    jwk
+  end
+
+  defp private(%{"curve" => "X25519"}) do
+    {_, scalar} = :crypto.generate_key(:ecdh, :x25519)
+    {:x25519, scalar}
+  end
+
+  defp private(%{"curve" => curve}) do
+    native = %{"P-256" => :secp256r1, "P-384" => :secp384r1}
+    {_, scalar} = :crypto.generate_key(:ecdh, Map.fetch!(native, curve))
+    {:ec, curve, scalar}
+  end
+
+  defp private(_), do: {:rsa, :public_key.generate_key({:rsa, 2048, 65_537})}
+
+  def encrypt(%{"header" => header, "payload" => payload, "key" => key}) do
+    header = Enum.map(header, &List.to_tuple/1)
+    {"alg", algorithm} = List.keyfind(header, "alg", 0)
+
+    with_key(key, algorithm, fn recipient ->
+      {:ok, token} = JWE.encrypt(header, unhex(payload), recipient)
+      token
+    end)
+  end
+
+  # A shared AES key arrives with the request. Any other key is the last one that `recipient/1` made.
+  def decrypt(%{"algorithm" => algorithm, "encryption" => encryption, "token" => token} = input) do
+    with_key(input["key"] || :recipient, algorithm, fn handle ->
+      policy = %{
+        algorithms: [algorithm],
+        encryption: [encryption],
+        max_plaintext: 1_024,
+        timeout: 5_000,
+        resolve_timeout: 2_000,
+        unwrap_timeout: 2_000,
+        protected: %{expected: %{}, permitted: ["cty"]},
+        key_resolver: fn _ -> {:ok, %{algorithm: algorithm, key: handle}} end
+      }
+
+      case opened(token, policy, input["signer"]) do
+        {:ok, %{jws: inner}} -> %{payload: hex(inner.payload)}
+        {:ok, result} -> %{payload: hex(result.plaintext)}
+        {:error, error} -> "jose/#{error.layer}.#{error.reason}"
+      end
+    end)
+  end
+
+  defp opened(token, policy, nil), do: JWE.decrypt(token, policy)
+
+  defp opened(token, policy, signer) do
+    key = public(signer)
+    resolver = fn _ -> {:ok, %{algorithm: "EdDSA", key: key}} end
+    Nested.verify(token, policy, policy(:refuse, ["kid"], resolver), content_types: ["JWS"])
+  end
+
+  defp with_key(:recipient, _, operation), do: operation.(Process.get(:recipient))
+  defp with_key(%{"kty" => _} = jwk, _, operation), do: operation.(public(jwk))
+
+  defp with_key(%{"aes" => secret}, algorithm, operation) do
+    {:ok, handle} = Custody.Local.new({:jwe, algorithm}, {:aes, unhex(secret)})
+
+    try do
+      operation.(handle)
+    after
+      :ok = Custody.release(handle)
+    end
+  end
+
+  def release do
+    :ok = Custody.release(Process.delete(:recipient))
+    true
+  end
 
   # RFC 7515 compact signatures with new keys. The answer holds public keys and tokens only.
   def sign(%{"form" => form, "payload" => payload}) do
@@ -713,6 +800,21 @@ try do
 
         %{"operation" => "jose_verify"} = input ->
           JoseExchange.verify(input)
+
+        %{"operation" => "jwe_selectors"} ->
+          JoseExchange.selectors()
+
+        %{"operation" => "jwe_recipient"} = input ->
+          JoseExchange.recipient(input)
+
+        %{"operation" => "jwe_encrypt"} = input ->
+          JoseExchange.encrypt(input)
+
+        %{"operation" => "jwe_decrypt"} = input ->
+          JoseExchange.decrypt(input)
+
+        %{"operation" => "jwe_release"} ->
+          JoseExchange.release()
 
         %{"operation" => "state_tables"} ->
           StoredExchange.create(conn, state_tables)

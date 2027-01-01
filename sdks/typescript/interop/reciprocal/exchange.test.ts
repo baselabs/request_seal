@@ -10,17 +10,16 @@ import {peer} from '../../test/support/discovery-peer.ts';
 import {ddl} from '../../src/replay/postgres.ts';
 import {pool} from '../replay/pg.mjs';
 import {algorithms as httpAlgorithms} from '../../src/crypto/algorithm.ts';
-import {JWS_ALGORITHMS, JWE_ALGORITHMS, ENCRYPTION} from '../../src/jose/support.ts';
+import {JWS_ALGORITHMS} from '../../src/jose/support.ts';
 import {publicRecord, assertRejection, cleanupDatabase} from './records.ts';
 
 process.chdir(resolve(dirname(fileURLToPath(import.meta.url)), '../..'));
 const registry = httpAlgorithms(); assert.ok(registry.ok);
 const http = registry.value;
 const jws = JWS_ALGORITHMS;
-const jwe = JWE_ALGORITHMS;
-const encs = ENCRYPTION;
 const webBotAlgorithms = [...http.filter(algorithm => algorithm !== 'hmac-sha256'), ...jws.filter(algorithm => algorithm !== 'HS256').map(algorithm => 'jws:' + algorithm)];
-const families = ['rfc9421', 'jws', 'jwe', 'nested', 'web_bot_auth', 'replay'];
+// Encrypted messages are exchanged with Elixir 2.0.0 in `test/replay-v2-reciprocal.test.ts`.
+const families = ['rfc9421', 'jws', 'web_bot_auth', 'replay'];
 const rounds = 32;
 const cache = resolve('interop/reciprocal/.cache');
 const rows: {family: string; direction: string; rounds: number; cases: number; rejections: number; disagreements: number}[] = [];
@@ -32,14 +31,14 @@ function bytes(seed: number, length: number) {
 }
 function base(family: string, algorithm: string, round: number): Request {
   const seed = 942100 + round;
-  return {id: '', op: '', family, algorithm, enc: '', bytes: bytes(seed, 1 + round * 7), method: round % 2 ? 'POST' : 'GET', url: `https://exchange.example/r${round}/%2F?value=${seed}&value=%20`, now: String(Math.floor(Date.now() / 1000)), nonce: bytes(seed + 7515, 32), fields: [['x-exchange', Buffer.from(`round=${round}; seed=${seed}`).toString('base64url')]]};
+  return {id: '', op: '', family, algorithm, bytes: bytes(seed, 1 + round * 7), method: round % 2 ? 'POST' : 'GET', url: `https://exchange.example/r${round}/%2F?value=${seed}&value=%20`, now: String(Math.floor(Date.now() / 1000)), nonce: bytes(seed + 7515, 32), fields: [['x-exchange', Buffer.from(`round=${round}; seed=${seed}`).toString('base64url')]]};
 }
 function tamper(compact: string, segment: number) {
   const parts = compact.split('.'), raw = Buffer.from(parts[segment]!, 'base64url'); raw[0]! ^= 1; parts[segment] = raw.toString('base64url'); return parts.join('.');
 }
-type Response = {id: string; accepted?: boolean; bytes?: string; fields?: [string, string][]; compact?: string; jwk?: webcrypto.JsonWebKey; secret?: string; keyId?: string; location?: string; ca?: string; proof?: string; rule?: string; claim?: string; released?: boolean; selectors?: {http: string[]; jws: string[]; jwe: string[]; encs: string[]}};
+type Response = {id: string; accepted?: boolean; bytes?: string; fields?: [string, string][]; compact?: string; jwk?: webcrypto.JsonWebKey; secret?: string; location?: string; ca?: string; proof?: string; rule?: string; claim?: string; selectors?: {http: string[]; jws: string[]}};
 
-test('fresh independently generated envelopes agree in both directions for every supported selector', {timeout: 900000}, async t => {
+test('fresh independently generated signatures agree in both directions for every supported selector', {timeout: 900000}, async t => {
   assert.ok(process.env.REQUESTSEAL_REPLAY_PG_URL, 'REQUESTSEAL_REPLAY_PG_URL is required for the full reciprocal exchange');
   await mkdir(cache, {recursive: true});
   await writeFile(resolve(cache, 'exchange.jsonl'), '');
@@ -75,7 +74,7 @@ test('fresh independently generated envelopes agree in both directions for every
       try {return (JSON.parse(line) as {ready?: boolean}).ready === true;} catch {return false;}
     }, 20000);
     const peerSelectors = await call(ex, base('rfc9421', http[0]!, 0), {op: 'selectors'});
-    for (const [name, values] of Object.entries({http, jws, jwe, encs})) assert.deepEqual(peerSelectors.selectors?.[name as keyof NonNullable<Response['selectors']>]?.toSorted(), values.toSorted(), name + ' registry parity');
+    for (const [name, values] of Object.entries({http, jws})) assert.deepEqual(peerSelectors.selectors?.[name as keyof NonNullable<Response['selectors']>]?.toSorted(), values.toSorted(), name + ' registry parity');
     const definition = ddl(table); assert.ok(definition.ok); await db.query(definition.value);
     const tsDirectory = await call(ts, base('web_bot_auth', 'ed25519', 0), {op: 'directory.start'});
     // Reuse the existing TLS certificate helper; the reverse publisher itself runs in OTP SSL.
@@ -88,38 +87,13 @@ test('fresh independently generated envelopes agree in both directions for every
     for (const family of families) for (const [sender, receiver, direction, directory] of [[ts, ex, 'typescript → elixir', tsDirectory], [ex, ts, 'elixir → typescript', exDirectory]] as const) {
       const row = {family, direction, rounds: 0, cases: 0, rejections: 0, disagreements: 0}; rows.push(row);
       for (let round = 0; round < rounds; round++) {
-        const algorithms = family === 'rfc9421' ? http : family === 'jws' ? jws : ['jwe', 'nested'].includes(family) ? jwe : family === 'web_bot_auth' ? webBotAlgorithms : ['ed25519'];
+        const algorithms = family === 'rfc9421' ? http : family === 'jws' ? jws : family === 'web_bot_auth' ? webBotAlgorithms : ['ed25519'];
         for (const algorithm of algorithms) {
           const r = base(family, algorithm, round);
           if (family === 'replay') {
             const claim = {...r, op: 'claim', table, namespace: bytes(751600, 16), nonce: `${direction}-${round}-${table}`, retainUntil: '253402300799'};
             const first = await call(sender, claim), second = await call(receiver, claim);
             check(first.claim === 'claimed' && second.claim === 'already_claimed', row, 'replay/atomic.claim', claim, first, second); row.cases++; continue;
-          }
-          if (family === 'jwe' || family === 'nested') {
-            for (const enc of encs) {
-              const request = {...r, enc};
-              const recipient: Partial<Response> = algorithm === 'dir' ? {} : await call(receiver, request, {op: 'prepare', family: 'jwe'});
-              let plaintext = r.bytes, inner: Response = {} as Response;
-              if (family === 'nested') {inner = await call(sender, {...r, family: 'jws', algorithm: 'EdDSA', op: 'sign'}); assert.ok(inner.compact, JSON.stringify(inner)); plaintext = Buffer.from(inner.compact).toString('base64url');}
-              const encrypted = await call(sender, request, {...recipient, op: 'encrypt', bytes: plaintext});
-              check(typeof encrypted.compact === 'string', row, 'jose/encryption.output', request, recipient, encrypted);
-              const decrypt = {...request, ...recipient, ...encrypted, ...(family === 'nested' ? {jwk: inner.jwk} : {}), op: 'decrypt'};
-              const decrypted = await call(receiver, decrypt as Request);
-              check(decrypted.accepted === true && decrypted.bytes === r.bytes, row, 'jose/crypto.authenticated_plaintext', decrypt, encrypted, decrypted); row.cases++;
-              const bad = await call(receiver, decrypt as Request, {compact: tamper(encrypted.compact!, 4)});
-              assertRejection(bad, 'jose/crypto.decryption_failed');
-              check(bad.accepted === false, row, 'jose/crypto.decryption_failed', decrypt, encrypted, bad); row.rejections++;
-              if (family === 'nested') {
-                const wrongInner = tamper(inner.compact!, 2);
-                const wrongOuter = await call(sender, request, {...recipient, op: 'encrypt', bytes: Buffer.from(wrongInner).toString('base64url')});
-                const rejected = await call(receiver, decrypt as Request, {...wrongOuter, op: 'decrypt'});
-                assertRejection(rejected, 'jose/crypto.invalid_signature');
-                check(rejected.accepted === false, row, 'jose/crypto.inner_signature_required', wrongInner, wrongOuter, rejected); row.rejections++;
-              }
-              if (recipient.keyId) {const release = await call(receiver, request, {op: 'release', keyId: recipient.keyId}); assert.ok(release.released === true, 'recipient release succeeds');}
-            }
-            continue;
           }
           const request = {...r, ...(family === 'web_bot_auth' ? {location: directory.location, ca: directory.ca} : {})};
           const signed = await call(sender, request as Request, {op: 'sign'});

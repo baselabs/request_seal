@@ -33,5 +33,5 @@ export async function reciprocalPeers(signal: AbortSignal) {
 }
 
 export function reciprocalRequest(family: string, algorithm: string) {
-  return {family, algorithm, enc: 'A128GCM', bytes: Buffer.from(crypto.getRandomValues(new Uint8Array(48))).toString('base64url'), method: 'POST', url: 'https://exchange.example/%2F?a=%20', now: String(Math.floor(Date.now() / 1000)), nonce: crypto.randomUUID(), fields: [['x-exchange', Buffer.from('real exchange').toString('base64url')]]};
+  return {family, algorithm, bytes: Buffer.from(crypto.getRandomValues(new Uint8Array(48))).toString('base64url'), method: 'POST', url: 'https://exchange.example/%2F?a=%20', now: String(Math.floor(Date.now() / 1000)), nonce: crypto.randomUUID(), fields: [['x-exchange', Buffer.from('real exchange').toString('base64url')]]};
 }
