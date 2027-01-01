@@ -32,6 +32,7 @@
 - After a 304 response, the lifetime of a cached key set counts from the request, so the set can expire a few seconds earlier. A CIMD key set records the time of its nested JWKS response as `fetchedAt`.
 - Removing a key that signed a cached directory also withdraws the keys that its signature proved.
 - PostgreSQL replay stores use a permanent cutoff row shared with RequestSeal for Elixir 2.0.0. Stop legacy writers and sweepers, migrate existing tables with `cutoffDdl`, and return the number of rows selected by follow-up reads from your autocommit `Query` function. [Migration steps](docs/guides/replay-protection.md#migrate-an-existing-postgresql-table)
+- PostgreSQL replay stores report `store_timeout` when a server `lock_timeout` ends a statement (SQLSTATE `55P03`), as RequestSeal for Elixir does. This was `store_failed`.
 - Memory stores refuse retention ends at or below any successful sweep, including a sweep that removed zero claims. Use a fresh authenticated request with a retention end later than the cutoff.
 - `parseSignatureBase` checks covered values and their compatibility and reports `signature_base/malformed` for invalid wire input. Update matches for the previous parse reason. Oversized inputs still return `signature_base/limit`.
 - `Policy.replay` and `WebBotAuthPolicy.replay` are a union of the callback policy and `ReplayKeyPolicy`. If you read a branded policy's `commitment`, check `"commitment" in policy.replay` first. Existing callback policies keep their keys, facts, and retention.

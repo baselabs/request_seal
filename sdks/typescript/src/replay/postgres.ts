@@ -1,9 +1,11 @@
 import { snapshotOptions } from '../brand.ts';
 import { remainingMs, type Context } from '../context.ts';
 import { CLOCK_MAX_SECONDS } from '../constants.ts';
-import { replayError, type ReplayError } from '../errors/types.ts';
+import { replayError } from '../errors/types.ts';
+import { queryFailure } from '../postgres.ts';
 import { ok, err, type Result } from '../result.ts';
 import type { ReplayStore } from '../replay-port.ts';
+import { storeReasons } from '../store-port.ts';
 import { claimRow, isReplayClaim, validSeconds } from './claim.ts';
 import { registerStore, storeOperation } from './store.ts';
 /** Caller-owned READ COMMITTED autocommit query returning the affected or selected row count. */
@@ -38,25 +40,6 @@ VALUES (''::bytea, ''::bytea, ${sweptThrough})
 ON CONFLICT (namespace, key) DO UPDATE
   SET retain_until = GREATEST(replay.retain_until, EXCLUDED.retain_until)`);
 }
-function failure(error: unknown, context: Context): ReplayError {
-  if (remainingMs(context) <= 0) return replayError('store_timeout');
-  try {
-    if (error !== null && typeof error === 'object') {
-      const code: unknown = Reflect.get(error, 'code'), name: unknown = Reflect.get(error, 'name');
-      if (name === 'AbortError' || code === 'ABORT_ERR' || code === 'ETIMEDOUT' || code === '57014') return replayError('store_timeout');
-      if (typeof code === 'string') {
-        const syscall: unknown = Reflect.get(error, 'syscall');
-        if (code === 'ECONNREFUSED' || code === 'ENOTFOUND' ||
-            (syscall === 'connect' && ['EHOSTUNREACH', 'ENETUNREACH'].includes(code))) return replayError('store_unavailable');
-        if (typeof Reflect.get(error, 'severity') === 'string' &&
-            /^[0-9A-Z]{5}$/.test(code) && !code.startsWith('08') &&
-            !['57P01', '57P02', '57P03', '53300'].includes(code)) return replayError('store_failed');
-      }
-    }
-  } catch { /* Backend diagnostics never escape. */ }
-  // The caller-owned query may have reached its autocommit point.
-  return replayError('store_indeterminate');
-}
 /** No database, pool, transaction, or timer starts here. Late commits remain indeterminate. */
 export function createStore(options: unknown): Result<ReplayStore> {
   try {
@@ -69,7 +52,7 @@ export function createStore(options: unknown): Result<ReplayStore> {
         if (remaining <= 0) return err(replayError('store_timeout'));
         const count = await query(sql, params, Object.freeze({signal: context.signal, remainingMs: remaining}));
         return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? ok(count) : err(replayError('store_failed'));
-      } catch (e) {return err(failure(e, context));}
+      } catch (e) {return err(replayError(storeReasons[queryFailure(e, context)]));}
     };
     // READ COMMITTED rechecks a waiting FOR SHARE against the committed cutoff row.
     // https://www.postgresql.org/docs/current/transaction-iso.html#XACT-READ-COMMITTED

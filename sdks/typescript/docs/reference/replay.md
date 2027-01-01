@@ -306,8 +306,8 @@ Error diagnostics vary per driver. The adapter reports `store_unavailable` for
 connect syscall. These results confirm that the call wrote nothing. A lost query
 result reports `store_indeterminate`. A driver read timeout without an error code
 before the Context deadline also reports `store_indeterminate`. An expired
-deadline, `AbortError`, `ABORT_ERR`, `ETIMEDOUT`, or SQLSTATE `57014` reports
-`store_timeout`. Other server rejections, including `55P03`, report
+deadline, `AbortError`, `ABORT_ERR`, `ETIMEDOUT`, or SQLSTATE `57014` or `55P03`
+(a `lock_timeout`) reports `store_timeout`. Other server rejections report
 `store_failed`. All these errors are nonretryable and contain only bounded reasons.
 
 `ddlIndex(table)` indexes retention for claims only. `cutoffDdl(table, sweptThrough)`

@@ -174,6 +174,27 @@ async function waitingOnLock(pool: Pool, prefix: string): Promise<number> {
   throw new Error('Expected a live PostgreSQL lock waiter');
 }
 
+test('a server lock timeout is a store timeout', live, async t => {
+  await database(t, async (a,b,table,pg) => {
+    const session = await a.connect(), holder = await b.connect();
+    try {
+      await session.query("SET lock_timeout = '100ms'");
+      await holder.query('BEGIN');
+      await holder.query(`LOCK TABLE "${table}" IN ACCESS EXCLUSIVE MODE`);
+      const codes: unknown[] = [];
+      const store = value(pg.createStore({table, query: async (sql: string, params: readonly string[]) => {
+        try {return (await session.query(sql, params)).rowCount;}
+        catch (error) {codes.push((error as {code?: unknown}).code); throw error;}
+      }}));
+      const result = await store.claim(claim(), context());
+      assert.deepEqual(codes, ['55P03']);
+      assert.deepEqual(result.error, {kind: 'replay', reason: 'store_timeout', retryable: false});
+    } finally {
+      try {await holder.query('ROLLBACK');} finally {holder.release(); await session.query('RESET lock_timeout'); session.release();}
+    }
+  });
+});
+
 test('cutoff advances with zero deletions and refuses claims at or below it', live, async t => {
   await database(t, async (a,_b,table,pg,query) => {
     const store = value(pg.createStore({table, query: query(a)}));
