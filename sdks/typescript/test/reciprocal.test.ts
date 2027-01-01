@@ -6,22 +6,22 @@ import {CORPUS_PIN} from '../src/constants.ts';
 import {readToolchain} from './support/toolchain.ts';
 
 test('the corpus and public errors identify the Elixir 2.0.0 reference', () => {
-  assert.ok(existsSync('interop/elixir/mix.exs'), 'published reciprocal peer workspace exists');
-  const project = readFileSync('interop/elixir/mix.exs', 'utf8');
   const fixture = JSON.parse(readFileSync('test/fixtures/elixir-reasons-77ba2b1.json', 'utf8')) as Record<string, unknown>;
   assert.equal(ELIXIR_ERROR_PIN, '77ba2b1f9affd7d58eeb95856279fc0396afc2c3');
   assert.equal(ELIXIR_ERROR_PIN, CORPUS_PIN.commit);
   assert.ok(JSON.stringify(fixture).includes(ELIXIR_ERROR_PIN));
-  assert.match(project, /\{:request_seal, "== 1\.0\.0"\}/);
   assert.equal(CORPUS_PIN.tag, 'baselabs_request_seal-v2.0.0');
-  assert.match(readFileSync('docs/reference/reciprocity.md', 'utf8'), /request_seal == 1\.0\.0/);
+  assert.match(readFileSync('docs/reference/reciprocity.md', 'utf8'), /request_seal == 2\.0\.1/);
 });
 
 test('the reciprocal job requires the published peer before candidate qualification', () => {
   const ci = readFileSync('../../.github/workflows/ci.yml', 'utf8');
   assert.match(ci, /^  ts-reciprocal:\n/m, 'CI exposes the reciprocal check');
   const job = ci.slice(ci.indexOf('  ts-reciprocal:'), ci.indexOf('  qualified:'));
-  assert.match(job, /mix deps.get --check-locked/);
+  for (const workspace of ['elixir', 'replay-v2'])
+    assert.ok(job.includes(`working-directory: sdks/typescript/interop/${workspace}\n`));
+  assert.doesNotMatch(job, /working-directory: sdks\/typescript\/interop\/replay\n/);
+  assert.equal((job.match(/mix deps\.get --check-locked/g) ?? []).length, 2);
   assert.match(job, /npm run exchange/);
   assert.match(job, /elixir-version: \$\{\{ needs\.gate\.outputs\.elixir \}\}\n\s+otp-version: \$\{\{ needs\.gate\.outputs\.otp \}\}\n\s+version-type: strict/);
   assert.match(ci, /needs: \[.*ts-reciprocal\]/);
@@ -30,21 +30,21 @@ test('the reciprocal job requires the published peer before candidate qualificat
 
 test('published peers have exact release pins and every CI setup uses the same toolchain', () => {
   const versions = readToolchain();
-  for (const folder of ['interop/elixir', 'interop/replay']) {
+  for (const path of ['claim.exs', 'mix.exs', 'mix.lock'])
+    assert.equal(existsSync('interop/replay/' + path), false, 'the legacy workspace has been retired');
+  const locks: string[] = [];
+  for (const folder of ['interop/elixir', 'interop/replay-v2']) {
     const project = readFileSync(folder + '/mix.exs', 'utf8');
     assert.match(project, /elixir: "~> 1\.20\.0"/);
-    assert.match(project, /\{:request_seal, "== 1\.0\.0"\}/);
-    const pin = readFileSync(folder + '/mix.lock', 'utf8').split('\n').find(line => line.startsWith('  "request_seal":'));
+    assert.match(project, /\{:request_seal, "== 2\.0\.1"\}/);
+    const lock = readFileSync(folder + '/mix.lock', 'utf8');
+    locks.push(lock);
+    const pin = lock.split('\n').find(line => line.startsWith('  "request_seal":'));
     assert.ok(pin);
-    assert.match(pin, /:request_seal, "1.0.0", "7fc147859ad0d070a4da5b17ff3599476dd8bda80ca1b5120ee7ea1363ec73c9"/);
-    assert.match(pin, /"hexpm", "b2c9746349be720d7052d209b697a62829e1c2dd89467562633a2f60d9c56285"/);
+    assert.match(pin, /:request_seal, "2\.0\.1", "[a-f0-9]{64}"/);
+    assert.match(pin, /"hexpm", "[a-f0-9]{64}"/);
   }
-  const newerProject = readFileSync('interop/replay-v2/mix.exs', 'utf8');
-  assert.match(newerProject, /elixir: "~> 1\.20\.0"/);
-  assert.match(newerProject, /\{:request_seal, "== 2\.0\.0"\}/);
-  const newerLock = readFileSync('interop/replay-v2/mix.lock', 'utf8');
-  assert.match(newerLock, /:request_seal, "2.0.0", "fa2b368deb5e30fcd45d678ca5980c9da9f38dbfa445ffce0abd2d3b10f5942e"/);
-  assert.match(newerLock, /"hexpm", "df2cb240e5fbd05810c8e01b650b1d51851b87dd64ffad7a204662ee49de7012"/);
+  assert.equal(locks[0], locks[1], 'both peers use the same locked release and transitive dependencies');
   const ci = readFileSync('../../.github/workflows/ci.yml', 'utf8');
   const sdkJobs = ci.slice(ci.indexOf('  ts-node:'), ci.indexOf('  qualified:'));
   const setups = [...sdkJobs.matchAll(/uses: erlef\/setup-beam@[^\n]+\n\s+with:\n\s+elixir-version: \$\{\{ needs\.gate\.outputs\.elixir \}\}\n\s+otp-version: \$\{\{ needs\.gate\.outputs\.otp \}\}\n\s+version-type: strict/g)];

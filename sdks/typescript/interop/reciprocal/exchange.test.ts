@@ -18,7 +18,7 @@ const registry = httpAlgorithms(); assert.ok(registry.ok);
 const http = registry.value;
 const jws = JWS_ALGORITHMS;
 const webBotAlgorithms = [...http.filter(algorithm => algorithm !== 'hmac-sha256'), ...jws.filter(algorithm => algorithm !== 'HS256').map(algorithm => 'jws:' + algorithm)];
-// Encrypted messages are exchanged with Elixir 2.0.0 in `test/replay-v2-reciprocal.test.ts`.
+// Encrypted messages are exchanged with Elixir 2.0.1 in `test/replay-v2-reciprocal.test.ts`.
 const families = ['rfc9421', 'jws', 'web_bot_auth', 'replay'];
 const rounds = 32;
 const cache = resolve('interop/reciprocal/.cache');
@@ -65,14 +65,19 @@ test('fresh independently generated signatures agree in both directions for ever
   const check = (condition: boolean, row: typeof rows[number], rule: string, request: unknown, sender: unknown, receiver: unknown) => {
     if (!condition) {
       row.disagreements++;
-      console.error(JSON.stringify({rule, request, sender_bytes: sender, receiver_bytes: receiver}));
+      console.error(JSON.stringify(publicRecord({rule, request, sender_bytes: sender, receiver_bytes: receiver})));
     }
     assert.ok(condition, rule + ': both sides must agree');
   };
   try {
-    for (const p of [ts, ex]) await p.waitLine(line => {
-      try {return (JSON.parse(line) as {ready?: boolean}).ready === true;} catch {return false;}
-    }, 20000);
+    for (const [p, language] of [[ts, 'typescript'], [ex, 'elixir']] as const) {
+      const ready = await p.waitLine(line => {
+        try {return (JSON.parse(line) as {ready?: boolean}).ready === true;} catch {return false;}
+      }, 20000);
+      assert.deepEqual(JSON.parse(ready), language === 'elixir'
+        ? {ready: true, language, version: '2.0.1'}
+        : {ready: true, language});
+    }
     const peerSelectors = await call(ex, base('rfc9421', http[0]!, 0), {op: 'selectors'});
     for (const [name, values] of Object.entries({http, jws})) assert.deepEqual(peerSelectors.selectors?.[name as keyof NonNullable<Response['selectors']>]?.toSorted(), values.toSorted(), name + ' registry parity');
     const definition = ddl(table); assert.ok(definition.ok); await db.query(definition.value);

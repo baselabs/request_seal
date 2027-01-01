@@ -7,6 +7,19 @@ import {Claim, Replay, withDeadline, type Result} from '../src/index.ts';
 import {createStore, ddl} from '../src/replay/postgres.ts';
 import {cleanupReplay} from './support/replay-cleanup.ts';
 function value<T>(r: Result<T>): T {assert.equal(r.ok, true, JSON.stringify(r)); if (!r.ok) throw new Error('Rejected result'); return r.value;}
+const cwd = resolve('interop/replay-v2');
+
+test('the published Elixir peer refuses a database URL without userinfo before readiness', {timeout: 30_000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
+  const peer = spawnPeer('mix', ['run', '--no-compile', '--no-deps-check', 'exchange.exs', 'unused', 'typescript'], {
+    cwd, signal: t.signal, env: {...process.env, REQUESTSEAL_REPLAY_PG_URL: 'postgresql://localhost/db'},
+  });
+  peer.end();
+  try {
+    assert.equal(await peer.waitExit(25_000), 1);
+    assert.doesNotMatch(peer.output(), /READY=/);
+    assert.equal(peer.diagnostics().trim(), 'Invalid replay database URL: userinfo is required');
+  } finally {await peer.stop();}
+});
 
 test('independent claims contend behind a database barrier under simultaneous and delayed release over 64 UTF-8 nonces', {timeout: 60000, skip: !process.env.REQUESTSEAL_REPLAY_PG_URL || process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
   const {pool} = await import('../interop/replay/pg.mjs');
@@ -19,15 +32,17 @@ test('independent claims contend behind a database barrier under simultaneous an
   const simultaneous = {typescript: 0, elixir: 0};
   const delays: number[] = [];
   const barrier = crypto.getRandomValues(new Uint32Array(1))[0]! & 0x7fffffff;
+  const namespace = new Uint8Array([0, 255]);
+  const retainUntil = 253402300799;
   try {
-    await requireHex({cwd: resolve('interop/replay'), signal: t.signal});
+    await requireHex({cwd, signal: t.signal});
     await db.query(value(ddl(table)));
-    peer = spawnPeer('mix', ['run', '--no-compile', '--no-deps-check', 'claim.exs', table, '00ff', 'initial', '253402300799'], {cwd: resolve('interop/replay'), signal: t.signal});
-    await peer.waitLine(line => line === 'READY', 15000);
+    peer = spawnPeer('mix', ['run', '--no-compile', '--no-deps-check', 'exchange.exs', table, 'typescript'], {cwd, signal: t.signal});
+    await peer.waitLine(line => line === 'READY=2.0.1', 15000);
     for (let round = 0; round < 64; round++) {
       const identifier = `nonce → ${round} ${crypto.randomUUID()}`;
       const key = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identifier)));
-      const c = value(Claim.create({namespace: new Uint8Array([0,255]), key, retainUntil: 253402300799}));
+      const c = value(Claim.create({namespace, key, retainUntil}));
       await control.query('SELECT pg_advisory_lock($1)', [barrier]);
       const store = value(createStore({table, query: async (sql: string, params: readonly string[]) => {
         await claimant.query('SELECT pg_advisory_lock_shared($1)', [barrier]);
@@ -42,8 +57,11 @@ test('independent claims contend behind a database barrier under simultaneous an
         }
         finally {await claimant.query('SELECT pg_advisory_unlock_shared($1)', [barrier]);}
       }}));
-      const waiting: Promise<string> = peer.waitLine(s => s.startsWith('CLAIM='), 10000);
-      peer.write(JSON.stringify({identifier, barrier}) + '\n');
+      const waiting = peer.waitLine(s => s.startsWith('RESULT='), 10000);
+      peer.write(JSON.stringify({
+        operation: 'claim', namespace: Buffer.from(namespace).toString('hex'),
+        key: Buffer.from(key).toString('hex'), end: retainUntil, barrier,
+      }) + '\n');
       const ts = Replay.claim(store, c, value(withDeadline({timeoutMs: 10000})));
       const claims = Promise.allSettled([ts, waiting]);
       const deadline = Date.now() + 5000;
@@ -59,7 +77,7 @@ test('independent claims contend behind a database barrier under simultaneous an
       assert.equal(blocked, 2, 'both live implementations wait on the same barrier before release');
       assert.equal(tsResult.status, 'fulfilled'); assert.equal(exLine.status, 'fulfilled');
       if (tsResult.status !== 'fulfilled' || exLine.status !== 'fulfilled') throw new Error('Claim failed');
-      const typescript = value(tsResult.value), elixir = exLine.value.slice('CLAIM='.length);
+      const typescript = value(tsResult.value), elixir = JSON.parse(exLine.value.slice('RESULT='.length));
       assert.equal([typescript, elixir].filter(v => v === 'claimed').length, 1, identifier);
       assert.equal([typescript, elixir].filter(v => v === 'already_claimed').length, 1, identifier);
       const winner = typescript === 'claimed' ? 'typescript' : 'elixir';

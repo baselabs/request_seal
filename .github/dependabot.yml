@@ -60,7 +60,7 @@ updates:
       interop:
         patterns: ["*"]
   - package-ecosystem: mix
-    directory: /sdks/typescript/interop/replay
+    directory: /sdks/typescript/interop/replay-v2
     schedule:
       interval: weekly
     ignore:

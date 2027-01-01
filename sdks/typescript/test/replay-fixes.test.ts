@@ -138,7 +138,8 @@ if (!elixirOnPath && process.env.CI === undefined) console.log('SKIP Elixir repl
 test('Elixir replay peer bounds a database URL without userinfo before startup', {timeout: 30_000, skip: !elixirOnPath && process.env.CI === undefined ? 'Elixir is not on PATH' : false}, async () => {
   assert.ok(elixirOnPath, 'CI requires Elixir on PATH');
   const {spawnWithEnvSync: spawnSync} = await import('./support/child-env.ts');
-  const child = spawnSync('elixir', ['interop/replay/claim.exs'], {env: {...process.env, REQUESTSEAL_REPLAY_PG_URL: 'postgresql://localhost/db'}, encoding: 'utf8', timeout: 25_000});
+  // Both published peers use this startup code before opening a connection.
+  const child = spawnSync('elixir', ['-r', 'interop/replay/connection.exs', '-e', 'RequestSealReplayConnection.open()'], {env: {...process.env, REQUESTSEAL_REPLAY_PG_URL: 'postgresql://localhost/db'}, encoding: 'utf8', timeout: 25_000});
   assert.equal(child.error, undefined, child.error?.message ?? 'Elixir subprocess must complete without a spawn error');
   assert.equal(child.status, 1, child.stdout + child.stderr);
   assert.equal(child.stderr.trim(), 'Invalid replay database URL: userinfo is required');

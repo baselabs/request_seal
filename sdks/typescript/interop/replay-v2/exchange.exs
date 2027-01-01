@@ -4,8 +4,9 @@ alias RequestSeal.Replay.{Claim, Postgres}
 
 :ok = :io.setopts(:standard_io, encoding: :latin1)
 Code.require_file("../replay/connection.exs", __DIR__)
+version = Application.spec(:request_seal, :vsn) |> to_string()
+"2.0.1" = version
 {:ok, conn} = RequestSealReplayConnection.open()
-"2.0.0" = Application.spec(:request_seal, :vsn) |> to_string()
 [table, owner] = System.argv()
 store = Postgres.store(conn, table: table)
 
@@ -855,7 +856,7 @@ if owner == "elixir" do
   Postgrex.query!(conn, Postgres.ddl_index(table), [])
 end
 
-IO.binwrite(:stdio, "READY=2.0.0\n")
+IO.binwrite(:stdio, ["READY=", version, "\n"])
 
 try do
   for line <- IO.binstream(:stdio, :line) do

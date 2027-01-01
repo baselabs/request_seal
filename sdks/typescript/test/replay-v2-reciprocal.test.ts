@@ -31,7 +31,7 @@ const namespace = new Uint8Array([0, 255, 128]);
 const replayClaim = (key: Uint8Array, retainUntil: number) => value(Claim.create({namespace, key, retainUntil}));
 const cwd = resolve('interop/replay-v2');
 
-for (const owner of ['typescript', 'elixir'] as const) test(`shared PostgreSQL table created by ${owner} exchanges claims and cutoffs with Elixir 2.0.0`, {timeout: 60000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
+for (const owner of ['typescript', 'elixir'] as const) test(`shared PostgreSQL table created by ${owner} exchanges claims and cutoffs with Elixir 2.0.1`, {timeout: 60000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
   const url = process.env.REQUESTSEAL_REPLAY_PG_URL;
   assert.ok(url, 'The reciprocal qualification job requires PostgreSQL');
   const {pool, query} = await import('../interop/replay/pg.mjs');
@@ -48,7 +48,7 @@ for (const owner of ['typescript', 'elixir'] as const) test(`shared PostgreSQL t
     }
     const process = spawnPeer('mix', ['run', '--no-compile', '--no-deps-check', 'exchange.exs', table, owner], {cwd, signal: t.signal});
     peer = process;
-    await process.waitLine(line => line === 'READY=2.0.0', 15000);
+    await process.waitLine(line => line === 'READY=2.0.1', 15000);
     const send = async (request: Record<string, unknown>): Promise<unknown> => {
       const answer = process.waitLine(line => line.startsWith('RESULT='), 10000);
       process.write(JSON.stringify(request) + '\n');
@@ -239,7 +239,7 @@ async function signedPeer() {
   };
 }
 
-test('signed requests spend one claim across TypeScript and Elixir 2.0.0', {timeout: 120000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
+test('signed requests spend one claim across TypeScript and Elixir 2.0.1', {timeout: 120000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
   const url = process.env.REQUESTSEAL_REPLAY_PG_URL;
   assert.ok(url, 'The reciprocal qualification job requires PostgreSQL');
   const {pool, query} = await import('../interop/replay/pg.mjs');
@@ -253,7 +253,7 @@ test('signed requests spend one claim across TypeScript and Elixir 2.0.0', {time
     const typescript = local = await signedPeer();
     const child = spawnPeer('mix', ['run', '--no-compile', '--no-deps-check', 'exchange.exs', table, 'elixir'], {cwd, signal: t.signal});
     peer = child;
-    await child.waitLine(line => line === 'READY=2.0.0', 15000);
+    await child.waitLine(line => line === 'READY=2.0.1', 15000);
     const send = async (request: Record<string, unknown>): Promise<unknown> => {
       const answer = child.waitLine(line => line.startsWith('RESULT='), 10000);
       child.write(JSON.stringify(request) + '\n');
@@ -533,7 +533,7 @@ async function storedState(db: Pool, tables: Readonly<{responses: string; journa
 }
 
 // The holder is also the library that creates both tables.
-for (const holding of ['typescript', 'elixir'] as const) test(`stored responses and journal entries are shared with Elixir 2.0.0 while ${holding} holds each lock`, {timeout: 90000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
+for (const holding of ['typescript', 'elixir'] as const) test(`stored responses and journal entries are shared with Elixir 2.0.1 while ${holding} holds each lock`, {timeout: 90000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
   const url = process.env.REQUESTSEAL_REPLAY_PG_URL;
   assert.ok(url, 'The reciprocal qualification job requires PostgreSQL');
   const {pool} = await import('../interop/replay/pg.mjs');
@@ -548,7 +548,7 @@ for (const holding of ['typescript', 'elixir'] as const) test(`stored responses 
     await requireHex({cwd, signal: t.signal});
     const child = spawnPeer('mix', ['run', '--no-compile', '--no-deps-check', 'exchange.exs', base, 'typescript'], {cwd, signal: t.signal});
     peer = child;
-    await child.waitLine(line => line === 'READY=2.0.0', 15000);
+    await child.waitLine(line => line === 'READY=2.0.1', 15000);
     const send = async (request: Record<string, unknown>): Promise<unknown> => {
       const answer = child.waitLine(line => line.startsWith('RESULT='), 10000);
       child.write(JSON.stringify(request) + '\n');
@@ -666,7 +666,7 @@ for (const holding of ['typescript', 'elixir'] as const) test(`stored responses 
   }
 });
 
-test('approvals, commitments and MAC tags agree between TypeScript and Elixir 2.0.0', {timeout: 60000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
+test('approvals, commitments and MAC tags agree between TypeScript and Elixir 2.0.1', {timeout: 60000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
   const url = process.env.REQUESTSEAL_REPLAY_PG_URL;
   assert.ok(url, 'The reciprocal qualification job requires PostgreSQL');
   const {pool, query} = await import('../interop/replay/pg.mjs');
@@ -678,7 +678,7 @@ test('approvals, commitments and MAC tags agree between TypeScript and Elixir 2.
     await requireHex({cwd, signal: t.signal});
     const child = spawnPeer('mix', ['run', '--no-compile', '--no-deps-check', 'exchange.exs', table, 'elixir'], {cwd, signal: t.signal});
     peer = child;
-    await child.waitLine(line => line === 'READY=2.0.0', 15000);
+    await child.waitLine(line => line === 'READY=2.0.1', 15000);
     const send = async (request: Record<string, unknown>): Promise<unknown> => {
       const answer = child.waitLine(line => line.startsWith('RESULT='), 10000);
       child.write(JSON.stringify(request) + '\n');
@@ -731,7 +731,7 @@ test('approvals, commitments and MAC tags agree between TypeScript and Elixir 2.
   }
 });
 
-test('verification records agree between TypeScript and Elixir 2.0.0', {timeout: 60000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
+test('verification records agree between TypeScript and Elixir 2.0.1', {timeout: 60000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
   const url = process.env.REQUESTSEAL_REPLAY_PG_URL;
   assert.ok(url, 'The reciprocal qualification job requires PostgreSQL');
   const {pool} = await import('../interop/replay/pg.mjs');
@@ -744,7 +744,7 @@ test('verification records agree between TypeScript and Elixir 2.0.0', {timeout:
     await requireHex({cwd, signal: t.signal});
     const child = spawnPeer('mix', ['run', '--no-compile', '--no-deps-check', 'exchange.exs', table, 'elixir'], {cwd, signal: t.signal});
     peer = child;
-    await child.waitLine(line => line === 'READY=2.0.0', 15000);
+    await child.waitLine(line => line === 'READY=2.0.1', 15000);
     const send = async (request: Record<string, unknown>): Promise<unknown> => {
       const answer = child.waitLine(line => line.startsWith('RESULT='), 10000);
       child.write(JSON.stringify(request) + '\n');
@@ -859,7 +859,7 @@ async function verifyTokens(form: Form, {keys: jwks, tokens}: Issued, payload: U
   return result.ok ? {payload: hex(result.value.payload)} : ruleId(result.error);
 }
 
-test('embedded keys, detached payloads and JWS quorums agree between TypeScript and Elixir 2.0.0', {timeout: 60000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
+test('embedded keys, detached payloads and JWS quorums agree between TypeScript and Elixir 2.0.1', {timeout: 60000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
   const url = process.env.REQUESTSEAL_REPLAY_PG_URL;
   assert.ok(url, 'The reciprocal qualification job requires PostgreSQL');
   const {pool} = await import('../interop/replay/pg.mjs');
@@ -871,7 +871,7 @@ test('embedded keys, detached payloads and JWS quorums agree between TypeScript 
     await requireHex({cwd, signal: t.signal});
     const child = spawnPeer('mix', ['run', '--no-compile', '--no-deps-check', 'exchange.exs', table, 'elixir'], {cwd, signal: t.signal});
     peer = child;
-    await child.waitLine(line => line === 'READY=2.0.0', 15000);
+    await child.waitLine(line => line === 'READY=2.0.1', 15000);
     const send = async (request: Record<string, unknown>): Promise<unknown> => {
       const answer = child.waitLine(line => line.startsWith('RESULT='), 10000);
       child.write(JSON.stringify(request) + '\n');
@@ -901,7 +901,7 @@ test('embedded keys, detached payloads and JWS quorums agree between TypeScript 
   finally {await cleanupReplay({...(peer ? {peer} : {}), control, claimant, db, table, bodyFailed});}
 });
 
-test('every encryption algorithm opens in both directions between TypeScript and Elixir 2.0.0', {timeout: 120000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
+test('every encryption algorithm opens in both directions between TypeScript and Elixir 2.0.1', {timeout: 120000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
   const url = process.env.REQUESTSEAL_REPLAY_PG_URL;
   assert.ok(url, 'The reciprocal qualification job requires PostgreSQL');
   const {pool} = await import('../interop/replay/pg.mjs');
@@ -913,7 +913,7 @@ test('every encryption algorithm opens in both directions between TypeScript and
     await requireHex({cwd, signal: t.signal});
     const child = spawnPeer('mix', ['run', '--no-compile', '--no-deps-check', 'exchange.exs', table, 'elixir'], {cwd, signal: t.signal});
     peer = child;
-    await child.waitLine(line => line === 'READY=2.0.0', 15000);
+    await child.waitLine(line => line === 'READY=2.0.1', 15000);
     const send = async (request: Record<string, unknown>): Promise<unknown> => {
       const answer = child.waitLine(line => line.startsWith('RESULT='), 10000);
       child.write(JSON.stringify(request) + '\n');
@@ -976,7 +976,7 @@ test('every encryption algorithm opens in both directions between TypeScript and
   finally {await cleanupReplay({...(peer ? {peer} : {}), control, claimant, db, table, bodyFailed});}
 });
 
-test('derived keys and batch decryption agree between TypeScript and Elixir 2.0.0', {timeout: 60000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
+test('derived keys and batch decryption agree between TypeScript and Elixir 2.0.1', {timeout: 60000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
   const url = process.env.REQUESTSEAL_REPLAY_PG_URL;
   assert.ok(url, 'The reciprocal qualification job requires PostgreSQL');
   const {pool} = await import('../interop/replay/pg.mjs');
@@ -988,7 +988,7 @@ test('derived keys and batch decryption agree between TypeScript and Elixir 2.0.
     await requireHex({cwd, signal: t.signal});
     const child = spawnPeer('mix', ['run', '--no-compile', '--no-deps-check', 'exchange.exs', table, 'elixir'], {cwd, signal: t.signal});
     peer = child;
-    await child.waitLine(line => line === 'READY=2.0.0', 15000);
+    await child.waitLine(line => line === 'READY=2.0.1', 15000);
     const send = async (request: Record<string, unknown>): Promise<unknown> => {
       const answer = child.waitLine(line => line.startsWith('RESULT='), 10000);
       child.write(JSON.stringify(request) + '\n');

@@ -50,9 +50,10 @@ defmodule Reciprocal do
   def fields(m), do: Enum.map(m.fields, fn f -> [f.name, e(f.value)] end)
   def verification_key(r) do
     if r["secret"] do
-      secret = b(r["secret"])
-      fn alg, bytes, signature -> S.Crypto.verify(alg, bytes, signature, {:hmac, secret}) end
-    else v(PublicKey.import(r["jwk"], :jwk)) end
+      v(Local.new(selected(r), {:hmac, b(r["secret"])}))
+    else
+      v(PublicKey.import(r["jwk"], :jwk))
+    end
   end
   def result({:ok, _}), do: %{"accepted" => true}
   def result({:error, error}), do: %{"accepted" => false, "rule" => rule(error)}
@@ -133,8 +134,21 @@ defmodule Reciprocal do
         "jws" -> %{"compact" => v(JWS.sign([{"alg", r["algorithm"]}], b(r["bytes"]), h))}
         "web_bot_auth" ->
           directory(Map.merge(r, exported), h, material)
-          pub = v(Custody.public_key(h)); now = String.to_integer(r["now"])
-          signed = v(WebBotAuth.sign(message(r), %{label: "agent", agent: %{type: :directory, location: r["location"]}, key: pub, algorithm: selected(r), created: now, expires: now + 60, nonce: r["nonce"], components: @components}, fn _, bytes -> Custody.sign(h, bytes) end))
+          pub = v(Custody.public_key(h))
+          now = String.to_integer(r["now"])
+
+          spec = %{
+            label: "agent",
+            agent: %{type: :directory, location: r["location"]},
+            key: pub,
+            algorithm: selected(r),
+            created: now,
+            expires: now + 60,
+            nonce: r["nonce"],
+            components: @components
+          }
+
+          signed = v(WebBotAuth.sign(message(r), spec, h))
           %{"fields" => fields(signed)}
         _ ->
           now = String.to_integer(r["now"])
@@ -156,7 +170,14 @@ defmodule Reciprocal do
     k = verification_key(r)
     try do
       if r["family"] == "jws" do
-        payload(JWS.verify(r["compact"], %{algorithms: [r["algorithm"]], timeout: 5000, key_resolver: fn _ -> {:ok, %{algorithm: r["algorithm"], key: k}} end}), :payload)
+        policy = %{
+          algorithms: [r["algorithm"]],
+          timeout: 5_000,
+          protected: %{expected: %{}, permitted: [], embedded_key: :refuse},
+          key_resolver: fn _ -> {:ok, %{algorithm: r["algorithm"], key: k}} end
+        }
+
+        payload(JWS.verify(r["compact"], policy), :payload)
       else
         now = String.to_integer(r["now"])
         policy = v(Policy.new(%{algorithms: [r["algorithm"]], components: @components, key_resolver: fn _ ->
@@ -170,13 +191,26 @@ defmodule Reciprocal do
     {:ok, conn} = RequestSealReplayConnection.open()
     try do
       claim = struct!(RequestSeal.Replay.Claim, namespace: b(r["namespace"]), key: :crypto.hash(:sha256, r["nonce"]), retain_until: String.to_integer(r["retainUntil"]))
-      answer = RequestSeal.Replay.claim(RequestSeal.Replay.Postgres.store(conn, table: r["table"]), claim, timeout: 5000)
+      store = RequestSeal.Replay.Postgres.store(conn, table: r["table"])
+
+      answer =
+        case RequestSeal.Replay.claim(store, claim, timeout: 5_000) do
+          {:error, %{reason: reason}} -> reason
+          outcome -> outcome
+        end
+
       %{"claim" => Atom.to_string(answer)}
     after GenServer.stop(conn) end
   end
   def run do
-    "1.0.0" = Application.spec(:request_seal, :vsn) |> to_string()
-    IO.binwrite(:stdio, [:json.encode(%{"ready" => true, "language" => "elixir", "version" => "1.0.0"}), "\n"])
+    version = Application.spec(:request_seal, :vsn) |> to_string()
+    "2.0.1" = version
+
+    IO.binwrite(:stdio, [
+      :json.encode(%{"ready" => true, "language" => "elixir", "version" => version}),
+      "\n"
+    ])
+
     IO.binstream(:stdio, :line) |> Enum.each(fn line ->
       r = :json.decode(line)
       response = try do dispatch(r) catch
