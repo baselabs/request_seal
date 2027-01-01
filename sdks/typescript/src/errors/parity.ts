@@ -1339,6 +1339,196 @@ const entries = [
     "layer": "negotiation",
     "reason": "negotiation_unfulfilled",
     "rule_id": "core/negotiation.negotiation_unfulfilled"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "invalid_options",
+    "rule_id": "idempotency/invalid_options"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "invalid_message",
+    "rule_id": "idempotency/invalid_message"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "invalid_verification",
+    "rule_id": "idempotency/invalid_verification"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "method_not_covered",
+    "rule_id": "idempotency/method_not_covered"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "target_not_covered",
+    "rule_id": "idempotency/target_not_covered"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "content_not_checked",
+    "rule_id": "idempotency/content_not_checked"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "body_unavailable",
+    "rule_id": "idempotency/body_unavailable"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "ambiguous_idempotency_key",
+    "rule_id": "idempotency/ambiguous_idempotency_key"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "invalid_store",
+    "rule_id": "idempotency/invalid_store"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "missing_idempotency_key",
+    "rule_id": "idempotency/missing_idempotency_key"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "invalid_idempotency_key",
+    "rule_id": "idempotency/invalid_idempotency_key"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "invalid_policy",
+    "rule_id": "idempotency/invalid_policy"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "invalid_record",
+    "rule_id": "idempotency/invalid_record"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "invalid_response",
+    "rule_id": "idempotency/invalid_response"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "legacy_response",
+    "rule_id": "idempotency/legacy_response"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "store_unavailable",
+    "rule_id": "idempotency/store_unavailable"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "store_indeterminate",
+    "rule_id": "idempotency/store_indeterminate"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "store_timeout",
+    "rule_id": "idempotency/store_timeout"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "store_full",
+    "rule_id": "idempotency/store_full"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "store_failed",
+    "rule_id": "idempotency/store_failed"
+  },
+  {
+    "kind": "journal",
+    "reason": "invalid_message",
+    "rule_id": "journal/invalid_message"
+  },
+  {
+    "kind": "journal",
+    "reason": "invalid_options",
+    "rule_id": "journal/invalid_options"
+  },
+  {
+    "kind": "journal",
+    "reason": "credential_field",
+    "rule_id": "journal/credential_field"
+  },
+  {
+    "kind": "journal",
+    "reason": "digest_conflict",
+    "rule_id": "journal/digest_conflict"
+  },
+  {
+    "kind": "journal",
+    "reason": "invalid_entry",
+    "rule_id": "journal/invalid_entry"
+  },
+  {
+    "kind": "journal",
+    "reason": "operation_key_mismatch",
+    "rule_id": "journal/operation_key_mismatch"
+  },
+  {
+    "kind": "journal",
+    "reason": "limit",
+    "rule_id": "journal/limit"
+  },
+  {
+    "kind": "journal",
+    "reason": "invalid_store",
+    "rule_id": "journal/invalid_store"
+  },
+  {
+    "kind": "journal",
+    "reason": "invalid_outcome",
+    "rule_id": "journal/invalid_outcome"
+  },
+  {
+    "kind": "journal",
+    "reason": "journal_corrupt",
+    "rule_id": "journal/journal_corrupt"
+  },
+  {
+    "kind": "journal",
+    "reason": "already_answered",
+    "rule_id": "journal/already_answered"
+  },
+  {
+    "kind": "journal",
+    "reason": "signer_mismatch",
+    "rule_id": "journal/signer_mismatch"
+  },
+  {
+    "kind": "journal",
+    "reason": "signing_failed",
+    "rule_id": "journal/signing_failed"
+  },
+  {
+    "kind": "journal",
+    "reason": "store_unavailable",
+    "rule_id": "journal/store_unavailable"
+  },
+  {
+    "kind": "journal",
+    "reason": "store_indeterminate",
+    "rule_id": "journal/store_indeterminate"
+  },
+  {
+    "kind": "journal",
+    "reason": "store_timeout",
+    "rule_id": "journal/store_timeout"
+  },
+  {
+    "kind": "journal",
+    "reason": "store_full",
+    "rule_id": "journal/store_full"
+  },
+  {
+    "kind": "journal",
+    "reason": "store_failed",
+    "rule_id": "journal/store_failed"
   }
 ] as const;
 
@@ -2324,6 +2514,162 @@ const retryableRules = {
       "value": false
     },
     "untrusted_proxy": {
+      "kind": "constant",
+      "value": false
+    }
+  },
+  "idempotency": {
+    "invalid_options": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_message": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_verification": {
+      "kind": "constant",
+      "value": false
+    },
+    "method_not_covered": {
+      "kind": "constant",
+      "value": false
+    },
+    "target_not_covered": {
+      "kind": "constant",
+      "value": false
+    },
+    "content_not_checked": {
+      "kind": "constant",
+      "value": false
+    },
+    "body_unavailable": {
+      "kind": "constant",
+      "value": false
+    },
+    "ambiguous_idempotency_key": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_store": {
+      "kind": "constant",
+      "value": false
+    },
+    "missing_idempotency_key": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_idempotency_key": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_policy": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_record": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_response": {
+      "kind": "constant",
+      "value": false
+    },
+    "legacy_response": {
+      "kind": "constant",
+      "value": false
+    },
+    "store_unavailable": {
+      "kind": "constant",
+      "value": false
+    },
+    "store_indeterminate": {
+      "kind": "constant",
+      "value": false
+    },
+    "store_timeout": {
+      "kind": "constant",
+      "value": false
+    },
+    "store_full": {
+      "kind": "constant",
+      "value": false
+    },
+    "store_failed": {
+      "kind": "constant",
+      "value": false
+    }
+  },
+  "journal": {
+    "invalid_message": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_options": {
+      "kind": "constant",
+      "value": false
+    },
+    "credential_field": {
+      "kind": "constant",
+      "value": false
+    },
+    "digest_conflict": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_entry": {
+      "kind": "constant",
+      "value": false
+    },
+    "operation_key_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "limit": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_store": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_outcome": {
+      "kind": "constant",
+      "value": false
+    },
+    "journal_corrupt": {
+      "kind": "constant",
+      "value": false
+    },
+    "already_answered": {
+      "kind": "constant",
+      "value": false
+    },
+    "signer_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "signing_failed": {
+      "kind": "constant",
+      "value": false
+    },
+    "store_unavailable": {
+      "kind": "constant",
+      "value": false
+    },
+    "store_indeterminate": {
+      "kind": "constant",
+      "value": false
+    },
+    "store_timeout": {
+      "kind": "constant",
+      "value": false
+    },
+    "store_full": {
+      "kind": "constant",
+      "value": false
+    },
+    "store_failed": {
       "kind": "constant",
       "value": false
     }

@@ -15,10 +15,14 @@ export type DiscoveryError = Readonly<{kind: 'discovery'; reason: Reason<'discov
 export type JoseError = Readonly<{kind: 'jose'; reason: Reason<'jose'>; layer: Layer<'jose'>; correlation: null; retryable: boolean}>;
 /** A nonretryable replay-store failure. */
 export type ReplayError = Readonly<{kind: 'replay'; reason: Reason<'replay'>; retryable: false}>;
+/** A nonretryable stored-response failure. */
+export type IdempotencyError = Readonly<{kind: 'idempotency'; reason: Reason<'idempotency'>; retryable: false}>;
+/** A nonretryable send-journal failure. */
+export type JournalError = Readonly<{kind: 'journal'; reason: Reason<'journal'>; retryable: false}>;
 /** A bounded adapter failure with stage, attempt, and optional source. */
 export type AdapterError = Readonly<{kind: 'adapter'; reason: Reason<'adapter'>; adapter: 'req' | 'finch' | 'plug' | 'node-http' | 'fetch'; stage: 'attach' | 'capture' | 'sign' | 'verify'; attempt: number; source: CoreError | CustodyError | SimpleError<'message'> | null; correlation: string; retryable: false}>;
 /** The union of all branded, bounded public error families. */
-export type RequestSealError = CoreError | { [K in SimpleKind]: SimpleError<K> }[SimpleKind] | CustodyError | DiscoveryError | JoseError | ReplayError | AdapterError;
+export type RequestSealError = CoreError | { [K in SimpleKind]: SimpleError<K> }[SimpleKind] | CustodyError | DiscoveryError | JoseError | ReplayError | IdempotencyError | JournalError | AdapterError;
 const errors = new WeakSet<object>();
 const addError = errors.add.bind(errors), hasError = errors.has.bind(errors);
 const random = globalThis.crypto.getRandomValues.bind(globalThis.crypto);
@@ -78,6 +82,8 @@ export function joseError(reason: Reason<'jose'>, layer: Layer<'jose'>): JoseErr
   return freeze({kind: 'jose', reason, layer, correlation: null, retryable: reason === 'deadline_exceeded'});
 }
 export function replayError(reason: Reason<'replay'>): ReplayError { return freeze({kind: 'replay', reason: reasonFor('replay', reason), retryable: false}); }
+export function idempotencyError(reason: Reason<'idempotency'>): IdempotencyError { return freeze({kind: 'idempotency', reason: reasonFor('idempotency', reason), retryable: false}); }
+export function journalError(reason: Reason<'journal'>): JournalError { return freeze({kind: 'journal', reason: reasonFor('journal', reason), retryable: false}); }
 export function adapterError(reason: Reason<'adapter'>, adapter: AdapterError['adapter'], stage: AdapterError['stage'], attempt: number, source: AdapterError['source'] = null): AdapterError {
   reason = reasonFor('adapter', reason);
   if (!['req', 'finch', 'plug', 'node-http', 'fetch'].includes(adapter)) throw new TypeError('Unknown adapter');

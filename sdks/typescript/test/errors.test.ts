@@ -13,6 +13,14 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
   const coreRules = ['key.algorithm_mismatch', 'key.key_issued_for_mismatch', 'key.key_identity_changed', 'replay.ambiguous_replay_scope', 'replay.replay_identity_mismatch', 'replay.limit',
     'replay.late_replay', 'replay.maintenance_undeclared', 'replay.install_mismatch', 'replay.maintenance_unverified', 'replay.maintenance_overdue',
     'input.invalid_quorum', 'quorum.deadline', 'quorum.quorum_not_met', 'quorum.binding_unsatisfied', 'quorum.nonqualifying_signature', 'quorum.unexpected_signature', 'quorum.ambiguous_key_identity', 'negotiation.negotiation_unfulfilled'];
+  const kinds: Record<string, string[]> = {};
+  // Each error module declares its closed vocabulary as one union type.
+  for (const kind of ['idempotency', 'journal']) {
+    const union = /@type reason ::([\s\S]*?)\n\n/.exec(readFileSync(new URL(`../../../lib/request_seal/${kind}/error.ex`, import.meta.url), 'utf8'))![1]!;
+    kinds[kind] = [...union.matchAll(/:([a-z_]+)/g)].map(match => match[1]!);
+  }
+  assert.equal(kinds.idempotency!.length, 20);
+  assert.equal(kinds.journal!.length, 18);
   const supplement = [
     {kind: 'core', layer: 'replay', reason: 'store_indeterminate', rule_id: 'core/replay.store_indeterminate'},
     {kind: 'replay', reason: 'store_indeterminate', rule_id: 'replay/store_indeterminate'},
@@ -20,6 +28,7 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
     {kind: 'fingerprint', reason: 'invalid_input', rule_id: 'fingerprint/invalid_input'},
     ...replayReasons.map(reason => ({kind: 'replay', reason, rule_id: `replay/${reason}`})),
     ...coreRules.map(rule => ({kind: 'core', layer: rule.split('.')[0], reason: rule.split('.')[1], rule_id: `core/${rule}`})),
+    ...Object.entries(kinds).flatMap(([kind, reasons]) => reasons.map(reason => ({kind, reason, rule_id: `${kind}/${reason}`}))),
   ];
   // Elixir RequestSeal 2.0.0 is built from this commit. Read only the declarations
   // and adapter outcomes that supply the new vocabulary, independently of the generator.
@@ -48,9 +57,11 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
   for (const kind of ['core', 'replay']) retryable[kind].store_indeterminate = {kind: 'constant', value: false};
   for (const rule of coreRules) retryable.core[rule.split('.')[1]!] = {kind: 'constant', value: false};
   for (const reason of replayReasons) retryable.replay[reason] = {kind: 'constant', value: false};
+  for (const [kind, reasons] of Object.entries(kinds))
+    retryable[kind] = Object.fromEntries(reasons.map(reason => [reason, {kind: 'constant', value: false}]));
   assert.deepEqual(ERROR_RETRYABLE, retryable);
 });
-import { coreError, custodyError, discoveryError, joseError, adapterError, messageError, structuredFieldsError, signatureBaseError, digestError, cryptoError, replayError, isRequestSealError } from '../src/errors/types.ts';
+import { coreError, custodyError, discoveryError, joseError, adapterError, messageError, structuredFieldsError, signatureBaseError, digestError, cryptoError, replayError, idempotencyError, journalError, isRequestSealError } from '../src/errors/types.ts';
 import { renderParity } from '../scripts/render-parity.ts';
 test('parity documentation is generated from the same table', () => {
   assert.equal(readFileSync(new URL('../docs/reference/error-parity.md', import.meta.url), 'utf8'), renderParity());
@@ -71,6 +82,16 @@ test('error shapes, closed fields, branding and retryability match the pinned st
   assert.equal(isRequestSealError({kind: 'core', reason: 'invalid_signature'}), false);
   assert.equal(coreError('invalid_signature', 'crypto', 'caller secret' as never).detail, null);
   assert.throws(() => adapterError('invalid_request', 'req', 'capture', 0, {bytes: new Uint8Array([1])} as never), TypeError);
+});
+test('stored-response and journal errors are branded, frozen and carry only a nonretryable reason', () => {
+  for (const error of [idempotencyError('legacy_response'), journalError('journal_corrupt')]) {
+    assert.ok(isRequestSealError(error));
+    assert.ok(Object.isFrozen(error));
+    assert.deepEqual(Object.keys(error), ['kind', 'reason', 'retryable']);
+    assert.equal(error.retryable, false);
+  }
+  assert.throws(() => idempotencyError('journal_corrupt' as never), TypeError);
+  assert.throws(() => journalError('legacy_response' as never), TypeError);
 });
 test('parity data cannot be rewritten through the public API', () => {
   assert.ok(Object.isFrozen(ERROR_PARITY));

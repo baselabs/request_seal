@@ -4,7 +4,7 @@ Use this reference to compare the TypeScript error vocabulary with the
 pinned Elixir release. The baseline is Elixir `v1.0.0` (commit 511fed142044ccea28bdcbb317c091cb2c8a515d). The
 corpus has its own pin to the same release. This table includes the 2.0.0 fingerprint,
 signature-base parse, replay, trusted key purpose, salted key identity, and quorum outcomes
-used by this package.
+used by this package, and the 2.0.0 `idempotency` and `journal` kinds.
 
 The pins are independent ([ADR 0005](../adr/0005-shared-corpus-and-separate-pins.md)).
 Signature-base parsing returns `signature_base/limit` above 1,048,576 bytes.
@@ -267,3 +267,41 @@ Results are frozen on construction. `deepFreeze` returns a Result containing a s
 | core | quorum | unexpected_signature | core/quorum.unexpected_signature |
 | core | quorum | ambiguous_key_identity | core/quorum.ambiguous_key_identity |
 | core | negotiation | negotiation_unfulfilled | core/negotiation.negotiation_unfulfilled |
+| idempotency |  | invalid_options | idempotency/invalid_options |
+| idempotency |  | invalid_message | idempotency/invalid_message |
+| idempotency |  | invalid_verification | idempotency/invalid_verification |
+| idempotency |  | method_not_covered | idempotency/method_not_covered |
+| idempotency |  | target_not_covered | idempotency/target_not_covered |
+| idempotency |  | content_not_checked | idempotency/content_not_checked |
+| idempotency |  | body_unavailable | idempotency/body_unavailable |
+| idempotency |  | ambiguous_idempotency_key | idempotency/ambiguous_idempotency_key |
+| idempotency |  | invalid_store | idempotency/invalid_store |
+| idempotency |  | missing_idempotency_key | idempotency/missing_idempotency_key |
+| idempotency |  | invalid_idempotency_key | idempotency/invalid_idempotency_key |
+| idempotency |  | invalid_policy | idempotency/invalid_policy |
+| idempotency |  | invalid_record | idempotency/invalid_record |
+| idempotency |  | invalid_response | idempotency/invalid_response |
+| idempotency |  | legacy_response | idempotency/legacy_response |
+| idempotency |  | store_unavailable | idempotency/store_unavailable |
+| idempotency |  | store_indeterminate | idempotency/store_indeterminate |
+| idempotency |  | store_timeout | idempotency/store_timeout |
+| idempotency |  | store_full | idempotency/store_full |
+| idempotency |  | store_failed | idempotency/store_failed |
+| journal |  | invalid_message | journal/invalid_message |
+| journal |  | invalid_options | journal/invalid_options |
+| journal |  | credential_field | journal/credential_field |
+| journal |  | digest_conflict | journal/digest_conflict |
+| journal |  | invalid_entry | journal/invalid_entry |
+| journal |  | operation_key_mismatch | journal/operation_key_mismatch |
+| journal |  | limit | journal/limit |
+| journal |  | invalid_store | journal/invalid_store |
+| journal |  | invalid_outcome | journal/invalid_outcome |
+| journal |  | journal_corrupt | journal/journal_corrupt |
+| journal |  | already_answered | journal/already_answered |
+| journal |  | signer_mismatch | journal/signer_mismatch |
+| journal |  | signing_failed | journal/signing_failed |
+| journal |  | store_unavailable | journal/store_unavailable |
+| journal |  | store_indeterminate | journal/store_indeterminate |
+| journal |  | store_timeout | journal/store_timeout |
+| journal |  | store_full | journal/store_full |
+| journal |  | store_failed | journal/store_failed |

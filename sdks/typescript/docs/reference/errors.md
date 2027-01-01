@@ -321,6 +321,58 @@ Returned by replay claims, stores, and `Replay` helpers. During verification the
 | `replay/store_timeout` | The store operation ran out of time; it may have committed. | Treat the outcome as unknown. |
 | `replay/store_unavailable` | The adapter could not dispatch the store operation. | Check the database. |
 
+## idempotency
+
+Returned by [`Idempotency`](stored-responses.md) operations and its stores. Outcomes such as `in_progress`, `conflict` and `expired` are values inside `ok`, not errors.
+
+| Reason | Meaning | What to do |
+| --- | --- | --- |
+| `idempotency/ambiguous_idempotency_key` | The request has more than one key field. | Reject the request. |
+| `idempotency/body_unavailable` | The request body is not retained, or is longer than 1 MiB. | Capture the body, or reject the request. |
+| `idempotency/content_not_checked` | The signature does not cover `content-digest`, the verification did not check it, or the request does not have exactly one digest field without outer whitespace. | Require the digest in the policy; otherwise reject. |
+| `idempotency/invalid_idempotency_key` | The key is empty, longer than 256 bytes, or has outer whitespace. | Reject the request. |
+| `idempotency/invalid_message` | The value is not a branded request Message. | Pass the request you verify. |
+| `idempotency/invalid_options` | An option or the Context is malformed, or the policy sets `spend: "caller"`. | Fix the call. |
+| `idempotency/invalid_policy` | The policy does not require nonce replay, a content digest in the headers, and plain coverage of the method, target URI, digest and key. | Fix the policy. |
+| `idempotency/invalid_record` | The record or reservation was not made by this library. | Pass the value you received from `prepare`, `facts` or `reserve`. |
+| `idempotency/invalid_response` | The response breaks a status, header or body rule, or the stored bytes are malformed. | Fix the response, or repair the stored row. |
+| `idempotency/invalid_store` | A store port, PostgreSQL option or table name is malformed. | Fix the store. |
+| `idempotency/invalid_verification` | The verification was not made by this library, or does not belong to this request. | Pass the verification of this exact request. |
+| `idempotency/legacy_response` | The stored bytes are well formed but hold a header that is no longer stored. | Delete the row, or let it expire. |
+| `idempotency/method_not_covered` | The signature does not cover `"@method"`. | Require it in the policy; otherwise reject. |
+| `idempotency/missing_idempotency_key` | The request has no key field, or the signature does not cover it. | Reject the request. |
+| `idempotency/store_failed` | The store failed, returned an undeclared value, or refused a sweep cutoff ahead of its clock. | Check the store and the cutoff. |
+| `idempotency/store_full` | The memory store reached `maxEntries`, or a caller store returned `"full"`. | Sweep, or use a larger or shared store. |
+| `idempotency/store_indeterminate` | The store operation result was lost; it may have committed. | Treat the outcome as unknown and reconcile. |
+| `idempotency/store_timeout` | The store operation ran out of time; it may have committed. | Treat the outcome as unknown and reconcile. |
+| `idempotency/store_unavailable` | The store could not be reached, and nothing was written. | Check the database. |
+| `idempotency/target_not_covered` | The signature does not cover `"@target-uri"`. | Require it in the policy; otherwise reject. |
+
+## journal
+
+Returned by [`Journal`](send-journal.md) operations and its stores. Outcomes such as `conflict` and `not_found` are values inside `ok`, not errors.
+
+| Reason | Meaning | What to do |
+| --- | --- | --- |
+| `journal/already_answered` | The receiver answered an attempt of this entry. | Do not send the operation again. |
+| `journal/credential_field` | The request has a credential field, which the journal never stores. | Remove it, and pass it to `reissue` in `attach`. |
+| `journal/digest_conflict` | `Content-Digest` is malformed or does not match the body. | Fix the request. |
+| `journal/invalid_entry` | The entry was not made by this library, already has attempts, or its `Content-Length` does not match the body. | Pass the value from `Journal.entry`, or fix the request. |
+| `journal/invalid_message` | The request cannot be stored and rebuilt, or the signed request is not the recorded one. | Pass the request you recorded, signed. |
+| `journal/invalid_options` | An option or the Context is malformed. | Fix the call. |
+| `journal/invalid_outcome` | The attempt number is not 1 to 64, or the outcome is not `answered`, `refused` or `unknown`. | Fix the call. |
+| `journal/invalid_store` | A store port, PostgreSQL option or table name is malformed. | Fix the store. |
+| `journal/journal_corrupt` | The stored row is malformed, or its request does not match its digest. | Do not send it. Inspect the row and its writer. |
+| `journal/limit` | The request exceeds a size or field limit, including the room a signature needs. | Send a smaller request. |
+| `journal/operation_key_mismatch` | `Idempotency-Key` occurs more than once or differs from `operationKey`. | Send one key, equal to `operationKey`. |
+| `journal/signer_mismatch` | The signature does not match the entry's signer pin. | Use the pinned signer, or pass an explicit `rotation`. |
+| `journal/signing_failed` | The signer failed, or its result changes the request or lacks required coverage. | Fix the signer or the signature specification. |
+| `journal/store_failed` | The store failed, returned an undeclared value, or holds malformed attempts. | Check the store. |
+| `journal/store_full` | The entry has 64 attempts, the memory store reached `maxEntries`, or a caller store returned `"full"`. | Settle the operation, sweep, or use a larger store. |
+| `journal/store_indeterminate` | The store operation result was lost; it may have committed. | Load the entry and reconcile its attempts. |
+| `journal/store_timeout` | The store operation ran out of time; it may have committed. | Load the entry and reconcile its attempts. |
+| `journal/store_unavailable` | The store could not be reached, and nothing was written. | Check the database. |
+
 ## adapter
 
 Returned by the Node HTTP and Fetch adapters. `stage` names the step and `attempt` the client attempt. `source` is set only when the adapter wraps a failed core, custody, or message Result, such as a rejected verification or signature; it is null when the adapter's own check failed, when the underlying error has another kind, or when an unexpected exception was caught. An expired Context is returned as `custody/deadline_exceeded`, not wrapped.

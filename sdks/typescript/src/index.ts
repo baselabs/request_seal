@@ -1,5 +1,5 @@
 export { ok, err, type Result } from './result.ts';
-export type { RequestSealError, CoreError, CoreDetail, SimpleError, CustodyError, DiscoveryError, JoseError, ReplayError, AdapterError } from './errors/types.ts';
+export type { RequestSealError, CoreError, CoreDetail, SimpleError, CustodyError, DiscoveryError, JoseError, ReplayError, IdempotencyError, JournalError, AdapterError } from './errors/types.ts';
 export { isRequestSealError, ruleId } from './errors/types.ts';
 export { ELIXIR_ERROR_PIN, ERROR_PARITY, RULE_IDS, type ParityEntry, type ErrorKind, type Reason, type Layer } from './errors/parity.ts';
 export * from './bytes.ts';
