@@ -120,3 +120,57 @@ A stamp records selection; it does not establish that extension predicates ran.
 Consumers allowlist trusted profiles and their verification code. Generic verification
 refuses profile and principal options. Cryptographic validity grants no authorization;
 these results retain principal `"unattributed"` and authorization `"not_evaluated"`.
+
+## Bounded Authority
+
+These built-in profiles use Ed25519 with [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html)
+signatures and a single canonical [RFC 9530](https://www.rfc-editor.org/rfc/rfc9530.html)
+SHA-256 digest. They share the wire contract with the [Elixir profiles](https://hexdocs.pm/request_seal/bounded-authority-profiles.html).
+See the [management request](../guides/service-profile.md) and [decision exchange](../guides/bounded-authority.md) guides.
+
+| Profile | API | Label and tag | Shape |
+| --- | --- | --- | --- |
+| Management request | `signServiceRequest`, `verifyServiceRequest`, `ServicePolicy.create` | `ba-management` | Empty GET or POST with an idempotency key. Signs method, target URI, digest, and the mutation key when present. |
+| Decision request | `signAuthorityRequest`, `verifyAuthorityRequest`, `AuthorityPolicy.create` | `ba-authority` | Empty GET, or POST or PATCH with a content type and idempotency key. Signs version and installation. A mutation may sign a grant and proof pair. |
+| Decision response | `signAuthorityResponse`, `verifyAuthorityResponse`, `AuthorityResponsePolicy.create` | `ba-authority-response` | Nonempty response with a content type, version, request ID, and provenance. Optional location and retry delay are also signed when present. Binds the request method, target URI, digest, and Authority signature. |
+
+Both request policies take `origin`, `keyResolver`, `freshness: {clock, skew}`,
+`replay`, and `testKeys: "allow" | "reject"`. `requireIssuedFor` and `deny` are
+optional. A response policy takes only `keyResolver`, `freshness`, and `testKeys`.
+Policy values are frozen and have private brands, checked by `isServicePolicy`,
+`isAuthorityPolicy`, or `isAuthorityResponsePolicy`.
+
+The key resolver receives `({keyid}, context)` and returns `ok({key, principal})`
+or `ok(null)`. A principal is 1 to 256 UTF-8 bytes. A resolver may return an
+`issuedFor` or a `credentialId`. Verification requires the expected purpose,
+checks the deny set, and applies the published test-key policy before verifying
+the signature. Availability failures and unknown keys have separate [errors](errors.md).
+
+Signers take `(message, spec, signer, options?)` with optional `clock`,
+`lifetime` (1 to 300 seconds, default 60), and `context`. The two request
+signers also accept `nonce`. Verification takes `(message, policy, {context}?)`.
+A freshness clock can report a second or an inclusive interval. Verification
+judges the upper bound before resolving a key.
+
+For a management request, supply `origin`, `keyid`, and `idempotencyKey`.
+For a decision request, also supply `version`, `installation`, and
+`grant` as `{grant, proof}` or null. For a decision response, supply `keyid`,
+`version`, `requestId`, `provenance`, `location`, and `retryAfter`. Provenance
+contains `operation`, `tenant`, `consumerIdentity`, `consumerCredential`,
+`build`, and `contract`. Use null for absent idempotency keys, grant pairs,
+locations, and retry delays. Each signer also accepts `issuedFor` and `deny`
+in its spec.
+
+A management signer retains an existing digest only if it agrees with the body.
+The decision request and response signers require the digest field to be absent.
+A response links to a signed decision request with `Message.response(..., {request})`.
+A related request needs its signature and signature input in headers. A covered
+field supplied in trailers alongside a suitable request is refused. A different
+signed request fails response verification even if its target and body match.
+
+Request profiles support the [shared replay key formats](replay.md#library-keys).
+A verifiable response is scoped to a request and has no profile replay policy.
+All three return a `Verification` with a principal of the form
+`{kind: ["baselabs", role], value: principal}`, where the role is
+`service_principal`, `authority_principal`, or `authority_response_principal`.
+`Profile.verifyLabel` keeps `principal: "unattributed"` for extension stamps.

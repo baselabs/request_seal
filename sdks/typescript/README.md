@@ -32,6 +32,7 @@ RequestSeal refused the copies and the edit. Whether the original order was a go
 | A captured request | Can be sent again, or edited and sent, while the key is valid. | Changing any signed part (method, path, chosen headers, body) breaks the signature. With replay protection on, a second copy is refused, across instances when the store is shared. |
 | How long it works | Until the key is rotated or expires, often months. | Inside the freshness window your verifier sets, for example 60 seconds. |
 | Agents and crawlers calling your site | The User-Agent header and IP ranges. Any client can send any User-Agent. | Web Bot Auth: the agent signs, you check its key against agent directories you chose to trust, and you get the verified agent. |
+| Bounded Authority calls | The service and client agree on the authenticated fields and track request use. | Management and decision profiles share replay claims with Elixir. Decision responses bind to the signed request. |
 | Who sets the rules | Often the request itself, for example a header that names its own key. | Your policy: algorithms, keys, signed parts, freshness, body checks and replay. A key ID or URL in a request never picks the key. |
 
 **Where RequestSeal adds little**
@@ -79,6 +80,8 @@ assert.ok(!rejected.ok && rejected.error.kind === "core" && rejected.error.reaso
 ```
 
 ## Documentation
+
+Use the [management request guide](docs/guides/service-profile.md) or [decision exchange guide](docs/guides/bounded-authority.md) for Bounded Authority.
 
 - Tutorials: [sign and verify your first request](docs/guides/getting-started.md), [verify an agent request in Express or Hono](docs/guides/web-bot-auth-http.md).
 - Topics: [signing policies](docs/guides/policy-recipes.md), [replay protection](docs/guides/replay-protection.md), [stored responses](docs/guides/stored-responses.md), [signature quorums](docs/guides/quorum.md), [key custody](docs/guides/key-custody.md), [one-time approval](docs/guides/one-time-approval.md), and the [threat model](docs/design/threat-model.md).

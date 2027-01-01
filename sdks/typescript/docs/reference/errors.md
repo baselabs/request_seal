@@ -12,7 +12,7 @@ Adapter errors can carry the underlying error in `error.source`; the [adapter se
 
 ## core
 
-Returned by `sign`, `verify`, `verifyQuorum`, Web Bot Auth, Accept-Signature, and policy construction. `layer` says which stage failed.
+Returned by `sign`, `verify`, `verifyQuorum`, Bounded Authority, Web Bot Auth, Accept-Signature, and policy construction. `layer` says which stage failed.
 
 | Reason | Meaning | What to do |
 | --- | --- | --- |
@@ -104,6 +104,25 @@ Returned by `sign`, `verify`, `verifyQuorum`, Web Bot Auth, Accept-Signature, an
 | `core/replay.store_indeterminate` | The replay claim result was lost; it may have committed. | Answer with a transient error; the sender signs again. |
 | `core/replay.store_timeout` | The replay claim ran out of time; it may have committed. | Answer with a transient error; the sender signs again. |
 | `core/replay.store_unavailable` | The adapter could not dispatch the replay claim; the call stored nothing. | Answer with a transient error. |
+| `core/profile.method_not_permitted` | The profile does not cover this HTTP method. | Use a method listed by the profile. |
+| `core/profile.target_mismatch` | The request is outside the configured origin or is not in origin form. | Check the signed target and configured origin. |
+| `core/profile.unexpected_label` | The signature dictionary has another label. | Use the selected profile to sign and verify. |
+| `core/profile.invalid_signature_params` | The signature input fails the exact profile grammar. | Use the matching profile signer to produce the signature input. |
+| `core/profile.window_exceeded` | The signature lifetime is zero, negative, or greater than 300 seconds. | Sign again with a lifetime of 1 to 300 seconds. |
+| `core/profile.idempotency_key_required` | A mutation needs an idempotency key. | Supply a key for the operation and sign again. |
+| `core/profile.unexpected_idempotency_key` | A read carries an idempotency key. | Remove the idempotency key and sign again. |
+| `core/profile.invalid_idempotency_key` | The key fails the profile grammar. | Choose a key that the profile accepts. |
+| `core/profile.body_not_empty` | A read carries a body or lacks retained evidence that it is empty. | Send and retain an empty body. |
+| `core/profile.body_required` | A decision response has an empty body. | Supply the response content and sign again. |
+| `core/profile.unexpected_grant` | A read carries a grant or proof. | Omit the grant on reads. |
+| `core/profile.incomplete_grant` | A mutation has only one member of the grant and proof pair. | Supply both values or omit both. |
+| `core/profile.invalid_header` | A profile field is missing, repeated, malformed, too long, or present in trailers. The detail identifies the field. | Check that field against the profile wire rules. |
+| `core/profile.invalid_nonce` | A request signing nonce fails the profile grammar. | Use the generated nonce or supply a valid token. |
+| `core/profile.invalid_keyid` | The signing key ID fails the profile grammar. | Use the configured key ID in the format the profile accepts. |
+| `core/profile.invalid_related_request` | The response lacks a retained request with exactly one canonical Authority signature in its headers. | Link the signed Authority request. |
+| `core/profile.test_key_rejected` | The resolver returned a published test key. | Use a trusted deployment key. |
+| `core/profile.origin_mismatch` | The adapter selected an origin other than the one in the policy. | Check the Host field, proxy configuration, and policy origin. |
+| `core/input.body_unavailable` | Service signing needs retained bytes to compute or check the request digest. | Retain the request body through signing. |
 
 ## message
 

@@ -441,3 +441,13 @@ asynchronous work have bounds, and discovery and replay run only where you confi
 Errors carry bounded reasons. JSON preserves member order and duplicate names; callers must apply
 their surface's duplicate policy. Bytes are copied on entry. Cancellation discards late callback
 results; it does not undo external effects.
+
+## Bounded Authority messages
+
+The built-in request profiles require a configured HTTPS origin, exact component
+coverage, and a verified principal. A shared replay store with matching policy
+settings protects one nonce across Elixir and TypeScript instances. The response
+signature covers the Authority signature of its related request, so a different
+valid request with the same method, target, and body fails verification. Grants
+and proofs are opaque to these profiles. Grant evaluation and authorization belong
+to the application.

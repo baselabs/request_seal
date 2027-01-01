@@ -206,3 +206,10 @@ A256GCM, and the other decrypts the list in one batch call. One message has a ch
 one is for another key. Both must return `jose/crypto.decryption_failed`, and the other three their plaintext.
 
 [rfc-replay]: https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2.2
+
+## Bounded Authority requests
+
+TypeScript and Elixir sign each request profile in both directions and verify on
+one PostgreSQL replay table. For digest and framed encodings, the first peer spends
+the nonce and the other returns `replayed`. The checks compare the complete key and
+the row retention, including `retainUntil = 400` for `created = 100` at zero skew.

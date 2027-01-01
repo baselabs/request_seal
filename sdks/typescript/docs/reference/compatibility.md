@@ -129,3 +129,7 @@ Security fixes ship in the current 0.6.x line. See the
 | Advisory | Affected | Fixed | Summary |
 | --- | --- | --- | --- |
 | [GHSA-wqp2-3rvg-936p](https://github.com/baselabs/request-seal-typescript/security/advisories/GHSA-wqp2-3rvg-936p) | 0.4.0 and earlier | 0.5.0 | Web Bot Auth required replay could accept a captured request again after relabeling, removing or recombining its signatures. Generic `verify` is not affected. Earlier releases are deprecated on npm. |
+
+The [Bounded Authority profiles](profiles.md#bounded-authority) use the same
+request and response wire format as RequestSeal for Elixir 2.0.0. The Node adapter
+preserves a bare query delimiter when the incoming target provides it.

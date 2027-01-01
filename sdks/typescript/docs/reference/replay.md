@@ -318,3 +318,16 @@ and the [live PostgreSQL exchange](reciprocity.md#shared-replay-table).
 A caller abort during the replay stage reports nonretryable `store_timeout`, since
 the claim may already have committed. An abort during an earlier verification stage
 reports the retryable `custody/deadline_exceeded` deadline.
+
+## Bounded Authority request claims
+
+The service and authority verifiers support key, principal, and credential scopes
+and caller commitments. The commitment sees the profile, nonce as `identifier`,
+key ID, principal, creation and expiry times, and the credential ID and purpose
+when provided. An operation identity can use only components common to the
+profile's read shape. Library retention uses the profile's 300-second lifetime.
+Framed keys encode the built-in request profile's `kind` as an Elixir atom.
+The same caller-supplied extension stamp encodes its own string metadata as a binary.
+
+`Replay.key` uses the verified profile and can derive its key without spending
+another claim. A pending claim checks the policy clock again when it is spent.

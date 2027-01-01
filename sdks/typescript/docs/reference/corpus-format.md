@@ -276,3 +276,11 @@ working tree. `--update-pin` replaces the corpus only when the declared pin move
 repeating it for the current pin preserves directory identity and source bytes.
 
 Version-pinned `test_file/<filename>` entries in `runtime-limits.json` record native runtime limits for the Node discovery transport. Both files still enter each globbed lane; the matching runtime skips their transport checks and runs a separate real TLS probe that fails if the declared refusal becomes stale. These entries do not change corpus item counts or verdicts.
+
+## Bounded Authority repository surfaces
+
+Repository mode runs the six `service`, `authority`, and `authority-response`
+sign and verify surfaces. Signing cases compare every appended field name and byte.
+Verification cases compare the full facts, including snake-case response provenance,
+tagged response status and unsupported-digest count, and the boolean grant flag.
+The repository projects those facts separately from the vendored corpus.

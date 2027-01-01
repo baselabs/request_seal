@@ -265,3 +265,10 @@ shows the callback and recovery after a lost response.
 - [Replay protection](replay-protection.md) rejects a verified request that is sent again.
 - [Signing and verifying](signing-and-verifying.md) lists the status codes to send when verification fails.
 - [Testing](testing.md) shows how the framework tests run against real Express and Fastify.
+
+## Admit Bounded Authority requests
+
+Pass the profile policy and its fixed label to `verifyRequest`, then link a signed
+decision response to the successful result's `message`. The [decision exchange guide](bounded-authority.md)
+shows the client and server together, including sending the signed fields and bytes
+over Node HTTP.

@@ -462,3 +462,16 @@ Public errors omit runtime diagnostics, addresses, and stacks.
 | `@request-seal/core/idempotency-postgres` | [Stored responses](stored-responses.md) over your PostgreSQL query function |
 | `@request-seal/core/journal-postgres` | [Journal entries](send-journal.md) over your PostgreSQL query function |
 | `@request-seal/core/custody-ssh-agent` | Signing through an agent you start and configure |
+
+## Node Bounded Authority admission
+
+`verifyRequest` accepts `ServicePolicy` with label `ba-management` and
+`AuthorityPolicy` with label `ba-authority`. A response policy, the wrong label,
+`representation`, `digestState`, or caller spending returns `invalid_options`
+before the verification attempt. A selected origin different from the policy
+origin returns `request_rejected` with `profile.origin_mismatch` before key resolution.
+
+With a matching origin, the adapter verifies the request using the policy's canonical
+authority and the captured raw target, including a trailing `?`. `VerifiedRequest.message`
+is that canonical message for a profile and the captured message for generic verification.
+Link an authority response to `VerifiedRequest.message`. See [the exchange guide](../guides/bounded-authority.md).

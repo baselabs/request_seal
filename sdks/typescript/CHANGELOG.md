@@ -4,6 +4,8 @@
 
 ### Added
 
+- Sign and verify Bounded Authority management requests, decision requests, and request-bound decision responses. The Node adapter admits either request profile with replay keys and retention shared with RequestSeal for Elixir. Use `VerifiedRequest.message` to link a response. [Bounded Authority guide](docs/guides/bounded-authority.md)
+
 - Record or approve the final signed request before delivery with `onSigned(message, context)` on `signedFetch` and `signedRequest`. Return `ok(true)` to send with retries and redirects disabled.
 - Pass `{unknownStatuses}` to either adapter's `classify` to mark additional HTTP statuses as unknown.
 - Send through `signedRequest` to IPv6 literals over HTTP and HTTPS. A caller-supplied `Host` can match the signed authority exactly, and a redirect to another authority replaces it.
