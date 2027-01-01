@@ -21,8 +21,8 @@ export type JwsAlgorithm =
   | 'EdDSA';
 /** An HTTP algorithm token or an explicit JWS algorithm selector. */
 export type SigningAlgorithm = HttpAlgorithm | Readonly<{jws: JwsAlgorithm}>;
-/** The JWE key-management algorithms of a custody handle. */
-type JweAlgorithm =
+/** An explicit selector of a JWE key-management algorithm. */
+export type UnwrapAlgorithm = Readonly<{jwe:
   | 'RSA-OAEP'
   | 'RSA-OAEP-256'
   | 'A128KW'
@@ -32,9 +32,8 @@ type JweAlgorithm =
   | 'dir'
   | 'ECDH-ES'
   | 'ECDH-ES+A128KW'
-  | 'ECDH-ES+A256KW';
-/** An explicit selector of a JWE key-management algorithm. */
-export type UnwrapAlgorithm = Readonly<{jwe: JweAlgorithm}>;
+  | 'ECDH-ES+A256KW'}>;
+type JweAlgorithm = UnwrapAlgorithm['jwe'];
 /** A signing or key-management algorithm selector. */
 export type CustodyAlgorithm = SigningAlgorithm | UnwrapAlgorithm;
 export type Spec = Readonly<{

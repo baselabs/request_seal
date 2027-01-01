@@ -11,7 +11,7 @@ import * as subtle from './subtle.ts';
 /** What an ECDH-ES unwrap needs beside the encrypted key. */
 export type KeyAgreementParams = Readonly<{
   /** The sender's ephemeral public key as a JWK with exactly the public members of its type. */
-  epk: Jwk;
+  epk: Readonly<Record<string, unknown>>;
   /** The `enc` value for direct agreement, otherwise the `alg` value. */
   algorithm_id: string;
   /** PartyUInfo, empty when the header has no `apu`. */
