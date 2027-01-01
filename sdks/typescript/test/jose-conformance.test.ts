@@ -26,7 +26,7 @@ test(
 );
 test("RFC 7520 compact, detached and JSON serialization classes follow the explicit policy", async (t) => {
   const { readFile } = await import("node:fs/promises");
-  const { JWS, JWE, PublicKey, ok } = await import("../src/index.ts");
+  const { Custody, JWS, JWE, PublicKey, ok } = await import("../src/index.ts");
   const { publicMembers } = await import("../src/custody/jwk.ts");
   const load = async (name: string) =>
     JSON.parse(

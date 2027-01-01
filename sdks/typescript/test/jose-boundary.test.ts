@@ -9,6 +9,7 @@ import {
   ok,
   err,
   withDeadline,
+  decodeBase64Url,
   encodeBase64Url,
   createKeyHandle,
   type KeyManagementCustodian,
