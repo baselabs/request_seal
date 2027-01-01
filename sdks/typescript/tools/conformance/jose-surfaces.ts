@@ -2,19 +2,20 @@ import {
   JWS,
   JWE,
   Nested,
-  KeyManagement,
   Custody,
   PublicKey,
   decodeBase64Url,
   encodeBase64Url,
+  err,
   ok,
+  isRequestSealError,
   type KeyHandle,
-  type KeyManagementHandle,
-  type Context,
-  type JoseProtectedHeader,
 } from "../../src/index.ts";
-import { publicMembers } from "../../src/custody/jwk.ts";
-import { ruleId } from "../../src/errors/types.ts";
+import { resolveAlgorithm } from "../../src/crypto/algorithm.ts";
+import { recover, type Target } from "../../src/crypto/key-management.ts";
+import { publicMembers, symmetricWidth } from "../../src/custody/jwk.ts";
+import { joseError, ruleId } from "../../src/errors/types.ts";
+import { recipientParameters } from "../../src/jose/jwe.ts";
 import { sourcePlain } from "./wire.ts";
 import type { Surface, CorpusResources, SurfaceResult } from "./loader.ts";
 import type { BatchItem, BatchCheck } from "./batch.ts";
@@ -53,7 +54,7 @@ const invalid = (): SurfaceResult => ({
 });
 export function joseSurface(name: string): Surface {
   return async (m, r) => {
-    const owners: (KeyHandle | KeyManagementHandle)[] = [];
+    const owners: KeyHandle[] = [];
     try {
       if (!m.policy) return invalid();
       if (
@@ -95,23 +96,14 @@ export function joseSurface(name: string): Surface {
         unwrap_timeout: 2000,
         protected: { expected: {}, permitted: ["kid", "cty"] },
         key_resolver: async (request: { algorithm: string }) => {
-          if (request.algorithm.startsWith("RSA")) {
-            const h = await Custody.local({ jwe: request.algorithm }, rawKey);
-            if (!h.ok) return h;
-            owners.push(h.value);
-            return ok({ algorithm: request.algorithm, key: h.value });
-          }
-          const raw = decodeBase64Url(rawKey.k);
-          if (!raw.ok) return raw;
-          const h = await KeyManagement.local(request.algorithm, raw.value);
-          raw.value.fill(0);
+          // A published direct key names its content cipher in `alg`, so its bytes make the handle.
+          const cek = request.algorithm === "dir" ? decodeBase64Url(rawKey.k) : undefined;
+          if (cek && !cek.ok) return cek;
+          const h = await Custody.local({ jwe: request.algorithm }, cek ? { cek: cek.value } : rawKey);
+          cek?.value.fill(0);
           if (!h.ok) return h;
           owners.push(h.value);
-          return ok({
-            algorithm: request.algorithm,
-            unwrap: (ek: unknown, header: JoseProtectedHeader, c: Context) =>
-              h.value.unwrap(ek, header, c),
-          });
+          return ok({ algorithm: request.algorithm, key: h.value });
         },
       });
       if (name === "jws.sign") {
@@ -205,6 +197,29 @@ function hex(v: unknown): Uint8Array<ArrayBuffer> {
     throw Error("Invalid hex");
   return new Uint8Array(v.match(/../g)?.map((b) => parseInt(b, 16)) ?? []);
 }
+/** The vectors recover messages of any length, so they go into a readable key. Custody recovers only AES-GCM keys. */
+const READABLE: Target = { algorithm: { name: "HMAC", hash: "SHA-256" }, extractable: true, usages: ["sign"] };
+/** Recover one published message with the library's key-management step. */
+async function recovered(algorithm: string, raw: any, t: Record<string, any>): Promise<Uint8Array> {
+  const spec = resolveAlgorithm({ jwe: algorithm }, true);
+  if (!spec.ok) throw Error("Invalid algorithm");
+  const wraps = raw instanceof Uint8Array;
+  if (wraps && !symmetricWidth(spec.value, raw.length)) throw joseError("algorithm_mismatch", "key");
+  const { params } = recipientParameters(spec.value, "A256GCM", [
+    ["alg", algorithm],
+    ["enc", "A256GCM"],
+    ...(wraps ? [["iv", encodeBase64Url(hex(t.iv))], ["tag", encodeBase64Url(hex(t.tag))]] as const : []),
+  ]);
+  const key = wraps
+    ? await crypto.subtle.importKey("raw", new Uint8Array(raw), { name: "AES-GCM" }, false, ["unwrapKey", "decrypt"])
+    : await crypto.subtle.importKey("jwk", raw, { name: "RSA-OAEP", hash: "SHA-256" }, false, ["unwrapKey", "decrypt"]);
+  // Web Crypto has no empty key, so an empty message is opened as data. It is never a content key.
+  if (t.msg === "")
+    return new Uint8Array(wraps
+      ? await crypto.subtle.decrypt({ name: "AES-GCM", iv: hex(t.iv) }, key, hex(t.ct + t.tag))
+      : await crypto.subtle.decrypt({ name: "RSA-OAEP" }, key, hex(t.ct)));
+  return new Uint8Array(await crypto.subtle.exportKey("raw", await recover(spec.value, key, hex(t.ct), 256, params, READABLE)));
+}
 export async function joseBatchItem(
   item: BatchItem,
   m: Record<string, any>,
@@ -214,21 +229,16 @@ export async function joseBatchItem(
       override?.outcome === "reject"
         ? { rule_id: override.rule_id }
         : item.value.result;
-  let owner: KeyManagementHandle | undefined;
   try {
     const g = item.parent,
       t = item.value;
     if (!g) throw Error("Invalid group");
-    let algorithm: string, raw: any, header: JoseProtectedHeader;
+    let algorithm: string, raw: any;
     if (m.batch.item_format === "wycheproof-aes-gcm/1") {
       if (g.type !== "AeadTest" || typeof t.aad !== 'string' || !/^(?:[a-fA-F0-9]{2})*$/.test(t.aad)) throw Error("Invalid group");
       if (t.aad !== '') return {ok: true, expected: 'not_applicable', actual: 'not_applicable', notApplicable: true};
       raw = hex(t.key);
       algorithm = raw.length === 16 ? "A128GCMKW" : "A256GCMKW";
-      header = [
-        ["iv", encodeBase64Url(hex(t.iv))],
-        ["tag", encodeBase64Url(hex(t.tag))],
-      ];
     } else {
       if (
         g.type !== "RsaesOaepDecrypt" ||
@@ -240,15 +250,10 @@ export async function joseBatchItem(
         throw Error("Invalid group");
       algorithm = "RSA-OAEP-256";
       raw = g.privateKeyJwk;
-      header = [];
     }
-    header = [["alg", algorithm], ...header];
-    const imported = await KeyManagement.local(algorithm, raw);
+    const result = await recovered(algorithm, raw, t).then(ok, (e: unknown) =>
+      err<Uint8Array>(isRequestSealError(e) ? e : joseError("decryption_failed", "crypto")));
     if (raw instanceof Uint8Array) raw.fill(0);
-    if (imported.ok) owner = imported.value;
-    const result = imported.ok
-      ? await imported.value.decrypt(hex(t.ct), header)
-      : imported;
     const actual = result.ok ? "valid" : { rule_id: ruleId(result.error) };
     let matches = false;
     if (override?.outcome === "reject")
@@ -265,7 +270,5 @@ export async function joseBatchItem(
     return { ok: matches, expected, actual };
   } catch {
     return { ok: false, expected, actual: "unexpected_item_shape" };
-  } finally {
-    await owner?.release();
   }
 }

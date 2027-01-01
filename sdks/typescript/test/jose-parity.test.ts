@@ -100,7 +100,7 @@ test('a custodian that fails to wrap gives signer_failed without its own reason'
 });
 test('a content key that a custodian produces is released with the token that used it', async () => {
   const v = JSON.parse(await readFile('conformance/sources/rfc7520/5_6.direct_encryption_using_aes-gcm.json', 'utf8'));
-  const owner = value(await Custody.local({jwe: 'dir'}, v.input.key)), produced: unknown[] = [];
+  const owner = value(await Custody.local({jwe: 'dir'}, {cek: value(decodeBase64Url(v.input.key.k))})), produced: unknown[] = [];
   const key = value(createKeyHandle({jwe: 'dir'}, custodian(() => owner, 'none', [], {unwrap: async (algorithm, ek, c, options) => {
     const result = await owner.unwrap(algorithm, ek, c, options);
     if (result.ok) produced.push(result.value);

@@ -11,6 +11,7 @@ const value = <T>(r: Result<T>): T => {
   if (!r.ok) throw Error("Rejected");
   return r.value;
 };
+const custodyReason = (r: Result<unknown>) => (r.ok ? "accepted" : r.error.reason);
 const source = async (f: string) =>
   JSON.parse(await readFile("conformance/sources/" + f, "utf8"));
 test("published OAEP and direct GCM envelopes authenticate exact protected bytes", async () => {
@@ -27,7 +28,9 @@ test("published OAEP and direct GCM envelopes authenticate exact protected bytes
     const h = JSON.parse(
       Buffer.from(wire.split(".")[0], "base64url").toString(),
     );
-    const owner = value(await Custody.local({ jwe: h.alg }, key));
+    // The published direct key names its content cipher in `alg`, so only its bytes fit a `dir` handle.
+    if (h.alg === "dir") assert.equal(custodyReason(await Custody.local({ jwe: h.alg }, key)), "key_mismatch");
+    const owner = value(await Custody.local({ jwe: h.alg }, h.alg === "dir" ? { cek: value(API.decodeBase64Url(key.k)) } : key));
     const policy = {
       algorithms: [h.alg],
       encryption: [h.enc],

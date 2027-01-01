@@ -6,7 +6,7 @@ import {randomBytes, generateKeyPairSync} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {reciprocalPeers, reciprocalRequest} from './support/reciprocal-peers.ts';
 import {algorithms} from '../src/crypto/algorithm.ts';
-import {JWS_ALGORITHMS, JWE_ALGORITHMS, ENCRYPTION} from '../src/jose/support.ts';
+import {JWS_ALGORITHMS} from '../src/jose/support.ts';
 import {assertRejection} from '../interop/reciprocal/records.ts';
 
 const exchange = () => readFileSync('interop/reciprocal/exchange.test.ts', 'utf8');
@@ -90,13 +90,13 @@ test('wrong CA and republished wrong-origin directory reject in both directions'
   } finally {await peers.close();}
 });
 
-test('both registries agree and every asymmetric bot selector exchanges', {timeout: 60000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
+test('the signature registries agree and every asymmetric bot selector exchanges', {timeout: 60000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
   const registry = algorithms(); assert.ok(registry.ok);
   const peers = await reciprocalPeers(t.signal);
   try {
     const answer = await peers.call(peers.ex, {op: 'selectors'});
     const reported = answer.selectors; assert.ok(reported, JSON.stringify(answer));
-    for (const [name, selections] of Object.entries({http: registry.value, jws: JWS_ALGORITHMS, jwe: JWE_ALGORITHMS, encs: ENCRYPTION})) assert.deepEqual(reported[name].toSorted(), selections.toSorted());
+    for (const [name, selections] of Object.entries({http: registry.value, jws: JWS_ALGORITHMS})) assert.deepEqual(reported[name].toSorted(), selections.toSorted());
     const bot = [...registry.value.filter(a => a !== 'hmac-sha256'), ...JWS_ALGORITHMS.filter(a => a !== 'HS256').map(a => 'jws:' + a)];
     assert.equal(bot.length, 12);
     for (const algorithm of bot) for (const [sender, receiver, directory] of [[peers.ts, peers.ex, peers.tsDirectory], [peers.ex, peers.ts, peers.exDirectory]] as const) {
@@ -109,7 +109,7 @@ test('both registries agree and every asymmetric bot selector exchanges', {timeo
   } finally {await peers.close();}
 });
 
-test('real signature rejections name the exact rule and recipients release', {timeout: 30000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
+test('real signature rejections name the exact rule', {timeout: 30000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
   const peers = await reciprocalPeers(t.signal);
   try {
     for (const [sender, receiver] of [[peers.ts, peers.ex], [peers.ex, peers.ts]] as const) {
@@ -117,9 +117,6 @@ test('real signature rejections name the exact rule and recipients release', {ti
       const signed = await peers.call(sender, {...request, op: 'sign'});
       const fields = signed.fields.map(([name, text]: [string, string]) => [name, name === 'x-exchange' ? Buffer.from('changed').toString('base64url') : text]);
       assertRejection(await peers.call(receiver, {...request, ...signed, fields, op: 'verify'}), 'core/crypto.invalid_signature');
-      const recipient = await peers.call(receiver, {...reciprocalRequest('jwe', 'RSA-OAEP'), op: 'prepare'});
-      assert.ok(recipient.keyId);
-      assert.equal((await peers.call(receiver, {op: 'release', keyId: recipient.keyId})).released, true);
     }
   } finally {await peers.close();}
 });

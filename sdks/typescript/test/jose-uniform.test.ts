@@ -73,7 +73,7 @@ test("OAEP leading zero, masked seed, masked data block and tag corruption yield
 test("wrong and released content keys share the complete frozen error", async () => {
   const source = await import('node:fs/promises');
   const v = JSON.parse(await source.readFile('conformance/sources/rfc7520/5_6.direct_encryption_using_aes-gcm.json', 'utf8'));
-  const real = value(await Custody.local({jwe: 'dir'}, v.input.key));
+  const real = value(await Custody.local({jwe: 'dir'}, {cek: value(decodeBase64Url(v.input.key.k))}));
   const wrong = value(await Custody.local({jwe: 'dir'}, {cek: crypto.getRandomValues(new Uint8Array(16))}));
   const makePolicy = (key: KeyHandle) => ({algorithms: ['dir'], encryption: ['A128GCM'], max_plaintext: 1048576, timeout: 5000, ...jweMembers('kid'), key_resolver: () => ok({algorithm: 'dir', key})});
   const expected = '{"kind":"jose","reason":"decryption_failed","layer":"crypto","correlation":null,"retryable":false}';

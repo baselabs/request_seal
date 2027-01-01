@@ -157,7 +157,7 @@ test("JWE policies, IV/tag bounds, custody failures and custodian deadlines stay
       "utf8",
     ),
   );
-  const owner = value(await Custody.local({ jwe: "dir" }, v.input.key));
+  const owner = value(await Custody.local({ jwe: "dir" }, { cek: value(decodeBase64Url(v.input.key.k)) }));
   const through = (unwrap: NonNullable<KeyManagementCustodian["unwrap"]>) => {
     const key = value(createKeyHandle({ jwe: "dir" }, custodian(() => owner, "none", [], { unwrap })));
     return () => ok({ algorithm: "dir", key });

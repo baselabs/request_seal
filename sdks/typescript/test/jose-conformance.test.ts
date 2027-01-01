@@ -77,19 +77,20 @@ test("RFC 7520 compact, detached and JSON serialization classes follow the expli
       }
   }
   const v = await load("5_8.key_wrap_using_aes-keywrap_with_aes-gcm");
+  const owner = await Custody.local({ jwe: v.input.alg }, v.input.key);
+  assert.ok(owner.ok);
   const r = await JWE.decrypt(v.output.compact, {
     algorithms: [v.input.alg],
     encryption: [v.input.enc],
     max_plaintext: 1048576,
     timeout: 5000,
     ...jweMembers("kid"),
-    key_resolver: policy.key_resolver,
+    key_resolver: () => ok({ algorithm: v.input.alg, key: owner.value }),
   });
-  assert.equal(r.ok, false);
-  if (!r.ok) assert.equal(r.error.reason, "invalid_policy");
-  t.diagnostic(
-    "RFC 7520 5.8 rejection invalid_policy (A128KW outside registered algorithms)",
-  );
+  await owner.value.release();
+  assert.ok(r.ok);
+  assert.deepEqual(r.value.plaintext, new TextEncoder().encode(v.input.plaintext));
+  t.diagnostic("RFC 7520 5.8 A128KW opens in custody");
 });
 test(
   "a valid published AES verdict replaced by a rejection pin executes and reports both outcomes",
