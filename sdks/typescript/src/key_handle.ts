@@ -65,8 +65,11 @@ export type KeyHandle = Readonly<{
 /** The caller-provided operation port wrapped by a branded key handle. `saltedIdentity` is optional. */
 export type Custodian = Pick<
   KeyHandle,
-  'sign' | 'verify' | 'publicKey' | 'identity' | 'unwrap' | 'release'
-> & Partial<Pick<KeyHandle, 'saltedIdentity'>>;
+  'sign' | 'publicKey' | 'identity' | 'unwrap' | 'release'
+> & Partial<Pick<KeyHandle, 'saltedIdentity'>> & Readonly<{
+  /** Check a signature. `ok(false)` reports a wrong signature, which the handle returns as `invalid_signature`. */
+  verify: (...args: Parameters<KeyHandle['verify']>) => Promise<Result<boolean>>;
+}>;
 const handles = new WeakSet<object>();
 const token = Object.freeze({});
 /** Check the private brand of a custody handle. */
@@ -125,7 +128,8 @@ class ManagedHandle implements KeyHandle {
       }
       if (!result || typeof result !== 'object')
         return err(custodyError('custodian_failure'));
-      if (!result.ok) {
+      // Custodian code is not type checked here, so only the exact success discriminant passes.
+      if (result.ok !== true) {
         if (!isRequestSealError(result.error))
           return err(custodyError('custodian_failure'));
         if (result.error.kind === 'custody' || result.error.kind === 'crypto')
@@ -228,7 +232,10 @@ class ManagedHandle implements KeyHandle {
         context,
         async (p, c) => {
           try {
-            return await p.verify(this.algorithm, copied, bytes.value, c, {maxBytes: CRYPTO_MAX_BYTES_CEILING});
+            const r = await p.verify(this.algorithm, copied, bytes.value, c, {maxBytes: CRYPTO_MAX_BYTES_CEILING});
+            return r?.ok === true && r.value === false
+              ? err(custodyError('invalid_signature'))
+              : r as Result<true>;
           } finally {
             copied.fill(0);
             bytes.value.fill(0);
