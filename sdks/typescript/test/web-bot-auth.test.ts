@@ -18,6 +18,7 @@ import {
   custody,
 } from "./support/web-bot-auth.ts";
 import { dictionaries } from "../src/signature-fields.ts";
+import { createNodeHasher } from "../src/node_hasher.ts";
 async function signedMember(wire: string, extra: [string, string][] = [], components = '("@authority" "signature-agent";key="agent")') {
   const h = await custody();
   try {
@@ -141,14 +142,24 @@ test("directory host normalization rejects noncanonical IPv6 and IPv4 before tru
   assert.equal(calls, 1);
 });
 test("per-signature deadline returns retryable custody failure after successful resolution", async () => {
-  let trusts = 0, finishes = 0;
+  let trusts = 0, finishes = 0, stalled = false;
+  const hasher = value(createNodeHasher());
   const state = value(await Seal.DigestState.create("content", ["sha-256"], {
-    create: () => ({
-      update: () => {},
-      // The body check starts after the agent key resolved, and never settles.
-      finish: () => { finishes++; return new Promise<Uint8Array>(() => {}); },
-    }),
+    create: async (algorithm: "sha-256" | "sha-512") => {
+      const session = await hasher.create(algorithm);
+      return {
+        update: session.update,
+        finish: () => {
+          if (!stalled) return session.finish();
+          finishes++;
+          return new Promise<Uint8Array>(() => {});
+        },
+      };
+    },
   }));
+  // The state passed its known answers with a real hasher. The body check, which starts after the
+  // agent key resolved, now never settles.
+  stalled = true;
   const r = await Seal.WebBotAuth.verify(await request("content"), policy({
     agents: (a: Seal.AgentRequest) => { trusts++; return trust(a); },
     content: {kind: "content", algorithms: ["sha-256"], section: "headers"},
