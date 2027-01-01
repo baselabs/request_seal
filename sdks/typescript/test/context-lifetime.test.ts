@@ -113,3 +113,22 @@ for (const property of ['aborted', 'addEventListener'] as const) test(`released 
   assert.equal(context.signal.aborted, true);
   assert.equal(getEventListeners(caller.signal, 'abort').length, 0);
 });
+
+for (const cancelled of [false, true]) test(`parallel runs and child contexts share one listener${cancelled ? ' and all end at cancellation' : ''}`, async () => {
+  const caller = new AbortController(), parent = value(api.withDeadline({signal: caller.signal, timeoutMs: 5000}));
+  const children = Array.from({length: 32}, () => value(api.withDeadline({parent, timeoutMs: 5000})));
+  const listeners = () => getEventListeners(parent.signal, 'abort').length;
+  let unblock!: () => void;
+  const barrier = new Promise<void>(resolve => {unblock = resolve;});
+  const wait = async () => {await barrier; return api.ok(true);};
+  const running = [...children, ...children.map(() => parent)].map(context => api.run(context, wait));
+  try {
+    assert.equal(listeners(), 1);
+    if (cancelled) caller.abort(); else unblock();
+    for (const result of await Promise.all(running)) assert.equal(result.ok ? 'done' : result.error.reason, cancelled ? 'deadline_exceeded' : 'done');
+    assert.deepEqual(children.map(child => child.signal.aborted), children.map(() => cancelled));
+    assert.equal(listeners(), cancelled ? 0 : 1, 'open children still follow their parent');
+    for (const child of children) releaseContext(child);
+    assert.equal(listeners(), 0);
+  } finally {unblock(); await Promise.all(running); releaseContext(parent);}
+});

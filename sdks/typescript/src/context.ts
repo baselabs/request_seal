@@ -20,7 +20,7 @@ function then<T, U>(promise: Promise<T>, fulfilled: (value: T) => U | PromiseLik
 /** A branded deadline and cancellation signal for an operation. */
 export type Context = Readonly<{deadline: number; signal: AbortSignal}>;
 const contexts = new WeakSet<object>();
-const lifetimes = new WeakMap<Context, {attach: () => void; hold: () => () => void; abort: () => void; dispose: () => void}>();
+const lifetimes = new WeakMap<Context, {attach: () => void; hold: () => () => void; watch: (ended: () => void) => () => void; abort: () => void; dispose: () => void}>();
 /** Check the private brand of an operation context. */
 export function isContext(value: unknown): value is Context {
   return typeof value === 'object' && value !== null && contexts.has(value);
@@ -39,6 +39,21 @@ export function withDeadline(options: unknown = {}): Result<Context> {
     const deadline = Math.min(now() + timeout.value, isContext(parent) ? parent.deadline : Infinity);
     const context = Object.freeze({deadline, signal: controller.signal}); contexts.add(context);
     const signals = new Set<AbortSignal>();
+    // Parallel runs and child contexts share one listener. Node 22.12.0 warns about more than ten on one signal.
+    const watchers = new Set<() => void>();
+    const notify = () => {
+      const ended = [...watchers];
+      watchers.clear();
+      for (const end of ended) end();
+    };
+    const watch = (ended: () => void) => {
+      if (watchers.size === 0) controller.signal.addEventListener('abort', notify, Object.assign(Object.create(null), {once: true}));
+      watchers.add(ended);
+      return () => {
+        if (watchers.delete(ended) && watchers.size === 0) apply(removeAbortListener, controller.signal, ['abort', notify]);
+      };
+    };
+    let above = isContext(parent) ? parent : undefined, leaveParent: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let attached = false;
     const clearTimer = () => {
@@ -47,12 +62,15 @@ export function withDeadline(options: unknown = {}): Result<Context> {
     const dispose = () => {
       clearTimer();
       for (const signal of signals) apply(removeAbortListener, signal, ['abort', abort]);
+      leaveParent?.();
+      leaveParent = undefined;
       // Keep signals for reuse after internal release; abort clears terminal references.
       attached = false;
     };
     const abort = () => {
       dispose();
       signals.clear();
+      above = undefined;
       controller.abort();
     };
     const schedule = () => {
@@ -67,10 +85,11 @@ export function withDeadline(options: unknown = {}): Result<Context> {
       if (!attached) {
         // Mark before reading caller properties: they may reenter run().
         attached = true;
-        if ([...signals].some(signal => signal.aborted)) { abort(); return; }
+        if (above?.signal.aborted || [...signals].some(signal => signal.aborted)) { abort(); return; }
         for (const signal of signals) signal.addEventListener('abort', abort, Object.assign(Object.create(null), {once: true}));
+        if (above) leaveParent = lifetimes.get(above)!.watch(abort);
       }
-      if (timer === undefined && signals.size > 0) schedule();
+      if (timer === undefined && (above || signals.size > 0)) schedule();
     };
     // A referenced per-run timer holds only live work, independently of disposal.
     const hold = () => {
@@ -83,9 +102,8 @@ export function withDeadline(options: unknown = {}): Result<Context> {
       tick();
       return () => { if (held !== undefined) { clearTimeout(held); held = undefined; } };
     };
-    lifetimes.set(context, {attach: resume, hold, abort, dispose});
+    lifetimes.set(context, {attach: resume, hold, watch, abort, dispose});
     if (caller instanceof AbortSignal) signals.add(caller);
-    if (isContext(parent)) signals.add(parent.signal);
     if (deadline <= now()) abort();
     else {
       try { resume(); } catch (error) { abort(); throw error; }
@@ -118,10 +136,10 @@ export async function run<T>(context: Context, fn: (context: Context) => Result<
     return err(custodyError('custodian_failure'));
   }
   if (remainingMs(context) <= 0) return err(custodyError('deadline_exceeded'));
-  let cancel: (() => void) | undefined;
+  let unwatch: (() => void) | undefined;
   const canceled = then(new Promise<Result<T>>(resolve => {
-    cancel = () => resolve(err(custodyError('deadline_exceeded')));
-    context.signal.addEventListener('abort', cancel, Object.assign(Object.create(null), {once: true}));
+    const cancel = () => resolve(err(custodyError('deadline_exceeded')));
+    unwatch = lifetime.watch(cancel);
     if (context.signal.aborted) cancel();
   }), result => result, () => err<T>(custodyError('custodian_failure')));
   const work = then(then(promiseResolve(), () => fn(context)), result => {
@@ -141,6 +159,6 @@ export async function run<T>(context: Context, fn: (context: Context) => Result<
     return err(custodyError('custodian_failure'));
   } finally {
     releaseHold?.();
-    if (cancel) apply(removeAbortListener, context.signal, ['abort', cancel]);
+    unwatch?.();
   }
 }
