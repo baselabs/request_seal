@@ -5,13 +5,16 @@ import {readFileSync, readdirSync} from 'node:fs';
 import * as api from '../src/index.ts';
 import {resolveAlgorithm, type Spec} from '../src/crypto/algorithm.ts';
 import {agreementKey, type AgreementCurve} from '../src/crypto/curve.ts';
+import {derivePrivateKey, privateContainer, type Kem} from '../src/crypto/derivation.ts';
 import {agreedIdentity, agreeTo, concatKdf, recover, sharedSecret, wrapBytes, wrappingKey, type Target} from '../src/crypto/key-management.ts';
 import {publicMembers, symmetricWidth, type Jwk} from '../src/custody/jwk.ts';
 import {joseError} from '../src/errors/types.ts';
+import {parse} from '../src/jose/header.ts';
 import {recipientParameters} from '../src/jose/jwe.ts';
 import {value, type Cleanup} from './support/custody.ts';
 
-// The JOSE cases of the shared corpus, read from the repository. The last test names the three surfaces that are left out.
+// The JOSE, key-management and key-derivation cases of the shared corpus, read from the repository. The last test
+// counts them, so that no surface is left out unseen.
 const root = new URL('../../../', import.meta.url);
 const source = (file: string) => readFileSync(new URL(file, root), 'utf8');
 const {JWE, JWS, PublicKey, decodeJoseObject} = api;
@@ -208,6 +211,68 @@ const keyManagement: typeof surfaces = {
   },
 };
 
+const KEMS: Readonly<Record<number, AgreementCurve>> = {16: 'P-256', 17: 'P-384', 32: 'X25519'};
+/** The public members of a key in the order of the corpus. */
+const publicPairs = (jwk: object) => ({pairs: Object.entries(jwk).sort(([a], [b]) => a < b ? -1 : 1).map(([name, member]) => [name, member as unknown])});
+type NativeKey = Readonly<{algorithm: {name: string}; capabilities: string[]; material: {format: string; value: unknown}; state: string}>;
+async function nativeKey(t: Cleanup, {algorithm, capabilities, material, state}: NativeKey): Promise<api.KeyHandle> {
+  assert.ok(['raw', 'jwk'].includes(material.format) && ['live', 'released'].includes(state), 'known key');
+  const held = material.format === 'raw' ? {aes: data(material.value)} : pairs(material.value);
+  const handle = value(await api.Custody.local({jwe: algorithm.name}, held, {capabilities}));
+  t.after(() => handle.release());
+  if (state === 'released') value(await handle.release());
+  return handle;
+}
+const derived: typeof surfaces = {
+  'hpke.derive_key_pair/v1': async (_t, {inputs}) => {
+    const kem = json(inputs.kem_id) as Kem, curve = KEMS[kem];
+    assert.ok(curve, 'known KEM');
+    const sk = await derivePrivateKey(kem, data(inputs.ikm));
+    const key = await crypto.subtle.importKey('pkcs8', privateContainer(curve, sk), agreementParameters(curve), true, ['deriveBits']);
+    const {x, y} = await crypto.subtle.exportKey('jwk', key), point = Buffer.concat([unb64(x), ...(y ? [unb64(y)] : [])]);
+    return {result: api.ok(true), facts: {sk: b64(sk), pk: b64(y ? Buffer.concat([Uint8Array.of(4), point]) : point)}};
+  },
+  'custody.derive/v1': async (t, {inputs}) => {
+    const {algorithm: {kind, name}, curve} = inputs.target as {algorithm: {kind: string; name: string}; curve: string | null};
+    assert.ok(kind === 'http' || kind === 'jwe', 'known algorithm kind');
+    const target = kind === 'http' ? name : {jwe: name}, options = curve === null ? {} : {curve};
+    const parent = value(await api.Custody.local({derive: 'hkdf-sha256'}, {ikm: data(inputs.parent_ikm)}));
+    t.after(() => parent.release());
+    const child = value(await api.Custody.derive(parent, target, data(inputs.domain), options));
+    t.after(() => child.release());
+    const probe = inputs.probe as Json | undefined, context = value(api.withDeadline());
+    if (probe?.message) return {result: api.ok(true), facts: {tag: b64(value(await child.sign(target, data(probe.message), context)))}};
+    if (probe?.cek) return {result: api.ok(true), facts: {wrapped: b64(value(await child.wrap(target, data(probe.cek), context)).encrypted_key)}};
+    return {result: api.ok(true), facts: {public_key: publicPairs(value(value(await child.publicKey()).jwk()))}};
+  },
+  'jwe.decrypt_many/v1': async (t, {inputs}) => {
+    const items = inputs.items as Readonly<{token: string; expected: unknown}>[], handles = new Map<string, api.KeyHandle>();
+    for (const [name, key] of Object.entries(inputs.keys as Record<string, NativeKey>)) handles.set(name, await nativeKey(t, key));
+    // A resolver sees a header and no position. Equal headers must therefore have equal outcomes.
+    const outcomes = new Map<string, {left: number; outcome: unknown}>();
+    for (const {index, outcome} of inputs.resolver as Readonly<{index: unknown; outcome: unknown}>[]) {
+      const header = JSON.stringify(value(parse(items[json(index) as number]!.token.split('.')[0]))), same = outcomes.get(header);
+      if (same) assert.deepEqual(same.outcome, outcome);
+      outcomes.set(header, {left: (same?.left ?? 0) + 1, outcome});
+    }
+    const result = await JWE.decryptMany(items.map(({token, expected}) => ({token, expected: pairs(expected)})), {
+      algorithms: ['RSA-OAEP', 'RSA-OAEP-256', 'A128KW', 'A256KW', 'A128GCMKW', 'A256GCMKW', 'dir', 'ECDH-ES', 'ECDH-ES+A128KW', 'ECDH-ES+A256KW'],
+      encryption: ['A128GCM', 'A256GCM'], max_plaintext: 1_048_576, timeout: 30_000, resolve_timeout: 10_000, unwrap_timeout: 10_000,
+      max_tokens: 10_000, max_total_input: 67_108_864, max_total_plaintext: 67_108_864, protected: {permitted: []},
+      key_resolver: ({algorithm, header}: {algorithm: string; header: unknown}) => {
+        const planned = outcomes.get(JSON.stringify(header));
+        assert.ok(planned && planned.left-- > 0, 'expected resolver call');
+        if (planned.outcome === 'raise') throw new Error('The corpus resolver fails');
+        return planned.outcome === 'error' ? {ok: false} : api.ok({algorithm, key: handles.get(String((planned.outcome as Json).key))});
+      },
+    });
+    assert.deepEqual([...outcomes.values()].map(({left}) => left), [...outcomes].map(() => 0), 'each resolver ran');
+    if (!result.ok) return {result};
+    return {result, facts: {results: result.value.map((item, index) =>
+      item.ok ? {index, plaintext: b64(item.value.plaintext)} : {index, rule_id: api.ruleId(item.error)})}};
+  },
+};
+
 type Override = Readonly<{outcome: 'reject'; rule_id: string}> | Readonly<{outcome: 'not_applicable'; reason: string}>;
 type Batch = Readonly<{surface: string; batch: Readonly<{file: string; item_format: string; count: unknown; not_applicable: unknown}>; overrides?: Readonly<Record<string, Override>>}>;
 /** One published item: its result, and what a valid one produces. */
@@ -296,7 +361,7 @@ const seen = new Map<string, number>(), batches = new Map<string, number>(), lef
 const count = (counts: Map<string, number>, name: string) => counts.set(name, (counts.get(name) ?? 0) + 1);
 for (const directory of ['jose', 'jws', 'jwe', 'key_management', 'hpke', 'custody']) for (const name of readdirSync(new URL(`corpus/cases/${directory}/`, root)).sort()) {
   if (!name.endsWith('.json')) continue;
-  const c = JSON.parse(source(`corpus/cases/${directory}/${name}`)) as Case | Batch, run = surfaces[c.surface] ?? keyManagement[c.surface];
+  const c = JSON.parse(source(`corpus/cases/${directory}/${name}`)) as Case | Batch, run = surfaces[c.surface] ?? keyManagement[c.surface] ?? derived[c.surface];
   if (!run) {count(left, c.surface); continue;}
   count(seen, c.surface);
   if ('batch' in c) {
@@ -313,15 +378,14 @@ for (const directory of ['jose', 'jws', 'jwe', 'key_management', 'hpke', 'custod
     }
   });
 }
-test('the corpus runner covers every JOSE surface but three', () => {
+test('the corpus runner covers every JOSE and key-derivation surface', () => {
   assert.deepEqual(Object.fromEntries(seen), {
     'jose.decode_object/v1': 19, 'jws.sign': 5, 'jws.verify': 48, 'jws.verify_detached/v1': 2, 'jws.verify_quorum/v1': 4, 'jwe.protected/v1': 26,
     'jwe.decrypt': 46, 'key_management.aes_kw/v1': 13, 'key_management.agree/v1': 16, 'key_management.ecdh_kdf/v1': 1,
-  });
-  assert.deepEqual(Object.fromEntries(batches), Object.fromEntries(Object.keys(formats).map(format => [format, format === 'wycheproof-ecdh/1' ? 2 : 1])));
-  // `custody-corpus.test.ts` runs the other custody surfaces. The package has no key derivation and no batch decryption.
-  const elsewhere = ['custody.admission_commitment/v1', 'custody.mac/v1', 'custody.purpose/v1', 'custody.seed_check/v1'];
-  assert.deepEqual(Object.fromEntries([...left].filter(([surface]) => !elsewhere.includes(surface))), {
     'jwe.decrypt_many/v1': 2, 'custody.derive/v1': 7, 'hpke.derive_key_pair/v1': 7,
   });
+  assert.deepEqual(Object.fromEntries(batches), Object.fromEntries(Object.keys(formats).map(format => [format, format === 'wycheproof-ecdh/1' ? 2 : 1])));
+  // `custody-corpus.test.ts` runs the other custody surfaces.
+  const elsewhere = ['custody.admission_commitment/v1', 'custody.mac/v1', 'custody.purpose/v1', 'custody.seed_check/v1'];
+  assert.deepEqual([...left.keys()].filter(surface => !elsewhere.includes(surface)), []);
 });
