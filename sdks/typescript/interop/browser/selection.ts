@@ -19,6 +19,7 @@ async function eligible(file: string, seen = new Set<string>()): Promise<boolean
 }
 
 export const portableFiles = [
+  'bounded-authority.test.ts',
   'context-deadline-in-process.test.ts',
   'discovery-core-fixes.test.ts',
   'discovery-pinned.test.ts',
