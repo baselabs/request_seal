@@ -77,11 +77,11 @@ test('future fetch results cannot install or poison cache high-water marks', asy
     value(await cache.refresh(s, legitimate)); assert.ok((await cache.resolve(s, kid)).ok);
   } finally {cache.close();}
 });
-test('quoted and parameterized cache directives pin comma-split and qualified-name contracts', async () => {
+test('quoted cache directive values do not introduce additional directives', async () => {
   const s = source();
-  // Qualified no-store/no-cache zero freshness; a directive name inside a quoted
-  // value still lands between commas of the pinned split; look-alike names do not.
-  for (const [directive, offset] of [['no-store="x", max-age=20', 0], ['x="a,no-store,b", max-age=20', 0], ['no-cacheable="a", max-age=20', 20]] as const) {
+  // Qualified no-store/no-cache zero freshness. Commas in quoted arguments
+  // are content under RFC 9110 Section 5.6.4.
+  for (const [directive, offset] of [['no-store="x", max-age=20', 0], ['x="a,no-store,b", max-age=20', 20], ['no-cacheable="a", max-age=20', 20]] as const) {
     const set = value(await Discovery.resolver.fromSnapshot(s, bytes(jwks()), 100, [...headers, ['cache-control', directive]]));
     assert.equal(set.expiresAt, 100 + offset);
   }

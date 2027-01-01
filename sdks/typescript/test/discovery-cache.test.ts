@@ -25,6 +25,71 @@ function reason(r: Result<unknown>, expected: string) {
   assert.equal(r.ok, false);
   if (!r.ok) assert.equal(r.error.reason, expected);
 }
+test("cache-only requests do not enroll sources or start the configured fetch", async () => {
+  const source = (name: string) => value(DiscoverySource.create({
+    type: "jwks_uri", location: `https://${name}.example/keys`,
+  }));
+  const first = source("before"), second = source("active");
+  const stored = value(await snapshotWithMedia(second, bytes(JSON.stringify({ keys: [jwk] })), 100, []));
+  let fetches = 0;
+  const cache = value(createCache({
+    maxSources: 1, clock: () => 100,
+    fetch: async (selected: unknown) => {
+      assert.equal(selected, second);
+      fetches++;
+      return { ok: true as const, value: stored };
+    },
+  }));
+  try {
+    reason(await cache.resolve(first, kid, { fetch: false }), "not_cached");
+    reason(await cache.resolve(first, kid, { fetch: "false" }), "invalid_options");
+    assert.equal(fetches, 0);
+    value(await cache.resolve(second, kid));
+    value(await cache.resolve(second, kid, { fetch: false }));
+    assert.equal(fetches, 1);
+    reason(Discovery.resolver(stored, { algorithms: ["ed25519"], at: 100 }), "invalid_options");
+    reason(Discovery.resolver(stored, { algorithms: ["ed25519"], fetch: false }), "invalid_options");
+    reason(Discovery.resolver({ cache, source: second }, { algorithms: ["ed25519"], at: 100 }), "invalid_options");
+    reason(Discovery.resolver({ cache, source: second }, { algorithms: ["ed25519"], fetch: null }), "invalid_options");
+    value(cache.invalidate(second));
+    reason(await cache.resolve(second, kid, { fetch: false }), "not_cached");
+    value(cache.remove(second, kid));
+    reason(await cache.resolve(second, kid, { fetch: false }), "revoked_key");
+    const revoked = value(DiscoverySource.create({ ...first, revoked: [kid] }));
+    reason(await cache.resolve(revoked, kid, { fetch: false }), "revoked_key");
+    assert.equal(fetches, 1);
+  } finally { value(cache.close()); }
+  reason(await cache.resolve(second, kid, { fetch: false }), "source_unavailable");
+});
+
+test("cache-only lookup separates absent, already expired and newly expired keys", async () => {
+  const source = value(DiscoverySource.create({
+    type: "jwks_uri", location: "https://publisher.example/keys", keyId: "directory",
+  }));
+  const set = value(await snapshotWithMedia(source, bytes(JSON.stringify({ keys: [
+    { ...jwk, kid: "already-dead", exp: 99 },
+    { ...jwk, kid: "short-lived", exp: 110 },
+    { ...jwk, kid: "still-live", exp: 200 },
+  ] })), 100, [["cache-control", "max-age=90"]]));
+  let now = 100;
+  const cache = value(createCache({
+    clock: () => now,
+    fetch: () => assert.fail("cache-only lookups cannot fetch"),
+  }));
+  try {
+    value(await cache.refresh(source, set));
+    const opts = { fetch: false };
+    assert.equal(set.expiresAt, 190);
+    for (const id of ["still-live", "short-lived"]) value(await cache.resolve(source, id, opts));
+    for (const id of ["absent", "already-dead"]) reason(await cache.resolve(source, id, opts), "unknown_key");
+    now = 110;
+    value(await cache.resolve(source, "still-live", opts));
+    reason(await cache.resolve(source, "short-lived", opts), "not_cached");
+    for (const id of ["absent", "already-dead"]) reason(await cache.resolve(source, id, opts), "unknown_key");
+    now = 190;
+    reason(await cache.resolve(source, "still-live", opts), "not_cached");
+  } finally { value(cache.close()); }
+});
 test("fresh cache keys respect caller cancellation and expired deadlines", async () => {
   const source = value(
     DiscoverySource.create({

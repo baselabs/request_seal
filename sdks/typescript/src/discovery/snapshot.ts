@@ -129,7 +129,7 @@ export async function fromResource(
         expiresAt,
         revision: bodyRevision,
         proof: proven.proof,
-        etag: source.type === "cimd" ? null : responseEtag(fs),
+        etag: responseEtag(fs),
       }, facts),
     );
   } catch (e) {

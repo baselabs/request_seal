@@ -14,8 +14,10 @@ import {
   PublicKey,
   encodeBase64,
   withDeadline,
+  ok,
   type Result,
   type DiscoveryFetch,
+  type NotModified,
 } from "../src/index.ts";
 import { createServer } from "node:net";
 import { spawn } from "node:child_process";
@@ -67,6 +69,351 @@ const recordingClock = () => {
   };
   return { reads, clock };
 };
+
+test("cache-only lookups stay independent of a live TLS refresh and negative freshness", { timeout: 20000 }, async () => {
+  const { Discovery: NodeDiscovery } = await api();
+  let release = () => {}, admit = () => {};
+  const entered = new Promise<void>((resolve) => { admit = resolve; });
+  let fail = false;
+  let now = 100;
+  const p = await peer((_request, response) => {
+    if (fail) { response.writeHead(503); response.end(); return; }
+    release = () => {
+      response.writeHead(200, { "content-type": "application/jwk-set+json", "cache-control": "max-age=10" });
+      response.end(jwks());
+    };
+    admit();
+  });
+  const source = config(p);
+  const cache = value(createCache({ clock: () => now, fetch: NodeDiscovery.fetch }));
+  try {
+    const active = cache.refresh(source);
+    await entered;
+    refused(await cache.resolve(source, kid, { fetch: false }), "not_cached");
+    assert.equal(p.requests, 1);
+    release();
+    value(await active);
+    fail = true;
+    now = 105;
+    refused(await cache.refresh(source), "unexpected_status");
+    value(await cache.resolve(source, kid, { fetch: false }));
+    value(await cache.resolve(source, kid));
+    now = 110;
+    refused(await cache.resolve(source, kid, { fetch: false }), "not_cached");
+    refused(await cache.resolve(source, kid), "source_unavailable");
+    assert.equal(p.requests, 2);
+    value(cache.invalidate(source));
+    refused(await cache.resolve(source, kid, { fetch: false }), "not_cached");
+    assert.equal(p.requests, 2);
+  } finally { release(); value(cache.close()); await p.close(); }
+});
+
+test("lowest checks all DNS answers and records the serving peer through revalidation", { timeout: 20000 }, async () => {
+  const { Discovery: NodeDiscovery } = await api();
+  const dns = await dnsPublisher();
+  let now = 100;
+  const clock = () => now;
+  const etag = '"v1"';
+  const p = await peer((request, response) => {
+    if (request.headers["if-none-match"] === etag) {
+      response.writeHead(304, { etag, "cache-control": "max-age=80" });
+      response.end();
+      return;
+    }
+    response.writeHead(200, { "content-type": "application/jwk-set+json", etag });
+    response.end(JSON.stringify({ keys: [
+      { ...jwk, kid: "current", exp: 200 },
+      { ...jwk, kid: "later", nbf: 120, exp: 300 },
+    ] }));
+  }, "0.0.0.0");
+  const permittedAddresses = ["127.0.0.1", "127.0.0.2"];
+  const lowest = config(p, { keyId: "directory", addressOrder: "lowest", permittedAddresses });
+  const ordered = config(p, { keyId: "directory", permittedAddresses });
+  const network = { clock, dnsServers: [dns.server] };
+  const fetch: DiscoveryFetch = (source, options) =>
+    NodeDiscovery.fetchWithValidators(source, options.validators, { ...options, dnsServers: network.dnsServers });
+  const cache = value(createCache({ clock, fetch }));
+  try {
+    assert.equal(ordered.addressOrder, "resolver");
+    refused(DiscoverySource.create({ ...lowest, addressOrder: "first" }), "invalid_source");
+    for (const addresses of [permittedAddresses, [...permittedAddresses].reverse()]) {
+      dns.setA(addresses);
+      const set = value(await NodeDiscovery.fetch(lowest, network));
+      assert.equal(set.address, "127.0.0.1");
+      assert.equal(value(await set.lookup("current", ["ed25519"], now)).address, set.address);
+      assert.doesNotMatch(JSON.stringify(set), /127\.0\.0\./);
+    }
+    const beforeDenied = p.connections;
+    dns.setA(["127.0.0.1", "127.0.0.3"]);
+    refused(await NodeDiscovery.fetch(lowest, network), "address_denied");
+    assert.equal(p.connections, beforeDenied);
+    dns.setA(permittedAddresses);
+    const first = value(await cache.refresh(lowest));
+    assert.equal(first.address, "127.0.0.1");
+    assert.equal(first.keys.later, undefined);
+    assert.equal(value(await cache.resolve(ordered, "current")).address, null);
+    assert.equal(p.connections, beforeDenied + 2, "the two sources do not share a cache slot");
+    dns.setA(["127.0.0.2"]);
+    now = 110;
+    const updated = value(await NodeDiscovery.fetchWithValidators(lowest, Discovery.validators(first), network));
+    assert.ok("notModified" in updated);
+    assert.equal(updated.address, "127.0.0.2");
+    assert.doesNotMatch(JSON.stringify(updated), /127\.0\.0\./);
+    const revalidated = value(await cache.refresh(lowest));
+    assert.equal(revalidated.address, "127.0.0.2");
+    assert.equal(revalidated.keys.current?.address, revalidated.address);
+    assert.equal(revalidated.keys.later, undefined);
+    assert.equal(revalidated.revision, first.revision);
+    now = 120;
+    assert.equal(value(await cache.resolve(lowest, "later", { fetch: false })).address, revalidated.address);
+  } finally { value(cache.close()); await dns.close(); await p.close(); }
+});
+
+test("lowest does not fall back after the first address fails", { timeout: 15000 }, async () => {
+  const { Discovery: NodeDiscovery } = await api();
+  const p = await peer((_request, response) => {
+    response.writeHead(200, { "content-type": "application/jwk-set+json" });
+    response.end(jwks());
+  }, "127.0.0.2");
+  const dns = await dnsPublisher();
+  try {
+    dns.setA(["127.0.0.2", "127.0.0.1"]);
+    const source = config(p, { addressOrder: "lowest", permittedAddresses: ["127.0.0.1", "127.0.0.2"] });
+    refused(await NodeDiscovery.fetch(source, { dnsServers: [dns.server] }), "connect_failed");
+    assert.equal(p.connections, 0);
+    value(await NodeDiscovery.fetch(config(p, { permittedAddresses: source.permittedAddresses }), { dnsServers: [dns.server] }));
+    assert.equal(p.requests, 1);
+  } finally { await dns.close(); await p.close(); }
+});
+
+test("a nested CIMD set carries the peer of its JWKS response", { timeout: 15000 }, async () => {
+  const { Discovery: NodeDiscovery } = await api();
+  const dns = await dnsPublisher();
+  const p = await peer((request, response) => {
+    response.writeHead(200, { "content-type": "application/json", etag: '"publisher"' });
+    if (request.url === "/client") {
+      dns.setA(["127.0.0.2"]);
+      response.end(JSON.stringify({
+        client_id: `https://localhost:${p.port}/client`,
+        jwks_uri: `https://localhost:${p.port}/keys`,
+      }));
+    } else response.end(jwks());
+  }, "0.0.0.0");
+  try {
+    dns.setA(["127.0.0.1"]);
+    const source = config(p, {
+      type: "cimd", location: `https://localhost:${p.port}/client`,
+      addressOrder: "lowest", permittedAddresses: ["127.0.0.1", "127.0.0.2"],
+    });
+    const set = value(await NodeDiscovery.fetch(source, { dnsServers: [dns.server] }));
+    assert.equal(set.address, "127.0.0.2");
+    assert.equal(set.keys[kid]?.address, set.address);
+    assert.equal(Discovery.validators(set), null);
+    assert.equal(p.requests, 2);
+  } finally { await dns.close(); await p.close(); }
+});
+
+test("a matching 304 keeps absolute Expires and an unidentified 304 refetches", { timeout: 20000 }, async () => {
+  const { Discovery: NodeDiscovery } = await api();
+  const etag = '"v1"';
+  const date = (seconds: number) => new Date(seconds * 1000).toUTCString();
+  for (const mode of ["matching", "missing", "invalid"] as const) {
+    let now = 100;
+    const requests: (string | undefined)[] = [];
+    const p = await peer((request, response) => {
+      requests.push(request.headers["if-none-match"]);
+      if (requests.length === 1) {
+        response.writeHead(200, {
+          "content-type": "application/jwk-set+json", etag,
+          date: date(100), expires: date(110),
+          "cache-control": 'extension="comma, escaped\\", max-age=90, inside"',
+        });
+        response.end(jwks());
+      } else if (requests.length === 2) {
+        response.sendDate = false;
+        if (mode === "matching") response.writeHead(304, { etag, date: date(110) });
+        else {
+          now = 115; // The unconditional request starts later, on the same deadline.
+          response.writeHead(304, mode === "missing" ? {} : { etag: "unquoted" });
+        }
+        response.end();
+      } else {
+        response.writeHead(200, {
+          "content-type": "application/jwk-set+json", date: date(115),
+          "cache-control": "max-age=30",
+        });
+        response.end(jwks() + "\n");
+      }
+    });
+    const source = config(p, { addressOrder: "lowest", location: `https://127.0.0.1:${p.port}/keys` });
+    const fetch: DiscoveryFetch = (s, options) => NodeDiscovery.fetchWithValidators(s, options.validators, options);
+    const cache = value(createCache({ clock: () => now, fetch }));
+    try {
+      const first = value(await cache.refresh(source));
+      assert.equal(first.expiresAt, 110);
+      now = 110;
+      const next = value(await cache.refresh(source));
+      assert.equal(next.address, "127.0.0.1");
+      if (mode === "matching") {
+        assert.equal(next.fetchedAt, 110);
+        assert.equal(next.expiresAt, 110);
+        assert.equal(next.revision, first.revision);
+        assert.deepEqual(requests, [undefined, etag]);
+        refused(await cache.resolve(source, kid, { fetch: false }), "not_cached");
+      } else {
+        assert.equal(next.fetchedAt, 115);
+        assert.equal(next.expiresAt, 145);
+        assert.notEqual(next.revision, first.revision);
+        assert.deepEqual(requests, [undefined, etag, undefined]);
+      }
+    } finally { value(cache.close()); await p.close(); }
+  }
+});
+
+test("the unconditional retry after an unidentified 304 ends on the original deadline", { timeout: 12000 }, async () => {
+  const { Discovery: NodeDiscovery } = await api();
+  let lastSocketClosed = false;
+  const p = await peer((request, response) => {
+    if (request.headers["if-none-match"] !== undefined) {
+      response.writeHead(304);
+      response.end();
+    } else {
+      request.socket.once("close", () => { lastSocketClosed = true; });
+      // Leave the real socket waiting for the unconditional response.
+    }
+  });
+  try {
+    const context = value(withDeadline({ timeoutMs: 4000 }));
+    const source = config(p);
+    const result = await NodeDiscovery.fetchWithValidators(source, { etag: '"v1"', freshness: [] }, { context });
+    refused(result, "deadline_exceeded");
+    assert.equal(context.signal.aborted, true);
+    assert.equal(p.requests, 2);
+    await p.close();
+    assert.equal(lastSocketClosed, true);
+  } finally {
+    if (p.server.listening) await p.close();
+  }
+});
+
+test("two conditional responses use the merged fields and key expiry stays per ID", { timeout: 15000 }, async () => {
+  const { Discovery: NodeDiscovery } = await api();
+  const etag = '"v1"';
+  const date = (seconds: number) => new Date(seconds * 1000).toUTCString();
+  let now = 100;
+  const requests: (string | undefined)[] = [];
+  const p = await peer((request, response) => {
+    requests.push(request.headers["if-none-match"]);
+    if (request.headers["if-none-match"] === etag) {
+      response.writeHead(304, requests.length === 2
+        ? { etag, date: date(now), "cache-control": "max-age=40", age: "0" }
+        : { etag, date: date(now) });
+      response.end();
+      return;
+    }
+    response.writeHead(200, {
+      "content-type": "application/jwk-set+json", etag, date: date(now),
+      "cache-control": "max-age=20", age: "2",
+    });
+    response.end(JSON.stringify({ keys: [
+      { ...jwk, kid: "short", exp: 110 }, { ...jwk, kid: "long", exp: 200 },
+    ] }));
+  });
+  const source = config(p, { keyId: "directory" });
+  const fetch: DiscoveryFetch = (s, options) => NodeDiscovery.fetchWithValidators(s, options.validators, options);
+  const cache = value(createCache({ clock: () => now, fetch }));
+  try {
+    const first = value(await cache.refresh(source));
+    assert.equal(first.expiresAt, 118);
+    const validator = Discovery.validators(first);
+    assert.ok(validator && Object.isFrozen(validator) && Object.isFrozen(validator.freshness));
+    for (const id of ["short", "long"]) value(await cache.resolve(source, id));
+    now = 105;
+    const renewed = value(await cache.refresh(source));
+    assert.equal(renewed.expiresAt, 145);
+    for (const id of ["short", "long"]) value(await cache.resolve(source, id));
+    now = 108;
+    const again = value(await cache.refresh(source));
+    assert.equal(again.expiresAt, 148);
+    assert.equal(again.keys.short?.expiresAt, 110);
+    assert.equal(again.keys.long?.expiresAt, 200);
+    assert.deepEqual(requests, [undefined, etag, etag]);
+    now = 110;
+    value(await cache.resolve(source, "long"));
+    refused(await cache.resolve(source, "short", { fetch: false }), "not_cached");
+    assert.equal(requests.length, 3);
+    refused(await cache.resolve(source, "short"), "unknown_key");
+    value(await cache.resolve(source, "long", { fetch: false }));
+    assert.deepEqual(requests, [undefined, etag, etag, undefined]);
+  } finally { value(cache.close()); await p.close(); }
+});
+
+test("redirected ETags never reach the configured URL on refresh", { timeout: 15000 }, async () => {
+  const { Discovery: NodeDiscovery } = await api();
+  const etag = '"shared-by-two-urls"';
+  const configured: (string | undefined)[] = [], mirror: (string | undefined)[] = [];
+  const p = await peer((request, response) => {
+    if (request.url === "/mirror") {
+      mirror.push(request.headers["if-none-match"]);
+      response.writeHead(200, { etag, "content-type": "application/jwk-set+json" });
+      response.end(jwks());
+    } else {
+      configured.push(request.headers["if-none-match"]);
+      response.writeHead(302, { location: "/mirror" });
+      response.end();
+    }
+  });
+  const source = config(p, { maxRedirects: 1 });
+  const fetch: DiscoveryFetch = (s, options) => NodeDiscovery.fetchWithValidators(s, options.validators, options);
+  const cache = value(createCache({ clock: () => 100, fetch }));
+  try {
+    const first = value(await cache.refresh(source));
+    assert.equal(first.etag, etag);
+    assert.equal(Discovery.validators(first), null);
+    value(await cache.refresh(source));
+    assert.deepEqual(configured, [undefined, undefined]);
+    assert.deepEqual(mirror, [undefined, undefined]);
+  } finally { value(cache.close()); await p.close(); }
+});
+
+test("a cache accepts a custom 304 only for the validator it sent and validates its shape", { timeout: 15000 }, async () => {
+  const { Discovery: NodeDiscovery } = await api();
+  const etag = '"v1"';
+  const p = await peer((_request, response) => {
+    response.writeHead(200, { etag, "content-type": "application/jwk-set+json" });
+    response.end(jwks());
+  });
+  const source = config(p, { addressOrder: "lowest" });
+  const clock = () => 100;
+  const valid: NotModified = { notModified: true, etag, fetchedAt: 100, expiresAt: 140, freshness: [["cache-control", "max-age=40"]] };
+  let answer: NotModified = valid;
+  const cache = value(createCache({
+    clock,
+    fetch: async (s: unknown, options: Parameters<DiscoveryFetch>[1]) => {
+      if (!options.validators) assert.equal(s, source);
+      return ok(answer);
+    },
+  }));
+  try {
+    refused(await cache.refresh(source), "source_unavailable");
+    const snapshot = value(await NodeDiscovery.fetch(source, { clock }));
+    value(await cache.refresh(source, snapshot));
+    for (const invalid of [
+      { ...valid, etag: '"unrelated"' },
+      { ...valid, address: "::1%zone" },
+      { ...valid, freshness: [["content-type", "application/json"]] as const },
+      { ...valid, fetchedAt: NaN },
+    ]) {
+      answer = invalid;
+      refused(await cache.refresh(source), "source_unavailable");
+      assert.equal(value(await cache.resolve(source, kid, { fetch: false })).address, snapshot.address);
+    }
+    answer = valid;
+    assert.equal(value(await cache.refresh(source)).address, null);
+    assert.equal(value(await cache.resolve(source, kid, { fetch: false })).address, null);
+    assert.equal(p.requests, 1);
+  } finally { value(cache.close()); await p.close(); }
+});
 // RFC 9111 Section 4.2.3 with no Age field: freshness less the larger of the
 // response delay and the apparent age (response instant less the Date field).
 const currentLifetime = (maxAge: number, requested: number, received: number, date: number) =>

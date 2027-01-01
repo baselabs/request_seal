@@ -155,6 +155,7 @@ transportTest("real signed TLS directories prove possession, rotate keys, remove
       location,
       cacerts: [server.ca],
       permittedAddresses: ["127.0.0.1"],
+      addressOrder: "lowest",
     }),
   );
   let observedAt = now;
@@ -200,6 +201,7 @@ transportTest("real signed TLS directories prove possession, rotate keys, remove
     assert.equal(principal.kind, "agent");
     if (principal.kind === "agent") {
       assert.equal(principal.provenance.proof, "signed");
+      assert.equal(principal.provenance.address, "127.0.0.1");
       assert.equal(principal.identifier, source.location);
       assert.equal(principal.origin, location);
     }
@@ -230,7 +232,16 @@ transportTest("real signed TLS directories prove possession, rotate keys, remove
     assert.deepEqual(Object.keys(facts[0]!).sort(),
       ["agent", "algorithm", "created", "expires", "identifier", "keyid", "profile"]);
     assert.equal(facts[0]!.identifier, "tls-nonce");
+    assert.doesNotMatch(JSON.stringify(facts), /"address"|"provenance"/);
     assert.deepEqual(facts[1], facts[0]);
+    const pinned = value(await Seal.Discovery.pinned([
+      { id: kid, key, validFrom: now, validBefore: "unbounded" },
+    ]));
+    const requests = server.requests;
+    rejection(await Seal.WebBotAuth.verify(signed, policy({
+      cache, agents: () => Seal.ok(pinned), freshness: p.freshness,
+    })), "agent_unresolved", "untrusted_agent");
+    assert.equal(server.requests, requests);
     const pair = generateKeyPairSync("ed25519"),
       jwk = pair.publicKey.export({ format: "jwk" }),
       nextKey = value(await Seal.PublicKey.import(jwk)),

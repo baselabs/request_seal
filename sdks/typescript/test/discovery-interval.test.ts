@@ -23,7 +23,8 @@ const invalid: readonly unknown[] = [[101, 100], [100], [100, 100, 100], [99.5, 
 test('a key must be valid at both seconds of the lookup interval', async () => {
   const set = await snapshot([{...first, nbf: 100, exp: 200}], [140, 150]);
   assert.equal(set.fetchedAt, 150);
-  assert.equal(set.expiresAt, 200);
+  assert.equal(set.expiresAt, 3740);
+  assert.equal(set.keys[kid]?.expiresAt, 200);
   for (const at of [100, 199, [100, 100], [100, 199], [199, 199]] as const)
     assert.equal(value(await set.lookup(kid, ['ed25519'], at)).thumbprint, kid, JSON.stringify(at));
   for (const at of [99, 200, [99, 100], [99, 199], [100, 200], [199, 200]] as const)
