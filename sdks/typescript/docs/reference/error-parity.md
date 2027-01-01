@@ -4,8 +4,8 @@ Use this reference to compare the TypeScript error vocabulary with the
 pinned Elixir release. The baseline is Elixir `v1.0.0` (commit 511fed142044ccea28bdcbb317c091cb2c8a515d). The
 corpus has its own pin to the same release. This table includes the 2.0.0 fingerprint,
 signature-base parse, replay, trusted key purpose, salted key identity, and quorum outcomes
-used by this package, the 2.0.0 `idempotency` and `journal` kinds, and the 2.0.0
-outcomes for assigned keys and signing approval.
+used by this package, the 2.0.0 `idempotency`, `journal`, and `verification_record`
+kinds, and the 2.0.0 outcomes for assigned keys, signing approval, and deny sets.
 
 The pins are independent ([ADR 0005](../adr/0005-shared-corpus-and-separate-pins.md)).
 Signature-base parsing returns `signature_base/limit` above 1,048,576 bytes.
@@ -320,3 +320,16 @@ Results are frozen on construction. `deepFreeze` returns a Result containing a s
 | custody |  | gate_spent | custody/gate_spent |
 | custody |  | gate_store_failed | custody/gate_store_failed |
 | custody |  | gate_unrecorded | custody/gate_unrecorded |
+| core | input | key_denied | core/input.key_denied |
+| core | input | key_fingerprint_unknown | core/input.key_fingerprint_unknown |
+| core | key | key_denied | core/key.key_denied |
+| core | key | key_fingerprint_unknown | core/key.key_fingerprint_unknown |
+| jose | input | key_denied | jose/input.key_denied |
+| jose | input | key_fingerprint_unknown | jose/input.key_fingerprint_unknown |
+| jose | key | key_denied | jose/key.key_denied |
+| jose | key | key_fingerprint_unknown | jose/key.key_fingerprint_unknown |
+| crypto |  | key_denied | crypto/key_denied |
+| crypto |  | key_fingerprint_unknown | crypto/key_fingerprint_unknown |
+| custody |  | key_denied | custody/key_denied |
+| verification_record |  | not_accepted | verification_record/not_accepted |
+| verification_record |  | invalid_record | verification_record/invalid_record |

@@ -1,5 +1,6 @@
 import { ok, type Result } from "../result.ts";
-import { decodeBase64Url, encodeBase64Url } from "../bytes.ts";
+import { encodeBase64Url } from "../bytes.ts";
+import { thumbprintId } from "../deny_set.ts";
 import { certificate } from "./certificate.ts";
 import { parseAddress } from "./address.ts";
 import { ensure, failure, options, inspectable, list } from "./support.ts";
@@ -42,11 +43,6 @@ export function isDiscoverySource(s: unknown): s is DiscoverySource {
 }
 export function sourceIdentity(s: DiscoverySource): string {
   return sources.get(s)!;
-}
-export function thumbprintId(value: unknown): value is string {
-  if (typeof value !== "string" || value.length !== 43) return false;
-  const b = decodeBase64Url(value);
-  return b.ok && b.value.length === 32 && encodeBase64Url(b.value) === value;
 }
 function validDirectoryId(v: unknown): v is string {
   return (

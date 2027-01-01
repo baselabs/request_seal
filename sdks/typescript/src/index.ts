@@ -1,5 +1,5 @@
 export { ok, err, type Result } from './result.ts';
-export type { RequestSealError, CoreError, CoreDetail, SimpleError, CustodyError, DiscoveryError, JoseError, ReplayError, IdempotencyError, JournalError, AdapterError } from './errors/types.ts';
+export type { RequestSealError, CoreError, CoreDetail, SimpleError, CustodyError, DiscoveryError, JoseError, ReplayError, IdempotencyError, JournalError, VerificationRecordError, AdapterError } from './errors/types.ts';
 export { isRequestSealError, ruleId } from './errors/types.ts';
 export { ELIXIR_ERROR_PIN, ERROR_PARITY, RULE_IDS, type ParityEntry, type ErrorKind, type Reason, type Layer } from './errors/parity.ts';
 export * from './bytes.ts';
@@ -17,6 +17,7 @@ export type {CustodyBinding,CustodyRequest,OperationFamily,SigningAssignment,Sig
 export {isKeyHandle,createKeyHandle,type KeyBinding,type KeyCapability,type KeyHandle,type Custodian} from './key_handle.ts';
 export {PublicKey,isPublicKey} from './public_key.ts';
 export {KeyIdentity,isKeyIdentity} from './key_identity.ts';
+export {DenySet,isDenySet} from './deny_set.ts';
 export {isUnwrappedKey,type UnwrappedKey} from './custody/content_key.ts';
 
 export {StructuredFields, parse as parseStructuredField, serialize as serializeStructuredField, parseField, createSchema, isStructuredFieldsValue, isStructuredFieldsSchema} from './structured-fields/index.ts';
@@ -59,4 +60,4 @@ export {AcceptSignature,parseAcceptSignature,serializeAcceptSignature,fulfillAcc
 export type {SignatureRequest, SignatureChoice, SignatureChooser} from './accept-signature.ts';
 export * from './web-bot-auth/index.ts';
 
-export {Profile, type ProfileStamp, type ProfileMetadataValue, type SignatureDictionaries} from './profile.ts';
+export {Profile, type ProfileStamp, type ProfileMetadataValue, type SignatureDictionaries, type VerifyLabelOptions} from './profile.ts';

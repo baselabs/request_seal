@@ -50,6 +50,8 @@ export type Resolution = Readonly<{
   /** The first second at which the key is no longer valid. */
   expiresAt: number;
   proof: Proof;
+  /** Sorted thumbprints of every key that signed this directory. It is empty unless `proof` is `signed`. */
+  proofSigners: readonly string[];
   revision: string | null;
 }>;
 /** One verified directory signature: its signer, algorithm and validity window. */
@@ -400,6 +402,7 @@ export async function bodyKeys(
         notBefore,
         expiresAt,
         proof: "not_applicable",
+        proofSigners: Object.freeze([]),
         revision: null,
       });
       const same = candidates.get(kid);

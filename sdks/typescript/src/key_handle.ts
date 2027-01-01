@@ -29,6 +29,7 @@ import {
   type SigningAssignment,
   type SigningOperation,
 } from './custody/support.ts';
+import {denyOption, screened, type DenySet} from './deny_set.ts';
 import {copyFields, macLabel} from './fingerprint.ts';
 import {isPublicKey, verifyPublicKey, type PublicKey} from './public_key.ts';
 import {copySalt, identitySalt, isKeyIdentity, KeyIdentity, saltedBy} from './key_identity.ts';
@@ -67,7 +68,11 @@ export type KeyHandle = Readonly<{
     context: Context,
     options?: unknown,
   ) => Promise<Result<Uint8Array<ArrayBuffer>>>;
-  /** Verify a signature through the custody capability. Options are `maxBytes`, `issuedFor`, and `operation`. */
+  /**
+   * Verify a signature through the custody capability. Options are `maxBytes`, `issuedFor`,
+   * `operation`, and `deny`. Under a {@link DenySet} the custodian must state its public key. A
+   * listed key is refused first, and that same key must also verify the signature.
+   */
   verify: (
     algorithm: unknown,
     signature: unknown,
@@ -139,25 +144,25 @@ const TAG_BYTES = 32;
 export function isKeyHandle(value: unknown): value is KeyHandle {
   return typeof value === 'object' && value !== null && handles.has(value);
 }
-type Use = CustodyRequest & Readonly<{operation: SigningOperation}>;
+type Use = CustodyRequest & Readonly<{operation: SigningOperation; deny: DenySet | null}>;
 function signingOperation(value: unknown): value is SigningOperation {
   return value === 'raw' || value === 'http' || value === 'jws';
 }
 /** Read the caller's options once. An omitted purpose is null and an omitted operation is raw. */
-function readUse(options: unknown, keys: readonly (keyof CustodyRequest)[]): Result<Use> {
+function readUse(options: unknown, keys: readonly (keyof CustodyRequest | 'deny')[]): Result<Use> {
   const snapshot = snapshotOptions(options, keys);
   if (!snapshot.ok) return err(custodyError('invalid_options'));
   const a = snapshot.value, limit = snapshotLimit(a);
   const issuedFor: unknown = Object.hasOwn(a, 'issuedFor') ? a.issuedFor : null;
   const operation: unknown = Object.hasOwn(a, 'operation') ? a.operation : 'raw';
-  const declaredDigest = copySalt(a.declaredDigest);
-  if (!limit.ok || !validPurpose(issuedFor) || !signingOperation(operation) ||
+  const declaredDigest = copySalt(a.declaredDigest), deny = denyOption(a);
+  if (!limit.ok || deny === undefined || !validPurpose(issuedFor) || !signingOperation(operation) ||
     Object.hasOwn(a, 'declaredDigest') && !declaredDigest) return err(custodyError('invalid_options'));
-  return ok(Object.freeze({maxBytes: limit.value, issuedFor, operation, ...(declaredDigest ? {declaredDigest} : {})}));
+  return ok(Object.freeze({maxBytes: limit.value, issuedFor, operation, deny, ...(declaredDigest ? {declaredDigest} : {})}));
 }
 /** The caller's bound applied to the input already; the custodian gets the library's ceiling. */
-function custodianRequest(use: CustodyRequest): CustodyRequest {
-  return Object.freeze({...use, maxBytes: CRYPTO_MAX_BYTES_CEILING});
+function custodianRequest({issuedFor, operation, declaredDigest}: CustodyRequest, maxBytes = CRYPTO_MAX_BYTES_CEILING): CustodyRequest {
+  return Object.freeze({maxBytes, issuedFor, operation, ...(declaredDigest ? {declaredDigest} : {})});
 }
 /** Custodian code is not type checked here, so only the exact success discriminant passes. */
 function answer(result: unknown): Result<unknown> {
@@ -170,10 +175,14 @@ const validSignature = (v: unknown): v is Uint8Array<ArrayBuffer> =>
   boundedBinary(v, CUSTODY_SIGNATURE_MAX_BYTES) && binaryByteLength(v) > 0;
 /** What a custodian stated about its key. `stated` is false when it offers neither query. */
 type Held = Readonly<{publicKey: PublicKey | null; stated: boolean}>;
-type Construction = Readonly<{issuedFor: string | null; holder: boolean; gated: boolean}>;
+/** `inner` is the existing handle behind a gate or a wrapper. It answers for the key. */
+type Construction = Readonly<{issuedFor: string | null; holder: boolean; gated: boolean; inner?: KeyHandle | undefined}>;
+/** Why the library asks for the exact key: to screen it, to record it, or to identify the signer. */
+type ExactUse = Readonly<{deny: DenySet | null; capture: boolean}>;
 let heldAssignment!: (handle: KeyHandle, context: Context) => Promise<Result<Held>>;
 let heldSign!: (handle: KeyHandle, bytes: Uint8Array<ArrayBuffer>, context: Context, request: CustodyRequest) => Promise<Result<Uint8Array<ArrayBuffer>>>;
-let heldVerify!: (handle: KeyHandle, algorithm: unknown, signature: unknown, data: unknown, context: Context, options: unknown) => Promise<Result<PublicKey>>;
+let heldVerify!: (handle: KeyHandle, algorithm: unknown, signature: unknown, data: unknown, context: Context, options: unknown, capture?: boolean) => Promise<Result<PublicKey>>;
+let heldScreenedSign!: (handle: KeyHandle, algorithm: unknown, data: unknown, context: Context, options: unknown, deny: DenySet) => Promise<Result<Uint8Array<ArrayBuffer>>>;
 let bindingOffered!: (handle: KeyHandle) => boolean;
 class ManagedHandle implements KeyHandle {
   readonly algorithm: CustodyAlgorithm;
@@ -184,6 +193,7 @@ class ManagedHandle implements KeyHandle {
   #spec: Spec;
   #holder: boolean;
   #gated: boolean;
+  #inner: KeyHandle | undefined;
   static {
     heldAssignment = (handle, context) => {
       const own = handle as ManagedHandle;
@@ -193,8 +203,12 @@ class ManagedHandle implements KeyHandle {
       const own = handle as ManagedHandle;
       return own.#signBytes(bytes, context, request.operation === 'confirm' ? Object.freeze({...request, operation: own.#confirmation()}) : request);
     };
-    heldVerify = (handle, algorithm, signature, data, context, options) =>
-      (handle as ManagedHandle).#verifyExact(algorithm, signature, data, context, options);
+    heldVerify = async (handle, algorithm, signature, data, context, options, capture = false) => {
+      const use = readUse(options, ['maxBytes', 'issuedFor', 'operation', 'deny']);
+      return use.ok ? (handle as ManagedHandle).#verifyExact(algorithm, signature, data, context, use.value, {deny: use.value.deny, capture}) : use;
+    };
+    heldScreenedSign = (handle, algorithm, data, context, options, deny) =>
+      ManagedHandle.#signObserved(handle as ManagedHandle, algorithm, data, context, options, deny);
     bindingOffered = handle => (handle as ManagedHandle).#port?.binding !== undefined;
   }
   constructor(
@@ -202,7 +216,7 @@ class ManagedHandle implements KeyHandle {
     spec: Spec,
     port: Custodian,
     capabilities: KeyHandle['capabilities'],
-    {issuedFor, holder, gated}: Construction,
+    {issuedFor, holder, gated, inner}: Construction,
   ) {
     if (t !== token) throw new TypeError('Invalid handle construction');
     this.algorithm = selection(spec);
@@ -213,6 +227,7 @@ class ManagedHandle implements KeyHandle {
     this.#port = port;
     this.#holder = holder;
     this.#gated = gated;
+    this.#inner = inner;
     handles.add(this);
     Object.freeze(this);
   }
@@ -272,13 +287,49 @@ class ManagedHandle implements KeyHandle {
     if (spec.value.id !== this.#spec.id || purpose !== this.issuedFor) return err(custodyError('key_mismatch'));
     return ok({publicKey, stated: true});
   }
-  /** Check a caller's custodian before it uses the key. Built-in custodians check their own state in that call. */
-  async #refusal(port: Custodian, c: Context, request: CustodyRequest, bytes?: Uint8Array): Promise<Result<true>> {
-    if (this.#holder) return ok(true);
-    if (bytes && !await digestMatches(bytes, request)) return err(custodyError('digest_mismatch'));
+  /**
+   * Read the public key from the same answer that states its assignment, or null when that answer
+   * has none. A gate or a wrapper passes the question to the handle behind it, because its own
+   * answers hide whether the innermost custodian states its key. No approval is asked or spent.
+   */
+  async #statedKey(port: Custodian, c: Context, capability: 'sign' | 'verify', request: CustodyRequest): Promise<Result<PublicKey | null>> {
+    if (this.#inner) {
+      const inner = this.#inner as ManagedHandle;
+      if (inner.#spec.id !== this.#spec.id) return err(custodyError('key_mismatch'));
+      const refused = inner.#refusedUse(capability, request);
+      if (refused) return err(custodyError(refused));
+      return inner.#invoke(c, (p, d) => inner.#statedKey(p, d, capability, request),
+        (v): v is PublicKey | null => v === null || isPublicKey(v), 'custodian_failure');
+    }
+    if (!port.binding && port.signingAssignment) return err(custodyError('unsupported_operation'));
+    const held = await this.#assignment(port, c);
+    if (!held.ok) return held;
+    if (held.value.stated) return ok(held.value.publicKey);
     const before = this.#ended(c);
     if (before) return err(custodyError(before));
-    const held = await this.#assignment(port, c);
+    let key: unknown;
+    try {
+      const read = answer(await port.publicKey(c));
+      key = read.ok ? read.value : undefined;
+    } catch {/* A key that cannot be read is unknown. */}
+    const after = this.#ended(c);
+    if (after) return err(custodyError(after));
+    return isPublicKey(key) ? ok(key) : err(custodyError('key_fingerprint_unknown'));
+  }
+  /** Read the stated key and refuse it if the set does. */
+  async #screenedKey(port: Custodian, c: Context, capability: 'sign' | 'verify', request: CustodyRequest, deny: DenySet): Promise<Result<PublicKey>> {
+    const stated = await this.#statedKey(port, c, capability, request);
+    if (!stated.ok) return stated;
+    const denial = await screened(deny, stated.value);
+    return denial || !stated.value ? err(custodyError(denial ?? 'key_fingerprint_unknown')) : ok(stated.value);
+  }
+  /** Check a caller's custodian before it uses the key. Built-in custodians check their own state in that call. */
+  async #refusal(port: Custodian, c: Context, request: CustodyRequest, bytes?: Uint8Array, deny: DenySet | null = null): Promise<Result<true>> {
+    if (this.#holder && !deny) return ok(true);
+    if (!this.#holder && bytes && !await digestMatches(bytes, request)) return err(custodyError('digest_mismatch'));
+    const before = this.#ended(c);
+    if (before) return err(custodyError(before));
+    const held = deny ? await this.#screenedKey(port, c, 'sign', request, deny) : await this.#assignment(port, c);
     if (!held.ok) return held;
     const after = this.#ended(c);
     return after ? err(custodyError(after)) : ok(true);
@@ -299,6 +350,17 @@ class ManagedHandle implements KeyHandle {
     context: Context,
     options: unknown = {},
   ): Promise<Result<Uint8Array<ArrayBuffer>>> {
+    return ManagedHandle.#signObserved(this, algorithm, data, context, options, null);
+  }
+  /** Every key signature of a caller or of the library, under one telemetry event. */
+  static async #signObserved(
+    handle: ManagedHandle,
+    algorithm: unknown,
+    data: unknown,
+    context: Context,
+    options: unknown,
+    deny: DenySet | null,
+  ): Promise<Result<Uint8Array<ArrayBuffer>>> {
     // Options precede every handle touch, so a hostile receiver with bad
     // options still reports invalid_options; the span covers the whole call.
     const early = readUse(options, ['maxBytes', 'issuedFor', 'operation', 'declaredDigest']);
@@ -309,7 +371,7 @@ class ManagedHandle implements KeyHandle {
     }
     return span("custodySign", () => {
       try {
-        return this == null ? Promise.resolve(err(custodyError('invalid_data'))) : this.#signSpanned(algorithm, data, context, early.value);
+        return handle == null ? Promise.resolve(err(custodyError('invalid_data'))) : handle.#signSpanned(algorithm, data, context, early.value, deny);
       } catch {
         // An unbranded receiver cannot reach the private path; the failure
         // stays a bounded custody error, never an escaping TypeError.
@@ -322,6 +384,7 @@ class ManagedHandle implements KeyHandle {
     data: unknown,
     context: Context,
     use: Use,
+    deny: DenySet | null,
   ): Promise<Result<Uint8Array<ArrayBuffer>>> {
     try {
       if (!this.#port) return err(custodyError('key_not_found'));
@@ -331,16 +394,16 @@ class ManagedHandle implements KeyHandle {
       if (refused) return err(custodyError(refused));
       const bytes = dataBytes(data, use.maxBytes);
       if (!bytes.ok) return err(custodyError('invalid_data'));
-      return this.#signBytes(bytes.value, context, custodianRequest(use));
+      return this.#signBytes(bytes.value, context, custodianRequest(use), deny);
     } catch {
       return err(custodyError('invalid_data'));
     }
   }
   /** Sign owned bytes, then clear them. */
-  #signBytes(bytes: Uint8Array<ArrayBuffer>, context: Context, request: CustodyRequest): Promise<Result<Uint8Array<ArrayBuffer>>> {
+  #signBytes(bytes: Uint8Array<ArrayBuffer>, context: Context, request: CustodyRequest, deny: DenySet | null = null): Promise<Result<Uint8Array<ArrayBuffer>>> {
     return this.#invoke(context, async (p, c) => {
       try {
-        const permitted = await this.#refusal(p, c, request, bytes);
+        const permitted = await this.#refusal(p, c, request, bytes, deny);
         return permitted.ok ? await p.sign(this.algorithm, bytes, c, request) : permitted;
       } finally {
         bytes.fill(0);
@@ -375,9 +438,14 @@ class ManagedHandle implements KeyHandle {
     context: Context,
     options: unknown = {},
   ): Promise<Result<true>> {
-    const use = readUse(options, ['maxBytes', 'issuedFor', 'operation']);
+    const use = readUse(options, ['maxBytes', 'issuedFor', 'operation', 'deny']);
     if (!use.ok) return use;
     try {
+      const {deny} = use.value;
+      if (deny) {
+        const held = await this.#verifyExact(algorithm, signature, data, context, use.value, {deny, capture: false});
+        return held.ok ? ok(true) : held;
+      }
       const input = this.#verification(algorithm, signature, data, context, use.value);
       if (!input.ok) return input;
       const owned = input.value, request = custodianRequest(use.value);
@@ -400,32 +468,42 @@ class ManagedHandle implements KeyHandle {
     }
   }
   /**
-   * Verify in custody and with the exact public key, and return that key. A custodian that
-   * states its assignment must give the key in the same answer. Any other one is asked once.
+   * Read the key that must verify the signature. A custodian that states its assignment must
+   * give the key in the same answer. Any other one is asked once.
    */
-  async #verifyExact(algorithm: unknown, signature: unknown, data: unknown, context: Context, options: unknown): Promise<Result<PublicKey>> {
-    const use = readUse(options, ['maxBytes', 'issuedFor', 'operation']);
-    if (!use.ok) return use;
-    const input = this.#verification(algorithm, signature, data, context, use.value);
+  async #exactKey(p: Custodian, c: Context, request: CustodyRequest, {deny, capture}: ExactUse): Promise<Result<PublicKey>> {
+    if (deny) return this.#screenedKey(p, c, 'verify', request, deny);
+    if (capture) {
+      const stated = await this.#statedKey(p, c, 'verify', request);
+      if (!stated.ok) return stated;
+      return stated.value ? ok(stated.value) : err(custodyError('unsupported_operation'));
+    }
+    // A built-in custodian never changes its key, and checks its assignment when it verifies.
+    const held = this.#holder ? ok<Held>({publicKey: null, stated: false}) : await this.#assignment(p, c);
+    if (!held.ok) return held;
+    const ended = this.#ended(c);
+    if (ended) return err(custodyError(ended));
+    let key: unknown = held.value.publicKey;
+    if (!held.value.stated) {
+      const read = answer(await p.publicKey(c));
+      if (!read.ok) return read;
+      key = read.value;
+    }
+    if (key === null) return err(custodyError('unsupported_operation'));
+    return isPublicKey(key) ? ok(key) : err(custodyError('custodian_failure'));
+  }
+  /** Ask the custodian to approve the signature, prove it with the exact public key, and return that key. */
+  async #verifyExact(algorithm: unknown, signature: unknown, data: unknown, context: Context, use: Use, exact: ExactUse): Promise<Result<PublicKey>> {
+    const input = this.#verification(algorithm, signature, data, context, use);
     if (!input.ok) return input;
-    const owned = input.value, request = custodianRequest(use.value);
+    const owned = input.value, request = custodianRequest(use);
     return this.#invoke(context, async (p, c) => {
       try {
-        // A built-in custodian never changes its key, and checks its assignment when it verifies.
-        const held = this.#holder ? ok<Held>({publicKey: null, stated: false}) : await this.#assignment(p, c);
+        const held = await this.#exactKey(p, c, request, exact);
         if (!held.ok) return held;
+        const key = held.value;
         let ended = this.#ended(c);
         if (ended) return err(custodyError(ended));
-        let key: unknown = held.value.publicKey;
-        if (!held.value.stated) {
-          const read = answer(await p.publicKey(c));
-          if (!read.ok) return read;
-          key = read.value;
-          ended = this.#ended(c);
-          if (ended) return err(custodyError(ended));
-        }
-        if (key === null) return err(custodyError('unsupported_operation'));
-        if (!isPublicKey(key)) return err(custodyError('custodian_failure'));
         // The custodian gets its own copies: it cannot change what the public key checks.
         const approved = await this.#verdict(p, new Uint8Array(owned.signature), new Uint8Array(owned.data), c, request);
         if (!approved.ok) return approved;
@@ -498,7 +576,7 @@ class ManagedHandle implements KeyHandle {
     try {owned = copyFields(fields, MAC_MAX_BYTES);} catch {/* An unreadable list is refused below. */}
     if (!owned) return err(custodyError('invalid_data'));
     if (use.value.issuedFor !== this.issuedFor) return err(custodyError('issued_for_mismatch'));
-    const copies = Object.freeze(owned), request = Object.freeze({...use.value, maxBytes: MAC_MAX_BYTES});
+    const copies = Object.freeze(owned), request = custodianRequest(use.value, MAC_MAX_BYTES);
     return this.#invoke(context, async (p, c) => {
       try {
         const permitted = await this.#refusal(p, c, request);
@@ -712,16 +790,21 @@ export function createKeyHandle(
     const attrs = snapshotOptions(options, ['issuedFor']);
     const issuedFor: unknown = attrs.ok && Object.hasOwn(attrs.value, 'issuedFor') ? attrs.value.issuedFor : null;
     if (!attrs.ok || !validPurpose(issuedFor)) return err(custodyError('invalid_handle'));
-    return construct(algorithm, isKeyHandle(port) ? handleCustodian(port) : port, capabilities, {issuedFor, holder: false, gated: false});
+    return isKeyHandle(port)
+      ? construct(algorithm, handleCustodian(port), capabilities, {issuedFor, holder: false, gated: false, inner: port})
+      : construct(algorithm, port, capabilities, {issuedFor, holder: false, gated: false});
   } catch {
     return err(custodyError('invalid_handle'));
   }
 }
-/** Wrap a built-in custodian, which checks each request against its own state in the call that uses the key. */
+/**
+ * Wrap a built-in custodian, which checks each request against its own state in the call that uses the key.
+ * `gatedKey` is the handle behind a signing approval.
+ */
 export function createHolderHandle(
-  spec: Spec, port: Custodian, capabilities: KeyHandle['capabilities'], issuedFor: string | null, gated = false,
+  spec: Spec, port: Custodian, capabilities: KeyHandle['capabilities'], issuedFor: string | null, gated = false, gatedKey?: KeyHandle,
 ): Result<KeyHandle> {
-  return construct(selection(spec), port, capabilities, {issuedFor, holder: true, gated});
+  return construct(selection(spec), port, capabilities, {issuedFor, holder: true, gated, inner: gatedKey});
 }
 
 Object.freeze(ManagedHandle.prototype);
@@ -737,7 +820,12 @@ export function verifyHandle(
 ): Promise<Result<true>> {
   return managedVerify(key, algorithm, signature, data, context, options);
 }
-/** Verify in custody and with the key's exact public half, and return that public key. */
+/** Sign under a deny set. The key is refused before the custodian signs or an approval is spent. */
+export const signScreened = (...args: Parameters<typeof heldScreenedSign>): Promise<Result<Uint8Array<ArrayBuffer>>> => heldScreenedSign(...args);
+/**
+ * Verify in custody and with the key's exact public half, and return that public key. `deny` screens
+ * it first. `capture` asks the innermost custodian for the key, as a deny set does.
+ */
 export const verifyExactKey = (...args: Parameters<typeof heldVerify>): Promise<Result<PublicKey>> => heldVerify(...args);
 /** The inner key of a signing approval: its assignment check and its signature without a second telemetry event. */
 export const innerKey = Object.freeze({

@@ -3,6 +3,7 @@ import { encodeJson } from "../json.ts";
 import { encodeUtf8 } from "../runtime.ts";
 import { encodeBase64Url, decodeBase64Url } from "../bytes.ts";
 import { isKeyHandle } from "../key_handle.ts";
+import { screened } from "../deny_set.ts";
 import { isPublicKey } from "../public_key.ts";
 import {
   confineContentKey,
@@ -20,12 +21,14 @@ import {
   compact,
   headerValue,
   need,
+  fail,
   type Header,
 } from "./header.ts";
 import {
   JWE_ALGORITHMS,
   ENCRYPTION,
   context,
+  encryptionOptions,
   policy,
   resolve,
   selected,
@@ -116,7 +119,12 @@ function encryptedKey(alg: string, ek: Uint8Array, h: Header): void {
   } else
     need(ek.length >= 256 && ek.length <= 1024, "decryption_failed", "crypto");
 }
-/** Encrypt content into compact JWE using explicit key-management and content algorithms. */
+/**
+ * Encrypt content into compact JWE using explicit key-management and content algorithms.
+ *
+ * Options are `timeout`, `context`, and `deny`, a {@link DenySet} that refuses the recipient before
+ * any key is wrapped. With a set the recipient must be a {@link PublicKey}.
+ */
 export async function encrypt(
   protectedPairs: unknown,
   plaintext: unknown,
@@ -124,7 +132,7 @@ export async function encrypt(
   options: unknown = {},
 ): Promise<Result<string>> {
   return publicSafe(async () => {
-    const c = context(options, 5000, true),
+    const { context: c, deny } = encryptionOptions(options),
       data = bytes(plaintext),
       initial = take(serialize(protectedPairs)),
       alg = selected(initial.header, JWE_ALGORITHMS, ENCRYPTION),
@@ -132,6 +140,9 @@ export async function encrypt(
     return bounded(
       c,
       async () => {
+        // Only a public key has a known identity. A handle or a callback names none.
+        const denial = await screened(deny, recipient);
+        if (denial) fail(denial);
         const cek = random(width(enc));
         try {
           const iv = random(12);

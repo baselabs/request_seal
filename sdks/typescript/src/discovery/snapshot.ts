@@ -97,9 +97,10 @@ export async function fromResource(
         ? await possessionProof(source, parsed, location, fs, encoded, at, context)
         : { proof: "not_applicable" as const, proofs: [] };
     ensure(!context || remainingMs(context) > 0, "deadline_exceeded");
+    const proofSigners = Object.freeze([...new Set(proven.proofs.map((proof) => proof.signer))].sort());
     const candidates = new Map<string, readonly Resolution[]>();
     for (const [id, entries] of parsed)
-      candidates.set(id, entries.map((entry) => resolution({ ...entry, proof: proven.proof })));
+      candidates.set(id, entries.map((entry) => resolution({ ...entry, proof: proven.proof, proofSigners })));
     const facts = { candidates, proofs: proven.proofs, fetchedLower: at[0] };
     const keys = validKeys(facts, source, at);
     const expiresAt = Math.min(

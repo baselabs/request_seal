@@ -18,6 +18,7 @@ import { ok, err, type Result } from "./result.ts";
 import type { Context } from "./context.ts";
 import type { ClockReading } from "./freshness.ts";
 import type { KeyHandle } from "./key_handle.ts";
+import { denyOption, type DenySet } from "./deny_set.ts";
 import type { PublicKey } from "./public_key.ts";
 import { copySalt, type KeyIdentity } from "./key_identity.ts";
 import { boundedReplayBytes } from "./replay/claim.ts";
@@ -137,6 +138,11 @@ export type Policy = Readonly<{
    * returns a copy. JSON and inspection omit it. Public keys ignore it.
    */
   keyIdentitySalt: Uint8Array | null;
+  /**
+   * Public keys to refuse, or null. Any set, even an empty one, also refuses a symmetric key and a
+   * handle that cannot state its public key. The refusal comes before the cryptography.
+   */
+  deny: DenySet | null;
 }>;
 const MAX_POLICY_ITEMS = 64;
 const policies = new WeakSet<object>();
@@ -352,6 +358,7 @@ export function createPolicy(input: unknown): Result<Policy> {
       "maxSignatures",
       "requireIssuedFor",
       "keyIdentitySalt",
+      "deny",
     ]);
     ensure(
       [
@@ -421,6 +428,8 @@ export function createPolicy(input: unknown): Result<Policy> {
     const stated = Object.hasOwn(a, "keyIdentitySalt") ? a.keyIdentitySalt : null,
       salt = stated === null ? null : copySalt(stated);
     ensure(salt !== undefined, "invalid_policy", "input");
+    const deny = denyOption(a);
+    ensure(deny !== undefined, "invalid_policy", "input");
     const p: Policy = {
       algorithms,
       components: components.value,
@@ -435,6 +444,7 @@ export function createPolicy(input: unknown): Result<Policy> {
       get keyIdentitySalt() {
         return salt && new Uint8Array(salt);
       },
+      deny,
     };
     const inspect = () =>
       Object.freeze({
@@ -458,8 +468,8 @@ export const Policy = Object.freeze({
    * Six choices are required and none is defaulted: `algorithms`, `components`,
    * `keyResolver`, `freshness`, `content`, and `replay`. Optional members are
    * `extraComponents` (`"allow"` or `"reject"`), `maxSignatures` (1 through 64, default 16),
-   * `fieldSchemas`, `requireIssuedFor` (the trusted key purpose, default null), and
-   * `keyIdentitySalt` (32 bytes, default null).
+   * `fieldSchemas`, `requireIssuedFor` (the trusted key purpose, default null),
+   * `keyIdentitySalt` (32 bytes, default null), and `deny` (a {@link DenySet}, default null).
    *
    * @returns `ok(policy)`, or `core` `input.invalid_policy` when any choice is missing,
    *   unknown, or malformed.

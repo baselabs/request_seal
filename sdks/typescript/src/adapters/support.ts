@@ -5,6 +5,7 @@ import {
   adapterError,
   isRequestSealError,
 } from "../errors/types.ts";
+import { denyOption } from "../deny_set.ts";
 import type { Reason } from "../errors/parity.ts";
 import { err, ok, type Result } from "../result.ts";
 import { BODY_MAX_BYTES } from "../constants.ts";
@@ -132,7 +133,7 @@ export function spec(
   input: unknown,
   adapter: Adapter,
 ): Readonly<Record<string, unknown>> {
-  const s = take(
+  const given = take(
     input,
     [
       "label",
@@ -149,28 +150,35 @@ export function spec(
       "digest",
       "fieldSchemas",
       "issuedFor",
+      "deny",
     ],
     adapter,
     "sign",
   );
-  if (!Object.hasOwn(s, "parameters")) {
-    return unwrap(deepFreeze(s), adapter, "sign", "invalid_options");
-  }
-  return unwrap(
+  // A copy of a deny set would lose its brand, so the original stays beside the copied choices.
+  const { deny: stated, ...choices } = given;
+  const deny = denyOption(given);
+  need(deny !== undefined, adapter, "sign", "invalid_options");
+  const owned: Readonly<Record<string, unknown>> = unwrap(
     deepFreeze(
-      Object.assign(Object.create(null), s, {
-        parameters: take(
-          s.parameters,
-          ["created", "expiresIn", "nonce", "alg", "keyid", "tag"],
-          adapter,
-          "sign",
-        ),
-      }),
+      Object.assign(Object.create(null), choices, Object.hasOwn(given, "parameters")
+        ? {
+          parameters: take(
+            given.parameters,
+            ["created", "expiresIn", "nonce", "alg", "keyid", "tag"],
+            adapter,
+            "sign",
+          ),
+        }
+        : {}),
     ),
     adapter,
     "sign",
     "invalid_options",
   );
+  return stated === undefined
+    ? owned
+    : Object.freeze(Object.assign(Object.create(null), owned, { deny }));
 }
 export function components(
   s: Readonly<Record<string, unknown>>,

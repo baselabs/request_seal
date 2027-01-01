@@ -1,4 +1,5 @@
 import { encodeUtf8 } from "./runtime.ts";
+import { snapshotOptions } from "./brand.ts";
 import { isMessage, Message } from "./message/index.ts";
 import { isPolicy, normalizeFreshness } from "./policy.ts";
 import { withDeadline, releaseContext } from "./context.ts";
@@ -141,14 +142,21 @@ function signatureSnapshot(value: unknown): Item {
   ensure(bareKind === "bytes" && bytes instanceof Uint8Array && bytes.length >= 1 && bytes.length <= SIGNATURE_MAX_BYTES, "invalid_signature_field", "fields");
   return {kind: "item", value: {kind: "bytes", value: new Uint8Array(bytes)}, parameters: parameters as Item["parameters"]};
 }
+/** Options of a label verification under an extension profile. */
+export type VerifyLabelOptions = Readonly<{
+  /** Keep the verified key, signed bytes, and signature for a {@link VerificationRecord}. */
+  capture?: boolean;
+}>;
 /** Verify a selected signature label under an explicit extension profile stamp. */
-function verifyLabel<K extends string>(message: unknown, policy: unknown, selectedLabel: unknown, input: unknown, signature: unknown, stamp: ProfileStamp<K>): Promise<Result<Verification>>;
+function verifyLabel<K extends string>(message: unknown, policy: unknown, selectedLabel: unknown, input: unknown, signature: unknown, stamp: ProfileStamp<K>, options?: VerifyLabelOptions): Promise<Result<Verification>>;
 /** Verify a selected signature label under an explicit extension profile stamp. */
-function verifyLabel(message: unknown, policy: unknown, selectedLabel: unknown, input: unknown, signature: unknown, stamp: unknown): Promise<Result<Verification>>;
+function verifyLabel(message: unknown, policy: unknown, selectedLabel: unknown, input: unknown, signature: unknown, stamp: unknown, options?: unknown): Promise<Result<Verification>>;
 /** Verify a selected signature label under an explicit extension profile stamp. */
-async function verifyLabel(message: unknown, policy: unknown, selectedLabel: unknown, input: unknown, signature: unknown, stamp: unknown): Promise<Result<Verification>> {
+async function verifyLabel(message: unknown, policy: unknown, selectedLabel: unknown, input: unknown, signature: unknown, stamp: unknown, options: unknown = {}): Promise<Result<Verification>> {
   try {
     const profile = snapshotStamp(stamp);
+    const o = snapshotOptions(options, ["capture"]);
+    ensure(o.ok, "invalid_options", "input");
     ensure(isPolicy(policy), "invalid_policy", "input");
     ensure(label(selectedLabel), "invalid_options", "input");
     ensure(isMessage(message), "invalid_message", "input");
@@ -160,7 +168,7 @@ async function verifyLabel(message: unknown, policy: unknown, selectedLabel: unk
     const selectedInput = inputs.get(selectedLabel)!;
     ensure(equalParsed(input, selectedInput), "invalid_signature_input", "fields");
     ensure(equalParsed(selectedSignature, signatures.get(selectedLabel)), "invalid_signature_field", "fields");
-    return await authenticateLabel(validated.value, policy, {label: selectedLabel},
+    return await authenticateLabel(validated.value, policy, {...o.value, label: selectedLabel},
       {input: selectedInput, signature: signatures.get(selectedLabel)! as Item}, profile);
   } catch (e) { return err(protectedError(e)); }
 }

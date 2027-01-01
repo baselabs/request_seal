@@ -2,7 +2,8 @@ import {denoInspection} from "../brand.ts";
 import { encodeBase64Url, decodeBase64Url } from "../bytes.ts";
 import { encodeUtf8 } from "../runtime.ts";
 import type { Context } from "../context.ts";
-import { isKeyHandle } from "../key_handle.ts";
+import { screened, type DenySet } from "../deny_set.ts";
+import { isKeyHandle, signScreened } from "../key_handle.ts";
 import { validSigner } from "../signer.ts";
 import { isPublicKey, verifyPublicKey } from "../public_key.ts";
 import { resolveAlgorithm } from "../crypto/algorithm.ts";
@@ -17,6 +18,7 @@ import {
   parse,
   compact,
   need,
+  fail,
   type Header,
 } from "./header.ts";
 import {
@@ -91,6 +93,7 @@ async function signing(
   handle: unknown,
   c: Context,
   issuedFor: string | null,
+  deny: DenySet | null,
 ): Promise<Result<string>> {
   const data = bytes(payload);
   try {
@@ -103,6 +106,8 @@ async function signing(
       const spec = resolveAlgorithm(handle.algorithm);
       need(spec.ok && spec.value.id === "jws:" + alg, "algorithm_mismatch", "key");
     }
+    // A callback names no public key, so a set cannot pass it.
+    need(!deny || isKeyHandle(handle), "key_fingerprint_unknown");
     return await bounded(
       c,
       async () => {
@@ -112,7 +117,9 @@ async function signing(
           let result: unknown;
           try {
             result = isKeyHandle(handle)
-              ? await handle.sign({ jws: alg }, input, c, { issuedFor, operation: "jws" })
+              ? await (deny
+                ? signScreened(handle, { jws: alg }, input, c, { issuedFor, operation: "jws" }, deny)
+                : handle.sign({ jws: alg }, input, c, { issuedFor, operation: "jws" }))
               : await (handle as (selector: unknown, input: Uint8Array) => unknown)({ jws: alg }, input);
           } catch {
             alive(c);
@@ -122,7 +129,8 @@ async function signing(
           const r = snapshotOptions(result, ["ok", "value", "error"]);
           need(r.ok, "signer_failed", "crypto");
           if (r.value.ok !== true) {
-            const e = r.value.error;
+            const e = r.value.error, refusal = isRequestSealError(e) ? e.reason : undefined;
+            if (deny && (refusal === "key_denied" || refusal === "key_fingerprint_unknown")) return err(joseError(refusal, "input"));
             return err(joseError(isRequestSealError(e) && e.reason === "deadline_exceeded" ? "deadline_exceeded" : "signer_failed", "crypto"));
           }
           need(r.value.value instanceof Uint8Array, "signer_failed", "crypto");
@@ -145,7 +153,8 @@ async function signing(
 /**
  * Sign a compact JWS with an explicit algorithm and caller-owned signer.
  *
- * Options are `timeout`, `context`, and `issuedFor`, the purpose of the signing handle.
+ * Options are `timeout`, `context`, `issuedFor` (the purpose of the signing handle), and `deny`, a
+ * {@link DenySet} that refuses the handle's public key before the handle signs.
  */
 export async function sign(
   protectedPairs: unknown,
@@ -154,13 +163,13 @@ export async function sign(
   options: unknown = {},
 ): Promise<Result<string>> {
   return publicSafe(async () => {
-    const { context: c, issuedFor } = signingOptions(options);
+    const { context: c, issuedFor, deny } = signingOptions(options);
     need(issuedFor === (isKeyHandle(handle) ? handle.issuedFor : null), "issued_for_mismatch", "key");
     const data = bytes(payload);
     try {
       need(data.length !== 0, "detached_payload");
       const h = take(serialize(protectedPairs));
-      return await signing(h.protected, h.header, data, handle, c, issuedFor);
+      return await signing(h.protected, h.header, data, handle, c, issuedFor, deny);
     } finally {data.fill(0);}
   });
 }
@@ -172,20 +181,21 @@ export async function signProtected(
   options: unknown = {},
 ): Promise<Result<string>> {
   return publicSafe(async () => {
-    const { context: c, issuedFor } = signingOptions(options);
+    const { context: c, issuedFor, deny } = signingOptions(options);
     need(issuedFor === (isKeyHandle(handle) ? handle.issuedFor : null), "issued_for_mismatch", "key");
     const data = bytes(payload);
     try {
       need(data.length !== 0, "detached_payload");
       const raw = bytes(protectedBytes), h = take(json(raw));
-      return await signing(encodeBase64Url(raw), h, data, handle, c, issuedFor);
+      return await signing(encodeBase64Url(raw), h, data, handle, c, issuedFor, deny);
     } finally {data.fill(0);}
   });
 }
 /**
  * Verify a compact JWS under an explicit algorithm and key policy.
  *
- * The policy holds `algorithms`, `timeout`, `key_resolver`, and optional `requireIssuedFor`. The
+ * The policy holds `algorithms`, `timeout`, `key_resolver`, and optional `requireIssuedFor` and
+ * `deny`, a {@link DenySet} that refuses the resolved public key before the cryptography. The
  * resolver answers exactly `{algorithm, key}` with a public key or a handle. A required purpose
  * accepts only a handle with that purpose.
  */
@@ -237,18 +247,16 @@ export async function verify(
           const base = encodeUtf8(
             protectedPart + "." + payloadWire,
           );
-          let valid = false;
-          if (isKeyHandle(key))
-            valid = (
-              await key.verify({ jws: alg }, signature, base, c, { issuedFor: purpose, operation: "jws" })
-            ).ok;
-          else if (isPublicKey(key))
-            valid = (
-              await verifyPublicKey(key, { jws: alg }, signature, base)
-            ).ok;
-          else need(false, "key_resolver_failed", "key");
+          need(isKeyHandle(key) || isPublicKey(key), "key_resolver_failed", "key");
+          const denial = isPublicKey(key) ? await screened(p.deny, key) : undefined;
+          if (denial) fail(denial, "key");
+          const checked: Result<true> = isKeyHandle(key)
+            ? await key.verify({ jws: alg }, signature, base, c, { issuedFor: purpose, operation: "jws", deny: p.deny })
+            : await verifyPublicKey(key, { jws: alg }, signature, base);
           alive(c);
-          need(valid, "invalid_signature", "crypto");
+          const refusal = checked.ok ? undefined : checked.error.reason;
+          if (p.deny && (refusal === "key_denied" || refusal === "key_fingerprint_unknown")) fail(refusal, "key");
+          need(checked.ok, "invalid_signature", "crypto");
           return ok(new JwsResult(token, alg, h, protectedPart, payload));
         } finally {
           payload.fill(0);

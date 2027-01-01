@@ -6,6 +6,7 @@ import {
   run,
   type Context,
 } from "../context.ts";
+import { denyOption, type DenySet } from "../deny_set.ts";
 import { joseError, isRequestSealError } from "../errors/types.ts";
 import { err, ok, type Result } from "../result.ts";
 import { validPurpose } from "../replay/frame.ts";
@@ -34,6 +35,8 @@ export type Policy = Readonly<{
   timeout: number;
   /** The exact purpose of the verifying handle. Null asks for a key without one. */
   requireIssuedFor: string | null;
+  /** The public keys a JWS policy refuses. */
+  deny: DenySet | null;
   key_resolver: (
     request: Readonly<{
       algorithm: string;
@@ -69,12 +72,13 @@ export function policy(input: unknown, kind: "jws" | "jwe"): Policy {
           "timeout",
           "key_resolver",
         ];
-  const r = snapshotOptions(input, kind === "jws" ? [...keys, "requireIssuedFor"] : keys);
+  const r = snapshotOptions(input, kind === "jws" ? [...keys, "requireIssuedFor", "deny"] : keys);
   need(r.ok, "invalid_policy");
   const p = r.value;
   need(keys.every((k) => Object.hasOwn(p, k)), "invalid_policy");
   const purpose = Object.hasOwn(p, "requireIssuedFor") ? p.requireIssuedFor : null;
-  need(validPurpose(purpose), "invalid_policy");
+  const deny = denyOption(p);
+  need(validPurpose(purpose) && deny !== undefined, "invalid_policy");
   need(
     Number.isInteger(p.timeout) &&
       (p.timeout as number) >= 1 &&
@@ -90,6 +94,7 @@ export function policy(input: unknown, kind: "jws" | "jwe"): Policy {
     algorithms,
     timeout: p.timeout,
     requireIssuedFor: purpose,
+    deny,
     key_resolver: p.key_resolver,
   }) as Policy;
   if (kind === "jwe") {
@@ -104,23 +109,25 @@ export function policy(input: unknown, kind: "jws" | "jwe"): Policy {
   }
   return Object.freeze(out);
 }
-/** The deadline and the requested key purpose of one signature. */
-export function signingOptions(options: unknown): Readonly<{ context: Context; issuedFor: string | null }> {
-  const r = snapshotOptions(options, ["timeout", "context", "issuedFor"]);
+/** The deadline, the requested key purpose, and the refused keys of one signature. */
+export function signingOptions(options: unknown): Readonly<{ context: Context; issuedFor: string | null; deny: DenySet | null }> {
+  const r = snapshotOptions(options, ["timeout", "context", "issuedFor", "deny"]);
   need(r.ok, "invalid_options");
   const issuedFor: unknown = Object.hasOwn(r.value, "issuedFor") ? r.value.issuedFor : null;
-  need(validPurpose(issuedFor), "invalid_options");
-  return { context: deadline(r.value, 5000), issuedFor };
+  const deny = denyOption(r.value);
+  need(validPurpose(issuedFor) && deny !== undefined, "invalid_options");
+  return { context: deadline(r.value, 5000), issuedFor, deny };
 }
-export function context(
-  options: unknown,
-  timeout = 5000,
-  selectable = false,
-): Context {
-  const r = snapshotOptions(
-    options,
-    selectable ? ["timeout", "context"] : ["context"],
-  );
+/** The deadline and the refused recipients of one encryption. */
+export function encryptionOptions(options: unknown): Readonly<{ context: Context; deny: DenySet | null }> {
+  const r = snapshotOptions(options, ["timeout", "context", "deny"]);
+  need(r.ok, "invalid_options");
+  const deny = denyOption(r.value);
+  need(deny !== undefined, "invalid_options");
+  return { context: deadline(r.value, 5000), deny };
+}
+export function context(options: unknown, timeout: number): Context {
+  const r = snapshotOptions(options, ["context"]);
   need(r.ok, "invalid_options");
   return deadline(r.value, timeout);
 }

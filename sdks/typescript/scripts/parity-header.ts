@@ -9,6 +9,7 @@ type Fixture = {entries: Entry[]; modules: {kind: string; retryable: {rules: Rec
 // error.ex for the core reasons of library replay keys, trusted key purposes, salted key identities and quorums.
 // custody/error.ex and jose/error.ex supply the reasons for assigned keys, and custody/error.ex those of signing approval.
 // idempotency/error.ex and journal/error.ex supply two kinds that the baseline release does not have.
+// deny_set.ex and its callers supply the refusals of a listed or unknown key. verification_record.ex supplies the last kind.
 const added = {
   idempotency: ['invalid_options', 'invalid_message', 'invalid_verification', 'method_not_covered', 'target_not_covered',
     'content_not_checked', 'body_unavailable', 'ambiguous_idempotency_key', 'invalid_store', 'missing_idempotency_key',
@@ -18,6 +19,7 @@ const added = {
     'limit', 'invalid_store', 'invalid_outcome', 'journal_corrupt', 'already_answered', 'signer_mismatch', 'signing_failed',
     'store_unavailable', 'store_indeterminate', 'store_timeout', 'store_full', 'store_failed'],
 };
+const records = ['not_accepted', 'invalid_record'];
 const supplement: Entry[] = [
   {kind: 'signature_base', reason: 'malformed', rule_id: 'signature_base/malformed'},
   {kind: 'fingerprint', reason: 'invalid_input', rule_id: 'fingerprint/invalid_input'},
@@ -36,6 +38,14 @@ const supplement: Entry[] = [
   ...['issued_for_mismatch', 'digest_mismatch', 'key_fingerprint_unknown', 'gate_malformed_base', 'gate_coverage', 'gate_window', 'gate_denied',
     'gate_unavailable', 'gate_mismatch', 'gate_spent', 'gate_store_failed', 'gate_unrecorded']
     .map(reason => ({kind: 'custody', reason, rule_id: `custody/${reason}`})),
+  ...['core', 'jose'].flatMap(kind => ['input', 'key'].flatMap(layer => ['key_denied', 'key_fingerprint_unknown']
+    .map(reason => ({kind, layer, reason, rule_id: `${kind}/${layer}.${reason}`})))),
+  ...['crypto/key_denied', 'crypto/key_fingerprint_unknown', 'custody/key_denied']
+    .map(rule_id => {
+      const [kind, reason] = rule_id.split('/') as [string, string];
+      return {kind, reason, rule_id};
+    }),
+  ...records.map(reason => ({kind: 'verification_record', reason, rule_id: `verification_record/${reason}`})),
 ];
 const retryableSupplement: ReadonlySet<string> = new Set(['custody/gate_unavailable']);
 
@@ -55,6 +65,6 @@ export function parityData(fixture: Fixture) {
       : kind === 'custody' || kind === 'jose' ? {...rules, ...supplementRules(kind)}
       : rules,
   ]));
-  for (const kind of Object.keys(added)) retryable[kind] = supplementRules(kind);
+  for (const kind of [...Object.keys(added), 'verification_record']) retryable[kind] = supplementRules(kind);
   return {entries, retryable};
 }

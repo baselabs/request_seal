@@ -86,6 +86,7 @@ export function createPolicy(input: unknown): Result<WebBotAuthPolicy> {
       "maxSignatures",
       "fieldSchemas",
       "requireIssuedFor",
+      "deny",
     ]);
     ensure(r.ok, "invalid_policy", "input");
     const a = r.value;
@@ -130,6 +131,7 @@ export function createPolicy(input: unknown): Result<WebBotAuthPolicy> {
       ...(Object.hasOwn(a, "requireIssuedFor")
         ? { requireIssuedFor: a.requireIssuedFor }
         : {}),
+      ...(Object.hasOwn(a, "deny") ? { deny: a.deny } : {}),
     });
     ensure(
       generic.ok && generic.value.freshness !== "not_evaluated",

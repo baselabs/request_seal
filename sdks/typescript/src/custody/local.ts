@@ -40,7 +40,7 @@ import {
 } from './jwk.ts';
 import {confineContentKey, type UnwrappedKey} from './content_key.ts';
 import {gateRules, signAdmitted, type GateRules} from './gate.ts';
-import {digestMatches, Lifetime, permittedInput, protocolInput, refusedUse, thumbprintText, type CustodyBinding, type CustodyRequest} from './support.ts';
+import {admissionOptions, digestMatches, Lifetime, permittedInput, protocolInput, refusedKey, refusedUse, type CustodyBinding, type CustodyRequest} from './support.ts';
 import {sameBytes, validPurpose} from '../replay/frame.ts';
 const IDENTITY_DOMAIN = 'request-seal key-identity v1';
 /** What a local holder keeps about its key. */
@@ -268,7 +268,7 @@ export async function local(
   const resolved = resolveAlgorithm(algorithm, true);
   if (!resolved.ok) return err(custodyError('unsupported_algorithm'));
   const spec = resolved.value;
-  const opts = snapshotOptions(options, ['format', 'equivalence', 'issuedFor', 'admission', 'expectedThumbprint', 'capabilities']);
+  const opts = snapshotOptions(options, ['format', 'equivalence', 'issuedFor', 'admission', 'expectedThumbprint', 'deny', 'capabilities']);
   if (!opts.ok) return err(custodyError('invalid_options'));
   const attrs = opts.value;
   const mac = Object.hasOwn(attrs, 'capabilities');
@@ -277,8 +277,8 @@ export async function local(
     return err(custodyError('invalid_options'));
   const assigned = assignment(algorithm, spec, attrs);
   if (!assigned.ok) return assigned;
-  if (Object.hasOwn(attrs, 'expectedThumbprint') && !thumbprintText(attrs.expectedThumbprint))
-    return err(custodyError('invalid_options'));
+  const checks = admissionOptions(attrs);
+  if (!checks) return err(custodyError('invalid_options'));
   if (
     Object.hasOwn(attrs, 'format') &&
     !['pem', 'pkcs8', 'jwk'].includes(attrs.format as string)
@@ -357,8 +357,8 @@ export async function local(
         if (!r.ok) return r;
         identity = r.value;
       }
-      // A symmetric key has no public half to compare.
-      if (secret && Object.hasOwn(attrs, 'expectedThumbprint')) return err(custodyError('key_fingerprint_unknown'));
+      const unscreened = secret && await refusedKey(null, checks);
+      if (unscreened) return err(custodyError(unscreened));
       const params = importParameters(spec);
       let key: CryptoKey,
         verification: CryptoKey | undefined,
@@ -405,10 +405,8 @@ export async function local(
           if (!result.ok) return err(custodyError('invalid_key'));
           publicKey = result.value;
         }
-        if (Object.hasOwn(attrs, 'expectedThumbprint')) {
-          const actual = await publicKey.thumbprint();
-          if (!actual.ok || actual.value !== attrs.expectedThumbprint) return err(custodyError('key_mismatch'));
-        }
+        const refused = await refusedKey(publicKey, checks);
+        if (refused) return err(custodyError(refused));
         key = decoded
           ? await subtle.importKey('pkcs8', decoded.der, params, false, [
               spec.unwrap ? 'unwrapKey' : 'sign',

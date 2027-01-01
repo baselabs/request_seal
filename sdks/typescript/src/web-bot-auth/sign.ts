@@ -5,6 +5,7 @@ import {
   FieldOccurrence,
   type Message as HttpMessage,
 } from "../message/index.ts";
+import { denyOption, screened } from "../deny_set.ts";
 import { isPublicKey } from "../public_key.ts";
 import { validSigner } from "../signer.ts";
 import { resolveAlgorithm, selection } from "../crypto/algorithm.ts";
@@ -20,6 +21,7 @@ import { err, type Result } from "../result.ts";
 import { isRequestSealError } from "../errors/types.ts";
 import {
   ensure,
+  fail,
   bounded,
   label,
   dictionaries,
@@ -62,6 +64,7 @@ export async function signWebBotAuth(
       "nonce",
       "components",
       "issuedFor",
+      "deny",
     ]);
     ensure(
       s.ok &&
@@ -106,11 +109,11 @@ export async function signWebBotAuth(
     );
     ensure(isPublicKey(a.key), "invalid_options", "input");
     const keyid = await a.key.thumbprint();
-    ensure(
-      keyid.ok && a.key.bind(selection(algorithm.value)).ok,
-      "invalid_options",
-      "input",
-    );
+    const deny = denyOption(a);
+    ensure(keyid.ok && deny !== undefined, "invalid_options", "input");
+    const denial = await screened(deny, a.key);
+    if (denial) fail(denial, "input");
+    ensure(a.key.bind(selection(algorithm.value)).ok, "invalid_options", "input");
     const agent = snapshotOptions(a.agent, ["location", "type"]);
     ensure(
       agent.ok &&
@@ -185,6 +188,7 @@ export async function signWebBotAuth(
         signatureInput: input.value,
         algorithm: chosen,
         ...(Object.hasOwn(a, "issuedFor") ? { issuedFor: a.issuedFor } : {}),
+        deny,
       },
       signer,
       {

@@ -1,6 +1,7 @@
 import type {CustodyAlgorithm, Spec} from '../crypto/algorithm.ts';
 import * as subtle from '../crypto/subtle.ts';
 import {decodeBase64Url} from '../bytes.ts';
+import {denyOption, screened, thumbprintId, type DenySet} from '../deny_set.ts';
 import type {Reason} from '../errors/parity.ts';
 import {compact, headerValue, parse} from '../jose/header.ts';
 import {PublicKey} from '../public_key.ts';
@@ -77,8 +78,22 @@ export async function unrestricted(key: PublicKey): Promise<Result<PublicKey>> {
   return components.ok ? PublicKey.import(JSON.parse(decodeUtf8(components.value)), 'jwk') : components;
 }
 
-/** Whether the value has the form of an RFC 7638 SHA-256 thumbprint. */
-export const thumbprintText = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
+type Admission = Readonly<{deny: DenySet | null; expected: string | null}>;
+/** Check the `deny` and `expectedThumbprint` options of a new handle. Undefined marks a bad value. */
+export function admissionOptions(options: Readonly<{deny?: unknown; expectedThumbprint?: unknown}>): Admission | undefined {
+  const deny = denyOption(options);
+  const expected: unknown = Object.hasOwn(options, 'expectedThumbprint') ? options.expectedThumbprint : null;
+  if (deny === undefined || Object.hasOwn(options, 'expectedThumbprint') && !thumbprintId(expected)) return undefined;
+  return Object.freeze({deny, expected: thumbprintId(expected) ? expected : null});
+}
+/** Why a new handle cannot use this key. A symmetric key has no public half to compare. */
+export async function refusedKey(key: PublicKey | null, {deny, expected}: Admission): Promise<Reason<'custody'> | undefined> {
+  const denial = await screened(deny, key);
+  if (denial || expected === null) return denial;
+  if (key === null) return 'key_fingerprint_unknown';
+  const actual = await key.thumbprint();
+  return actual.ok && actual.value === expected ? undefined : 'key_mismatch';
+}
 export function familyOf(spec: Spec): OperationFamily {
   return spec.unwrap ? 'jwe' : spec.id.startsWith('jws:') ? 'jws' : 'http';
 }

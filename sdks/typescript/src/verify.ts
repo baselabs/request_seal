@@ -15,6 +15,7 @@ import {
 } from "./policy.ts";
 import { resolveAlgorithm, selection, type SigningAlgorithm } from "./crypto/algorithm.ts";
 import { Crypto } from "./crypto/index.ts";
+import { screened } from "./deny_set.ts";
 import { isKeyHandle, verifyExactKey, type KeyHandle } from "./key_handle.ts";
 import { isPublicKey, type PublicKey } from "./public_key.ts";
 import { KeyIdentity, identitySalt, isKeyIdentity, saltedBy } from "./key_identity.ts";
@@ -35,6 +36,7 @@ import { span } from "./telemetry.ts";
 import {
   completed,
   type Verification,
+  type VerificationEvidence,
   type FreshnessFacts,
 } from "./verification.ts";
 import type { InnerList, Item } from "./structured-fields/index.ts";
@@ -347,7 +349,8 @@ export async function verifyLabel(
     for (const key of keys) own[key] = Reflect.get(options, key);
     const a = Object.freeze(own);
     ensure(!Object.hasOwn(a, "profile") && !Object.hasOwn(a, "principal"), "invalid_profile", "input");
-    ensure(keys.every(k => typeof k === "string" && ["label", "representation", "digestState", "context"].includes(k)), "invalid_options", "input");
+    ensure(keys.every(k => typeof k === "string" && ["label", "representation", "digestState", "context", "capture"].includes(k)), "invalid_options", "input");
+    ensure(!Object.hasOwn(a, "capture") || typeof a.capture === "boolean", "invalid_options", "input");
     ensure(label(a.label), "invalid_options", "input");
     ensure(isPolicy(policy), "invalid_policy", "input");
     ensure(
@@ -461,7 +464,8 @@ export async function checkLabel(
   const keyScoped = policy.replay !== "not_required" && "scope" in policy.replay && policy.replay.scope === "key";
   const identified = keyScoped || shared !== undefined;
   const symmetric = selected.value.family === "hmac";
-  let exported: PublicKey | undefined;
+  const capture = options.capture === true, {deny} = policy;
+  let exported: PublicKey | undefined, proven = isPublicKey(key) ? key : undefined;
   ensure(
     !Object.hasOwn(params, "alg") || (typeof algorithm === "string" && params.alg === algorithm),
     "algorithm_mismatch",
@@ -472,6 +476,11 @@ export async function checkLabel(
     "algorithm_not_permitted",
     "policy",
   );
+  ensure(!capture || !symmetric, "invalid_options", "input");
+  // A symmetric key has no public half to compare. A handle states its key in the call that uses it.
+  ensure(!deny || !symmetric, "key_fingerprint_unknown", "key");
+  const denial = isPublicKey(key) ? await screened(deny, key) : undefined;
+  if (denial) fail(denial, "key");
   const base = signatureBase(m, input, policy, shared);
   if (!base.ok)
     fail("signature_base_failed", "crypto", base.error.reason as "limit");
@@ -479,17 +488,24 @@ export async function checkLabel(
     try {
       const sig = new Uint8Array(signature.value.value as Uint8Array),
         data = new Uint8Array(base.value.bytes);
-      const use = {issuedFor: signer.purpose, operation: "http"} as const;
+      const use = {issuedFor: signer.purpose, operation: "http", deny} as const;
       let r: Result<unknown>;
       if (!isKeyHandle(key)) r = await Crypto.verify(algorithm, key, sig, data);
-      else if (!identified || symmetric) r = await key.verify(algorithm, sig, data, context, use);
+      else if (symmetric || !identified && !capture && !deny) r = await key.verify(algorithm, sig, data, context, use);
       else {
-        // The exported key identifies the signer only because it verifies the same signature.
-        const held = await verifyExactKey(key, algorithm, sig, data, context, use);
-        if (held.ok) exported = held.value;
+        // The stated key identifies the signer only because it verifies the same signature.
+        const held = await verifyExactKey(key, algorithm, sig, data, context, use, capture);
+        if (held.ok) proven = held.value;
+        if (held.ok && identified) exported = held.value;
         r = held;
       }
       if (r.ok) return ok(true as const);
+      if (r.error.kind === "custody") {
+        const {reason} = r.error;
+        if (reason === "key_denied" || reason === "key_fingerprint_unknown" && deny) return err(coreError(reason, "key"));
+        // Nothing was denied here: the caller asked to record a key that custody cannot read.
+        if (reason === "key_fingerprint_unknown" && capture) return err(coreError("invalid_options", "input"));
+      }
       const rejected = (r.error.kind === "crypto" || r.error.kind === "custody") && r.error.reason === "invalid_signature";
       return err(coreError(rejected ? "invalid_signature" : "verifier_failed", "crypto"));
     } catch {
@@ -511,15 +527,21 @@ export async function checkLabel(
   }
   let identity: KeyIdentity | undefined;
   if (identified || signer.identity) {
-    const proven = await run(c, async context => {
+    const identification = await run(c, async context => {
       try { return ok(await signerIdentity(key, exported, symmetric, shared ? shared.salt : policy.keyIdentitySalt, signer.identity, context)); }
       catch (e) { return err(bounded(e, "key_resolver_failed", "key")); }
     });
-    if (!proven.ok) throw proven.error;
-    identity = proven.value;
+    if (!identification.ok) throw identification.error;
+    identity = identification.value;
     ensure(!shared || identity, "verifier_failed", "crypto");
   }
   const replayFacts = await replay(params, algorithm, fresh, policy, c, profile, {scope: signer.scope, identity, components: base.value.components});
+  ensure(!capture || proven, "verifier_failed", "crypto");
+  const evidence: VerificationEvidence | undefined = capture && proven ? Object.freeze({
+    key: proven,
+    base: new Uint8Array(base.value.bytes),
+    signature: new Uint8Array(signature.value.value as Uint8Array),
+  }) : undefined;
   const result = completed({
     label: name,
     signature: {
@@ -531,7 +553,7 @@ export async function checkLabel(
     },
     profile, content: body.value, freshness: fresh,
     replay: replayFacts, principal: "unattributed", authorization: "not_evaluated",
-  });
+  }, evidence);
   if (!result.ok) throw result.error;
   return {verification: result.value, identity, components: base.value.components};
 }
@@ -545,12 +567,15 @@ export async function checkLabel(
  *
  * @param message - A branded Message carrying the signature.
  * @param policy - A branded Policy from `Policy.create`.
- * @param options - `{label, context?, representation?, digestState?}`. `representation` is a
+ * @param options - `{label, context?, representation?, digestState?, capture?}`. `representation` is a
  *   complete retained Body and needs a `"representation"` content policy. `digestState` is a
  *   DigestState of the policy's content kind that you fed with a streamed body; verify finishes
- *   it. The two are mutually exclusive.
+ *   it. The two are mutually exclusive. `capture: true` keeps the verified public key, the exact
+ *   signed bytes, and the signature for `VerificationRecord.fromVerification`. It refuses
+ *   symmetric algorithms.
  * @returns `ok(verification)`, or a bounded error such as `core` `crypto.invalid_signature`,
- *   `freshness.expired`, `content.digest_mismatch`, `key.unknown_key`, or `replay.replayed`.
+ *   `freshness.expired`, `content.digest_mismatch`, `key.unknown_key`, `key.key_denied`, or
+ *   `replay.replayed`.
  * @see [Signing and verifying guide](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/guides/signing-and-verifying.md),
  *   [reference](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/reference/sign-and-verify.md), and the
  *   [error reasons](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/reference/errors.md).

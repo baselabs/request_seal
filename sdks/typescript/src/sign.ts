@@ -10,6 +10,7 @@ import {
 } from "./constants.ts";
 import { random } from "./crypto/subtle.ts";
 import { resolveAlgorithm, selection, type SigningAlgorithm } from "./crypto/algorithm.ts";
+import { denyOption, type DenySet } from "./deny_set.ts";
 import { isKeyHandle } from "./key_handle.ts";
 import { validSigner, custodySign } from "./signer.ts";
 import {
@@ -56,6 +57,8 @@ export type SignatureSpec = Readonly<{
   algorithm: SigningAlgorithm;
   /** The purpose of the signing key handle. Omitted or null asks for an unassigned key. */
   issuedFor?: string | null;
+  /** Public keys that must not sign, or null. A set needs a key handle that can state its public key. */
+  deny?: DenySet | null;
 }>;
 /** Explicit freshness, key identifier, nonce, and tag parameters for signing. */
 export type SigningParameters = Readonly<{
@@ -82,6 +85,8 @@ export type SigningSpec = Readonly<{
   fieldSchemas?: unknown;
   /** The purpose of the signing key handle. Omitted or null asks for an unassigned key. */
   issuedFor?: string | null;
+  /** Public keys that must not sign, or null. A set needs a key handle that can state its public key. */
+  deny?: DenySet | null;
 }>;
 function take(
   input: unknown,
@@ -117,14 +122,15 @@ function append(m: HttpMessage, name: string, bytes: unknown): HttpMessage {
  *   optional `created`, `nonce`, `alg`, `keyid`, `tag` (or the same choices nested under
  *   `parameters`), `digest`, and `fieldSchemas`; or an exact-input spec with only `label`,
  *   `signatureInput`, and `algorithm`. Both accept `issuedFor`, which must equal the purpose of
- *   the signer's key. A callback has no purpose.
+ *   the signer's key. A callback has no purpose. Both accept `deny`, a {@link DenySet} that
+ *   refuses the signer's public key before the signer is called. A callback has no known key.
  * @param signer - A KeyHandle for the same algorithm, or a {@link Signer} callback.
  * @param options - Generated specs accept `clock`, `nonce`, `signingTimeout`, and `context`;
  *   exact-input specs accept `fieldSchemas`, `signingTimeout`, and `context`. `signingTimeout`
  *   is 1 through 300,000 milliseconds (default 5,000).
  * @returns `ok(message)`, or a `core` error such as `input.invalid_options`,
- *   `fields.label_in_use`, `input.signer_algorithm_mismatch`, `crypto.signing_failed`, or
- *   `crypto.signer_failed`.
+ *   `input.key_denied`, `fields.label_in_use`, `input.signer_algorithm_mismatch`,
+ *   `crypto.signing_failed`, or `crypto.signer_failed`.
  * @see [Signing and verifying guide](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/guides/signing-and-verifying.md),
  *   [reference](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/reference/sign-and-verify.md), and the
  *   [error reasons](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/reference/errors.md).
@@ -151,6 +157,7 @@ export async function sign(
       "digest",
       "fieldSchemas",
       "issuedFor",
+      "deny",
     ]);
     const generated = Object.hasOwn(s, "components");
     const o = take(
@@ -163,6 +170,8 @@ export async function sign(
     const algorithm = selected.ok ? selection(selected.value) as SigningAlgorithm : null;
     const purpose: unknown = Object.hasOwn(s, "issuedFor") ? s.issuedFor : null;
     ensure(validPurpose(purpose), "invalid_options", "input");
+    const deny = denyOption(s);
+    ensure(deny !== undefined, "invalid_options", "input");
     const validateSigner = () => {
       ensure(validSigner(signer), "invalid_options", "input");
       if (isKeyHandle(signer)) ensure(JSON.stringify(signer.algorithm) === JSON.stringify(algorithm), generated ? "invalid_options" : "signer_algorithm_mismatch", "input");
@@ -181,7 +190,7 @@ export async function sign(
       const timeout = timeoutMs(Object.hasOwn(o, "signingTimeout") ? o.signingTimeout : 5000);
       ensure(timeout.ok, "invalid_options", "input");
       signingTimeout = timeout.value;
-      ensure(Object.keys(s).every(k => ["label", "signatureInput", "algorithm", "issuedFor"].includes(k)) &&
+      ensure(Object.keys(s).every(k => ["label", "signatureInput", "algorithm", "issuedFor", "deny"].includes(k)) &&
         Object.hasOwn(s, "algorithm") && Object.hasOwn(s, "signatureInput"), "invalid_options", "input");
       ensure(label(s.label) && algorithm !== null, "invalid_options", "input");
       validateSigner();
@@ -426,6 +435,8 @@ export async function sign(
         );
       fail("signature_base_failed", "crypto", base.error.reason as "limit");
     }
+    // A callback names no public key, so a set cannot pass it.
+    ensure(!deny || isKeyHandle(signer), "key_fingerprint_unknown", "input");
     let ownedSigningContext: Context | undefined;
     if (isKeyHandle(signer)) {
       const parent = Object.hasOwn(o, "context") && c?.ok ? c.value : undefined;
@@ -437,7 +448,7 @@ export async function sign(
     let signed: Result<Uint8Array>;
     try {
       signed = isKeyHandle(signer)
-        ? await custodySign(signer, algorithm, base.value, c.value, purpose)
+        ? await custodySign(signer, algorithm, base.value, c.value, purpose, deny)
         : await span("custodySign", () => run(c.value, async (context) => {
             try {
               const r = await (signer as Signer)(algorithm, new Uint8Array(base.value), context);
@@ -458,8 +469,10 @@ export async function sign(
       if (ownedSigningContext) releaseContext(ownedSigningContext);
     }
     if (!signed.ok) {
-      if (isKeyHandle(signer)) throw coreError("signing_failed", "crypto", null,
-        isRequestSealError(signed.error) && signed.error.kind === "custody" ? signed.error : null);
+      const source = isRequestSealError(signed.error) && signed.error.kind === "custody" ? signed.error : null;
+      const refusal = source?.reason;
+      if (deny && (refusal === "key_denied" || refusal === "key_fingerprint_unknown")) fail(refusal, "input");
+      if (isKeyHandle(signer)) throw coreError("signing_failed", "crypto", null, source);
       fail("signer_failed", "crypto");
     }
     if (generated) unusedLabel(m);

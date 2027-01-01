@@ -11,9 +11,9 @@ import {
   isDiscoverySource,
   sourceIdentity,
   keyIdValid,
-  thumbprintId,
   type DiscoverySource,
 } from "./source.ts";
+import { thumbprintId } from "../deny_set.ts";
 import {
   algorithmList,
   expired,

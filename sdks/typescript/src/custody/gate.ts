@@ -380,7 +380,7 @@ async function wrap(handle: unknown, config: unknown): Promise<Result<KeyHandle>
     if (!held.ok) return held;
     const spec = resolveAlgorithm(handle.algorithm);
     ensure(spec.ok, 'unsupported_algorithm');
-    return createHolderHandle(spec.value, gatePort(handle, rules), ['sign'], handle.issuedFor, true);
+    return createHolderHandle(spec.value, gatePort(handle, rules), ['sign'], handle.issuedFor, true, handle);
   } catch (e) {
     return refusal(e, 'custodian_failure');
   }

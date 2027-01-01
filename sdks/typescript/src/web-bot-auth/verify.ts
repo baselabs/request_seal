@@ -16,13 +16,13 @@ import {
 import { Policy } from "../policy.ts";
 import { verify } from "../verify.ts";
 import { callbackKey, completeReplay } from "../replay/verification.ts";
-import { completed } from "../verification.ts";
+import { completed, verificationEvidence } from "../verification.ts";
 import { isWebBotAuthPolicy, type WebBotAuthPolicy } from "./policy.ts";
 import {
   isDiscoverySource,
   sourceOrigin,
-  thumbprintId,
 } from "../discovery/source.ts";
+import { DenySet, screenedSigners, thumbprintId, usableSigners } from "../deny_set.ts";
 import { isKeySet, isResolution, type Resolution } from "../discovery/body.ts";
 import { isPublicKey } from "../public_key.ts";
 import {
@@ -70,12 +70,7 @@ import {
   type WebBotAuthReplayFacts,
 } from "./verification.ts";
 import { span } from "../telemetry.ts";
-const testKeys = new Set([
-  "BHj8s0GPnMEQtkaULIM-PLgEhLBbuGUQ1vMxmBWZzEo",
-  "oD0HwocPBSfpNy5W3bpJeyFGY_IQ_YpqxSjQ3Yd-CLA",
-  "ydQXMtvbsOsZyFir-Y7A8t7fKEM1gbKPvyFkdpu4fvI",
-  "poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U",
-]);
+const testKeys = new Set(DenySet.publishedTestKeys());
 function unresolved(detail: CoreDetail): never {
   return fail("agent_unresolved", "key", detail);
 }
@@ -117,6 +112,15 @@ async function callback<T>(
   )
     unresolved(failureDetail);
   return s.value.value as T;
+}
+/** Refuse a key that a test key or a denied key introduced. Held keys do not replace it. */
+function provenBy(signers: readonly string[], p: WebBotAuthPolicy): void {
+  if (p.testKeys === "reject") {
+    ensure(usableSigners(signers), "key_fingerprint_unknown", "key");
+    ensure(!signers.some((signer) => testKeys.has(signer)), "test_key_rejected", "policy");
+  }
+  const denial = screenedSigners(p.deny, signers);
+  if (denial) fail(denial, "key");
 }
 async function associated(
   agent: Agent | undefined,
@@ -204,6 +208,7 @@ async function associated(
     r.proof !== "signed"
   )
     unresolved("source_unavailable");
+  if (r.proof === "signed") provenBy(r.proofSigners, p);
   return Object.freeze({
     algorithm: r.algorithm,
     key: r.key,
@@ -409,8 +414,14 @@ async function verifyWebBotAuthSpanned(
       "digestState",
       "timeoutMs",
       "context",
+      "capture",
     ]);
     ensure(o.ok, "invalid_options", "input");
+    ensure(
+      !Object.hasOwn(o.value, "capture") || typeof o.value.capture === "boolean",
+      "invalid_options",
+      "input",
+    );
     const timeout = Object.hasOwn(o.value, "timeoutMs")
       ? o.value.timeoutMs
       : 5000;
@@ -522,6 +533,7 @@ async function verifyWebBotAuthSpanned(
         replay: "not_required",
         maxSignatures: p.maxSignatures,
         fieldSchemas: schemas(p.fieldSchemas),
+        deny: p.deny,
       });
       ensure(generic.ok, "invalid_policy", "input");
       const v = await verify(m, generic.value, {
@@ -533,13 +545,14 @@ async function verifyWebBotAuthSpanned(
         ...(Object.hasOwn(o.value, "digestState")
           ? { digestState: o.value.digestState }
           : {}),
+        ...(o.value.capture === true ? { capture: true } : {}),
       });
       if (!v.ok) throw v.error;
       const stamped = completed({
         ...v.value,
         profile: WEB_BOT_AUTH_PROFILE,
         principal: resolved.principal,
-      });
+      }, verificationEvidence(v.value));
       if (!stamped.ok) throw stamped.error;
       results[label] = stamped.value as WebBotAuthSignature;
       signers.set(label, { key: resolved.key, credential: resolved.credential });
@@ -567,7 +580,8 @@ async function verifyWebBotAuthSpanned(
         replay = await completeReplay(callbackKey(p.replay, facts), end, p.replay, c, [clock], windows);
       }
       for (const [label] of selected) {
-        const stamped = completed({ ...results[label]!, replay });
+        const checked = results[label]!;
+        const stamped = completed({ ...checked, replay }, verificationEvidence(checked));
         if (!stamped.ok) throw stamped.error;
         results[label] = stamped.value as WebBotAuthSignature;
       }

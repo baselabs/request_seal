@@ -3,6 +3,7 @@ import { deepFreeze, inspection } from "./brand.ts";
 import { encodeUtf8 } from "./runtime.ts";
 import { decimalSource, copyDecimalSource, type Bare, type Parameters } from "./structured-fields/index.ts";
 import type { DigestFacts } from "./digest.ts";
+import type { PublicKey } from "./public_key.ts";
 import { isReplayReceipt } from "./replay/receipt.ts";
 import { isReplayPending } from "./replay/verification.ts";
 import { coreError } from "./errors/types.ts";
@@ -38,7 +39,20 @@ export type Verification = Readonly<{
   principal: "unattributed" | import("./web-bot-auth/verification.ts").AgentPrincipal | import("./web-bot-auth/verification.ts").HeldPrincipal;
   authorization: "not_evaluated";
 }>;
+/** What a record of a verification keeps. It never appears in the verification itself. */
+export type VerificationEvidence = Readonly<{
+  /** The public key that verified the signature. */
+  key: PublicKey;
+  /** The exact signature base. */
+  base: Uint8Array<ArrayBuffer>;
+  signature: Uint8Array<ArrayBuffer>;
+}>;
 const verifications = new WeakSet<object>();
+const captured = new WeakMap<object, VerificationEvidence>();
+/** The evidence of a verification that was made with `capture`. Callers must not change its bytes. */
+export function verificationEvidence(value: Verification): VerificationEvidence | undefined {
+  return captured.get(value);
+}
 /** Check the private brand of a single-signature verification result. */
 export function isVerification(value: unknown): value is Verification {
   return (
@@ -65,7 +79,7 @@ function ownedParameters(params: Parameters): Parameters {
     params.map(([key, v]) => Object.freeze([key, ownedBare(v)] as const)),
   );
 }
-export function completed(value: Verification): Result<Verification> {
+export function completed(value: Verification, evidence?: VerificationEvidence): Result<Verification> {
   const signature = Object.freeze({
     ...value.signature,
     covered: Object.freeze(
@@ -104,6 +118,7 @@ export function completed(value: Verification): Result<Verification> {
   });
   Object.freeze(result);
   verifications.add(result);
+  if (evidence) captured.set(result, evidence);
   return ok(result);
 }
 function tagged(v: Bare): unknown {

@@ -1,4 +1,5 @@
-import {byteLimit} from './options.ts';
+import {byteLimit, screenedLimit} from './options.ts';
+import {screened} from '../deny_set.ts';
 import {CRYPTO_MAX_BYTES_CEILING, SIGNATURE_MAX_BYTES} from '../constants.ts';
 import {err, type Result} from '../result.ts';
 import {cryptoError} from '../errors/types.ts';
@@ -22,6 +23,8 @@ function normalize<T>(r: Result<T>): Result<T> {
         'key_mismatch',
         'invalid_data',
         'invalid_signature',
+        'key_denied',
+        'key_fingerprint_unknown',
       ].includes(reason)
         ? (reason as 'invalid_key')
         : 'invalid_key',
@@ -45,7 +48,12 @@ export async function sign(
   if (!c.ok) return err(cryptoError('invalid_key'));
   return normalize(await key.sign(algorithm, data, c.value, {maxBytes: maximum.value}));
 }
-/** Verify a signature using a branded key or custody handle. */
+/**
+ * Verify a signature using a branded key or custody handle.
+ *
+ * Options are `maxBytes` and `deny`, a {@link DenySet} that refuses the key before the signature is
+ * checked. A handle under a set must state its public key.
+ */
 export async function verify(
   algorithm: unknown,
   key: unknown,
@@ -53,16 +61,19 @@ export async function verify(
   data: unknown,
   options: unknown = {},
 ): Promise<Result<true>> {
-  const maximum = byteLimit(options);
-  if (!maximum.ok) return maximum;
+  const limits = screenedLimit(options);
+  if (!limits.ok) return limits;
+  const {maxBytes, deny} = limits.value;
   const spec = resolveAlgorithm(algorithm);
   if (!spec.ok) return spec;
-  const bytes = dataBytes(data, maximum.value);
+  const bytes = dataBytes(data, maxBytes);
   if (!bytes.ok) return bytes;
   try {
     if (isPublicKey(key)) {
       const bound = bindPublicKey(key, algorithm);
       if (!bound.ok) return bound;
+      const denial = await screened(deny, key);
+      if (denial) return err(cryptoError(denial));
     } else if (isKeyHandle(key)) {
       const bound = resolveAlgorithm(key.algorithm);
       if (!bound.ok || bound.value.id !== spec.value.id)
@@ -73,11 +84,11 @@ export async function verify(
     )
       return err(cryptoError('invalid_signature'));
     if (isPublicKey(key))
-      return await verifyPublicKey(key, algorithm, signature, bytes.value, maximum.value);
+      return await verifyPublicKey(key, algorithm, signature, bytes.value, maxBytes);
     const c = withDeadline();
     if (!c.ok) return c;
     return normalize(
-      await verifyHandle(key, algorithm, signature, bytes.value, c.value, {maxBytes: maximum.value}),
+      await verifyHandle(key, algorithm, signature, bytes.value, c.value, {maxBytes, deny}),
     );
   } catch {
     return err(cryptoError('invalid_signature'));

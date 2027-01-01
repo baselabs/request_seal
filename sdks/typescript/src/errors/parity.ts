@@ -1601,6 +1601,79 @@ const entries = [
     "kind": "custody",
     "reason": "gate_unrecorded",
     "rule_id": "custody/gate_unrecorded"
+  },
+  {
+    "kind": "core",
+    "layer": "input",
+    "reason": "key_denied",
+    "rule_id": "core/input.key_denied"
+  },
+  {
+    "kind": "core",
+    "layer": "input",
+    "reason": "key_fingerprint_unknown",
+    "rule_id": "core/input.key_fingerprint_unknown"
+  },
+  {
+    "kind": "core",
+    "layer": "key",
+    "reason": "key_denied",
+    "rule_id": "core/key.key_denied"
+  },
+  {
+    "kind": "core",
+    "layer": "key",
+    "reason": "key_fingerprint_unknown",
+    "rule_id": "core/key.key_fingerprint_unknown"
+  },
+  {
+    "kind": "jose",
+    "layer": "input",
+    "reason": "key_denied",
+    "rule_id": "jose/input.key_denied"
+  },
+  {
+    "kind": "jose",
+    "layer": "input",
+    "reason": "key_fingerprint_unknown",
+    "rule_id": "jose/input.key_fingerprint_unknown"
+  },
+  {
+    "kind": "jose",
+    "layer": "key",
+    "reason": "key_denied",
+    "rule_id": "jose/key.key_denied"
+  },
+  {
+    "kind": "jose",
+    "layer": "key",
+    "reason": "key_fingerprint_unknown",
+    "rule_id": "jose/key.key_fingerprint_unknown"
+  },
+  {
+    "kind": "crypto",
+    "reason": "key_denied",
+    "rule_id": "crypto/key_denied"
+  },
+  {
+    "kind": "crypto",
+    "reason": "key_fingerprint_unknown",
+    "rule_id": "crypto/key_fingerprint_unknown"
+  },
+  {
+    "kind": "custody",
+    "reason": "key_denied",
+    "rule_id": "custody/key_denied"
+  },
+  {
+    "kind": "verification_record",
+    "reason": "not_accepted",
+    "rule_id": "verification_record/not_accepted"
+  },
+  {
+    "kind": "verification_record",
+    "reason": "invalid_record",
+    "rule_id": "verification_record/invalid_record"
   }
 ] as const;
 
@@ -1923,6 +1996,14 @@ const retryableRules = {
       "value": false
     },
     "issued_for_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "key_denied": {
+      "kind": "constant",
+      "value": false
+    },
+    "key_fingerprint_unknown": {
       "kind": "constant",
       "value": false
     }
@@ -2313,6 +2394,10 @@ const retryableRules = {
     "gate_unrecorded": {
       "kind": "constant",
       "value": false
+    },
+    "key_denied": {
+      "kind": "constant",
+      "value": false
     }
   },
   "discovery": {
@@ -2518,6 +2603,14 @@ const retryableRules = {
       "value": false
     },
     "issued_for_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "key_denied": {
+      "kind": "constant",
+      "value": false
+    },
+    "key_fingerprint_unknown": {
       "kind": "constant",
       "value": false
     }
@@ -2798,6 +2891,16 @@ const retryableRules = {
       "value": false
     },
     "store_failed": {
+      "kind": "constant",
+      "value": false
+    }
+  },
+  "verification_record": {
+    "not_accepted": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_record": {
       "kind": "constant",
       "value": false
     }
