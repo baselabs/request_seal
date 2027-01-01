@@ -56,7 +56,7 @@ test('an assigned key serves only its own purpose, protocol and input', async t 
     refused(await verifyBase(handle, real, bytes), 'custody/invalid_data');
   }
   value(await signBase(handle, named('ed25519')));
-  for (const wrong of [{...build, operation: 'confirm'}, {...build, issuedFor: true}, {...build, issuedFor: ''}, {...build, purpose: 'build'},
+  for (const wrong of [{...build, operation: 'confirm'}, {...build, issuedFor: true}, {...build, issuedFor: 'nil'}, {...build, purpose: 'build'},
     {...build, declaredDigest: new Uint8Array(31)}, {...build, declaredDigest: undefined}])
     refused(await signBase(handle, base, wrong), 'custody/invalid_options');
   refused(await verifyBase(handle, signature, base, {...build, declaredDigest: sha256(base)}), 'custody/invalid_options');
@@ -73,7 +73,10 @@ function baseOfParameters(alg: string): Uint8Array<ArrayBuffer> {
 test('purposes are names, and custody refuses every other value', async t => {
   const local = ed25519(t);
   assert.equal((await local({issuedFor: null})).issuedFor, null);
-  for (const issuedFor of [true, 7, '', 'nil', 'true', 'x'.repeat(256), '\ud800', undefined]) {
+  const empty = await local({issuedFor: ''}), base = baseOf(await message(), input);
+  value(await signBase(empty, base, {...build, issuedFor: ''}));
+  for (const wrong of [{operation: 'http'}, {...build, issuedFor: null}]) refused(await signBase(empty, base, wrong), 'custody/issued_for_mismatch', 'an empty name is still a purpose');
+  for (const issuedFor of [true, 7, 'nil', 'true', 'x'.repeat(256), '\ud800', undefined]) {
     refused(await api.Custody.generate('ed25519', {issuedFor}), 'custody/invalid_options');
     refused(await api.Custody.local('ed25519', 'not read', {issuedFor}), 'custody/invalid_options');
     refused(api.createKeyHandle('ed25519', custodian(() => {throw new Error('not called');}, 'binding'), undefined, {issuedFor}), 'custody/invalid_handle');
@@ -188,7 +191,7 @@ socketTest('the Node HTTP adapter passes the purpose on', async t => {
     void (async () => {
       const body = text('ready');
       results.push(await signResponse(response, spec, handle, {body}), await signResponse(response, {...spec, issuedFor: 'build'}, handle, {body}));
-      response.end(body);
+      if (!response.writableEnded) response.end();
     })();
   });
   server.listen(0, '127.0.0.1');

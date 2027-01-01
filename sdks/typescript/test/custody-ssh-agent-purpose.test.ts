@@ -79,7 +79,7 @@ socketTest('each agent handle proves possession with fresh bytes after its publi
       const {key} = await create('fresh'), thumbprint = value(await key.thumbprint());
       refused(await SSHAgent.create('ed25519', relay, key, {expectedThumbprint: 'A'.repeat(43)}), 'custody/key_mismatch');
       assert.equal(closed.length, 0, 'the agent was not contacted');
-      for (const options of [{expectedThumbprint: 'short'}, {expectedThumbprint: undefined}, {issuedFor: ''}, {issuedFor: true}])
+      for (const options of [{expectedThumbprint: 'short'}, {expectedThumbprint: undefined}, {issuedFor: 'nil'}, {issuedFor: true}])
         refused(await SSHAgent.create('ed25519', relay, key, options), 'custody/invalid_options');
       for (let i = 0; i < 2; i++) value(await value(await SSHAgent.create('ed25519', relay, key, {expectedThumbprint: thumbprint})).release());
       await Promise.all(closed);
