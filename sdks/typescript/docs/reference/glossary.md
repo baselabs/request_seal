@@ -22,7 +22,9 @@ Look up the HTTP, custody, verification and replay terms used in the SDK.
 | Quorum | A policy for several independent signatures on one message: slots, what to count, and one replay claim. | [Quorums](../guides/quorum.md) |
 | Slot | One place in a quorum, with its own verification policy and the principal or role it stands for. | [Quorum verification](sign-and-verify.md#quorum-verification) |
 | Profile | The contract a Verification was checked under: `rfc9421`, `web_bot_auth`, or an extension stamp. | [Extension profiles](profiles.md) |
-| KeyHandle | A custody handle that can sign, verify, unwrap, or compute MACs without ever returning the private key. `Custody.local`, `Custody.generate`, `createKeyHandle`, and `createSshAgent` create them. | [Key custody](../guides/key-custody.md) |
+| KeyHandle | A custody handle that can sign, verify, wrap, unwrap, or compute MACs without ever returning the private or secret key. `Custody.local`, `Custody.generate`, `createKeyHandle`, and `createSshAgent` create them. | [Key custody](../guides/key-custody.md) |
+| Content key | The one-time AES key that encrypts one JWE. A custody handle wraps and unwraps it. | [JWE keys](jose.md#jwe-keys) |
+| Ephemeral key | The key pair that a sender creates for one ECDH-ES message. Its public half travels as `epk`. | [JOSE encryption](jose.md#encryption) |
 | Custodian | Trusted code behind a KeyHandle, such as a key service or hardware module, wrapped by `createKeyHandle`. | [Key custody](../guides/key-custody.md#hardware-vaults-and-key-services) |
 | Purpose | A name, `issuedFor`, for the one use of a key. The custodian refuses a request for another purpose. | [Key custody](../guides/key-custody.md#give-a-key-one-purpose) |
 | One-time approval | A decision that lets a key sign one exact request once. `Gate` and the `admission` option put it in front of a key. | [One-time approval](../guides/one-time-approval.md) |

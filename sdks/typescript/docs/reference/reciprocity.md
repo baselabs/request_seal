@@ -2,9 +2,7 @@
 
 The isolated exchange runs the TypeScript implementation and the published
 RequestSeal Hex package against each other. Each direction executes 32 rounds
-for every HTTP algorithm, every shared JWS algorithm, and every combination of
-RSA-OAEP, RSA-OAEP-256, A128GCMKW, A256GCMKW, and dir with A128GCM and A256GCM.
-Nested rounds authenticate JWE and its EdDSA JWS. Web Bot Auth runs all five
+for every HTTP algorithm and every shared JWS algorithm. Web Bot Auth runs all five
 asymmetric HTTP algorithms and all seven asymmetric JOSE signing selectors (both
 signing implementations reject HMAC) and serves real signed directories over
 loopback TLS from each runtime, with explicit test CA trust. Both discovery
@@ -24,8 +22,7 @@ observed winner counts and measured delays without claiming fairness.
 
 This establishes agreement between these two versions on generated inputs.
 Published conformance vectors remain a separate, byte-preserved check. Tampered
-signatures, ciphertext tags, and inner signatures must reject with their exact
-rule IDs. Per direction, one wrong-CA round must reject with
+signatures must reject with their exact rule IDs. Per direction, one wrong-CA round must reject with
 `discovery/tls_failed`; a real signed directory republished at the other origin
 must reject with `discovery/directory_signature_invalid`. Every successful Web
 Bot Auth verification requires a signed directory possession proof; TLS hostname
@@ -82,10 +79,9 @@ missing Hex archive fails with `PEER_HEX_UNAVAILABLE`, instead of prompting.
 
 Both drivers read one JSON object per stdin line and write one JSON object per
 stdout line. Startup is a JSON readiness record. `id` identifies the response;
-`op` selects sign, verify, prepare, encrypt, decrypt, directory.start, release,
-directory.read, directory.publish, selectors, or claim. `family` selects
-rfc9421, jws, jwe, nested, web_bot_auth, or replay. `algorithm` and `enc` are
-exact selectors. In Web Bot Auth rounds, `jws:` prefixes a JOSE selector; the
+`op` selects sign, verify, directory.start, directory.read, directory.publish,
+selectors, or claim. `family` selects rfc9421, jws, web_bot_auth, or replay.
+`algorithm` is an exact selector. In Web Bot Auth rounds, `jws:` prefixes a JOSE selector; the
 drivers construct the implementation’s JOSE selection object or tuple before
 signing, directory proof, and verification. `bytes`, field values, CA
 certificates, and test symmetric material use canonical unpadded base64url.
@@ -96,12 +92,10 @@ component selections are wire strings. Headers retain their ordered occurrences.
 
 The xorshift32 message seed is `942100 + round`; nonce inputs use that seed plus
 7515. Replay uses namespace seed 751600. Each signer generates fresh asymmetric
-keys in its own runtime. Key generation, IVs, and content keys use runtime
-randomness. The exchange records public keys and exact inputs/outputs under
+keys in its own runtime, from runtime randomness. The exchange records public keys and exact inputs/outputs under
 `interop/reciprocal/.cache/exchange.jsonl`, which is ignored and excluded from
 the package. Signing private keys never leave their runtime. The record removes
-TLS private keys, asymmetric private JWK fields, HMAC secrets, key-encryption
-keys, and CEKs before serialization. Public certificates and public
+TLS private keys, asymmetric private JWK fields, and HMAC secrets before serialization. Public certificates and public
 inputs/outputs remain. Symmetric replay needs caller-owned custody material; the
 artifact alone cannot reproduce those operations. Replay an asymmetric
 verification by sending its recorded verify request to the corresponding driver:
@@ -111,9 +105,8 @@ npm run driver --silent --prefix interop/reciprocal
 (cd interop/elixir && mix run --no-compile --no-deps-check driver.exs)
 ```
 
-Directory replay also needs the recorded publisher running; RSA JWE replay needs
-its original recipient capability. The public-key verification record alone does
-not reconstruct those runtime resources. A disagreement prints the rule ID,
+Directory replay also needs the recorded publisher running. The public-key
+verification record alone does not reconstruct it. A disagreement prints the rule ID,
 input, sender bytes, and receiver result, then fails. The final output reports
 rounds, cases, rejections, and disagreements per family and direction.
 
@@ -189,5 +182,17 @@ The same Hex release and this package verify each other's JWS with an embedded p
 detached payload, and two-signer JWS quorum, all with new Ed25519 keys. Each library signs, both verify,
 and the test compares the payload or the signer thumbprints. Both must also refuse a changed signature, a
 changed detached payload, and a quorum in which one signer appears twice, with the same rule ID.
+
+## Encrypted tokens
+
+The same Hex release and this package open each other's JWE. Each creates the recipient key in its own
+custody and publishes only the public half; for A128KW and A256KW both hold one new AES key. The exchange
+covers RSA-OAEP, RSA-OAEP-256, A128KW, A256KW, and the three ECDH-ES algorithms on P-256, P-384, and
+X25519, each with A128GCM and A256GCM. It also covers `apu` with `apv`, `apu` alone, and a signed token
+inside an encrypted one. Each message is sent a second time with a changed authentication tag, and the
+receiver must return `jose/crypto.decryption_failed`.
+
+A128GCMKW, A256GCMKW, and `dir` have no encrypting side in either library. The conformance corpus and
+Web Crypto messages cover their decryption.
 
 [rfc-replay]: https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2.2

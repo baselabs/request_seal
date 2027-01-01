@@ -135,46 +135,98 @@ thumbprint. `isJwsQuorumResult` checks the brand.
 
 ## Encryption
 
-`JWE.encrypt(pairs, plaintext, recipient, options)` supports RSA-OAEP,
-RSA-OAEP-256, A128GCMKW, A256GCMKW, and dir with A128GCM or A256GCM.
-A recipient is a compatible PublicKey, an RSA-OAEP handle whose public key is
-resolved, or a trusted wrapper `(algorithm, generatedCekBytes, context)` returning
-`ok({encrypted_key: bytes, header: pairs})`. Protected additions may contain only
-GCMKW `iv` and `tag`; they follow the caller's members in name order. For dir,
-the wrapper provisions the generated key through its own custody and returns
-an empty encrypted key. The wrapper's temporary key bytes are overwritten after
-settlement; copy them explicitly when provisioning recipient custody.
+`JWE.encrypt(pairs, plaintext, recipient, options)` encrypts with A128GCM or A256GCM. The recipient
+depends on `alg`:
+
+| `alg` | Recipient |
+| --- | --- |
+| RSA-OAEP, RSA-OAEP-256 | An RSA PublicKey. |
+| ECDH-ES, ECDH-ES+A128KW, ECDH-ES+A256KW | A PublicKey on P-256, P-384, or X25519. |
+| A128KW, A256KW | A KeyHandle for that algorithm that grants `wrap`. |
+
+Another `alg` returns `algorithm_not_permitted`. A recipient that is neither a PublicKey nor a KeyHandle, and
+a KeyHandle under ECDH-ES, returns `invalid_options`. A recipient for another algorithm returns
+`algorithm_mismatch` at `key`, and so does one whose JWK `alg`, `use`, or `key_ops` excludes this use: an
+ECDH-ES key with `key_ops` needs `deriveKey` or `deriveBits`. A failed `wrap` in custody returns
+`signer_failed` at `crypto`.
+
+ECDH-ES adds `epk`, the public half of a new key for each message, after your own members. Your own `epk`
+returns `duplicate_member`. `apu` and `apv` come from your header. Each is Base64url of at most 1,024
+bytes, and the two must differ when both are present; otherwise the call returns `invalid_header`. A
+recipient key that gives an all-zero X25519 secret returns `decryption_failed` at `crypto`.
 
 With `deny` in the encryption options, the recipient must be a PublicKey. A listed recipient returns
-`key_denied`, and a handle or wrapper returns `key_fingerprint_unknown`, both at `input` before a
+`key_denied`, and a handle returns `key_fingerprint_unknown`, both at `input` before a
 content key is wrapped. Decryption and `Nested.decrypt` options take no set; the `jws` policy of
 `Nested.decrypt` can have one.
 
-## Key management
+## JWE keys
 
-`KeyManagement.local(algorithm, material)` creates a separately branded,
-caller-owned custodian capability. AES material is 16 or 32 bytes; RSA material
-uses the validated custody PEM, PKCS #8, or JWK import. Its `wrap` method supports
-GCMKW; `unwrap` returns an operation-only, non-extractable AES capability.
-Custodian-side `decrypt` authenticates and returns bytes for published primitive
-stages, including OAEP messages that are not content keys. `release` drops its
-key reference. Every operation returns a Result.
+A KeyHandle holds every decryption key and every AES key. Create it with `Custody.local`,
+`Custody.generate`, or your own [custodian](../guides/key-custody.md#hardware-vaults-and-key-services).
+
+| `alg` | Material of `Custody.local` | Options of `Custody.generate` | Grants |
+| --- | --- | --- | --- |
+| RSA-OAEP, RSA-OAEP-256 | PEM, PKCS #8, or JWK | `bits` | `unwrap` |
+| ECDH-ES, ECDH-ES+A128KW, ECDH-ES+A256KW | PEM, PKCS #8, or JWK; X25519 only as JWK | `curve`: `"P-256"`, `"P-384"`, or `"X25519"` | `unwrap` |
+| A128KW, A256KW | `{aes: bytes}` of 16 or 32 bytes, or an `oct` JWK | none | `wrap`, `unwrap` |
+| A128GCMKW, A256GCMKW | `{aes: bytes}` of 16 or 32 bytes, or an `oct` JWK | not generated | `unwrap` |
+| dir | `{cek: bytes}` of 16 or 32 bytes, or an `oct` JWK | not generated | `unwrap` |
+
+A JWK with `alg` must name the algorithm of the handle, and `use` must be `"enc"`. For A128KW and A256KW,
+`key_ops` limits the handle: `encrypt` or `wrapKey` gives `wrap`, and `decrypt` or `unwrapKey` gives
+`unwrap`. The `capabilities` option narrows a handle further. A JWE key takes no `issuedFor`, `admission`,
+or `equivalence`.
+
+`handle.wrap(algorithm, contentKey, context)` wraps exactly 16 or 32 bytes and returns
+`{encrypted_key, params: {}}`.
+
+`handle.unwrap(algorithm, encryptedKey, context, {length, params})` returns an UnwrappedKey, which decrypts
+and never shows its bytes. `length` is the content key's width in bits, 128 or 256, and 256 by default.
+`params` has exactly the values that the algorithm reads from the header:
+
+| `alg` | `params` |
+| --- | --- |
+| A128GCMKW, A256GCMKW | `iv` of 12 bytes and `tag` of 16 bytes |
+| ECDH-ES and its AES key wrap forms | `epk` as a public JWK, `apu` and `apv` as bytes that can be empty, `algorithm_id`, and `key_bits` |
+| Others | none |
+
+`algorithm_id` is the `enc` value for ECDH-ES and the `alg` value for the AES key wrap forms. `key_bits` is
+the width of the agreed key: that of the content key for ECDH-ES, otherwise that of the wrapping key. A
+missing, extra, or wrong value returns `custody/invalid_data` before the custodian runs.
+
+X25519 keys have a JWK form only ([RFC 8037](https://www.rfc-editor.org/rfc/rfc8037.html)). `PublicKey`
+refuses their SPKI form with `invalid_key`, and `spki()` and `pem()` return `unsupported_format`. An X25519
+key signs and verifies nothing.
+
+Several `x` values can encode one X25519 key, because
+[RFC 7748](https://www.rfc-editor.org/rfc/rfc7748.html#section-5) ignores the highest bit and reduces large
+values. `PublicKey` keeps `x` as received, so each spelling has its own thumbprint, and a
+[deny set](sign-and-verify.md#deny-sets) matches only the listed spelling. Take recipient keys from a
+source you trust, and do not rely on a deny set against a party that can choose the spelling of its key.
 
 ## Decryption
 
 `JWE.decrypt(compact, policy, options)` requires `algorithms`, `encryption`,
 `max_plaintext` (1 to 1,048,576), `timeout`, `resolve_timeout`, `unwrap_timeout`, `key_resolver`, and
-[`protected`](#protected-members), and accepts `content`. Resolution receives
-`{algorithm, encryption, header}` and Context, and returns
-`ok({algorithm, key: rsaHandle})` or `ok({algorithm, unwrap})`. An unwrapper accepts
-`(encryptedKeyBytes, header, context)` and returns a Result containing an
-UnwrappedKey or 16/32-byte CEK. Callback capabilities remain caller owned:
-decrypt borrows them and never releases them. Release or replace them in caller
-custody after use. Raw callback bytes are copied before import and are not erased
-by decrypt. Decrypt releases only capabilities created inside the operation,
-including fallback keys and results from custody-handle unwrap. A handle may also occupy `unwrap`. Wrong bindings,
-released handles, unwrap failures, and authentication failures yield the same
-complete `jose/crypto.decryption_failed` error.
+[`protected`](#protected-members), and accepts `content`. `algorithms` can name each `alg` of
+[JWE keys](#jwe-keys).
+
+The resolver receives `{algorithm, encryption, header}` and a Context, and returns exactly
+`ok({algorithm, key: handle})`. The handle stays yours: decryption never releases it. Any other answer
+returns `key_resolver_failed` at `key`, except that another `algorithm` returns `algorithm_mismatch`.
+A handle for another algorithm, a handle without `unwrap`, a released handle, a failed unwrap, a wrong key,
+and a forged tag return the same `decryption_failed` at `crypto`.
+
+The header parameters of the algorithm are checked before the resolver runs. A128GCMKW and A256GCMKW read
+`iv` and `tag`. The ECDH-ES algorithms read `epk`, `apu`, and `apv`. Under another algorithm these members
+return `unexpected_member`.
+
+- `epk` has exactly the public members of its type, coordinates of full width, and a point on P-256 or
+  P-384, or 32 bytes for X25519. Another `epk` returns `invalid_header`, and a coordinate that is not
+  canonical Base64url returns `invalid_base64`.
+- `apu` and `apv` follow the rules of [encryption](#encryption).
+- An `epk` on another curve than the handle's key returns `decryption_failed`.
 
 Each budget is 1 to 300,000 ms, and `resolve_timeout` plus `unwrap_timeout` must be less than `timeout`.
 A parent `context` can end the call earlier. A step that finishes after its budget is late, also when it
@@ -186,7 +238,7 @@ blocked the thread and no timer could fire, and its answer is never used.
 | `unwrap_timeout` | when the resolver has answered | `decryption_failed` at `crypto`, the same error as a forged tag. |
 | `timeout` | at the call | `deadline_exceeded` at `crypto`, in any step. |
 
-The resolver and the unwrapper receive a Context that ends with their own budget. An encrypted key of a
+The resolver and custody receive a Context that ends with their own budget. An encrypted key of a
 size that the algorithm cannot produce skips the resolver and returns `decryption_failed`.
 
 `content` is `"binary"`, the default, or `"object"`. With `"object"` the authenticated plaintext is also
@@ -216,8 +268,8 @@ with `invalid_options`.
 
 Successful results are frozen and independently branded. `JWS.isResult`,
 `JWE.isResult`, and `Nested.isResult` (also exported as `isJwsResult`, `isJweResult`, and
-`isNestedResult`) validate their respective types; `KeyManagement.isHandle` (also
-`isKeyManagementHandle`) and `isUnwrappedKey` check those capabilities. Header
+`isNestedResult`) validate their respective types; `isKeyHandle` and
+`isUnwrappedKey` check those capabilities. Header
 nodes are frozen; `payload` and `plaintext` return fresh byte copies. JSON and
 inspection show public facts only. Protected segments are received bytes,
 never reserialized for verification or authentication.
@@ -236,14 +288,12 @@ callers supply trust, identity, claims, replay, and authorization policy.
 
 For JWS signing, the reference requires a two-argument function, while this package accepts any callable or a KeyHandle without changing wire bytes.
 
-A non-string wrapper addition value gives `unsupported_header`; the reference
-gives `invalid_base64`. A function signer signals a deadline only with a branded error
+A function signer signals a deadline only with a branded error
 whose reason is `deadline_exceeded`; an unbranded error with that reason gives
 `signer_failed`. The reference also accepts a bare `deadline_exceeded` reason.
 
-A key-management unwrap obtained through a callback remains caller owned.
-Decrypt releases the returned capability only when decrypt created it. Callbacks
-that create capabilities must retain and release their own references after use.
+Decrypt releases the capability that a handle delivers, also when it arrives late. A handle's `unwrap`
+returns this capability where the reference returns key bytes, so it opens A128GCM and A256GCM content only.
 Decrypt generates its fallback key with WebCrypto `generateKey`, non-extractably,
 so fallback key bytes never enter library memory.
 
@@ -259,5 +309,4 @@ verbatim. Use `signProtected` when exact caller-serialized bytes are required.
 JOSE header strings accept Unicode noncharacters, matching the reference's UTF-8
 validation. The generic I-JSON decoder retains its stricter default; JOSE enables
 noncharacters explicitly. `JoseHeader` is internal; use the JWS and JWE APIs. The exported
-`JoseProtectedHeader` type is the ordered-pair header that resolvers and unwrappers
-receive.
+`JoseProtectedHeader` type is the ordered-pair header that resolvers receive.

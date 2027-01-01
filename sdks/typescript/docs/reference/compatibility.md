@@ -101,12 +101,13 @@ caller-built message under an explicit policy independently of the Fetch adapter
 | PostgreSQL replay store, with `pg` 8.23.1 | `@request-seal/core/replay-postgres` | A real PostgreSQL 18 server in CI. |
 | PostgreSQL stored-response and journal stores, with `pg` 8.23.1 | `@request-seal/core/idempotency-postgres`, `@request-seal/core/journal-postgres` | A real PostgreSQL 18 server in CI. |
 | OpenSSH agent custody | `@request-seal/core/custody-ssh-agent` | A real `ssh-agent`, with signatures checked by OpenSSL. |
-| RequestSeal for Elixir 1.0.0 | HTTP and JWS algorithms, JWE, Web Bot Auth directories, replay claims | A [two-way exchange](../reference/reciprocity.md) in CI. |
+| RequestSeal for Elixir 1.0.0 | HTTP and JWS algorithms, Web Bot Auth directories, replay claims | A [two-way exchange](../reference/reciprocity.md) in CI. |
 | RequestSeal for Elixir 2.0.0 | Shared PostgreSQL replay table and library replay keys | [Table creation, claims, sweeps, signed requests, and quorums](reciprocity.md#shared-replay-table) in both directions. |
 | RequestSeal for Elixir 2.0.0 | One-time approvals, signing commitments, and framed MAC tags | [Decisions spent through one table](reciprocity.md#approvals-and-mac-tags) in both directions. |
 | RequestSeal for Elixir 2.0.0 | Shared PostgreSQL tables for stored responses and journal entries | [Reservations, responses, entries, and attempts](reciprocity.md#stored-responses-and-journal-entries) in both directions. |
 | RequestSeal for Elixir 2.0.0 | Version 1 verification records | [Records made by one library and checked by the other](reciprocity.md#verification-records) in both directions. |
 | RequestSeal for Elixir 2.0.0 | Embedded keys, detached payloads, and JWS quorums | [Tokens signed by one library and verified by both](reciprocity.md#token-keys-detached-payloads-and-quorums) in both directions. |
+| RequestSeal for Elixir 2.0.0 | Every JWE encryption algorithm, and nested tokens | [Messages encrypted by one library and opened by the other](reciprocity.md#encrypted-tokens) in both directions. |
 | `http-message-signatures` 1.0.6 | RFC 9421 wire format | The [migration guide](../guides/migrating-from-http-message-signatures.md) tests. |
 
 Importing a public key from a certificate path is available in RequestSeal for Elixir only.

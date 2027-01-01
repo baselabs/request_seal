@@ -221,7 +221,7 @@ Returned by `Custody.local`, `Custody.generate`, KeyHandle methods, `createKeyHa
 | `custody/custodian_rejected` | The custodian refused, such as an ssh-agent that does not hold the key. | Load the key into the agent. |
 | `custody/custodian_unavailable` | The custodian could not be reached. Retryable. | Retry later. |
 | `custody/deadline_exceeded` | The Context deadline passed or was canceled. Retryable. | Retry with a fresh deadline. |
-| `custody/decryption_failed` | Decryption failed. | Reject. |
+| `custody/decryption_failed` | Decryption or a key unwrap failed, or the content key has another width than `length`. | Reject. |
 | `custody/digest_mismatch` | The bytes do not have the `declaredDigest`. | Sign the bytes you declared. |
 | `custody/gate_coverage` | The signature lacks a required component, `created`, `expires`, or `nonce`, or has another tag, key ID, or algorithm than the approval configuration. | Fix the signing spec or the configuration. |
 | `custody/gate_denied` | Your `port` denied the request. | Do not sign. Get an approval first. |
@@ -232,7 +232,7 @@ Returned by `Custody.local`, `Custody.generate`, KeyHandle methods, `createKeyHa
 | `custody/gate_unavailable` | Your `port` reported `unavailable`, threw, or returned a malformed answer. Retryable. | Retry later; if it persists, fix the `port`. |
 | `custody/gate_unrecorded` | Your recorder failed, so the signature was withheld. The decision is spent. | Fix the recorder and get a new approval. |
 | `custody/gate_window` | A time rule failed: `created`, `expires`, the lifetime, or the approval's end, or the clock gave no valid time. | Sign and send within the approved time; check the clock. |
-| `custody/invalid_data` | The data is not bytes, exceeds `maxBytes`, or is not an input of the assigned key's protocol. | Pass bytes within the bound, of the key's own protocol. |
+| `custody/invalid_data` | The data is not bytes, exceeds `maxBytes`, or is not an input of the assigned key's protocol; a content key is not 16 or 32 bytes; or the `params` of an unwrap do not fit the algorithm. | Pass bytes within the bound, of the key's own protocol, and the exact `params`. |
 | `custody/invalid_handle` | `createKeyHandle` received a malformed custodian, capability list, or purpose, or a purpose for a custodian that states no assignment; or `Gate.wrap` received no handle. | Fix the custodian. |
 | `custody/invalid_key` | The key material is invalid, or failed its health check. | Use valid key material. |
 | `custody/invalid_options` | Options are malformed. | Fix the options. |
@@ -244,7 +244,7 @@ Returned by `Custody.local`, `Custody.generate`, KeyHandle methods, `createKeyHa
 | `custody/key_mismatch` | The key does not fit the algorithm, is not the expected public key, or its custodian states another algorithm or purpose than the handle. | Use the right key, and create the handle again. |
 | `custody/key_not_found` | The handle was released, or the agent no longer holds the key. | Create a new handle. |
 | `custody/limit` | Input exceeds a bound. | Send less. |
-| `custody/no_public_key` | The handle has no public key, as for HMAC. | Do not ask an HMAC handle for a public key. |
+| `custody/no_public_key` | The handle has no public key, as for HMAC and AES. | Do not ask a symmetric handle for a public key. |
 | `custody/unsupported_algorithm` | The algorithm is not supported by this custody. | Use a supported algorithm. |
 | `custody/unsupported_format` | The key format is not supported. | Import a supported format. |
 | `custody/unsupported_operation` | The handle lacks the capability, such as `sign`; an assigned or approved key was asked for raw use or another protocol; or the key has no salted identity. | Use a handle with that capability, and pass the key's `operation`. |
@@ -290,25 +290,25 @@ Returned by `Fingerprint` helpers.
 
 ## jose
 
-Returned by `JWS`, `JWE`, `Nested`, and `KeyManagement`.
+Returned by `JWS`, `JWE`, and `Nested`.
 
 | Reason | Meaning | What to do |
 | --- | --- | --- |
 | `jose/crypto.deadline_exceeded` | The operation ran out of time. Retryable. | Retry with a fresh deadline. |
-| `jose/crypto.decryption_failed` | Decryption failed. Every secret-dependent failure returns this one error. | Reject. |
-| `jose/crypto.entropy_failure` | The runtime's random generator, or a recipient wrapper, reported an entropy failure. Not marked retryable. | Treat it as a runtime fault and check the runtime. |
+| `jose/crypto.decryption_failed` | Decryption failed. Every secret-dependent failure returns this one error. During encryption, the recipient's key gives no usable agreement, or custody wrapped another key width. | Reject the token, or the recipient key. |
+| `jose/crypto.entropy_failure` | The runtime's random generator failed. Not marked retryable. | Treat it as a runtime fault and check the runtime. |
 | `jose/crypto.invalid_signature` | The signature does not verify, or is empty. | Reject. |
 | `jose/crypto.quorum_not_met` | Every token verifies, but fewer distinct keys signed than `mode` requires. | Reject; the missing signers sign the payload. |
-| `jose/crypto.signer_failed` | A signer or recipient function failed. | Fix the function. |
-| `jose/input.algorithm_not_permitted` | The token's algorithm is not in your policy. | Reject; require an algorithm from the configured allowlist. |
+| `jose/crypto.signer_failed` | A signer failed, or a recipient handle could not wrap the content key, for example because it does not grant `wrap`. | Fix the signer or the handle. |
+| `jose/input.algorithm_not_permitted` | The token's algorithm is not in your policy, or encryption does not support the requested one. | Reject; require an algorithm from the configured allowlist. |
 | `jose/input.compression_unsupported` | The header carries `zip`. | Reject. |
 | `jose/input.deadline_exceeded` | `resolve_timeout` ended before the token's checks did, so the resolver was not called. Retryable. | Do not block the thread between the call and its result, or raise `resolve_timeout`. |
 | `jose/input.detached_payload` | The payload is empty or detached. | Reject. Use `JWS.verifyDetached` if the payload travels separately. |
-| `jose/input.duplicate_member` | The protected header repeats a member. | Reject. |
-| `jose/input.invalid_base64` | A segment is not canonical base64url. | Reject. |
-| `jose/input.invalid_header` | The protected header is malformed, its required embedded `jwk` is missing or is not an accepted public key, or a JSON object does not decode. | Reject. |
+| `jose/input.duplicate_member` | The protected header repeats a member, or the header you encrypt with already has `epk`. | Reject the token, or omit your `epk`. |
+| `jose/input.invalid_base64` | A segment, or a coordinate of `epk`, is not canonical base64url. | Reject. |
+| `jose/input.invalid_header` | The protected header is malformed, its required embedded `jwk` is missing or is not an accepted public key, `epk` is not a valid public key, `apu` or `apv` is malformed, too long, or equal to the other, or a JSON object does not decode. | Reject. |
 | `jose/input.invalid_iv` | The initialization vector is malformed. | Reject. |
-| `jose/input.invalid_options` | Options are malformed. | Fix the options. |
+| `jose/input.invalid_options` | Options are malformed, or a JWE recipient is neither a PublicKey nor a KeyHandle. ECDH-ES accepts only a PublicKey. | Fix the options or the recipient. |
 | `jose/input.invalid_policy` | The policy is missing a key or has a bad value. | Fix the policy. |
 | `jose/input.invalid_serialization` | The compact token has the wrong shape. | Reject. |
 | `jose/input.invalid_tag` | The authentication tag is malformed. | Reject. |
@@ -320,9 +320,9 @@ Returned by `JWS`, `JWE`, `Nested`, and `KeyManagement`.
 | `jose/input.unexpected_member` | The protected header has a member that is not in `expected` or `permitted`. | Reject, or name the member in the policy if your application handles it. |
 | `jose/input.unexpected_payload` | `JWS.verifyDetached` received a token that carries a payload. | Use `JWS.verify`, or have the sender detach the payload. |
 | `jose/input.unsupported_critical_header` | The header carries `crit`. | Reject. |
-| `jose/input.unsupported_header` | The header carries `jku`, `x5u`, or `b64`, or carries `jwk` where the policy does not require an embedded key; or, during JWE encryption, a recipient wrapper returned header members other than at most `iv` and `tag` (and those only for GCM key wrapping). | Reject the token, or fix the recipient wrapper. |
+| `jose/input.unsupported_header` | The header carries `jku`, `x5u`, or `b64`, or carries `jwk` where the policy does not require an embedded key. | Reject. |
 | `jose/input.unsupported_serialization` | The token uses JSON serialization. | Use compact serialization. |
-| `jose/key.algorithm_mismatch` | The resolved, pinned, embedded, or signing key does not fit the algorithm. | Return a key for the token's algorithm. |
+| `jose/key.algorithm_mismatch` | The resolved, pinned, embedded, signing, or recipient key does not fit the algorithm, or its JWK excludes this use. | Use a key for the token's algorithm. |
 | `jose/key.issued_for_mismatch` | The key's purpose differs from `issuedFor` when signing, or from the policy's `requireIssuedFor` when verifying. An embedded key has no purpose. | Use a key with that purpose. |
 | `jose/key.key_denied` | The JWS policy's `deny` set lists the verification key. | Reject. |
 | `jose/key.key_fingerprint_unknown` | The JWS policy has a `deny` set, and the resolved key is symmetric or its handle cannot state a public key. | Reject. Resolve public keys when the policy has a set. |

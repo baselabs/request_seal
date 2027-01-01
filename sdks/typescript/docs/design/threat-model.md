@@ -55,7 +55,7 @@ The caller controls accepted profiles, trusted origins and proxies, trust anchor
 | One token signer counted twice | A JWS quorum pins each key by `kid`, checks every token over the same payload, and counts RFC 7638 thumbprints. | `test/jose-quorum.test.ts` and `test/replay-v2-reciprocal.test.ts`. |
 | A key used for another purpose or protocol | The custodian compares the requested purpose, protocol, and algorithm with its own record in the call that uses the key, and an assigned key accepts only its protocol's input. | `test/custody-purpose.test.ts`, `test/custody-corpus.test.ts`, and `test/custody-ssh-agent-purpose.test.ts` with a real OpenSSH agent. |
 | An approval used twice or for another request | The approval names a digest of the covered components and values. One atomic claim spends it before the key is used, and it stays spent after a later failure. | `test/custody-gate.test.ts`, `test/custody-gate-postgres.test.ts`, and `test/replay-v2-reciprocal.test.ts`. |
-| Key exfiltration | Opaque handles; signing and unwrapping inside custody; public-only serialization; redaction; no secret fields in inspection. | `test/custody.test.ts`, `test/crypto-fixes.test.ts`, and the allocation tracker in `test/support/zeroing.ts`. |
+| Key exfiltration | Opaque handles; signing, wrapping, unwrapping, and key agreement inside custody; public-only serialization; redaction; no secret fields in inspection. | `test/custody.test.ts`, `test/crypto-fixes.test.ts`, and the allocation tracker in `test/support/zeroing.ts`. |
 | Forwarded-header spoofing | An explicit trusted-proxy policy and one authoritative external origin; ingress and reconstructed facts stay separate. | `test/adapters-node-http.test.ts` and `test/adapters-node-fixes.test.ts`, and the proxy program in the [Node HTTP guide](../guides/node-http.md). |
 | Retry or redirect reuse | Every hop and attempt signs afresh with new time and nonce; a cross-origin hop needs approval and drops credential fields; responses bind to the supplied request. | `test/adapters-node-fixes.test.ts`, `test/adapters-fetch-fixes.test.ts`, and the retry program in the [Fetch guide](../guides/fetch.md). |
 | Parser and resource exhaustion | Bounded bytes, members, depth, signature, component, and key counts, numeric magnitudes, deadlines, and streaming work. | `test/structured-fields.test.ts`, `test/json.test.ts`, `test/numbers.test.ts`, `test/discovery-core-fixes.test.ts`, and the context tests. |
@@ -209,7 +209,7 @@ versions.
 
 The boundary confines references within one JavaScript realm. Local handles retain CryptoKey
 references only in private fields, behind a frozen, independently branded handle. Public resolution
-returns public components, not a runtime key. Signing returns signature bytes. RSA-OAEP unwrapping
+returns public components, not a runtime key. Signing returns signature bytes. Unwrapping
 returns a separately branded AES operation capability with a private, non-extractable key; it can
 authenticate and decrypt content without exporting the content key. Both 128-bit and 256-bit content
 keys are supported; callers select the expected length explicitly.
@@ -341,22 +341,29 @@ or attribute every timing difference to a cryptographic comparison.
 
 ## JOSE key custody and uniform failure
 
-JWE encryption imports its operational content key non-extractably. RSA public wrapping encrypts
-operation-local CEK bytes. GCMKW uses WebCrypto wrapKey, which requires a temporary extractable content
-key; that key stays inside the custodian operation and is discarded. The content operation and recovered
-AES capability use independent non-extractable keys. Caller wrappers and unwrap callbacks are trusted
-custody code; they can retain explicitly supplied key bytes. No CryptoKey reference leaves a
-key-management handle.
+Every JWE private or shared key is held by a KeyHandle. Encryption creates the content key as
+operation-local bytes, imports it non-extractably for the content cipher, and overwrites the bytes. For
+A128KW and A256KW the handle receives a copy that it overwrites after the wrap. Local custody imports that
+copy into a temporary extractable key, because WebCrypto `wrapKey` takes a key; the temporary key stays
+inside the operation. A custodian is trusted code: it can retain a content key that it wraps or unwraps.
 
-Primitive decrypt on a caller-owned key-management handle deliberately returns authenticated bytes; JWE's
-RSA and GCMKW handle unwrap uses native `unwrapKey` into a non-extractable AES capability; recovered CEK
-bytes never enter library memory. Recovered capability width must match the selected enc algorithm.
-Released and mismatched capabilities follow the same failure path as failed unwrap.
+Local RSA-OAEP, AES key wrap, and AES-GCM key wrap use native `unwrapKey` into a non-extractable AES
+capability, so a recovered content key never enters library memory. ECDH-ES derives the shared secret and
+the agreed key as bytes, because WebCrypto has no Concat KDF. The library overwrites both after use. Raw
+bytes that a custodian answers are copied, imported, and overwritten; the custodian keeps its own array.
+The width of a recovered key must match the selected `enc`. Released and mismatched handles follow the
+same failure path as a failed unwrap.
+
+A received `epk` is checked before the resolver runs: exact members, exact widths, and a point on its
+curve. This stops invalid-curve input. Curve25519 accepts every 32-byte value, so the library refuses an
+all-zero X25519 secret with a check that reads every byte. Several values encode one X25519 key and have
+different thumbprints, so a deny set matches only the listed
+[spelling](../reference/jose.md#jwe-keys).
 
 Every decryption generates a fresh non-extractable AES fallback key through WebCrypto `generateKey`,
 including successful unwraps. No fallback key bytes enter library memory. Failed unwrap still attempts
 authentication using the fallback. No plaintext is released before authentication and the valid unwrap
-check. Malformed input retains the pinned input reasons; the uniform complete error covers OAEP and
+check. Malformed input keeps its own input reason. One uniform error covers unwrap, agreement, and
 authentication failures. Cancellation cannot interrupt an already submitted native operation.
 
 A JWE policy has separate time budgets for the resolver and for custody. Custody that is unfinished at
@@ -374,9 +381,11 @@ masked seed, and masked data block independently. Both RSA-OAEP hash selections 
 return the complete object `{kind: "jose", reason: "decryption_failed", layer: "crypto", correlation:
 null, retryable: false}`.
 
-Independent OpenSSL EVP GCM and CLI OAEP operations execute in both directions in
-`test/jose-openssl.test.ts`, including A128GCMKW and A256GCMKW with empty wrapping AAD and both AES-GCM
-content widths.
+Independent OpenSSL EVP GCM and CLI OAEP operations run against the library in
+`test/jose-openssl.test.ts`: RSA-OAEP in both directions, and decryption of A128GCMKW, A256GCMKW, and `dir`
+tokens with both AES-GCM content widths. `test/jose-key-agreement.test.ts` covers malformed `epk` values, points of small order,
+and the uniform error of ECDH-ES. `test/custody-key-wrap.test.ts` and `test/custody-unwrap.test.ts` cover
+the symmetric keys, custodian answers, and the absence of key bytes in results and events.
 
 `bench/ceilings.ts` measures HMAC and OAEP failure timing with real keys,
 positive controls, warmups, and pairwise distribution comparisons.

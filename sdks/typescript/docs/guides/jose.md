@@ -15,7 +15,7 @@ Verification and decryption take a policy object with exact keys. Unknown keys a
 | `JWE.decrypt` | `algorithms`, `encryption`, `max_plaintext` (1 to 1,048,576), `timeout`, `resolve_timeout`, `unwrap_timeout`, `key_resolver`, `protected`, and optionally `content` |
 | `Nested.decrypt` | `{ jwe, jws }` with the two policies above, and a `content_types` option |
 
-The JWS algorithms are RS256, PS256, PS384, PS512, HS256, ES256, ES384, and EdDSA. JWE supports RSA-OAEP, RSA-OAEP-256, A128GCMKW, A256GCMKW, and `dir`, with A128GCM or A256GCM content encryption. The resolver receives the algorithm and the parsed header. For JWS it returns `ok({ algorithm, key })` with a `PublicKey` or key handle; for JWE it returns `ok({ algorithm, key })` with an RSA-OAEP key handle, or `ok({ algorithm, unwrap })`. If the returned `algorithm` differs from the token's, the call fails with `algorithm_mismatch`. Return `{ ok: false }` for an unknown key.
+The JWS algorithms are RS256, PS256, PS384, PS512, HS256, ES256, ES384, and EdDSA. JWE encrypts with RSA-OAEP, RSA-OAEP-256, A128KW, A256KW, ECDH-ES, ECDH-ES+A128KW, and ECDH-ES+A256KW, and it decrypts these and A128GCMKW, A256GCMKW, and `dir`. The content encryption is A128GCM or A256GCM. The resolver receives the algorithm and the parsed header. It returns `ok({ algorithm, key })`, where `key` is a `PublicKey` or key handle for JWS and a key handle for JWE. If the returned `algorithm` differs from the token's, the call fails with `algorithm_mismatch`. Return `{ ok: false }` for an unknown key.
 
 HTTP algorithm names (`ed25519`) and JOSE names (`EdDSA`) are different registries, and no alias connects them. A key handle for JOSE is bound to a JOSE algorithm when you create it: `Custody.local({ jws: "EdDSA" }, pem)` or `Custody.local({ jwe: "RSA-OAEP-256" }, pem)`.
 
@@ -225,7 +225,7 @@ for (const handle of [ada, grace]) must(await handle.release());
 
 ## Decryption failures look the same
 
-Every decryption failure that depends on secret material returns the same complete error, `{ kind: "jose", reason: "decryption_failed", layer: "crypto", correlation: null, retryable: false }`. That covers a wrong key, a bad RSA-OAEP padding block, a changed authentication tag, and custody that did not finish within `unwrap_timeout`. The library always attempts authentication with a fresh fallback key after a failed key unwrap, and it releases no plaintext until authentication succeeds. Malformed framing, headers, initialization vectors, and tags keep their specific input reasons, because those errors do not depend on the secret.
+Every decryption failure that depends on secret material returns the same complete error, `{ kind: "jose", reason: "decryption_failed", layer: "crypto", correlation: null, retryable: false }`. That covers a wrong key, a bad RSA-OAEP padding block, an ephemeral key on another curve, a changed authentication tag, and custody that did not finish within `unwrap_timeout`. The library always attempts authentication with a fresh fallback key after a failed key unwrap, and it releases no plaintext until authentication succeeds. Malformed framing, headers, initialization vectors, and tags keep their specific input reasons, because those errors do not depend on the secret.
 
 The resolver's own faults are not secret: a resolver that is not finished at `resolve_timeout` returns `key_resolver_failed`. When `timeout` itself ends, the error is `deadline_exceeded`. `resolve_timeout` and `unwrap_timeout` together must be less than `timeout`, so time remains to check the content.
 
@@ -233,26 +233,71 @@ Equal errors do not make equal timings. The [threat model](../design/threat-mode
 
 ## Keep keys in custody
 
-A `PublicKey` recipient encrypts. To decrypt, the resolver returns a key handle for the RSA private key, or an `unwrap` function that returns an operation-only AES capability. For `dir` and the AES key-wrapping algorithms, `KeyManagement.local` holds the key as a caller-owned capability. It is not a key handle, so you pass it through functions: its `wrap` method as the encryption recipient, and its `unwrap` method from the resolver. The library borrows capabilities you provide and never releases them, so release them yourself after use. See [key custody](key-custody.md) for handles.
+You encrypt to the `PublicKey` of a recipient, and you decrypt with a key handle. A key handle also holds an AES key that you share with a partner, for both directions. Your code never sees a content key. The handle stays yours, so release it yourself. [Key custody](key-custody.md) explains handles, generated keys, and your own key service.
 
 To refuse a key you no longer trust, pass [`deny`](key-rotation.md#deny-a-leaked-key) in the JWS policy or in the options of `JWS.sign` and `JWE.encrypt`.
 
+### Encrypt to an elliptic-curve or X25519 key
+
+Use `ECDH-ES+A256KW` when your partner publishes a P-256, P-384, or X25519 key. Each message gets its own ephemeral key, and the library writes its public half to `epk`. `apu` and `apv` can name the sender and the recipient, and both are bound into the key.
+
 ```ts
 import assert from "node:assert/strict";
-import { JWE, KeyManagement, ok, type Context, type JoseProtectedHeader, type Result } from "@request-seal/core";
+import { Custody, JWE, PublicKey, ok, type Result } from "@request-seal/core";
 
 const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
-// A 256-bit key-encryption key shared by sender and recipient. Load it from your secret store.
-const kek = must(await KeyManagement.local("A256GCMKW", crypto.getRandomValues(new Uint8Array(32))));
-const sealed = must(await JWE.encrypt([["alg", "A256GCMKW"], ["enc", "A256GCM"]], new TextEncoder().encode("sensor calibration"),
-  (algorithm: string, contentKey: Uint8Array, context: Context) => kek.wrap(algorithm, contentKey, context)));
-const opened = must(await JWE.decrypt(sealed, {
-  algorithms: ["A256GCMKW"], encryption: ["A256GCM"], max_plaintext: 1024,
+const name = (value: string) => Buffer.from(value).toString("base64url");
+
+// The partner creates the key in custody and publishes only this JWK.
+const partner = must(await Custody.generate({ jwe: "ECDH-ES+A256KW" }, { curve: "X25519" }));
+const published = JSON.stringify(must(must(await partner.publicKey()).jwk()));
+
+// You import the JWK and encrypt to it.
+const recipient = must(await PublicKey.import(JSON.parse(published)));
+const sealed = must(await JWE.encrypt(
+  [["alg", "ECDH-ES+A256KW"], ["enc", "A256GCM"], ["apu", name("orders")], ["apv", name("warehouse")]],
+  new TextEncoder().encode("ship order 5512"), recipient,
+));
+
+// The partner decrypts with the handle.
+const policy = {
+  algorithms: ["ECDH-ES+A256KW"], encryption: ["A256GCM"], max_plaintext: 1024,
   resolve_timeout: 1000, unwrap_timeout: 3000, timeout: 5000, protected: { expected: {}, permitted: [] },
-  key_resolver: () => ok({ algorithm: "A256GCMKW", unwrap: (encryptedKey: Uint8Array, header: JoseProtectedHeader, context: Context) => kek.unwrap(encryptedKey, header, context) }),
-}));
+  key_resolver: () => ok({ algorithm: "ECDH-ES+A256KW", key: partner }),
+};
+const opened = must(await JWE.decrypt(sealed, policy));
+assert.equal(new TextDecoder().decode(opened.plaintext), "ship order 5512");
+must(await partner.release());
+```
+
+### Encrypt with a shared AES key
+
+Use `A256KW` when you and your partner hold the same 32-byte key. One handle can encrypt and decrypt. `capabilities` limits a service that needs only one direction.
+
+```ts
+import assert from "node:assert/strict";
+import { Custody, JWE, ok, type Result } from "@request-seal/core";
+
+const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
+// Load the shared key from your secret store. The handle keeps its own copy.
+const shared = crypto.getRandomValues(new Uint8Array(32));
+const sender = must(await Custody.local({ jwe: "A256KW" }, { aes: shared }, { capabilities: ["wrap"] }));
+const receiver = must(await Custody.local({ jwe: "A256KW" }, { aes: shared }, { capabilities: ["unwrap"] }));
+shared.fill(0);
+
+const sealed = must(await JWE.encrypt([["alg", "A256KW"], ["enc", "A256GCM"]], new TextEncoder().encode("sensor calibration"), sender));
+const policy = {
+  algorithms: ["A256KW"], encryption: ["A256GCM"], max_plaintext: 1024,
+  resolve_timeout: 1000, unwrap_timeout: 3000, timeout: 5000, protected: { expected: {}, permitted: [] },
+  key_resolver: () => ok({ algorithm: "A256KW", key: receiver }),
+};
+const opened = must(await JWE.decrypt(sealed, policy));
 assert.equal(new TextDecoder().decode(opened.plaintext), "sensor calibration");
-must(await kek.release()); // The library never releases capabilities you own.
+
+// The receiver's handle cannot encrypt.
+const refused = await JWE.encrypt([["alg", "A256KW"], ["enc", "A256GCM"]], new TextEncoder().encode("reply"), receiver);
+assert.ok(!refused.ok && refused.error.reason === "signer_failed");
+for (const handle of [sender, receiver]) must(await handle.release());
 ```
 
 ## Where to go next

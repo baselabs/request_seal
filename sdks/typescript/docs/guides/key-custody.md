@@ -12,17 +12,18 @@ The [threat model](../design/threat-model.md#custody-and-cryptographic-boundarie
 | --- | --- |
 | Asymmetric private key | PEM text (a string), PKCS #8 DER bytes (a `Uint8Array`), or a private JWK (an object). The form follows the type you pass; the `format` option (`"pem"`, `"pkcs8"`, or `"jwk"`) overrides it. |
 | HMAC secret | `{ hmac: bytes, identity? }` with 32 to 16,384 bytes. `identity` is an optional nonsecret label you choose; it is never a hash of the secret. |
+| AES key for JWE | `{ aes: bytes }` with 16 or 32 bytes for A128KW, A256KW, A128GCMKW, and A256GCMKW, `{ cek: bytes }` for `dir`, or an `oct` JWK. |
 
 | Option | Meaning |
 | --- | --- |
 | `issuedFor` | The key's [purpose](#give-a-key-one-purpose). |
-| `expectedThumbprint` | The RFC 7638 SHA-256 thumbprint the public half must have. Another key returns `key_mismatch` before it is used. An HMAC secret returns `key_fingerprint_unknown`. |
+| `expectedThumbprint` | The RFC 7638 SHA-256 thumbprint the public half must have. Another key returns `key_mismatch` before it is used. A symmetric key returns `key_fingerprint_unknown`. |
 | `deny` | A `DenySet` of keys to refuse. A listed key returns `key_denied` before it is used, and before `expectedThumbprint` is compared. See [deny a leaked key](key-rotation.md#deny-a-leaked-key). |
 | `admission` | A [one-time approval](one-time-approval.md) for each signature of an HTTP key. |
-| `capabilities` | Only `["mac"]`, for a [MAC-only key](#keys-that-only-compute-macs). |
+| `capabilities` | `["mac"]` for a [MAC-only key](#keys-that-only-compute-macs), or `["wrap"]` or `["unwrap"]` for an A128KW or A256KW key that works in one direction. |
 | `equivalence` | A nonsecret label that identifies an HMAC secret, in place of `identity`. |
 
-The `algorithm` is an HTTP algorithm token such as `"ed25519"`, or a JOSE selector such as `{ jws: "EdDSA" }` or `{ jwe: "RSA-OAEP-256" }`. The two registries are separate on purpose.
+The `algorithm` is an HTTP algorithm token such as `"ed25519"`, or a JOSE selector such as `{ jws: "EdDSA" }` or `{ jwe: "ECDH-ES+A256KW" }`. The two registries are separate on purpose. The [JOSE reference](../reference/jose.md#jwe-keys) lists the material of each JWE algorithm.
 
 Import checks the key before the runtime sees it: RSA moduli, exponents, and CRT parameters; matching public components for EC and OKP keys; and the PSS and OAEP restrictions a container carries. The operational key is held non-extractably. Printing, `JSON.stringify`, and `util.inspect` show public facts only, and a structured clone of a handle exposes no usable key. Releasing a handle drops its key reference, and later calls return `key_not_found`.
 
@@ -74,9 +75,9 @@ The library overwrites the byte buffers it copies while importing. It cannot ove
 
 ## Generate a key
 
-`Custody.generate(algorithm, options)` creates the key inside custody. The private key is non-extractable from the start, so no PEM text or JWK of it ever exists. The handle is returned only after the key passes a real sign and verify, or wrap and unwrap. Save the public key from `handle.publicKey()` if others must verify. A generated private key cannot be saved and ends with the process.
+`Custody.generate(algorithm, options)` creates the key inside custody. The private key is non-extractable from the start, so no PEM text or JWK of it ever exists. The handle is returned only after the key passes a real sign and verify, wrap and unwrap, or key agreement. Save the public key from `handle.publicKey()` if others must verify. A generated private or AES key cannot be saved and ends with the process.
 
-It supports every HTTP and JWS signing algorithm, and `{ jwe: "RSA-OAEP" }` and `{ jwe: "RSA-OAEP-256" }`. RSA requires `bits`: 2048, 3072, or 4096. `capabilities` narrows what the handle grants, for example to `["sign"]`. `issuedFor` and `admission` work as they do for `Custody.local`. `timeoutMs` is 1 to 300,000, 5,000 by default; raise it for 4096-bit RSA keys on slow machines.
+It supports every HTTP and JWS signing algorithm, and every JWE algorithm except A128GCMKW, A256GCMKW, and `dir`, which only decrypt what a partner sends. RSA requires `bits`: 2048, 3072, or 4096. ECDH-ES and its AES key wrap forms require `curve`: `"P-256"`, `"P-384"`, or `"X25519"`. A128KW and A256KW take neither. The [JOSE guide](jose.md#encrypt-to-an-elliptic-curve-or-x25519-key) has complete programs. `capabilities` narrows what the handle grants, for example to `["sign"]`. `issuedFor` and `admission` work as they do for `Custody.local`. `timeoutMs` is 1 to 300,000, 5,000 by default; raise it for 4096-bit RSA keys on slow machines.
 
 ## Give a key one purpose
 
@@ -172,6 +173,7 @@ Anything that can sign can be a custodian: a cloud key service, a hardware modul
 | `signingAssignment(context)` | Returns `{ algorithm, issuedFor }` for a service that cannot read its public key in the same step. |
 | `mac(label, fields, context, request)` | Computes the framed tag for a handle created with `["mac"]`. |
 | `saltedIdentity(salt, context)` | [Identifies a shared HMAC secret](#identify-a-shared-hmac-secret). |
+| `wrap(algorithm, contentKey, context)` | [Wraps a content key](#hold-jwe-keys-in-your-key-service) with A128KW or A256KW. |
 
 ### Enforce a purpose in your custodian
 
@@ -184,6 +186,52 @@ The assignment can change between that question and the use of the key. `sign`, 
 Some checks need the exact public key, such as a replay key with the `"key"` scope or a quorum. They take it from `binding` and verify the signature with it. A custodian that has only `signingAssignment`, or whose `binding` returns a null key, is refused there.
 
 A [deny set](key-rotation.md#deny-a-leaked-key) and `capture: true` need the public key too. They also accept a custodian that has neither member, and read its `publicKey` once.
+
+### Hold JWE keys in your key service
+
+The custodian of a JWE key needs `publicKey`, `identity`, `release`, and the operations that its handle grants: `unwrap`, and `wrap` for A128KW and A256KW. The `KeyManagementCustodian` type describes it.
+
+`unwrap(algorithm, encryptedKey, context, request)` receives `request.length`, the content key's width in bits, and `request.params`, the checked [header values](../reference/jose.md#jwe-keys) that ECDH-ES and the AES-GCM key wrap algorithms need. Return the content key as 16 or 32 raw bytes, or the `UnwrappedKey` of another handle. The handle copies raw bytes and overwrites its copy. Your array stays yours, so overwrite it when you no longer need it. Bytes of another width return `decryption_failed`.
+
+`wrap` returns exactly `{ encrypted_key, params: {} }`, where `encrypted_key` has 24 or 40 bytes. Another answer returns `custodian_failure`, and the encryption returns `signer_failed`.
+
+The program puts a key service that answers raw bytes behind a handle and decrypts through it. Here Web Crypto stands for the service's own AES key wrap.
+
+```ts
+import assert from "node:assert/strict";
+import { JWE, KeyIdentity, createKeyHandle, ok, type Result } from "@request-seal/core";
+
+const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
+// The service's AES key and its key wrap. Only the service can use this key.
+const serviceKey = await crypto.subtle.importKey("raw", crypto.getRandomValues(new Uint8Array(32)), "AES-KW", false, ["wrapKey", "unwrapKey"]);
+const bytesOf = { name: "HMAC", hash: "SHA-256" };
+const service = {
+  wrap: async (contentKey: Uint8Array<ArrayBuffer>) => {
+    const key = await crypto.subtle.importKey("raw", contentKey, bytesOf, true, ["sign"]);
+    return new Uint8Array(await crypto.subtle.wrapKey("raw", key, serviceKey, "AES-KW"));
+  },
+  unwrap: async (encryptedKey: Uint8Array<ArrayBuffer>) => {
+    const key = await crypto.subtle.unwrapKey("raw", encryptedKey, serviceKey, "AES-KW", bytesOf, true, ["sign"]);
+    return new Uint8Array(await crypto.subtle.exportKey("raw", key));
+  },
+};
+
+const unsupported = async (): Promise<never> => { throw new Error("A shared AES key has no public half"); };
+const handle = must(createKeyHandle({ jwe: "A256KW" }, {
+  wrap: async (_algorithm, contentKey) => ok({ encrypted_key: await service.wrap(contentKey), params: {} }),
+  unwrap: async (_algorithm, encryptedKey) => ok(await service.unwrap(encryptedKey)),
+  publicKey: unsupported, identity: async () => KeyIdentity.unknown(), release: async () => ok(true as const),
+}));
+
+const sealed = must(await JWE.encrypt([["alg", "A256KW"], ["enc", "A256GCM"]], new TextEncoder().encode("meter reading"), handle));
+const opened = must(await JWE.decrypt(sealed, {
+  algorithms: ["A256KW"], encryption: ["A256GCM"], max_plaintext: 1024,
+  resolve_timeout: 1000, unwrap_timeout: 3000, timeout: 5000, protected: { expected: {}, permitted: [] },
+  key_resolver: () => ok({ algorithm: "A256KW", key: handle }),
+}));
+assert.equal(new TextDecoder().decode(opened.plaintext), "meter reading");
+must(await handle.release());
+```
 
 ### Identify a shared HMAC secret
 
