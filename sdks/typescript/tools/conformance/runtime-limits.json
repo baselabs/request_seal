@@ -54,6 +54,14 @@
   "firefox": {
     "157.0": [
       {
+        "id": "custody/ec_pkcs8_without_public_key",
+        "items": [
+          1
+        ],
+        "observed": "custody/unsupported_algorithm",
+        "reason": "Observed with Playwright 1.64.1 on linux-x64: Firefox 157.0 importKey(\"pkcs8\") rejects an EC private key whose ECPrivateKey omits the optional public key (RFC 5915 Section 3). Custody.derive gives the engine such a key for P-256 and P-384, because only the engine computes the public half, and refuses the target as unsupported_algorithm. Derived X25519, Ed25519, HMAC and AES key wrap keys are unaffected."
+      },
+      {
         "id": "fetch/manual_redirect",
         "items": [
           1

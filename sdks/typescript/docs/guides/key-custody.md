@@ -91,7 +91,7 @@ Import the root with `Custody.local({ derive: "hkdf-sha256" }, { ikm: bytes })`.
 | Argument | Meaning |
 | --- | --- |
 | `domain` | 1 to 255 bytes that name this key, such as a tenant and a purpose. Nothing is normalized, so encode the name the same way everywhere. |
-| `curve` | `"P-256"`, `"P-384"`, or `"X25519"`. Required for ECDH-ES and its AES key wrap forms, and refused for the others. |
+| `curve` | `"P-256"`, `"P-384"`, or `"X25519"`. Required for ECDH-ES and its AES key wrap forms, and refused for the others. Firefox derives only `"X25519"`; the P curves return `unsupported_algorithm` there. |
 | `capabilities` | Narrows the handle, for example to `["sign"]` or `["unwrap"]`. |
 | `timeoutMs` | 1 to 300,000, 5,000 by default. |
 

@@ -192,7 +192,7 @@ test('each result is the one that decrypt gives', async t => {
     results.forEach((result, index) => {if (!result.ok) assert.deepEqual(result, alone[index]);});
   }
   const [decoded] = await many([object], policy(using(owner), {content: 'object'}));
-  assert.ok(decoded!.ok && decoded.value.object !== null);
+  assert.ok(decoded?.ok && decoded.value.object !== null);
 });
 
 test('one custody call serves every item of a handle, and the events count them', async t => {

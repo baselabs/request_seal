@@ -222,6 +222,13 @@ for (const {name, algorithm, curve, answer} of derivedFamilies)
         assert.equal(!derived.ok && derived.error.kind + '/' + derived.error.reason, emptyMessage.observed);
         return;
       }
+      if (name === 'P-256') assertOutcome('custody/ec_pkcs8_without_public_key', derived);
+      const noPublicKey = name.startsWith('P-') ? limitation('custody/ec_pkcs8_without_public_key') : undefined;
+      if (noPublicKey) {
+        // The engine must compute the public half of a derived scalar, and this one imports no EC key without it.
+        assert.equal(!derived.ok && derived.error.kind + '/' + derived.error.reason, noPublicKey.observed);
+        return;
+      }
       if (!derived.ok) assert.fail(derived.error.kind + '/' + derived.error.reason);
       const key = derived.value, context = value(Seal.withDeadline());
       try {

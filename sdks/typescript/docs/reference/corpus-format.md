@@ -239,7 +239,9 @@ with `s = 2^128` and `s = n - 2^128` on `darwin-arm64`. Both items verify on
 The browser suite reads the same file. All three browser engines declare
 `fetch/manual_redirect`, observed as `fetch/opaqueredirect`: manual redirects
 hide status and Location, so the adapter returns the filtered response and its
-delivery classification remains unknown. WebKit 27.2 also has three custody
+delivery classification remains unknown. Firefox 157.0 declares
+`custody/ec_pkcs8_without_public_key`, observed as `custody/unsupported_algorithm`
+for derived P-256 and P-384 keys. WebKit 27.2 also has three custody
 entries whose IDs name browser cases rather than corpus manifests:
 `custody/ed25519_empty_message` on `darwin-arm64` and
 `custody/ed25519_pkcs8_leading_zero_seed` on `linux-x64`, both observed as
