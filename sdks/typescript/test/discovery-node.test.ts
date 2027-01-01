@@ -80,6 +80,7 @@ test("cache-only lookups stay independent of a live TLS refresh and negative fre
   const p = await peer((_request, response) => {
     if (fail) { response.writeHead(503); response.end(); return; }
     release = () => {
+      release = () => {};
       response.writeHead(200, { "content-type": "application/jwk-set+json", "cache-control": "max-age=10" });
       response.end(jwks());
     };
@@ -89,7 +90,7 @@ test("cache-only lookups stay independent of a live TLS refresh and negative fre
   const cache = value(createCache({ clock: () => now, fetch: NodeDiscovery.fetch }));
   try {
     const active = cache.refresh(source);
-    await entered;
+    await Promise.race([entered, active.then((result) => assert.fail(JSON.stringify(result)))]);
     refused(await cache.resolve(source, kid, { fetch: false }), "not_cached");
     assert.equal(p.requests, 1);
     release();
@@ -109,9 +110,10 @@ test("cache-only lookups stay independent of a live TLS refresh and negative fre
   } finally { release(); value(cache.close()); await p.close(); }
 });
 
-test("lowest checks all DNS answers and records the serving peer through revalidation", { timeout: 20000 }, async () => {
+test("lowest checks all DNS answers and records the serving peer through revalidation", { timeout: 20000 }, async (t) => {
   const { Discovery: NodeDiscovery } = await api();
   const dns = await dnsPublisher();
+  t.after(() => dns.close());
   let now = 100;
   const clock = () => now;
   const etag = '"v1"';
@@ -127,6 +129,7 @@ test("lowest checks all DNS answers and records the serving peer through revalid
       { ...jwk, kid: "later", nbf: 120, exp: 300 },
     ] }));
   }, "0.0.0.0");
+  t.after(() => p.close());
   const permittedAddresses = ["127.0.0.1", "127.0.0.2"];
   const lowest = config(p, { keyId: "directory", addressOrder: "lowest", permittedAddresses });
   const ordered = config(p, { keyId: "directory", permittedAddresses });
@@ -170,29 +173,30 @@ test("lowest checks all DNS answers and records the serving peer through revalid
     assert.equal(revalidated.revision, first.revision);
     now = 120;
     assert.equal(value(await cache.resolve(lowest, "later", { fetch: false })).address, revalidated.address);
-  } finally { value(cache.close()); await dns.close(); await p.close(); }
+  } finally { value(cache.close()); }
 });
 
-test("lowest does not fall back after the first address fails", { timeout: 15000 }, async () => {
+test("lowest does not fall back after the first address fails", { timeout: 15000 }, async (t) => {
   const { Discovery: NodeDiscovery } = await api();
   const p = await peer((_request, response) => {
     response.writeHead(200, { "content-type": "application/jwk-set+json" });
     response.end(jwks());
   }, "127.0.0.2");
+  t.after(() => p.close());
   const dns = await dnsPublisher();
-  try {
-    dns.setA(["127.0.0.2", "127.0.0.1"]);
-    const source = config(p, { addressOrder: "lowest", permittedAddresses: ["127.0.0.1", "127.0.0.2"] });
-    refused(await NodeDiscovery.fetch(source, { dnsServers: [dns.server] }), "connect_failed");
-    assert.equal(p.connections, 0);
-    value(await NodeDiscovery.fetch(config(p, { permittedAddresses: source.permittedAddresses }), { dnsServers: [dns.server] }));
-    assert.equal(p.requests, 1);
-  } finally { await dns.close(); await p.close(); }
+  t.after(() => dns.close());
+  dns.setA(["127.0.0.2", "127.0.0.1"]);
+  const source = config(p, { addressOrder: "lowest", permittedAddresses: ["127.0.0.1", "127.0.0.2"] });
+  refused(await NodeDiscovery.fetch(source, { dnsServers: [dns.server] }), "connect_failed");
+  assert.equal(p.connections, 0);
+  value(await NodeDiscovery.fetch(config(p, { permittedAddresses: source.permittedAddresses }), { dnsServers: [dns.server] }));
+  assert.equal(p.requests, 1);
 });
 
-test("a nested CIMD set carries the peer of its JWKS response", { timeout: 15000 }, async () => {
+test("a nested CIMD set carries the peer of its JWKS response", { timeout: 15000 }, async (t) => {
   const { Discovery: NodeDiscovery } = await api();
   const dns = await dnsPublisher();
+  t.after(() => dns.close());
   const p = await peer((request, response) => {
     response.writeHead(200, { "content-type": "application/json", etag: '"publisher"' });
     if (request.url === "/client") {
@@ -203,18 +207,17 @@ test("a nested CIMD set carries the peer of its JWKS response", { timeout: 15000
       }));
     } else response.end(jwks());
   }, "0.0.0.0");
-  try {
-    dns.setA(["127.0.0.1"]);
-    const source = config(p, {
-      type: "cimd", location: `https://localhost:${p.port}/client`,
-      addressOrder: "lowest", permittedAddresses: ["127.0.0.1", "127.0.0.2"],
-    });
-    const set = value(await NodeDiscovery.fetch(source, { dnsServers: [dns.server] }));
-    assert.equal(set.address, "127.0.0.2");
-    assert.equal(set.keys[kid]?.address, set.address);
-    assert.equal(Discovery.validators(set), null);
-    assert.equal(p.requests, 2);
-  } finally { await dns.close(); await p.close(); }
+  t.after(() => p.close());
+  dns.setA(["127.0.0.1"]);
+  const source = config(p, {
+    type: "cimd", location: `https://localhost:${p.port}/client`,
+    addressOrder: "lowest", permittedAddresses: ["127.0.0.1", "127.0.0.2"],
+  });
+  const set = value(await NodeDiscovery.fetch(source, { dnsServers: [dns.server] }));
+  assert.equal(set.address, "127.0.0.2");
+  assert.equal(set.keys[kid]?.address, set.address);
+  assert.equal(Discovery.validators(set), null);
+  assert.equal(p.requests, 2);
 });
 
 test("a matching 304 keeps absolute Expires and an unidentified 304 refetches", { timeout: 20000 }, async () => {
