@@ -45,7 +45,6 @@
 - **Breaking type change:** `Freshness.clock` and the `clock` that a `DiscoveryFetch` callback receives have the type `() => ClockReading`, a number or `readonly [lower, upper]`. A clock that returns a number needs no change. If your code calls one of these clocks, handle the pair.
 - **Breaking type change:** `FreshnessFacts` requires `checked`, `Policy` requires `keyIdentitySalt`, and `Resolution` requires `notBefore`. Add the members if you build or compare these types. `serializeVerification()` omits `checked`, so its bytes do not change.
 - Web Bot Auth refuses a key from a signed directory when a published test key signed that directory, unless `testKeys` is `"allow"`. The agent's own key was already checked.
-- `expectedThumbprint` must be canonical Base64url. A value with nonzero unused bits returns `custody/invalid_options`; it was `custody/key_mismatch`.
 - **Breaking type change:** `Policy` and `WebBotAuthPolicy` require `deny`, and `Resolution` requires `proofSigners`. Add the members if you build or compare these types.
 - The error vocabulary adds the kind `verification_record` with `not_accepted` and `invalid_record`, and adds `key_denied` and `key_fingerprint_unknown` to `core` and `jose` (`input` and `key`) and `crypto`, and `key_denied` to `custody`. Update exhaustive matches; the [status mapping](docs/guides/signing-and-verifying.md#reason-to-http-status-recommendation) lists each one.
 - The error vocabulary adds `core/key.key_identity_changed`. Update exhaustive matches; the status mapping recommends 500.
