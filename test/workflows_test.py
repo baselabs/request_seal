@@ -934,7 +934,7 @@ class TypeScriptWorkflowTest(unittest.TestCase):
         self.assertIn("test/replay-v2-reciprocal.test.ts", reciprocal)
         node = ci["ts-node"]["steps"]
         extraction = next(step for step in node if "extract-elixir-reasons" in step.get("run", ""))
-        self.assertIn("511fed142044ccea28bdcbb317c091cb2c8a515d^{commit}", extraction["run"])
+        self.assertIn("77ba2b1f9affd7d58eeb95856279fc0396afc2c3^{commit}", extraction["run"])
         self.assertEqual({"REQUEST_SEAL_REPO": "${{ github.workspace }}"}, extraction["env"])
         self.assertLess(node.index(extraction), node.index({"uses": "./.github/actions/postgres"}))
 
