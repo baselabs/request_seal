@@ -7,7 +7,7 @@ import { connect, createSecureServer, type Http2ServerRequest, type Http2ServerR
 import test from "node:test";
 import {
   AuthorityPolicy, AuthorityResponsePolicy, Custody, Message, ServicePolicy, createMemoryStore, ok, ruleId,
-  signAuthorityRequest, signAuthorityResponse, signServiceRequest, verifyAuthorityResponse,
+  signAuthorityRequest, signAuthorityResponse, signServiceRequest, verifyAuthorityRequest, verifyAuthorityResponse,
   type Result,
 } from "../src/index.ts";
 import { captureRequest, verification, verifyRequest } from "../src/adapters/node-http/index.ts";
@@ -56,6 +56,22 @@ async function collect(stream: AsyncIterable<Uint8Array | string>): Promise<Uint
 async function receive(res: IncomingMessage, request: Message): Promise<Message> {
   return value(await Message.response(res.statusCode, rawFields(res.rawHeaders), await collect(res), { request }));
 }
+
+test("a grant of 65,536 bytes signs and verifies", async () => {
+  const signer = value(await Custody.generate("ed25519"));
+  try {
+    const key = value(await signer.publicKey());
+    const body = value(await Message.request("PATCH", origin + path, [["content-type", "application/json"]], "{}"));
+    const grant = { grant: "a".repeat(65_532) + ".b.c", proof: "d.e.f" };
+    assert.equal(grant.grant.length, 65_536);
+    const signed = value(await signAuthorityRequest(body, {
+      origin, keyid: "deployment", idempotencyKey: "one", installation: uuid + ".1", version, grant,
+    }, signer, { clock, nonce: "large-grant" }));
+    const policy = value(AuthorityPolicy.create({ origin, keyResolver: () => ok({ key, principal: "sender" }),
+      freshness, replay: "not_required", testKeys: "reject" }));
+    assert.equal(Reflect.get(value(await verifyAuthorityRequest(signed, policy)).profile, "grant"), true);
+  } finally { value(await signer.release()); }
+});
 
 test("authority exchange over TLS uses the verified canonical origin and exact raw target", { timeout: 30_000 }, async () => {
   const sender = value(await Custody.generate("ed25519")), serverSigner = value(await Custody.generate("ed25519"));

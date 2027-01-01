@@ -28,7 +28,8 @@ export function resolve(value: any, r: CorpusResources): any {
 export function decoded(value: any, r: CorpusResources): any {
   value = resolve(value, r);
   if (Array.isArray(value)) return value.map((v) => decoded(v, r));
-  if (!record(value)) return value;
+  // A related request passes through here twice, the second time with its bytes already decoded.
+  if (!record(value) || value instanceof Uint8Array) return value;
   const keys = Object.keys(value);
   if (keys.length === 1 && keys[0] === 'b64') {
     const b = decodeBase64Url(value.b64);

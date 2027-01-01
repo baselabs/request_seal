@@ -192,11 +192,12 @@ test("authority requests enforce version, installation, grants, and retained con
         "core/profile.invalid_header", "bounded_authority_installation");
     const body = await request("PATCH", "{}", [["content-type", "application/json"]]);
     const deployment = { ...authority, idempotencyKey: "a b" };
-    const grant = { grant: "a".repeat(65_532) + ".b.c", proof: "d.e.f" };
+    // The accepted 65,536-byte grant is signed in adapters-node-bounded-authority.test.ts: see "WebKit" in the runtime matrix.
+    const grant = { grant: "a".repeat(59_996) + ".b.c", proof: "d.e.f" };
     const signed = value(await signAuthorityRequest(body, { ...deployment, grant }, handle, signing));
     const policy = value(AuthorityPolicy.create(policyOptions(key)));
     assert.equal(Reflect.get(value(await verifyAuthorityRequest(signed, policy)).profile, "grant"), true);
-    refusal(await signAuthorityRequest(body, { ...deployment, grant: { ...grant, grant: grant.grant + "a" } }, handle, signing),
+    refusal(await signAuthorityRequest(body, { ...deployment, grant: { ...grant, grant: "a".repeat(65_533) + ".b.c" } }, handle, signing),
       "core/profile.invalid_header", "ba_grant");
     refusal(await signAuthorityRequest(read, { ...authority, grant }, handle, signing), "core/profile.unexpected_grant");
     const incomplete = value(Message.create({ ...signed, fields: signed.fields.filter(f => f.name.toLowerCase() !== "ba-proof") }));

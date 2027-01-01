@@ -94,6 +94,11 @@ and oversized-body rejection.
 WebKit 27.2 on macOS arm64 rejects Ed25519 custody's empty-message health check;
 PKCS8 and JWK imports do not avoid that limitation. On Linux x64, WebKit rejects
 PKCS8 Ed25519 seeds beginning with `0x00`; callers can use JWK for those keys.
+Keep an Ed25519 message below 65,536 bytes in WebKit on Linux x64: signing a decision
+request with a 65,536-byte grant closed the page. Its libgcrypt backend stores the
+message length in 16 bits ([libgcrypt 1.11.0](https://github.com/gpg/libgcrypt/blob/libgcrypt-1.11.0/src/sexp.c)).
+A closed page cannot report an outcome, so the browser suite signs a 60,000-byte grant
+and the server lanes sign the largest one.
 The browser page checks both key forms, the fixed leading-zero seed, and the
 independent empty-message signature in [RFC 8032 test 1](https://www.rfc-editor.org/rfc/rfc8032.html#section-7.1).
 The [WebCrypto Ed25519 contract](https://w3c.github.io/webcrypto/#ed25519-operations)
