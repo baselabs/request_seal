@@ -19,6 +19,7 @@ import { recipientParameters } from "../../src/jose/jwe.ts";
 import { sourcePlain } from "./wire.ts";
 import type { Surface, CorpusResources, SurfaceResult } from "./loader.ts";
 import type { BatchItem, BatchCheck } from "./batch.ts";
+import {extraJoseSurface} from './jose-v2.ts';
 function record(v: unknown): v is Record<string, any> {
   return v !== null && typeof v === "object" && !Array.isArray(v);
 }
@@ -54,6 +55,8 @@ const invalid = (): SurfaceResult => ({
 });
 export function joseSurface(name: string): Surface {
   return async (m, r) => {
+    if (name === "jws.verify" && Object.hasOwn(m.inputs, "resolver"))
+      return extraJoseSurface(name)(m, r);
     const owners: KeyHandle[] = [];
     try {
       if (!m.policy) return invalid();
@@ -90,11 +93,11 @@ export function joseSurface(name: string): Surface {
       });
       const encryptionPolicy = (p: Record<string, any>, rawKey: any) => ({
         ...p,
-        timeout: tagged(p.timeout),
-        max_plaintext: tagged(p.max_plaintext),
+        timeout: p.timeout === undefined ? 5000 : tagged(p.timeout),
+        max_plaintext: p.max_plaintext === undefined ? 1_048_576 : tagged(p.max_plaintext),
         resolve_timeout: 2000,
         unwrap_timeout: 2000,
-        protected: { expected: {}, permitted: ["kid", "cty"] },
+        protected: { expected: {}, permitted: ["kid", "typ", "cty", "x5c"] },
         key_resolver: async (request: { algorithm: string }) => {
           // A published direct key names its content cipher in `alg`, so its bytes make the handle.
           const cek = request.algorithm === "dir" ? decodeBase64Url(rawKey.k) : undefined;

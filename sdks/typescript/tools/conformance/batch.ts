@@ -1,4 +1,5 @@
 import {joseBatchItem} from './jose-surfaces.ts';
+import {extraJoseBatch, extraJoseFormats} from './jose-v2.ts';
 import {cryptoBatchItem} from './crypto-surfaces.ts';
 import {sourcePlain, wireBatchItem} from './wire.ts';
 import type {CorpusResources} from './loader.ts';
@@ -7,7 +8,7 @@ export type BatchItem = {id: string; value: Record<string, any>; parent?: Record
 export type BatchCheck = {notApplicable?: boolean; ok: boolean; expected: unknown; actual: unknown};
 export type BatchRunner = (item: BatchItem, manifest: Record<string, any>, resources: CorpusResources) => BatchCheck | Promise<BatchCheck>;
 export function itemRegistry(): ReadonlyMap<string, BatchRunner> {
-  return new Map<string, BatchRunner>([...['httpwg-structured-fields/1', 'rfc9421-signature-bases/1'].map(format => [format, wireBatchItem] as const), ['wycheproof-ed25519/1', cryptoBatchItem], ['wycheproof-ecdsa/1', cryptoBatchItem], ['wycheproof-aes-gcm/1', joseBatchItem], ['wycheproof-rsa-oaep/1', joseBatchItem]]);
+  return new Map<string, BatchRunner>([...['httpwg-structured-fields/1', 'rfc9421-signature-bases/1'].map(format => [format, wireBatchItem] as const), ['wycheproof-ed25519/1', cryptoBatchItem], ['wycheproof-ecdsa/1', cryptoBatchItem], ['wycheproof-aes-gcm/1', joseBatchItem], ['wycheproof-rsa-oaep/1', joseBatchItem], ...extraJoseFormats.map(format => [format, extraJoseBatch] as const)]);
 }
 function record(x: unknown): x is Record<string, any> {return x !== null && typeof x === 'object' && !Array.isArray(x);}
 export function count(x: unknown): number | undefined {
@@ -22,9 +23,13 @@ export function prepareBatch(m: Record<string, any>, r: CorpusResources): {items
     'rfc9421-signature-bases/1': ['signature_base.build'],
     'wycheproof-aes-gcm/1': ['jwe.decrypt'], 'wycheproof-rsa-oaep/1': ['jwe.decrypt'],
     'wycheproof-ed25519/1': ['crypto.verify'], 'wycheproof-ecdsa/1': ['crypto.verify'],
+    'wycheproof-aes-kw/1': ['key_management.aes_kw/v1'],
+    'wycheproof-ecdh/1': ['key_management.agree/v1'], 'wycheproof-x25519/1': ['key_management.agree/v1'],
+    'rfc7748-x25519/1': ['key_management.agree/v1'], 'rfc8037-epk/1': ['key_management.agree/v1'],
+    'rfc7520-gcmkw/1': ['jwe.decrypt'],
   };
   if (Object.hasOwn(surfaces, b.item_format) && !surfaces[b.item_format]!.includes(m.surface)) return {reason: 'invalid_batch_surface'};
-  if (Object.hasOwn(m, 'overrides') && !['wycheproof-aes-gcm/1','wycheproof-rsa-oaep/1','wycheproof-ed25519/1','wycheproof-ecdsa/1'].includes(b.item_format)) return {reason: 'unsupported_overrides'};
+  if (Object.hasOwn(m, 'overrides') && !b.item_format.startsWith('wycheproof-')) return {reason: 'unsupported_overrides'};
   const source = r.reference({ref: {file: b.file, pointer: ''}});
   if (!source.ok) return {reason: 'invalid_source_reference'};
   const raw = sourcePlain(source.value), items: BatchItem[] = [];
@@ -53,6 +58,8 @@ export function prepareBatch(m: Record<string, any>, r: CorpusResources): {items
         add(v, v.tcId.lexeme, g);
       }
     }
+  } else if (b.item_format === 'rfc7520-gcmkw/1' && record(raw)) {
+    add(raw, '0');
   } else return {reason: 'unexpected_item_shape'};
   const upstreamTotal = record(raw) && 'numberOfTests' in raw ? raw.numberOfTests : undefined;
   if (b.item_format.startsWith('wycheproof-') && (!record(upstreamTotal) || upstreamTotal.kind !== 'number' || !/^(0|[1-9][0-9]*)$/.test(upstreamTotal.lexeme) || Number(upstreamTotal.lexeme) !== items.length)) return {reason: 'batch_count_mismatch'};
