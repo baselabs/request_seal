@@ -1,28 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {runCorpus, surfaceRegistry, matches} from '../tools/conformance/loader.ts';
-test('every vendored replay claim executes with its exact pinned outcome', {timeout: 30000}, async () => {
-  assert.equal(surfaceRegistry().has('replay.claim'), true, 'replay.claim is registered');
-  const registry = new Map(surfaceRegistry());
-  const surface = registry.get('replay.claim')!;
-  const outcomes: {id: string; expected: unknown; observed: unknown; matches: boolean}[] = [];
-  registry.set('replay.claim', Object.assign(async (m: import('../tools/conformance/loader.ts').CorpusCase, resources: import('../tools/conformance/loader.ts').CorpusResources) => {
-    const r = await surface(m, resources);
-    outcomes.push({id: m.id, expected: m.expected, observed: r, matches: !('loaderReason' in r) && matches(m, r)});
-    return r;
-  }, {errorKinds: surface.errorKinds ?? []}));
-  const report = await runCorpus('conformance', {registry});
-  assert.equal(report.ok, true, JSON.stringify(report));
-  assert.equal(outcomes.length, 11);
-  for (const result of outcomes) assert.equal(result.matches, true, JSON.stringify(result));
-  console.log('CORPUS replay.claim: cases=11 executed=11 disagreements=0');
-});
-test('replay registration executes its eleven items in the complete corpus', {timeout: 30000}, async () => {
-  const report = await runCorpus('conformance');
-  assert.equal(report.ok, true, JSON.stringify(report));
-  assert.equal(report.executed + report.runtime_limited, 3000);
-});
-
 test('receipt retention drift rejects every successful corpus claim while preserving sweep and bound rejections', {timeout: 60000}, async () => {
   const {cp, mkdtemp, writeFile, readFile, rm} = await import('node:fs/promises');
   const {tmpdir} = await import('node:os');

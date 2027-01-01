@@ -1,20 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  runCorpus,
-  surfaceRegistry,
-  canonicalJson,
-} from "../tools/conformance/loader.ts";
-test("sign verify and content digest surfaces execute the shared corpus", {timeout: 30_000}, async () => {
-  const registry = surfaceRegistry();
-  for (const name of ["sign", "verify", "digest.content"])
-    assert.equal(registry.has(name), true, name);
-  const r = await runCorpus("conformance");
-  assert.equal(r.ok, true, canonicalJson(r));
-  assert.equal(r.executed + r.runtime_limited, 3000);
-});
+import {surfaceRegistry} from '../tools/conformance/loader.ts';
 import { readFileSync } from "node:fs";
-import { decodeJson, decodeBase64Url, ok } from "../src/index.ts";
+import { Message, decodeJson, decodeBase64Url, ok, ruleId, sign } from "../src/index.ts";
 import {
   resolvePointer,
   type CorpusResources,
@@ -38,32 +26,15 @@ const resources: CorpusResources = {
     return ok(resolvePointer(r.value.node, ref.pointer));
   },
 };
-for (const id of [
-  "rfc9421-sig-b21",
-  "rfc9421-sig-b22",
-  "rfc9421-sig-b23",
-  "rfc9421-sig-b24",
-  "rfc9421-sig-b25",
-  "rfc9421-sig-b26",
-  "rfc9421-ttrp",
-  "rfc9421-transform",
-  "rfc9421-proxy",
-  "rfc9421-linkage-0",
-  "rfc9421-linkage-1",
-])
-  test("published signature facts agree for " + id, async () => {
-    const m = JSON.parse(
-      readFileSync("conformance/cases/verify/" + id + ".json", "utf8"),
-    );
-    const r = await surfaceRegistry().get("verify")!(m, resources);
-    assert.equal(r.ok, true, JSON.stringify(r));
-    assert.ok(r.ok && "verification" in r.value);
-    if (r.ok && "verification" in r.value)
-      assert.equal(
-        canonicalJson(r.value.verification),
-        canonicalJson(m.expected.verification),
-      );
-  });
+test('a throwing signing callable retains its own refusal', async () => {
+  const message = await Message.request('GET', 'https://example.test/', [], null);
+  assert.ok(message.ok);
+  const result = await sign(message.value, {
+    label: 'sig', algorithm: 'ed25519', signatureInput: '("@method")',
+  }, () => {throw new Error('Signing callable fault');});
+  assert.ok(!result.ok);
+  assert.equal(ruleId(result.error), 'core/crypto.signer_failed');
+});
 for (const n of [21, 22, 23, 24])
   test("randomized signing verifies Appendix B.2." + (n - 20), async () => {
     const m = JSON.parse(

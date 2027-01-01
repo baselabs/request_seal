@@ -6,7 +6,6 @@ import {inspect} from 'node:util';
 import * as api from '../src/index.ts';
 import {signRequest, signedFetch} from '../src/adapters/fetch/index.ts';
 import {createSshAgent} from '../src/custody/ssh-agent/index.ts';
-import {verifyCase} from './support/corpus-verify.ts';
 import {approval, context, custodian, ed25519, gateInput, generated, message, now, refused, spent, text, value, type Queries} from './support/custody.ts';
 import {agent, crawl, directory, keys, rules, trusting} from './support/directory.ts';
 import {jweMembers, jwsMembers} from './support/jose-policy.ts';
@@ -311,24 +310,6 @@ test('JWE encryption under a set needs an allowed public key', async t => {
     }));
     assert.deepEqual(opened.plaintext, data);
   }
-});
-
-for (const name of ['deny-allow-other-key', 'deny-resolved-key', 'deny-symmetric-key']) test(`corpus case verify/${name}`, async t => {
-  const {message: signed, label, policy: configured, expected} = await verifyCase(t, source, `corpus/cases/verify/${name}.json`);
-  const result = await api.verify(signed, configured(), {label});
-  if (expected.rule_id) refused(result, expected.rule_id);
-  else assert.equal(value(result).signature.crypto, 'valid');
-});
-
-type SeedCheck = Readonly<{inputs: Readonly<{deny: readonly string[]; expected_thumbprint: string}>; expected: Readonly<{rule_id?: string; thumbprint?: string}>}>;
-for (const name of ['seed-check-match', 'seed-check-mismatch', 'seed-check-denied']) test(`the inputs of corpus case custody/${name} load a local key`, async t => {
-  const {inputs, expected} = JSON.parse(source(`corpus/cases/custody/${name}.json`)) as SeedCheck;
-  const jwk: unknown = JSON.parse(source('corpus/sources/rfc8037/rfc8037.json'));
-  const loaded = await api.Custody.local('ed25519', jwk, {deny: value(api.DenySet.create(inputs.deny)), expectedThumbprint: inputs.expected_thumbprint});
-  if (expected.rule_id) {refused(loaded, expected.rule_id); return;}
-  const handle = value(loaded);
-  t.after(() => handle.release());
-  assert.equal(await thumbprint(await publicKey(handle)), expected.thumbprint);
 });
 
 test('a key is screened before its private half is proved or the agent is contacted', async t => {

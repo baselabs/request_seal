@@ -1,8 +1,26 @@
 import {decoded} from './wire.ts';
-import {Replay, createMemoryStore, withDeadline, ok, Custody, PublicKey, Message, Policy, sign, verify} from '../../src/index.ts';
+import {Replay, createMemoryStore, withDeadline, ok, Custody, PublicKey, Message, Policy, sign, verify, Fingerprint, encodeBase64Url} from '../../src/index.ts';
+import {parseScope, replayKey, type UseIdentity} from '../../src/replay/commitment.ts';
 import type {ReplayClaim, ReplayStore, KeyHandle, Result, SigningAlgorithm} from '../../src/index.ts';
 import type {Surface} from './loader.ts';
 function value<T>(r: Result<T>): T {if (!r.ok) throw r.error; return r.value;}
+export const replayCommitment: Surface = async ({inputs}, resources) => {
+  const i = decoded(inputs, resources);
+  const text = new TextDecoder('utf-8', {fatal: true});
+  // These vectors start with the scope and signed facts, without a Message or Verification for Replay.key.
+  const identity: UseIdentity = Object.hasOwn(i.identity, 'nonce')
+    ? {nonce: text.decode(i.identity.nonce)}
+    : {operation: (i.identity.operation as [string, Uint8Array][]).map(([id, bytes]) => [id, text.decode(bytes)])};
+  const result = await replayKey({name: 'rfc9421'}, parseScope(i.scope), identity, 'digest', new Uint8Array());
+  return result.ok ? ok({facts: {commitment: {b64: encodeBase64Url(result.value)}}}) : result;
+};
+
+export const idempotencyFingerprint: Surface = async ({inputs}, resources) => {
+  if (Object.keys(inputs).sort().join() !== 'body,content_digest,method,target') return {ok: false, loaderReason: 'invalid_manifest'};
+  const i = decoded(inputs, resources);
+  const result = await Fingerprint.digest('request-seal idempotency v1', [i.method, i.target, i.content_digest, i.body]);
+  return result.ok ? ok({facts: {fingerprint: {b64: encodeBase64Url(result.value)}}}) : result;
+};
 export const replaySurface: Surface = async (m, resources) => {
   let handle: KeyHandle | undefined;
   try {

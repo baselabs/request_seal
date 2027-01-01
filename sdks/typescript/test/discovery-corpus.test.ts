@@ -1,23 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { surfaceRegistry, runCorpus } from "../tools/conformance/loader.ts";
-test(
-  "the discovery body surface executes every pinned case",
-  { timeout: 30000 },
-  async () => {
-    const registry = surfaceRegistry();
-    assert.equal(registry.has("smoke"), true);
-    assert.equal(
-      registry.has("discovery.body"),
-      true,
-      "discovery.body must be registered",
-    );
-    const report = await runCorpus("conformance");
-    assert.equal(report.ok, true, JSON.stringify(report));
-    assert.equal(report.executed + report.runtime_limited, 3000);
-  },
-);
-
+import {runCorpus} from '../tools/conformance/loader.ts';
 test('tampered discovery expected keys report outcome mismatch through the body surface', async () => {
   const {cp, mkdtemp, readFile, writeFile, rm} = await import('node:fs/promises');
   const {join} = await import('node:path'); const {tmpdir} = await import('node:os');

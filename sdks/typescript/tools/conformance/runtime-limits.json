@@ -1,4 +1,29 @@
 {
+  "node_http": {
+    "runtimes": [
+      "deno",
+      "bun"
+    ],
+    "cases": [
+      "plug/body-selector",
+      "plug/dot-segment",
+      "plug/double-escape",
+      "plug/empty-segment",
+      "plug/encoded-slash",
+      "plug/encoded-unreserved",
+      "plug/header-selector",
+      "plug/invalid-capture",
+      "plug/path-uncovered",
+      "plug/principal-mismatch",
+      "plug/query-selector",
+      "plug/query-selector-list",
+      "plug/query-selector-scalar",
+      "plug/select-tenant",
+      "plug/template-mismatch",
+      "plug/uppercase-capture"
+    ],
+    "reason": "The Node HTTP adapter is supported on Node. These published cases require a real Node listener, request capture, verification and scope binding. The Deno conformance command grants only read permission."
+  },
   "bun": {
     "1.3.14": [
       {

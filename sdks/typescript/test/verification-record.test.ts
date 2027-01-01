@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync, readdirSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import {inspect} from 'node:util';
 import * as api from '../src/index.ts';
 import {importRecordKey} from '../src/public_key.ts';
@@ -9,7 +9,7 @@ import {context, custodian, ed25519, generated, message, now, refused, text, val
 import {crawl, directory, keys, trusting} from './support/directory.ts';
 
 const root = new URL('../../../', import.meta.url);
-const source = (file: string) => readFileSync(new URL(file, root), 'utf8');
+const source = (file: string) => readFileSync(new URL(file.replace(/^corpus\//, 'sdks/typescript/conformance/'), root), 'utf8');
 const cases = 'corpus/cases/verification_record/';
 const {VerificationRecord} = api;
 type Json = Record<string, unknown>;
@@ -43,32 +43,6 @@ const signedBy = async (handle: api.KeyHandle) =>
   value(await api.sign(await message(), {label: 'sig', algorithm: 'ed25519', signatureInput: '("@method");created=1700000000'}, handle));
 const encoded = async (verification: unknown, options: api.VerificationRecordOptions = {}) =>
   value(await VerificationRecord.encode(value(await VerificationRecord.fromVerification(verification, options))));
-
-const names = readdirSync(new URL(cases, root)).map(file => file.slice(0, -5)).sort();
-test('every record case of the corpus runs', () => {assert.equal(names.length, 35);});
-for (const name of names) test(`corpus case verification_record/${name}`, async t => {
-  const {surface, inputs, expected} = load(name);
-  if (surface === 'verification_record.reverify/v1') {
-    const bytes = decoded(inputs.record), result = await VerificationRecord.reverify(bytes), record = await VerificationRecord.decode(bytes);
-    if (expected.rule_id) {refused(result, expected.rule_id); refused(record, expected.rule_id); return;}
-    assert.equal(value(result), true);
-    assert.deepEqual(value(await VerificationRecord.encode(value(record))), bytes);
-    return;
-  }
-  assert.equal(surface, 'verification_record.capture/v1');
-  // No public import makes a PSS-only key with restrictions, so this case reads the key from the expected record.
-  const key = name === 'capture-restricted-rsa-pss' ? value(await importRecordKey(parsed(decoded(expected.bytes!)).record.key as Json)) : undefined;
-  const c = await verifyCase(t, source, `${cases}${name}.json`, key);
-  const result = await api.verify(c.message, c.policy(), {label: c.label, capture: true});
-  if (expected.rule_id) {
-    refused(result, expected.rule_id);
-    refused(await api.verify(c.message, c.policy({deny: value(api.DenySet.create([]))}), {label: c.label, capture: true}), expected.rule_id);
-    return;
-  }
-  const record = value(await VerificationRecord.fromVerification(value(result)));
-  assert.deepEqual(value(await VerificationRecord.encode(record)), decoded(expected.bytes!));
-  assert.equal(value(await VerificationRecord.reverify(record)), true);
-});
 
 test('verification keeps nothing without capture and shows nothing with it', async t => {
   const c = await published(t), policy = c.policy(), events: api.TelemetryEvent[] = [];

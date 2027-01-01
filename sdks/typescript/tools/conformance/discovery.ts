@@ -1,4 +1,3 @@
-import { parseBody } from "../../src/discovery/body.ts";
 import {
   Discovery,
   DiscoverySource,
@@ -6,6 +5,7 @@ import {
   ok,
 } from "../../src/index.ts";
 import type { Surface, SurfaceResult } from "./loader.ts";
+import {decoded} from './wire.ts';
 function record(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === "object" && !Array.isArray(v);
 }
@@ -18,22 +18,14 @@ export const discoveryBody: Surface = async (m, r) => {
     const i = m.inputs;
     if (
       !Object.keys(i).every((k) =>
-        ["body", "kind", "limits", "location"].includes(k),
+        ["body", "kind", "limits", "location", "keyid", "lookups", "expires_at", "legacy"].includes(k),
       ) ||
       !["jwks", "directory", "cimd"].includes(i.kind as string) ||
       !record(i.limits) ||
       typeof i.location !== "string"
     )
       return invalid();
-    if (
-      !record(m.now) ||
-      Object.keys(m.now).join(",") !== "int" ||
-      typeof m.now.int !== "string" ||
-      !/^-?(0|[1-9][0-9]*)$/.test(m.now.int)
-    )
-      return invalid();
-    const now = Number(m.now.int);
-    if (!Number.isSafeInteger(now)) return invalid();
+    const now: unknown = decoded(m.now, r);
     let body: Uint8Array;
     if (record(i.body) && Object.keys(i.body).join(",") === "b64") {
       const decoded = decodeBase64Url(i.body.b64);
@@ -78,33 +70,25 @@ export const discoveryBody: Surface = async (m, r) => {
       limits,
     });
     if (!source.ok) return source;
-    if (i.kind === "cimd") {
-      const set = await Discovery.resolver.fromSnapshot(
-        source.value,
-        body,
-        now,
-        [["content-type", "application/json"]],
-      );
-      return set.ok
-        ? ok({
-            facts: {
-              keys: Object.values(set.value.keys)
-                .map((k) => k.thumbprint)
-                .sort(),
-            },
-          })
-        : set;
+    const headers = [["content-type", "application/json"]];
+    if (i.lookups !== undefined) {
+      const expiresAt: unknown = decoded(i.expires_at, r);
+      if (!Array.isArray(i.lookups) || typeof i.keyid !== 'string' || i.legacy !== false ||
+        typeof now !== 'number' || typeof expiresAt !== 'number' || expiresAt <= now) return invalid();
+      headers.push(['cache-control', `max-age=${expiresAt - now}`]);
     }
-    const parsed = await parseBody(body, source.value, now);
-    return parsed.ok
-      ? ok({
-          facts: {
-            keys: Object.values(parsed.value)
-              .map((k) => k.thumbprint)
-              .sort(),
-          },
-        })
-      : parsed;
+    const set = await Discovery.resolver.fromSnapshot(source.value, body, now, headers);
+    if (!set.ok) return set;
+    if (!Array.isArray(i.lookups)) {
+      return ok({facts: {keys: Object.values(set.value.keys).map(key => key.thumbprint).sort()}});
+    }
+    const found = [];
+    for (const clock of i.lookups) {
+      const result = await set.value.lookup(i.keyid, ['ed25519'], decoded(clock, r));
+      if (!result.ok && result.error.reason !== 'unknown_key') return result;
+      found.push(result.ok);
+    }
+    return ok({facts: {found}});
   } catch {
     return invalid();
   }

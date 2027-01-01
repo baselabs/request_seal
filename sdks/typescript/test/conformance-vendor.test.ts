@@ -9,6 +9,7 @@ import {spawnSync} from 'node:child_process';
 import {spawnWithEnvSync} from './support/child-env.ts';
 import {createHash} from 'node:crypto';
 import {runCorpus, canonicalJson, surfaceRegistry, matches, type CorpusCase, type CorpusReport} from '../tools/conformance/loader.ts';
+import {ELIXIR_ONLY_CASES, nodeHttpLimits} from '../tools/conformance/runtime-limits.ts';
 import {corpusRelease} from '../tools/conformance/release.ts';
 const prefix = Object.hasOwn(process.versions, 'deno') ? ['run', '--allow-read'] : Object.hasOwn(process.versions, 'bun') ? ['run'] : ['--experimental-strip-types', '--no-warnings'];
 async function copy(action: (root: string) => Promise<void>) {
@@ -24,14 +25,44 @@ async function rewrite(root: string, path: string, change: (v: any) => void) {
 test('vendored release inventory executes every supported item', {timeout: 90_000}, async () => {
   const report = await runCorpus('conformance');
   assert.equal(report.ok, true, canonicalJson(report));
-  assert.equal(report.listed, report.executed + report.not_applicable + report.runtime_limited);
-  assert.equal(report.cases, 171);
-  assert.equal(report.listed, 3062);
-  assert.equal(report.executed + report.runtime_limited, 3000);
-  assert.equal(report.not_applicable, 62);
+  assert.equal(report.listed, report.executed + report.not_applicable + report.runtime_limited + report.elixir_only);
+  assert.equal(report.cases, 531);
+  assert.equal(report.listed, 5760);
+  assert.equal(report.executed + report.runtime_limited + report.elixir_only, 5643);
+  assert.equal(report.not_applicable, 117);
+  assert.equal(report.elixir_only, 3);
+  const nodeOnly = process.versions.deno || process.versions.bun ? 16 : 0;
+  const bunItems = process.versions.bun === '1.3.14' && process.platform === 'darwin' && process.arch === 'arm64' ? 2 : 0;
+  assert.equal(report.runtime_limited, nodeOnly + bunItems);
   assert.deepEqual(Object.keys(report).sort(),
-    ['cases', 'executed', 'failures', 'known_positive_executed', 'listed', 'not_applicable', 'ok', 'runtime_limited']);
+    ['cases', 'elixir_only', 'executed', 'failures', 'known_positive_executed', 'listed', 'not_applicable', 'ok', 'runtime_limited']);
 });
+test('the published case exceptions are exact', async () => {
+  assert.deepEqual(Object.keys(ELIXIR_ONLY_CASES).sort(), [
+    'custody/purpose-family-mismatch', 'discovery/lookup-legacy-fetch-start', 'plug/uninspected-body',
+  ]);
+  const index = JSON.parse(await readFile('conformance/index.json', 'utf8'));
+  const policy: unknown = JSON.parse(await readFile('tools/conformance/runtime-limits.json', 'utf8'));
+  const plug = index.cases.filter((entry: {surface: string; id: string}) =>
+    entry.surface === 'plug.signed_path/v1' && !Object.hasOwn(ELIXIR_ONLY_CASES, entry.id));
+  assert.equal(plug.length, 16);
+  assert.deepEqual(nodeHttpLimits(policy), plug.map((entry: {id: string}) => entry.id).sort());
+});
+
+test('an Elixir-only case missing from the corpus fails explicitly', {timeout: 90_000}, async () => {
+  const id = 'discovery/lookup-legacy-fetch-start', file = `cases/${id}.json`;
+  await copy(async root => {
+    await rm(join(root, file));
+    await rewrite(root, 'index.json', index => {
+      index.cases = index.cases.filter((entry: {id: string}) => entry.id !== id);
+      index.files = index.files.filter((entry: {path: string}) => entry.path !== file);
+    });
+    const report = await runCorpus(root, {unpinned: true});
+    assert.deepEqual(report.failures, [{id, reason: 'missing_elixir_only_case'}]);
+    assert.equal(report.executed, 0);
+  });
+});
+
 // Remove a real execution adapter only in the owned copy; the live registry stays intact.
 async function cliWithoutProfile(): Promise<{status: number | null; report: CorpusReport}> {
   const root = await mkdtemp(resolve('test/.tmp-profile-missing-'));
@@ -257,10 +288,10 @@ for (const path of ['cases/jwe/aes_gcm_test.json', 'cases/jwe/rsa_oaep_2048_sha2
         c.not_applicable.int = String(Number(c.not_applicable.int) + 1);
       });
       const report = await runCorpus(root, {unpinned: true});
-      assert.equal(report.not_applicable, 63, canonicalJson(report));
+      assert.equal(report.not_applicable, 118, canonicalJson(report));
       assert.equal(report.ok, true, canonicalJson(report));
       // One newly excluded item leaves each registered Wycheproof batch format.
-      assert.equal(report.executed + report.runtime_limited, 2999);
+      assert.equal(report.executed + report.runtime_limited + report.elixir_only, 5642);
       assert.ok(report.failures.every(f => !['invalid_overrides', 'unexpected_item_shape', 'not_applicable_count'].includes(f.reason)));
     });
   });

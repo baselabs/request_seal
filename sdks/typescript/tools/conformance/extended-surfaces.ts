@@ -7,11 +7,11 @@ import { byteString, decodeBase64Url, encodeBase64Url } from '../../src/bytes.ts
 import { err, ok, type Result } from '../../src/result.ts';
 import { isRequestSealError, ruleId } from '../../src/errors/types.ts';
 import { canonicalJson, type CorpusCase, type Outcome, type Surface, type SurfaceResult } from './loader.ts';
-import { built, verifySurface } from './sign-surfaces.ts';
+import { built } from './sign-surfaces.ts';
 import { decoded, resolve } from './wire.ts';
 
 type Compare = (actual: Result<Outcome>) => boolean;
-type RepositorySurface = {run: Surface; expected: (manifest: CorpusCase) => Compare | undefined};
+type BenchmarkedSurface = {run: Surface; expected: (manifest: CorpusCase) => Compare | undefined};
 function exact(value: unknown, keys: string): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).sort().join(',') === keys;
 }
@@ -31,7 +31,7 @@ function bytes(value: Uint8Array | string): string {
 }
 const invalid = (): SurfaceResult => ({ok: false, loaderReason: 'invalid_manifest'});
 
-const fingerprint: RepositorySurface = {
+const fingerprint: BenchmarkedSurface = {
   expected(manifest) {
     if (manifest.class === 'rejection') return rejection(manifest, 'fingerprint/invalid_input');
     const {expected} = manifest;
@@ -46,7 +46,7 @@ const fingerprint: RepositorySurface = {
   },
 };
 
-const signatureBase: RepositorySurface = {
+const signatureBase: BenchmarkedSurface = {
   expected(manifest) {
     if (manifest.class === 'rejection') return rejection(manifest, 'signature_base/malformed', 'signature_base/limit');
     const {expected} = manifest;
@@ -70,7 +70,7 @@ const signatureBase: RepositorySurface = {
   },
 };
 
-const pair: RepositorySurface = {
+const pair: BenchmarkedSurface = {
   expected(manifest) {
     if (manifest.class === 'rejection') return rejection(manifest, 'replay/invalid_store');
     const {expected} = manifest;
@@ -194,23 +194,14 @@ const profileVerify = (name: Profile): Surface => async (manifest, resources) =>
   } catch (error) { return isRequestSealError(error) ? err(error) : invalid(); }
 };
 const profiles: readonly Profile[] = ["service", "authority", "authority-response"];
-const profileSurfaces: readonly (readonly [string, RepositorySurface])[] = profiles.flatMap(name => [
+const profileSurfaces: readonly (readonly [string, BenchmarkedSurface])[] = profiles.flatMap(name => [
   [`${name}.sign`, { run: profileSign(name), expected: profileExpected }] as const,
   [`${name}.verify`, { run: profileVerify(name), expected: profileExpected }] as const,
 ]);
 
-export const repositorySurfaces: ReadonlyMap<string, RepositorySurface> = new Map([
+export const extendedSurfaces: ReadonlyMap<string, BenchmarkedSurface> = new Map([
   ...profileSurfaces,
   ['fingerprint.digest/v1', fingerprint],
   ['signature_base.parse', signatureBase],
   ['replay.pair/v1', pair],
-  ['verify', {
-    run: verifySurface,
-    expected({class: classification, expected}) {
-      if (classification !== 'byte_exact' || !exact(expected, 'verification') ||
-          !exact(expected.verification, 'authorization,content,freshness,label,principal,profile,replay,signature') ||
-          !exact(expected.verification.signature, 'algorithm,covered,crypto,keyid,parameters')) return undefined;
-      return actual => actual.ok && 'verification' in actual.value && canonicalJson(actual.value.verification) === canonicalJson(expected.verification);
-    },
-  }],
 ]);

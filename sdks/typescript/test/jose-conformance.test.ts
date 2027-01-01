@@ -1,29 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  surfaceRegistry,
   runCorpus,
   canonicalJson,
 } from "../tools/conformance/loader.ts";
-import { itemRegistry } from "../tools/conformance/batch.ts";
 import { jweMembers, jwsMembers } from "./support/jose-policy.ts";
-test(
-  "JOSE registers each declared surface and batch format and executes the pinned corpus",
-  { timeout: 30000 },
-  async () => {
-    for (const name of [
-      "jws.sign",
-      "jws.verify",
-      "jwe.decrypt",
-      "nested.decrypt",
-    ])
-      assert.ok(surfaceRegistry().has(name), "registered " + name);
-    for (const name of ["wycheproof-aes-gcm/1", "wycheproof-rsa-oaep/1"])
-      assert.ok(itemRegistry().has(name), "registered " + name);
-    const r = await runCorpus("conformance");
-    assert.equal(r.ok, true, canonicalJson(r));
-  },
-);
 test("RFC 7520 compact, detached and JSON serialization classes follow the explicit policy", async (t) => {
   const { readFile } = await import("node:fs/promises");
   const { Custody, JWS, JWE, PublicKey, ok } = await import("../src/index.ts");

@@ -1,16 +1,20 @@
 import {profileSurface} from "./profile-surface.ts";
 import {webBotAuthSurface} from './web-bot-auth.ts';
 import {acceptSignatureSurface} from './accept-signature.ts';
-import {replaySurface} from './replay-surfaces.ts';
+import {replaySurface, replayCommitment, idempotencyFingerprint} from './replay-surfaces.ts';
 import {joseSurface} from './jose-surfaces.ts';
 import {signSurface,verifySurface,digestSurface} from './sign-surfaces.ts';
 import {cryptoVerify, keyImport} from './crypto-surfaces.ts';
 import {discoveryBody} from './discovery.ts';
-import {selectRuntimeLimits, classifyRuntimeResult} from './runtime-limits.ts';
+import {selectRuntimeLimits, classifyRuntimeResult, ELIXIR_ONLY_CASES, nodeHttpLimits} from './runtime-limits.ts';
 export {selectRuntimeLimits, classifyRuntimeResult} from './runtime-limits.ts';
 import {prepareBatch, itemRegistry, count, type BatchItem} from './batch.ts';
 import {wireSurface} from './wire.ts';
-import {repositorySurfaces} from './repository-surfaces.ts';
+import {extendedSurfaces} from './extended-surfaces.ts';
+import {extraJoseSurface} from './jose-v2.ts';
+import {custodySurface} from './custody-surfaces.ts';
+import {quorumSurface} from './quorum-surface.ts';
+import {recordCapture, recordReverify} from './record-surfaces.ts';
 import { readdir, readFile, lstat } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -30,7 +34,7 @@ export type Outcome = {fields: readonly (readonly [string,Uint8Array])[]} | {byt
 export type CorpusResources = {read: (path: string) => Result<Uint8Array>; reference: (value: unknown) => Result<JsonNode>};
 export type SurfaceResult = Result<Outcome> | {ok: false; loaderReason: 'invalid_manifest'};
 export type Surface = ((manifest: CorpusCase, resources: CorpusResources) => SurfaceResult | Promise<SurfaceResult>) & {readonly errorKinds?: readonly ErrorKind[]};
-export type CorpusReport = {ok: boolean; cases: number; listed: number; executed: number; not_applicable: number; runtime_limited: number; known_positive_executed: boolean; unlistedSurfaces?: Record<string, number>; failures: {id: string; reason: string; expected?: unknown; actual?: unknown}[]};
+export type CorpusReport = {ok: boolean; cases: number; listed: number; executed: number; not_applicable: number; runtime_limited: number; elixir_only: number; known_positive_executed: boolean; failures: {id: string; reason: string; expected?: unknown; actual?: unknown}[]};
 class LoaderFailure extends Error {}
 const loaderFailure = (reason: string): never => {throw new LoaderFailure(reason);};
 /** RFC 8785 ordering for the manifest's string/boolean/null and tagged-number model. */
@@ -163,6 +167,24 @@ export function surfaceRegistry(): ReadonlyMap<string, Surface> {
     ['digest.content', digestSurface, ['digest']], ['crypto.verify', cryptoVerify, ['crypto','custody']],
     ['key.import', keyImport, ['crypto','custody']], ['discovery.body', discoveryBody, ['discovery']],
     ...['jws.sign','jws.verify','jwe.decrypt','nested.decrypt'].map(name => [name, joseSurface(name), ['jose']] as [string, Surface, ErrorKind[]]),
+    ...['jose.decode_object/v1', 'jwe.protected/v1', 'jwe.decrypt_many/v1', 'jws.verify_detached/v1', 'jws.verify_quorum/v1',
+      'key_management.aes_kw/v1', 'key_management.agree/v1', 'key_management.ecdh_kdf/v1', 'hpke.derive_key_pair/v1', 'custody.derive/v1']
+      .map(name => [name, extraJoseSurface(name), ['jose', 'custody']] as [string, Surface, ErrorKind[]]),
+    ...['admission_commitment', 'mac', 'purpose', 'seed_check'].map(kind => {
+      const name = `custody.${kind}/v1`;
+      return [name, custodySurface(name), ['custody']] as [string, Surface, ErrorKind[]];
+    }),
+    ...[...extendedSurfaces].map(([name, {run}]) => {
+      const kind = name.startsWith('fingerprint.') ? 'fingerprint' : name.startsWith('replay.') ? 'replay'
+        : name.startsWith('signature_base.') ? 'signature_base' : 'core';
+      return [name, run, [kind]] as [string, Surface, ErrorKind[]];
+    }),
+    ['plug.signed_path/v1', async (m, r) => (await import('./signed-path.ts')).signedPath(m, r), ['adapter']],
+    ['quorum.verify/v1', quorumSurface, ['core']],
+    ['verification_record.capture/v1', recordCapture, ['core']],
+    ['verification_record.reverify/v1', recordReverify, ['verification_record']],
+    ['replay.commitment/v1', replayCommitment, ['core']],
+    ['idempotency.fingerprint/v1', idempotencyFingerprint, ['fingerprint']],
     ...['structured_fields.parse','structured_fields.serialize','message.validate','signature_base.build'].map(name =>
       [name, wireSurface(name), [name.split('.')[0] === 'message' ? 'message' : name.split('.')[0] as ErrorKind]] as [string, Surface, ErrorKind[]]),
   ];
@@ -186,14 +208,47 @@ function manifestValid(value: Record<string, unknown>): value is Record<string, 
     if (value.surface === 'sign' && Array.isArray(bytes)) return expected.length === 1 && bytes.every(pair => Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string' && record(pair[1]) && Object.keys(pair[1]).join(',') === 'b64' && typeof pair[1].b64 === 'string' && decodeBase64Url(pair[1].b64).ok);
     return expected.length === 1 && record(bytes) && Object.keys(bytes).join(',') === 'b64' && typeof bytes.b64 === 'string' && decodeBase64Url(bytes.b64).ok;
   }
-  if (value.class !== 'rejection') return expected.length === 1 && record(value.expected.verification) || value.expected.valid === true && expected.every(k => ['valid', 'payload', 'public'].includes(k)) || expected.length === 1 && Array.isArray(value.expected.keys) || expected.every(k => ['retain_until', 'row'].includes(k)) && record(value.expected.retain_until);
-  return expected.length === 1 && typeof value.expected.rule_id === 'string' && RULE_IDS.has(value.expected.rule_id);
+  if (value.class === 'rejection') return expected.length === 1 && typeof value.expected.rule_id === 'string' && RULE_IDS.has(value.expected.rule_id);
+  if (extendedSurfaces.has(value.surface)) return true;
+  if (expected.length === 1 && record(value.expected.verification) ||
+    value.expected.valid === true && expected.every(k => ['valid', 'payload', 'public'].includes(k)) ||
+    expected.length === 1 && Array.isArray(value.expected.keys) ||
+    expected.every(k => ['retain_until', 'row'].includes(k)) && record(value.expected.retain_until)) return true;
+  return outcomeFields[value.surface]?.includes(expected.sort().join()) === true;
 }
+// Keep the projections closed per surface. The comparator checks every member of the result.
+const outcomeFields: Readonly<Record<string, readonly string[]>> = {
+  'custody.admission_commitment/v1': ['commitment'],
+  'custody.derive/v1': ['public_key', 'tag', 'wrapped'],
+  'custody.mac/v1': ['tag'],
+  'custody.purpose/v1': ['signature'],
+  'custody.seed_check/v1': ['thumbprint'],
+  'discovery.body': ['found'],
+  'hpke.derive_key_pair/v1': ['pk,sk'],
+  'idempotency.fingerprint/v1': ['fingerprint'],
+  'jose.decode_object/v1': ['object'],
+  'jwe.decrypt_many/v1': ['results'],
+  'jwe.protected/v1': ['accepted'],
+  'jws.verify_quorum/v1': ['payload,signer_thumbprints'],
+  'key_management.agree/v1': ['cek,encrypted_key,epk'],
+  'key_management.aes_kw/v1': ['key_data', 'wrapped'],
+  'key_management.ecdh_kdf/v1': ['output'],
+  'plug.signed_path/v1': ['tenant'],
+  'quorum.verify/v1': [
+    'commitment,count,nonqualifying,qualifying,retain_until,retry_rule_id,slots',
+    'commitment,count,nonqualifying,qualifying,retain_until,slots',
+    'count,nonqualifying,qualifying,replay,retry,slots',
+    'count,nonqualifying,qualifying,replay,slots',
+  ],
+  'replay.commitment/v1': ['commitment'],
+};
 function rejectionKinds(registry: ReadonlyMap<string, Surface>): ReadonlyMap<string, readonly ErrorKind[]> {
   return new Map([...registry].map(([name, surface]) => [name, surface.errorKinds ?? []]));
 }
 const defaultRejectionKinds = rejectionKinds(surfaceRegistry());
 export function matches(manifest: CorpusCase, result: Result<Outcome>, kindsBySurface = defaultRejectionKinds): boolean {
+  const extended = extendedSurfaces.get(manifest.surface);
+  if (extended) return extended.expected(manifest)?.(result) ?? false;
   if (manifest.class === 'rejection') {
     const kinds = kindsBySurface.get(manifest.surface);
     return !result.ok && !!kinds && kinds.includes(result.error.kind) && ruleId(result.error) === manifest.expected.rule_id;
@@ -211,41 +266,25 @@ export function matches(manifest: CorpusCase, result: Result<Outcome>, kindsBySu
 function batchManifestValid(m: Record<string, unknown>): boolean {
   return m.format === 'request-seal-conformance-batch/1' && m.class === 'mixed' && typeof m.id === 'string' && typeof m.surface === 'string' && record(m.source) && ['document','section','url'].every(k => typeof (m.source as Record<string, unknown>)[k] === 'string' && (m.source as Record<string, unknown>)[k] !== '') && (m.evidence_class === 'published_vector' || m.evidence_class === 'reviewed_derivation' && typeof m.derivation === 'string' && m.derivation.trim() !== '') && Object.keys(m).every(k => ['format','id','surface','class','evidence_class','source','batch','pins','overrides','derivation','positive'].includes(k));
 }
-type RepositoryMode = Readonly<{indexSha256: string; surfaces: readonly string[]}>;
-type CorpusOptions = {unpinned?: boolean; smoke?: boolean; registry?: ReadonlyMap<string, Surface>; repository?: RepositoryMode};
-function repositoryMode(input: unknown): RepositoryMode | undefined {
-  const r = snapshotOptions(input, ['indexSha256', 'surfaces']);
-  if (!r.ok) return undefined;
-  const {indexSha256, surfaces} = r.value;
-  if (typeof indexSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(indexSha256) || !Array.isArray(surfaces) || surfaces.length === 0) return undefined;
-  const names: unknown[] = [...surfaces];
-  if (!names.every((name): name is string => typeof name === 'string' && name.length > 0) || new Set(names).size !== names.length) return undefined;
-  return {indexSha256, surfaces: names};
-}
-function caseLayout(id: string, surface: string, path: string, repository: boolean): boolean {
-  if (!repository) return /^[a-z_]+\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(id);
-  const [folder, name, ...rest] = id.split('/');
-  return rest.length === 0 && !!name && folder === surface.split('.', 1)[0] && path === `cases/${id}.json`;
+type CorpusOptions = {unpinned?: boolean; smoke?: boolean; registry?: ReadonlyMap<string, Surface>};
+function caseLayout(id: string): boolean {
+  return /^[a-z_]+(?:-[a-z_]+)*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(id);
 }
 export async function runCorpus(folder: string, options: CorpusOptions = {}): Promise<CorpusReport> {
-  const report: CorpusReport = {ok: false, cases: 0, listed: 0, executed: 0, not_applicable: 0, runtime_limited: 0, known_positive_executed: false, failures: []};
+  const report: CorpusReport = {ok: false, cases: 0, listed: 0, executed: 0, not_applicable: 0, runtime_limited: 0, elixir_only: 0, known_positive_executed: false, failures: []};
   const failure = (id: string, reason: string) => report.failures.push({id, reason});
   try {
-    const snapshot = snapshotOptions(options, ['unpinned', 'smoke', 'registry', 'repository']);
+    const snapshot = snapshotOptions(options, ['unpinned', 'smoke', 'registry']);
     if (!snapshot.ok) { failure('index', 'invalid_options'); return report; }
     const attrs = snapshot.value;
-    const repository = Object.hasOwn(attrs, 'repository') ? repositoryMode(attrs.repository) : undefined;
-    if (Object.hasOwn(attrs, 'repository') && (!repository || Object.hasOwn(attrs, 'smoke') || Object.hasOwn(attrs, 'unpinned') || Object.hasOwn(attrs, 'registry'))) {
-      failure('index', 'invalid_options'); return report;
-    }
     for (const key of ['unpinned', 'smoke'] as const) if (Object.hasOwn(attrs, key) && typeof attrs[key] !== 'boolean') { failure('index', 'invalid_options'); return report; }
     if (Object.hasOwn(attrs, 'registry') && (!attrs.registry || typeof (attrs.registry as ReadonlyMap<string, Surface>).get !== 'function')) { failure('index', 'invalid_options'); return report; }
     const root = resolve(folder), rawIndex = await boundedRead(join(root, 'index.json'), DIGEST_MAX_BYTES);
-    const pin = repository?.indexSha256 ?? (attrs.smoke ? SMOKE_INDEX_SHA256 : CORPUS_PIN.indexSha256);
+    const pin = attrs.smoke ? SMOKE_INDEX_SHA256 : CORPUS_PIN.indexSha256;
     if ((attrs.smoke || !attrs.unpinned) && await hash(rawIndex) !== pin) { failure('index', 'index_pin_mismatch'); return report; }
     const index = parse(rawIndex, DIGEST_MAX_BYTES);
     if (index.format !== 'request-seal-conformance-corpus-index/1' || typeof index.elixir_release !== 'string' || !Array.isArray(index.files) || !Array.isArray(index.cases) || typeof index.known_positive !== 'string' || !index.known_positive || !index.cases.length) {failure('index', 'invalid_index'); return report;}
-    if (!repository && !attrs.smoke && !attrs.unpinned && index.elixir_release !== corpusRelease(CORPUS_PIN.tag)) {failure('index', 'release_pin_mismatch'); return report;}
+    if (!attrs.smoke && !attrs.unpinned && index.elixir_release !== corpusRelease(CORPUS_PIN.tag)) {failure('index', 'release_pin_mismatch'); return report;}
     report.cases = index.cases.length;
     const files = new Map<string, Uint8Array>(); let previous = ''; const folded = new Set<string>();
     for (const file of index.files) {
@@ -263,42 +302,20 @@ export async function runCorpus(folder: string, options: CorpusOptions = {}): Pr
     const used = new Set<string>(), manifests = new Set<string>(), foldedManifests = new Set<string>();
     const registry = (attrs.registry as ReadonlyMap<string, Surface> | undefined) ?? surfaceRegistry(), resources = resourcesFor(files), formats = itemRegistry();
     const kindsBySurface = rejectionKinds(registry);
-    const included = new Map<string, number>(repository?.surfaces.map(name => [name, 0]));
-    const unlisted = new Map<string, number>();
-    const catalog = new Map<string, Record<string, any>>();
-    const ready: {entry: Record<string, any>; manifest: Record<string, any>; items?: BatchItem[]; run?: Surface; compare?: (result: Result<Outcome>) => boolean}[] = [];
+    const ready: {entry: Record<string, any>; manifest: Record<string, any>; items?: BatchItem[]}[] = [];
     for (const entry of index.cases) {
-      if (!record(entry) || Object.keys(entry).sort().join(',') !== (entry.class === 'mixed' ? 'class,count,id,manifest,not_applicable,surface' : 'class,id,manifest,surface') || typeof entry.id !== 'string' || !safePath(entry.manifest) || !entry.manifest.startsWith('cases/') || typeof entry.surface !== 'string' || !caseLayout(entry.id, entry.surface, entry.manifest, !!repository) || !(classValid(entry.class) || entry.class === 'mixed') || used.has(entry.id) || foldedManifests.has(entry.manifest.toLowerCase())) {failure('index', 'invalid_or_duplicate_case'); return report;}
+      if (!record(entry) || Object.keys(entry).sort().join(',') !== (entry.class === 'mixed' ? 'class,count,id,manifest,not_applicable,surface' : 'class,id,manifest,surface') || typeof entry.id !== 'string' || !safePath(entry.manifest) || !entry.manifest.startsWith('cases/') || typeof entry.surface !== 'string' || !caseLayout(entry.id) || !(classValid(entry.class) || entry.class === 'mixed') || used.has(entry.id) || foldedManifests.has(entry.manifest.toLowerCase())) {failure('index', 'invalid_or_duplicate_case'); return report;}
       used.add(entry.id); manifests.add(entry.manifest); foldedManifests.add(entry.manifest.toLowerCase());
       const raw = files.get(entry.manifest);
       if (!raw) {failure(entry.id, 'unlisted_manifest'); continue;}
       let m: Record<string, any>;
       try {m = parse(raw, DISCOVERY_MAX_BYTES);} catch {failure(entry.id, 'invalid_manifest'); continue;}
-      if (repository) {
-        if (m.id !== entry.id || m.surface !== entry.surface || m.class !== entry.class ||
-            m.format !== (entry.class === 'mixed' ? 'request-seal-conformance-batch/1' : 'request-seal-conformance-case/1')) {
-          failure(entry.id, 'invalid_manifest'); continue;
-        }
-        catalog.set(entry.id, m);
-        const count = included.get(entry.surface);
-        if (count !== undefined) included.set(entry.surface, count + 1);
-        if (count === undefined && entry.id !== index.known_positive) {
-          unlisted.set(entry.surface, (unlisted.get(entry.surface) ?? 0) + 1);
-          continue;
-        }
-        const runner = repositorySurfaces.get(entry.surface);
-        if (!runner) {failure(entry.id, 'unsupported_surface'); continue;}
-        if (!record(m.inputs) || !record(m.expected) || !referencesValid(m, resources)) {failure(entry.id, 'invalid_manifest'); continue;}
-        const compare = runner.expected(m as CorpusCase);
-        if (!compare) {failure(entry.id, 'invalid_expected'); continue;}
-        report.listed++;
-        ready.push({entry, manifest: m, run: runner.run, compare});
-        continue;
-      }
       if (!(entry.class === 'mixed' ? batchManifestValid(m) : manifestValid(m)) || m.id !== entry.id || m.surface !== entry.surface || m.class !== entry.class) {failure(entry.id, 'invalid_manifest'); continue;}
       if (m.keys?.some((k: Record<string, any>) => !files.has(k.file) || k.public !== undefined && !files.has(k.public))) {failure(entry.id, 'unlisted_key'); continue;}
       if (!referencesValid(m, resources)) {failure(entry.id, 'invalid_source_reference'); continue;}
       if (!registry.has(entry.surface)) {failure(entry.id, 'unsupported_surface'); continue;}
+      const extended = extendedSurfaces.get(entry.surface);
+      if (extended && !extended.expected(m as CorpusCase)) {failure(entry.id, 'invalid_expected'); continue;}
       if (entry.class === 'mixed') {
         const batch = prepareBatch(m, resources);
         if ('reason' in batch) {failure(entry.id, batch.reason); continue;}
@@ -307,22 +324,34 @@ export async function runCorpus(folder: string, options: CorpusOptions = {}): Pr
         ready.push({entry, manifest: m, items: batch.items});
       } else {report.listed++; ready.push({entry, manifest: m});}
     }
-    if (repository) {
-      report.unlistedSurfaces = Object.fromEntries(unlisted);
-      for (const [name, count] of included) if (!count) failure(name, 'empty_surface');
-    }
     if ([...files.keys()].some(path => path.startsWith('cases/') && !manifests.has(path))) failure('index', 'unconsumed_manifest');
     const byId = new Map(ready.map(r => [r.entry.id, r]));
-    for (const {entry, manifest: m} of ready) if (Object.hasOwn(m, 'positive') && (typeof m.positive !== 'string' || m.positive === entry.id || !(repository ? catalog : byId).has(m.positive) || m.evidence_class !== 'reviewed_derivation')) failure(entry.id, 'invalid_positive_reference');
+    for (const {entry, manifest: m} of ready) if (Object.hasOwn(m, 'positive') && (typeof m.positive !== 'string' || m.positive === entry.id || !byId.has(m.positive) || m.evidence_class !== 'reviewed_derivation')) failure(entry.id, 'invalid_positive_reference');
     if (!['byte_exact', 'verify_only'].includes(byId.get(index.known_positive)?.manifest.class)) failure('index', 'invalid_known_positive');
     if (report.failures.length) return report;
-    const limits = repository ? [] : selectRuntimeLimits(JSON.parse(new TextDecoder().decode(await boundedRead(fileURLToPath(new URL('./runtime-limits.json', import.meta.url)), DIGEST_MAX_BYTES))), process.versions);
-    for (const {entry, manifest: m, items, run, compare} of ready) {
-      const surface = run ?? registry.get(entry.surface), format = items ? m.batch.item_format as string : undefined;
+    const runtimeTable: unknown = JSON.parse(new TextDecoder().decode(await boundedRead(fileURLToPath(new URL('./runtime-limits.json', import.meta.url)), DIGEST_MAX_BYTES)));
+    const limits = selectRuntimeLimits(runtimeTable, process.versions);
+    const nodeOnly = new Set(nodeHttpLimits(runtimeTable));
+    const unavailable = !!(process.versions.deno || process.versions.bun);
+    if (index.elixir_release === corpusRelease(CORPUS_PIN.tag)) {
+      for (const id of Object.keys(ELIXIR_ONLY_CASES)) if (!byId.has(id)) failure(id, 'missing_elixir_only_case');
+      for (const id of nodeOnly) if (byId.get(id)?.entry.surface !== 'plug.signed_path/v1') failure(id, 'stale_runtime_limitation');
+    }
+    for (const {entry} of ready) {
+      if (entry.surface === 'plug.signed_path/v1' && !nodeOnly.has(entry.id) && !Object.hasOwn(ELIXIR_ONLY_CASES, entry.id))
+        failure(entry.id, 'missing_runtime_limitation');
+    }
+    if (report.failures.length) return report;
+    for (const {entry, manifest: m, items} of ready) {
+      const surface = registry.get(entry.surface), format = items ? m.batch.item_format as string : undefined;
       const runner = format ? formats.get(format) : undefined;
       if (!surface) {failure(entry.id, 'unsupported_surface'); continue;}
       if (items && !runner) {failure(entry.id, 'unsupported_item_format'); continue;}
-      if (items) {
+      if (Object.hasOwn(ELIXIR_ONLY_CASES, entry.id)) {
+        report.elixir_only++;
+      } else if (unavailable && nodeOnly.has(entry.id)) {
+        report.runtime_limited++;
+      } else if (items) {
         let successful = true;
         const itemLimits = limits.filter(limit => limit.id === entry.id);
         for (const limit of itemLimits) for (const id of limit.items) if (!items.some(item => item.id === String(id) && !item.notApplicable)) failure(`${entry.id}/${id}`, 'stale_runtime_limitation');
@@ -341,12 +370,12 @@ export async function runCorpus(folder: string, options: CorpusOptions = {}): Pr
         const result = await surface!(m as CorpusCase, resources);
         if (!result.ok && 'loaderReason' in result) {failure(entry.id, result.loaderReason); continue;}
         report.executed++;
-        const match = compare ? compare(result) : matches(m as CorpusCase, result, kindsBySurface);
+        const match = matches(m as CorpusCase, result, kindsBySurface);
         if (entry.id === index.known_positive && m.class !== 'rejection' && result.ok && match) report.known_positive_executed = true;
         if (!match) report.failures.push({id: entry.id, reason: 'outcome_mismatch', expected: m.expected, actual: result.ok ? ('bytes' in result.value ? {bytes: {b64: encodeBase64Url(result.value.bytes)}} : result.value) : {rule_id: ruleId(result.error)}});
       }
     }
-    if (report.executed + report.not_applicable + report.runtime_limited !== report.listed) failure('index', 'execution_count_mismatch');
+    if (report.executed + report.not_applicable + report.runtime_limited + report.elixir_only !== report.listed) failure('index', 'execution_count_mismatch');
     if (!report.known_positive_executed) failure('index', 'known_positive_not_executed');
     report.ok = report.failures.length === 0;
   } catch (e) {failure('index', e instanceof LoaderFailure ? e.message : 'invalid_or_unavailable_corpus');}

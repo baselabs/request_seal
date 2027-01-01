@@ -13,6 +13,8 @@ import {
   decodeBase64,
   createMemoryStore,
   createKeyHandle,
+  DenySet,
+  encodeBase64Url,
   type KeyHandle,
   type SigningAlgorithm,
   type Context,
@@ -20,6 +22,8 @@ import {
 } from "../../src/index.ts";
 import { coreError, isRequestSealError } from "../../src/errors/types.ts";
 import { serializeVerification } from "../../src/verification.ts";
+import { importRecordKey } from '../../src/public_key.ts';
+import { publicSpki } from '../../src/custody/der.ts';
 import type {
   Surface,
   SurfaceResult,
@@ -121,6 +125,7 @@ async function key(
 export const signSurface: Surface = async (m, r) => {
   let handle: KeyHandle | undefined;
   let verificationHandle: KeyHandle | undefined;
+  let faultyHandle: KeyHandle | undefined;
   try {
     if (
       !Object.keys(m.inputs).every((k) =>
@@ -151,18 +156,24 @@ export const signSurface: Surface = async (m, r) => {
       opts.clock = () => now;
     }
     if (m.nonce !== undefined) opts.nonce = decoded(m.nonce, r);
-    const signer =
-      m.inputs.signer === "raise"
-        ? (_algorithm: unknown, _base: unknown) => {
-            throw new Error("Signer fault");
-          }
-        : Object.hasOwn(s, "components")
+    if (m.inputs.signer === "raise") {
+      const inner = handle;
+      faultyHandle = value(createKeyHandle(s.algorithm, {
+        sign: async () => {throw new Error('Signing custody fault');},
+        verify: (algorithm, signature, data, context, request) => inner.verify(algorithm, signature, data, context, request),
+        publicKey: context => inner.publicKey(context),
+        identity: context => inner.identity(context),
+        unwrap: (algorithm, wrapped, context, options) => inner.unwrap(algorithm, wrapped, context, options),
+        release: async () => ok(true as const),
+      }));
+    }
+    const signer = faultyHandle ?? (Object.hasOwn(s, "components")
           ? handle
           : (
               algorithm: SigningAlgorithm,
               base: Uint8Array,
               ...[context]: [Context]
-            ) => handle!.sign(algorithm, base, context);
+            ) => handle!.sign(algorithm, base, context));
     const signed = await sign(input.value, s, signer, opts);
     if (!signed.ok) return signed;
     if (m.class === "verify_only") {
@@ -192,6 +203,7 @@ export const signSurface: Surface = async (m, r) => {
     return isRequestSealError(e) ? err(e) : invalid();
   } finally {
     if (verificationHandle) await verificationHandle.release();
+    if (faultyHandle) await faultyHandle.release();
     if (handle) await handle.release();
   }
 };
@@ -204,6 +216,11 @@ export async function manifestPolicy(
   if (!p || typeof p !== "object")
     return err(coreError("invalid_policy", "input"));
   const resolver = p.keyResolver;
+  if (Object.hasOwn(p, 'deny')) {
+    const deny = DenySet.create(p.deny);
+    if (!deny.ok) return deny;
+    p.deny = deny.value;
+  }
   if (resolver?.behavior === "raise") {
     const fault = async (): Promise<never> => {
       throw new Error("Verifier fault");
@@ -221,13 +238,23 @@ export async function manifestPolicy(
     p.keyResolver = async () =>
       ok({ algorithm: "ed25519", key: faulty.value });
   }
+  else if (resolver?.behavior === 'unknown') p.keyResolver = () => ({ok: false});
   else {
-    const imported = await key(m, r, resolver?.key, false);
+    let imported = await key(m, r, resolver?.key, false);
     if (!imported.ok) return imported;
+    if (resolver?.pss_only === true && imported.value instanceof PublicKey) {
+      // The corpus supplies a normal RFC 9421 RSA key. Construct its PSS-only SPKI
+      // with the restrictions from the resolver, independently of the expected record.
+      const der = publicSpki(value(imported.value.jwk()), true);
+      if (!der.ok) return der;
+      imported = await importRecordKey({spki: encodeBase64Url(der.value), ...resolver.restrictions});
+      if (!imported.ok) return imported;
+    }
+    const resolved = imported.value;
     if (resolver.key === "hmac-sha256")
-      handles.push(imported.value as KeyHandle);
+      handles.push(resolved as KeyHandle);
     p.keyResolver = async () =>
-      ok({ algorithm: resolver.key, key: imported.value });
+      ok({ algorithm: resolver.key, key: resolved });
   }
   if (typeof p.freshness === "object" && p.freshness) {
     const now = decoded(m.now, r);

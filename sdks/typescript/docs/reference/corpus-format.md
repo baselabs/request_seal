@@ -180,7 +180,7 @@ empty content. Transport declarations default to unknown, with declared evidence
 
 ## Released batch inventory
 
-The pinned `v1.0.0` corpus uses `request-seal-conformance-batch/1` with
+The pinned `v2.0.0` corpus uses `request-seal-conformance-batch/1` with
 `class: "mixed"`, source identity, evidence class, and `batch` containing
 `file`, `item_format`, `count: {int}`, and `not_applicable: {int}`. The index
 repeats both counts. The loader enumerates the source independently, verifies
@@ -193,8 +193,7 @@ Each HTTPWG `can_fail` item requires exactly one `pins` entry with `outcome`
 (accept or reject) and a clause-based `reason`; other items cannot have pins.
 Released batches use their manifest pins, independently of the smoke fixture
 pin table. `overrides` names existing upstream items by name or decimal tcId.
-Only `wycheproof-aes-gcm/1`, `wycheproof-rsa-oaep/1`,
-`wycheproof-ed25519/1`, and `wycheproof-ecdsa/1` support overrides.
+Registered Wycheproof formats support overrides.
 An override is a declared pin with a cited clause and may replace any published
 verdict: valid, invalid, or acceptable. A manifest carrying `overrides`, even an
 empty object, fails loading with `unsupported_overrides` on
@@ -204,11 +203,17 @@ Rejection overrides contain outcome, rule_id, and clause. Not-applicable
 overrides contain outcome and reason; their independently counted total must
 match the declared count. Every other item retains its upstream verdict.
 
-The inventory understands Wycheproof group/test layouts for AES-GCM, RSA-OAEP,
-Ed25519, and ECDSA. An unfamiliar item format rejects with `unsupported_item_format`; a malformed
-source for a registered format rejects with `unexpected_item_shape`.
-Ed25519 and ECDSA execute on `crypto.verify`; AES-GCM and RSA-OAEP execute through the `jwe.decrypt` batch adapters. The RSA-OAEP adapter uses the unwrap of local custody with a readable target key, because its published plaintexts are not content keys. All four JOSE single-case surfaces are registered. The repository's `/v1` JOSE, key-management, key-derivation, and batch-decryption cases run in `test/jose-corpus.test.ts`, which also counts them. Counts and override references are validated before execution.
-See the [published format contract](https://github.com/baselabs/request_seal/blob/v1.0.0/docs/reference/corpus-format.md)
+The inventory understands Wycheproof group/test layouts for Ed25519, ECDSA,
+AES-GCM, RSA-OAEP, AES-KW, ECDH, and X25519. It also reads the RFC 7520 GCMKW,
+RFC 7748 X25519, and RFC 8037 ephemeral-key cases. An unfamiliar item format
+rejects with `unsupported_item_format`. A malformed source for a registered
+format rejects with `unexpected_item_shape`.
+
+The corpus command runs JOSE, key management, derivation, and batch decryption
+alongside the other surfaces. Raw wrapped-key and recovered-byte vectors use
+the library's key-management operations with readable targets. The adapters
+validate counts and override references before execution.
+See the [published format contract](https://github.com/baselabs/request_seal/blob/baselabs_request_seal-v2.0.0/docs/reference/corpus-format.md)
 for the complete surface and batch semantics.
 
 Message validation constructs the message and appended fields first, then applies
@@ -265,22 +270,33 @@ that agrees with the corpus fails as `stale_runtime_limitation`; a different
 observed outcome or an unlisted divergence fails as `outcome_mismatch`. A listed
 item removed or made not applicable also fails as stale. The CLI and crypto tests
 use this same policy. The complete tie-out is
-`executed + not_applicable + runtime_limited == listed`. A runtime-limited item cannot establish the known positive.
+`executed + not_applicable + runtime_limited + elixir_only == listed`.
+The Elixir 2.0.0 index contains 531 cases and 36 batches. It lists 5,760
+outcomes, including 117 inapplicable batch items.
 
-The designated `known_positive` must execute successfully. An unsupported or
-runtime-limited case cannot establish it. Development and release verification
+On Node, the signed-path cases use real HTTP requests through the adapter.
+Deno and Bun report the 16 executable Node adapter cases as `runtime_limited`.
+`runtime-limits.json` lists those case IDs. Three Elixir-only cases have their
+own count in every report:
+
+- `custody/purpose-family-mismatch` edits a handle's operation family.
+- `plug/uninspected-body` retains a body that Plug has yet to parse.
+- `discovery/lookup-legacy-fetch-start` loads a snapshot without `not_before`.
+
+The designated `known_positive` must execute successfully. An unsupported, runtime-limited, or
+Elixir-only case cannot establish it. Development and release verification
 run the same complete inventory and reject every execution disagreement.
 
 `vendor-corpus <tag>` verifies the release assets and pin without writing the
-working tree. `--update-pin` replaces the corpus only when the declared pin moves;
+working tree. The tag `baselabs_request_seal-v2.0.0` identifies the corpus whose
+index has `elixir_release` set to `v2.0.0`. `--update-pin` replaces the corpus only when the declared pin moves;
 repeating it for the current pin preserves directory identity and source bytes.
 
 Version-pinned `test_file/<filename>` entries in `runtime-limits.json` record native runtime limits for the Node discovery transport. Both files still enter each globbed lane; the matching runtime skips their transport checks and runs a separate real TLS probe that fails if the declared refusal becomes stale. These entries do not change corpus item counts or verdicts.
 
-## Bounded Authority repository surfaces
+## Bounded Authority surfaces
 
-Repository mode runs the six `service`, `authority`, and `authority-response`
+The corpus command runs the six `service`, `authority`, and `authority-response`
 sign and verify surfaces. Signing cases compare every appended field name and byte.
 Verification cases compare the full facts, including snake-case response provenance,
 tagged response status and unsupported-digest count, and the boolean grant flag.
-The repository projects those facts separately from the vendored corpus.

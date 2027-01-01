@@ -4,6 +4,7 @@
 
 ### Added
 
+- Run the 531-case Elixir 2.0.0 corpus with one conformance command. The report counts Elixir-only cases and runtime limitations separately from executed outcomes.
 - Sign and verify Bounded Authority management requests, decision requests, and request-bound decision responses. The Node adapter admits either request profile with replay keys and retention shared with RequestSeal for Elixir. Use `VerifiedRequest.message` to link a response. [Bounded Authority guide](docs/guides/bounded-authority.md)
 - Bind a verified Node request to the tenant in its signed path with `PathScope.create` and `scopeRequest`. Read the binding or refusal with `requestScope`. [Node HTTP guide](docs/guides/node-http.md#bind-the-tenant-from-the-signed-path)
 
