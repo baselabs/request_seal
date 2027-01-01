@@ -4,6 +4,8 @@
     "src/index.ts",
     "src/node_hasher.ts",
     "src/replay/postgres.ts",
+    "src/idempotency/postgres.ts",
+    "src/journal/postgres.ts",
     "src/discovery/node.ts",
     "src/adapters/node-http/index.ts",
     "src/adapters/fetch/index.ts",

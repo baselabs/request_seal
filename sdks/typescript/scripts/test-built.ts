@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 export async function testBuilt(): Promise<void> {
   const folder = await mkdtemp(join(tmpdir(), 'request-seal-built-tests-'));
   try {
-    const files = ['errors', 'bytes', 'json', 'numbers', 'context', 'brand', 'discovery', 'discovery-cache', 'discovery-proof', 'discovery-gzip', 'discovery-node', 'web-bot-auth-policy', 'web-bot-auth', 'web-bot-auth-replay', 'web-bot-auth-discovery'];
+    const files = ['errors', 'bytes', 'json', 'numbers', 'context', 'brand', 'discovery', 'discovery-cache', 'discovery-proof', 'discovery-gzip', 'discovery-node', 'web-bot-auth-policy', 'web-bot-auth', 'web-bot-auth-replay', 'web-bot-auth-discovery', 'idempotency', 'journal'];
     const tests: string[] = [];
     // Helpers that construct branded values must use the same emitted module
     // graph as the copied tests, never a second source-module brand registry.

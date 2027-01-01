@@ -43,6 +43,11 @@ export {KeyManagement, type KeyManagementHandle, isKeyManagementHandle, type Wra
 export {Nested,isNestedResult,type NestedResult} from './jose/nested.ts';
 export {Claim, Replay, createClaim, isReplayClaim, isReplayReceipt, isReplayPending, createReplayStore, isReplayStore} from './replay/index.ts';
 export {createMemoryStore} from './replay/memory.ts';
+export {Idempotency, createIdempotencyMemoryStore, isIdempotencyRecord, isIdempotencyReservation} from './idempotency/index.ts';
+export type {IdempotencyAdmission, IdempotencyRecord, IdempotencyReservation, IdempotencyReserveResult, IdempotencyStore, StoredResponse} from './idempotency/index.ts';
+export {Journal, createJournalMemoryStore, isJournalEntry} from './journal/index.ts';
+export type {JournalAttempt, JournalEntry, JournalKey, JournalOutcome, JournalReference, JournalSigner, JournalStore} from './journal/index.ts';
+export type {StoreFailure, StoreResult} from './store-port.ts';
 export {Fingerprint} from './fingerprint.ts';
 export type {FingerprintHasher, FingerprintHashSession, FingerprintState} from './fingerprint.ts';
 export {Telemetry, type TelemetryEvent, type TelemetryEventName, type TelemetryHandle, type TelemetryOutcome, type TelemetrySubscriber} from './telemetry.ts';

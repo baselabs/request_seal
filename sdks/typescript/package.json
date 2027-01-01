@@ -32,6 +32,14 @@
       "types": "./dist/replay/postgres.d.ts",
       "default": "./dist/replay/postgres.js"
     },
+    "./idempotency-postgres": {
+      "types": "./dist/idempotency/postgres.d.ts",
+      "default": "./dist/idempotency/postgres.js"
+    },
+    "./journal-postgres": {
+      "types": "./dist/journal/postgres.d.ts",
+      "default": "./dist/journal/postgres.js"
+    },
     "./discovery-node": {
       "types": "./dist/discovery/node.d.ts",
       "node": "./dist/discovery/node.js",

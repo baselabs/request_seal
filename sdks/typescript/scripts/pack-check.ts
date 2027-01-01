@@ -103,6 +103,14 @@ if (result.ok) { const s: DiscoverySource = result.value; void s; }
       assert.ok(schema.value.includes("INSERT INTO \\"t\\" VALUES (''::bytea, ''::bytea, -1)"));
       assert.equal(cutoffDdl('t', 30).ok, true);
       console.log('PASS packed @request-seal/core/replay-postgres: createStore import and cutoff DDL');
+      const responses = await import('@request-seal/core/idempotency-postgres');
+      assert.equal(responses.createStore({query: async () => ({rowCount: 0, rows: []}), table: 'responses'}).ok, true);
+      assert.equal(responses.ddl('responses').ok, true); assert.equal(responses.ddlIndex('responses').ok, true);
+      console.log('PASS packed @request-seal/core/idempotency-postgres: createStore and DDL');
+      const journal = await import('@request-seal/core/journal-postgres');
+      assert.equal(journal.createStore({query: async () => ({rowCount: 0, rows: []}), table: 'sends'}).ok, true);
+      assert.equal(journal.ddl('sends').ok, true); assert.equal(journal.ddlIndex('sends').ok, true);
+      console.log('PASS packed @request-seal/core/journal-postgres: createStore and DDL');
       async function probe() {
         const {createNodeHasher, createNodeFingerprintHasher} = await import('@request-seal/core/node-hasher');
         const hasher = createNodeHasher(); assert.equal(hasher.ok, true);
