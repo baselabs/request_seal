@@ -189,11 +189,14 @@ Callers who need the full facts call `serializeVerification()`.
 Generic success records `principal: "unattributed"` and
 `authorization: "not_evaluated"`; callers decide authorization.
 
-`Verification.profile` identifies RFC 9421, Web Bot Auth, a built-in Bounded Authority
-profile, or the extension stamp selected by `Profile.verifyLabel`. Check
-`principal` for `"unattributed"`, then narrow the `kind` discriminator. Web Bot Auth
-uses `"agent"` or `"key"`. A [Bounded Authority principal](profiles.md#bounded-authority)
-has a kind tuple and a trusted resolver value.
+`Verification.profile` and `Verification.principal` are unions: the profile is
+`rfc9421`, the `web_bot_auth` profile, a built-in Bounded Authority profile, or
+extension stamps selected through `Profile.verifyLabel`. The principal is
+`"unattributed"`, an agent principal, a held-key principal, or a
+[Bounded Authority principal](profiles.md#bounded-authority).
+Generic callers narrow `principal` before use, checking for `"unattributed"`
+and then the `kind` discriminator: `"agent"` or `"key"` for Web Bot Auth, or a
+two-item array for Bounded Authority, whose `value` is what your key resolver returned.
 
 `digest(bytes, algorithms, {maxBytes?})` returns RFC 9530 dictionary bytes using
 captured WebCrypto, with a 16 MiB hard work ceiling; `maxBytes` lowers it. `DigestState.create(kind, algorithms,
