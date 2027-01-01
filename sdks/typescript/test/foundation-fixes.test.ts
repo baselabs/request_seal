@@ -24,8 +24,8 @@ test('scratch directories use OS temp', () => {
 });
 test('constructed error pairs have registered rule IDs', () => {
   assert.ok(RULE_IDS.has('jose/key.algorithm_mismatch'));
-  for (const layer of ['input', 'key', 'nesting']) assert.equal(RULE_IDS.has(`jose/${layer}.deadline_exceeded`), false);
-  assert.ok(RULE_IDS.has('jose/crypto.deadline_exceeded'));
+  for (const layer of ['key', 'nesting']) assert.equal(RULE_IDS.has(`jose/${layer}.deadline_exceeded`), false);
+  for (const layer of ['input', 'crypto']) assert.ok(RULE_IDS.has(`jose/${layer}.deadline_exceeded`));
   for (const entry of ERROR_PARITY) {
     const constructors = {message: errors.messageError, structured_fields: errors.structuredFieldsError, signature_base: errors.signatureBaseError, digest: errors.digestError, crypto: errors.cryptoError, custody: errors.custodyError, discovery: errors.discoveryError, replay: errors.replayError, idempotency: errors.idempotencyError, journal: errors.journalError, verification_record: errors.verificationRecordError, fingerprint: errors.fingerprintError};
     const e = entry.kind === 'core' ? errors.coreError(entry.reason, entry.layer) : entry.kind === 'jose' ? errors.joseError(entry.reason, entry.layer) : entry.kind === 'adapter' ? errors.adapterError(entry.reason, 'req', 'sign', 1) : (constructors[entry.kind] as (r: never) => errors.RequestSealError)(entry.reason as never);

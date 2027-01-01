@@ -2,16 +2,19 @@
 // Some runtimes implement unwrapKey via other public methods; exclude those
 // internal calls from the library sequence. This says nothing about runtime timing.
 import assert from 'node:assert/strict';
+import {AsyncLocalStorage} from 'node:async_hooks';
 import {readFile} from 'node:fs/promises';
 const calls: string[] = [];
 const recovered: CryptoKey[] = [];
 const native = crypto.subtle;
-let nativeDepth = 0;
+// Two library calls can overlap, so a nested call is known by its async scope, not by a count.
+const nested = new AsyncLocalStorage<true>();
 for (const name of ['generateKey', 'importKey', 'unwrapKey', 'decrypt'] as const) {
   const original = native[name].bind(native) as (...args: unknown[]) => Promise<unknown>;
   Object.defineProperty(native, name, {configurable: true, value: async (...args: unknown[]) => {
-    if (nativeDepth === 0) calls.push(name);
-    if (name === 'generateKey' && nativeDepth === 0) {
+    const internal = nested.getStore() === true;
+    if (!internal) calls.push(name);
+    if (name === 'generateKey' && !internal) {
       assert.equal(args[1], false);
       assert.deepEqual(args[2], ['decrypt']);
     }
@@ -20,12 +23,9 @@ for (const name of ['generateKey', 'importKey', 'unwrapKey', 'decrypt'] as const
       assert.deepEqual(args[6], ['decrypt']);
       assert.ok((args[2] as CryptoKey).usages.includes('unwrapKey'));
     }
-    nativeDepth++;
-    try {
-      const result = await original(...args);
-      if (name === 'unwrapKey') recovered.push(result as CryptoKey);
-      return result;
-    } finally {nativeDepth--; }
+    const result = await nested.run(true, () => original(...args));
+    if (name === 'unwrapKey') recovered.push(result as CryptoKey);
+    return result;
   }});
 }
 async function main() {

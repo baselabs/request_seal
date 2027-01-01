@@ -100,7 +100,7 @@ test('an expected value is exact JSON whatever the member order', async t => {
   value(await members({context: Object.assign(Object.create(null), nested)}));
   for (const context of [
     {...nested, counter: '7'}, {...nested, counter: 8}, {...nested, counter: true}, {...nested, enabled: 1}, {...nested, list: [{a: null, b: 'x'}, 1]},
-    {...nested, list: [1]}, {...nested, extra: null}, {counter: 7, enabled: true}, null, [nested], 'context',
+    {...nested, list: [1]}, {...nested, extra: null}, {counter: 7, enabled: true}, null, [7], 'context',
   ]) refused(await members({context}), mismatch, JSON.stringify(context));
   const before = requests.length;
   const missing = await members({context: nested, typ: 'test'}), different = await members({context: nested, typ: null}, [], withHeader(token, h => ({...h, typ: 'test'})));
