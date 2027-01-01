@@ -956,13 +956,14 @@ test("a clock interval of the policy decides an incoming request at its upper se
   await once(server, "listening");
   const address = server.address();
   assert.ok(address && typeof address === "object");
+  const url = `http://127.0.0.1:${address.port}/`;
   try {
     // The signature is created at 1000 and expires at 1060.
     for (const [now, expected] of [[[990, 1000], "accepted"], [[990, 999], "created_in_future"], [[1000, 1059], "accepted"],
       [[1000, 1060], "expired"], [[1001, 1000], "invalid_clock"]] as const) {
       reading = now;
       const response = value(await adapter.signedRequest(
-        { url: `http://127.0.0.1:${address.port}/`, method: "GET", clock: () => 1000 },
+        { url, method: "GET", clock: () => 1000 },
         { label: "sig", components: '("@method")', algorithm: "hmac-sha256", expiresIn: 60 }, key,
       ));
       assert.equal(Buffer.from(response.bytes).toString(), expected, JSON.stringify(now));
