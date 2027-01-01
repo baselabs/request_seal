@@ -113,6 +113,10 @@ if Code.ensure_loaded?(AshHooks.Custody) do
       end
     end
 
+    # Both sides read or write 512 files between messages. A loaded host can need
+    # many seconds for that, so the wait only detects a lost message.
+    @handshake_timeout 50_000
+
     test "a projected volume stays readable while the old generation is retired", %{
       tmp_dir: dir
     } do
@@ -146,7 +150,7 @@ if Code.ensure_loaded?(AshHooks.Custody) do
             next = write_generation(dir, generation, keys)
             File.ln_s!(generation, temporary)
             send(reader, {:projection_staged, round})
-            assert_receive {:swap_projection, ^reader, ^round}, 5_000
+            assert_receive {:swap_projection, ^reader, ^round}, @handshake_timeout
 
             File.rename!(temporary, pointer)
 
@@ -166,16 +170,16 @@ if Code.ensure_loaded?(AshHooks.Custody) do
         end)
 
       for round <- 1..rounds do
-        assert_receive {:projection_staged, ^round}, 5_000
+        assert_receive {:projection_staged, ^round}, @handshake_timeout
         send(writer.pid, {:swap_projection, reader, round})
 
         assert {:ok, "first", ^expected_current} = current_digest(dir)
         assert {:ok, ^expected_retiring} = key_digest(dir, "retiring")
 
-        assert_receive {:projection_retired, ^round}, 5_000
+        assert_receive {:projection_retired, ^round}, @handshake_timeout
       end
 
-      assert :ok = Task.await(writer)
+      assert :ok = Task.await(writer, @handshake_timeout)
     end
 
     test "a defect inside the active projected generation invalidates the ring", %{
