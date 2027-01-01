@@ -9,6 +9,7 @@ import {spawnSync} from 'node:child_process';
 import {spawnWithEnvSync} from './support/child-env.ts';
 import {createHash} from 'node:crypto';
 import {runCorpus, canonicalJson, surfaceRegistry, matches, type CorpusCase, type CorpusReport} from '../tools/conformance/loader.ts';
+import {corpusRelease} from '../tools/conformance/release.ts';
 const prefix = Object.hasOwn(process.versions, 'deno') ? ['run', '--allow-read'] : Object.hasOwn(process.versions, 'bun') ? ['run'] : ['--experimental-strip-types', '--no-warnings'];
 async function copy(action: (root: string) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), 'request-seal-vendor-test-'));
@@ -348,10 +349,15 @@ test('format documentation accepts an optional unreleased section and rejects in
     '## Unreleased\n\n## Unreleased\n\n' + release])
     assert.throws(() => assertLatestRelease(changelog, '1.2.3'));
 });
+test('release tags identify the version stored in the corpus index', () => {
+  assert.equal(corpusRelease('baselabs_request_seal-v2.0.0'), 'v2.0.0');
+  assert.equal(corpusRelease('v1.0.0'), 'v1.0.0');
+  assert.equal(corpusRelease('request_seal-v2.0.0'), undefined);
+});
 test('format documentation states the release and override contract', {timeout: 90_000}, async () => {
   const doc = await readFile('docs/reference/corpus-format.md', 'utf8');
   const {CORPUS_PIN} = await import('../src/constants.ts');
-  assert.ok(doc.includes(`"elixir_release": "${CORPUS_PIN.tag}"`));
+  assert.ok(doc.includes(`"elixir_release": "${corpusRelease(CORPUS_PIN.tag)}"`));
   assert.match(doc, /valid, invalid, or acceptable/);
   assert.match(doc, /unsupported_overrides/);
   const changelog = await readFile('CHANGELOG.md', 'utf8');

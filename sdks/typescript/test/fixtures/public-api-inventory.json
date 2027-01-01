@@ -24,7 +24,7 @@
     "BoundedAuthorityRequestPolicyOptions": "export type { BoundedAuthorityRequestPolicyOptions };\ntype BoundedAuthorityRequestPolicyOptions = AuthorityResponsePolicy & Readonly<{\n  origin: string;\n  replay: \"not_required\" | ReplayKeyPolicy | BoundedAuthorityReplayPolicy;\n  requireIssuedFor?: string | null;\n  deny?: DenySet | null;\n}>;",
     "BoundedAuthorityVerifyOptions": "export type { BoundedAuthorityVerifyOptions };\ntype BoundedAuthorityVerifyOptions = Readonly<{ context?: Context }>;",
     "CLOCK_MAX_SECONDS": "const CLOCK_MAX_SECONDS : 253_402_300_799 ;",
-    "CORPUS_PIN": "const CORPUS_PIN : Readonly < { tag : 'v1.0.0' ; commit : '511fed142044ccea28bdcbb317c091cb2c8a515d' ; indexSha256 : '34dcdcae8af03d45d7bf222d46cd368a683b365ae2f470756dd1d461c9ecd798' ; } > ;",
+    "CORPUS_PIN": "const CORPUS_PIN : Readonly < { tag : 'baselabs_request_seal-v2.0.0' ; commit : '77ba2b1f9affd7d58eeb95856279fc0396afc2c3' ; indexSha256 : 'd7d7d8d7ec6e4fb45b95dc90d384aa8447180d46746038a544c228dd086f21b3' ; } > ;",
     "CRYPTO_DEFAULT_MAX_BYTES": "const CRYPTO_DEFAULT_MAX_BYTES : 1_048_576 ;",
     "CRYPTO_MAX_BYTES_CEILING": "const CRYPTO_MAX_BYTES_CEILING : 16_777_216 ;",
     "CUSTODY_SIGNATURE_MAX_BYTES": "const CUSTODY_SIGNATURE_MAX_BYTES : 16_384 ;",

@@ -4,6 +4,7 @@ import {cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile} fro
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {CORPUS_PIN} from '../src/constants.ts';
+import {corpusRelease} from '../tools/conformance/release.ts';
 const repository = 'baselabs/request_seal';
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 async function inventory(root: string, path = ''): Promise<string[]> {
@@ -18,7 +19,8 @@ async function inventory(root: string, path = ''): Promise<string[]> {
 }
 async function main(): Promise<void> {
   const args = process.argv.slice(2), tag = args[0], update = args[1] === '--update-pin';
-  if (!tag || !/^v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$/.test(tag) || args.length !== (update ? 2 : 1)) throw new Error('Usage: vendor-corpus <tag> [--update-pin]');
+  const release = tag && corpusRelease(tag);
+  if (!tag || !release || args.length !== (update ? 2 : 1)) throw new Error('Usage: vendor-corpus <tag> [--update-pin]');
   const temporary = await mkdtemp(join(tmpdir(), 'request-seal-release-'));
   let stage: string | undefined;
   try {
@@ -56,7 +58,7 @@ async function main(): Promise<void> {
     }
     if (!update && (tag !== CORPUS_PIN.tag || commit !== CORPUS_PIN.commit || indexSha256 !== CORPUS_PIN.indexSha256)) throw new Error('index_pin_mismatch');
     const index = JSON.parse(rawIndex.toString('utf8'));
-    if (index.elixir_release !== tag || index.format !== 'request-seal-conformance-corpus-index/1' || !Array.isArray(index.files)) throw new Error('invalid_release_index');
+    if (index.elixir_release !== release || index.format !== 'request-seal-conformance-corpus-index/1' || !Array.isArray(index.files)) throw new Error('invalid_release_index');
     const observed = await inventory(extracted), listed = ['index.json'];
     for (const file of index.files) {
       if (typeof file.path !== 'string' || !/^(sources|cases)\/[A-Za-z0-9_.\/-]+$/.test(file.path) || file.path.split('/').some((p: string) => !p || p === '.' || p === '..') || listed.includes(file.path) || !/^[a-f0-9]{64}$/.test(file.sha256)) throw new Error('invalid_file_inventory');

@@ -20,7 +20,7 @@ Every source and case file is listed once, sorted by path, with a lowercase hexa
 ```json
 {
   "format": "request-seal-conformance-corpus-index/1",
-  "elixir_release": "v1.0.0",
+  "elixir_release": "v2.0.0",
   "files": [{"path": "cases/signature_base/rfc9421-b2-1.json", "sha256": "<64 lowercase hex digits>"}],
   "cases": [{"id": "signature_base/rfc9421-b2-1", "manifest": "cases/signature_base/rfc9421-b2-1.json", "surface": "signature_base.build", "class": "byte_exact"}],
   "known_positive": "signature_base/rfc9421-b2-1"

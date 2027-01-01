@@ -1,7 +1,7 @@
 /** The public package version. */
 export const VERSION = '0.6.0';
 /** The immutable public conformance corpus release and index digest. */
-export const CORPUS_PIN = Object.freeze({tag: 'v1.0.0', commit: '511fed142044ccea28bdcbb317c091cb2c8a515d', indexSha256: '34dcdcae8af03d45d7bf222d46cd368a683b365ae2f470756dd1d461c9ecd798'});
+export const CORPUS_PIN = Object.freeze({tag: 'baselabs_request_seal-v2.0.0', commit: '77ba2b1f9affd7d58eeb95856279fc0396afc2c3', indexSha256: 'd7d7d8d7ec6e4fb45b95dc90d384aa8447180d46746038a544c228dd086f21b3'});
 // RequestSeal.StructuredFields ceilings at v1.0.0 (511fed1).
 /** Default bounded Structured Fields parser limits. */
 export const STRUCTURED_FIELDS_LIMITS = Object.freeze({maxBytes: 65_536, maxMembers: 1024, maxInnerItems: 256, maxParameters: 256, maxKeyBytes: 256, maxValueBytes: 16_384, maxNodes: 4096});

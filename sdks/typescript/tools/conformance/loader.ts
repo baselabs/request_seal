@@ -22,6 +22,7 @@ import {RULE_IDS, type ErrorKind} from '../../src/errors/parity.ts';
 import { ruleId, joseError } from '../../src/errors/types.ts';
 import { ok, err, type Result } from '../../src/result.ts';
 import { SMOKE_INDEX_SHA256 } from './smoke-pin.ts';
+import { corpusRelease } from './release.ts';
 const digest = crypto.subtle.digest.bind(crypto.subtle);
 export type CaseClass = 'byte_exact' | 'verify_only' | 'rejection';
 export type CorpusCase = Readonly<{format: string; id: string; surface: string; class: CaseClass; evidence_class: string; source: Record<string, unknown>; inputs: Record<string, unknown>; expected: Record<string, unknown>; keys?: readonly Record<string, unknown>[]; policy?: Record<string, unknown>; now?: unknown; nonce?: unknown; derivation?: string; positive?: string; pin?: string}>;
@@ -244,7 +245,7 @@ export async function runCorpus(folder: string, options: CorpusOptions = {}): Pr
     if ((attrs.smoke || !attrs.unpinned) && await hash(rawIndex) !== pin) { failure('index', 'index_pin_mismatch'); return report; }
     const index = parse(rawIndex, DIGEST_MAX_BYTES);
     if (index.format !== 'request-seal-conformance-corpus-index/1' || typeof index.elixir_release !== 'string' || !Array.isArray(index.files) || !Array.isArray(index.cases) || typeof index.known_positive !== 'string' || !index.known_positive || !index.cases.length) {failure('index', 'invalid_index'); return report;}
-    if (!repository && !attrs.smoke && !attrs.unpinned && index.elixir_release !== CORPUS_PIN.tag) {failure('index', 'release_pin_mismatch'); return report;}
+    if (!repository && !attrs.smoke && !attrs.unpinned && index.elixir_release !== corpusRelease(CORPUS_PIN.tag)) {failure('index', 'release_pin_mismatch'); return report;}
     report.cases = index.cases.length;
     const files = new Map<string, Uint8Array>(); let previous = ''; const folded = new Set<string>();
     for (const file of index.files) {
