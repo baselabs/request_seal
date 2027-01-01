@@ -54,18 +54,17 @@ export type AuthorityResponsePolicy = Readonly<{
   freshness: Readonly<{ clock: () => ClockReading; skew: number }>;
   testKeys: "allow" | "reject";
 }>;
-type RequestPolicy = AuthorityResponsePolicy & Readonly<{
+/** Trust and replay choices shared by the two Bounded Authority request policies. */
+export type BoundedAuthorityRequestPolicyOptions = AuthorityResponsePolicy & Readonly<{
   origin: string;
   replay: "not_required" | ReplayKeyPolicy | BoundedAuthorityReplayPolicy;
   requireIssuedFor?: string | null;
   deny?: DenySet | null;
 }>;
-declare const service: unique symbol;
-declare const authorityRequest: unique symbol;
 /** An explicit trust policy for Bounded Authority management requests. */
-export type ServicePolicy = RequestPolicy & Readonly<{ [service]: true }>;
+export type ServicePolicy = BoundedAuthorityRequestPolicyOptions;
 /** An explicit trust policy for Bounded Authority decision requests. */
-export type AuthorityPolicy = RequestPolicy & Readonly<{ [authorityRequest]: true }>;
+export type AuthorityPolicy = BoundedAuthorityRequestPolicyOptions;
 
 const servicePolicies = new WeakSet<object>();
 const authorityPolicies = new WeakSet<object>();
@@ -121,7 +120,7 @@ function branded<T extends object>(policy: T, brand: WeakSet<object>, inspect: (
   brand.add(policy);
   return Object.freeze(policy);
 }
-function requestPolicy(input: unknown, components: string, brand: WeakSet<object>): Result<RequestPolicy> {
+function requestPolicy(input: unknown, components: string, brand: WeakSet<object>): Result<BoundedAuthorityRequestPolicyOptions> {
   try {
     const { a, p } = basePolicy(input);
     const { origin } = a;
@@ -142,8 +141,8 @@ function requestPolicy(input: unknown, components: string, brand: WeakSet<object
       content: "not_required", replay,
     });
     ensure(generic.ok, "invalid_policy", "input");
-    const policy: RequestPolicy = {
-      ...p, origin, replay: generic.value.replay as RequestPolicy["replay"],
+    const policy: BoundedAuthorityRequestPolicyOptions = {
+      ...p, origin, replay: generic.value.replay as BoundedAuthorityRequestPolicyOptions["replay"],
       ...(Object.hasOwn(a, "requireIssuedFor") ? { requireIssuedFor: purpose } : {}),
       ...(Object.hasOwn(a, "deny") ? { deny } : {}),
     };
@@ -152,15 +151,15 @@ function requestPolicy(input: unknown, components: string, brand: WeakSet<object
     return err(bounded(error, "invalid_policy", "input"));
   }
 }
-function createService(input: RequestPolicy): Result<ServicePolicy>;
+function createService(input: BoundedAuthorityRequestPolicyOptions): Result<ServicePolicy>;
 function createService(input: unknown): Result<ServicePolicy>;
 function createService(input: unknown): Result<ServicePolicy> {
-  return requestPolicy(input, serviceRead, servicePolicies) as Result<ServicePolicy>;
+  return requestPolicy(input, serviceRead, servicePolicies);
 }
-function createAuthority(input: RequestPolicy): Result<AuthorityPolicy>;
+function createAuthority(input: BoundedAuthorityRequestPolicyOptions): Result<AuthorityPolicy>;
 function createAuthority(input: unknown): Result<AuthorityPolicy>;
 function createAuthority(input: unknown): Result<AuthorityPolicy> {
-  return requestPolicy(input, authorityRead, authorityPolicies) as Result<AuthorityPolicy>;
+  return requestPolicy(input, authorityRead, authorityPolicies);
 }
 function createResponse(input: AuthorityResponsePolicy): Result<AuthorityResponsePolicy>;
 function createResponse(input: unknown): Result<AuthorityResponsePolicy>;

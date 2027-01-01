@@ -66,7 +66,7 @@ export * from './web-bot-auth/index.ts';
 export {Profile, type ProfileStamp, type ProfileMetadataValue, type SignatureDictionaries, type VerifyLabelOptions} from './profile.ts';
 
 export {ServicePolicy, AuthorityPolicy, AuthorityResponsePolicy, isServicePolicy, isAuthorityPolicy, isAuthorityResponsePolicy} from './bounded-authority/policy.ts';
-export type {BoundedAuthorityKey, BoundedAuthorityKeyResolver, BoundedAuthorityReplayFacts, BoundedAuthorityReplayPolicy} from './bounded-authority/policy.ts';
+export type {BoundedAuthorityKey, BoundedAuthorityKeyResolver, BoundedAuthorityRequestPolicyOptions, BoundedAuthorityReplayFacts, BoundedAuthorityReplayPolicy} from './bounded-authority/policy.ts';
 export {signServiceRequest, verifyServiceRequest, signAuthorityRequest, verifyAuthorityRequest} from './bounded-authority/request.ts';
 export type {ServiceRequestSpec, AuthorityRequestSpec} from './bounded-authority/request.ts';
 export {signAuthorityResponse, verifyAuthorityResponse} from './bounded-authority/response.ts';

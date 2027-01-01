@@ -831,8 +831,8 @@ export async function verifyRequest(
       "request_rejected",
     );
     const context = S.context(a, "node-http", "verify");
-    const service = isServicePolicy(policy), authority = isAuthorityPolicy(policy);
     S.need(!isAuthorityResponsePolicy(policy), "node-http", "verify", "invalid_options");
+    const service = isServicePolicy(policy), authority = isAuthorityPolicy(policy);
     if (service || authority) {
       S.need(a.label === (service ? serviceLabel : authorityLabel) &&
         !Object.hasOwn(a, "representation") && !Object.hasOwn(a, "digestState"),
