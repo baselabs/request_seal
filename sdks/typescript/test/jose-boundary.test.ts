@@ -71,8 +71,8 @@ test("JWS policies, resolver contracts and byte mutations return the exact bound
         ...p, key_resolver: () => err(discoveryError(reason)),
       }), expected);
     fault(await JWS.verify(v.compact, {
-      ...p, key_resolver: () => ({ ok: false, error: { ...discoveryError("unknown_key") } }),
-    }), "key_resolver_failed");
+      ...p, key_resolver: () => ({ ok: false, error: { ...discoveryError("source_unavailable") } }),
+    }), "unknown_key");
     fault(
       await JWS.verify(v.compact, {
         ...p,

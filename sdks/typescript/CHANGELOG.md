@@ -62,7 +62,7 @@
 ### Changed
 
 - **Breaking:** replace `Discovery.fetchWithValidators(source, etag, storedLifetime, options)` with `Discovery.fetchWithValidators(source, validators, options)`. Obtain the frozen `{etag, freshness}` or null from `Discovery.validators(set)` or the cache callback's `options.validators`. A custom `NotModified` now supplies merged `freshness` header pairs and may supply `address`.
-- Discovery verification maps branded `unknown_key`, `revoked_key`, and `key_not_valid_at` errors to `unknown_key` at the key stage. These previously surfaced as `key_resolver_failed` in `verify`. Unavailable cache data, bad clocks, and resolver deadlines surface as `key_resolver_failed`. The [status guide](docs/guides/signing-and-verifying.md#reason-to-http-status-recommendation) maps key misses to 401 and resolver failures to 503.
+- Discovery verification maps branded `unknown_key`, `revoked_key`, and `key_not_valid_at` errors to `unknown_key` at the key stage. These previously surfaced as `key_resolver_failed` in `verify`. Unavailable cache data, bad clocks, and resolver deadlines surface as `key_resolver_failed`. JOSE verification and decryption reported these as `unknown_key`. The [status guide](docs/guides/signing-and-verifying.md#reason-to-http-status-recommendation) maps key misses to 401 and resolver failures to 503.
 - Discovery set freshness follows HTTP, with caps for the source, outer CIMD document, and directory proof. Each key's expiry applies to its own lookups.
 - Conditional discovery keeps a validator with the URL that supplied it and reuses only valid RFC 9110 entity tags. A matching 304 merges freshness fields by name. A 304 without a usable ETag refetches unconditionally under the same deadline.
 

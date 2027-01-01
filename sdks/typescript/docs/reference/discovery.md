@@ -247,7 +247,9 @@ A cache fetch callback receives `{context, clock, validators}`. Forward
 `validators` to `fetchWithValidators` to enable conditional revalidation. The
 cache sends null if any stored key has expired. A `NotModified` from a caller
 must match the ETag that was sent and carry the merged `freshness` header list.
-An omitted address is null. A malformed or unsolicited 304 is a failed fetch.
+An omitted address is null. `NotModified.address` is not enumerable, so a
+callback that copies the outcome must copy `address` by name. A malformed or
+unsolicited 304 is a failed fetch.
 See the [complete cache wiring](../guides/key-discovery.md#fetching-over-https-on-node).
 
 ## Caller-owned cache

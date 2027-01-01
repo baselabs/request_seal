@@ -211,11 +211,7 @@ export function alive(c: Context): void {
 export function resolution(result: unknown, algorithm: string): Resolution {
   const r = snapshotOptions(result, ["ok", "value", "error"]);
   need(r.ok, "key_resolver_failed", "key");
-  if (r.value.ok === false) {
-    const { error } = r.value;
-    need(!Object.hasOwn(r.value, "error") || isRequestSealError(error), "key_resolver_failed", "key");
-    fail(discoveryKeyOutcome(error) ?? "unknown_key", "key");
-  }
+  if (r.value.ok === false) fail(discoveryKeyOutcome(r.value.error) ?? "unknown_key", "key");
   need(r.value.ok === true && Object.hasOwn(r.value, "value"), "key_resolver_failed", "key");
   const entry = snapshotOptions(r.value.value, ["algorithm", "key", "unwrap"]);
   // An entry without an algorithm is malformed. A mismatch names a present, different one.

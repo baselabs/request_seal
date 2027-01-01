@@ -32,10 +32,9 @@ exactly these two members; any other entry, including `{algorithm, verify}` and 
 `algorithm`, means `key_resolver_failed`. To verify through your own code, wrap it with
 [`createKeyHandle`](../guides/key-custody.md#hardware-vaults-and-key-services). The entry and the key must
 match the selected wire algorithm (otherwise `algorithm_mismatch`).
-A refusal of `{ok: false}` means `unknown_key`. An error supplied with a refusal
-must be a branded library error. Discovery errors that establish a key miss
-give `unknown_key`. Discovery errors that leave the key undecided, throws, and
-malformed error values give `key_resolver_failed`.
+A resolver that returns an error means `unknown_key`, and one that throws means
+`key_resolver_failed`. A [discovery resolver](discovery.md) whose error leaves the key
+undecided, such as `not_cached` or `source_unavailable`, also gives `key_resolver_failed`.
 
 `requireIssuedFor` in the policy names the [purpose](../guides/key-custody.md#give-a-key-one-purpose)
 that the handle must have. It is optional and null by default. A handle with another
