@@ -950,8 +950,9 @@ test("a clock interval of the policy decides an incoming request at its upper se
   }));
   const server = createServer(async (req, res) => {
     const r = await adapter.verifyRequest(req, policy, { label: "sig" });
-    res.end(r.ok ? "accepted" : r.error.kind === "adapter" ? String(r.error.source?.reason) : r.error.reason);
+    res.end(r.ok ? "accepted" : r.error.kind === "adapter" ? String(r.error.source?.reason ?? r.error.reason) : r.error.reason);
   });
+  const registration = value(adapter.capture(server));
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
@@ -969,6 +970,7 @@ test("a clock interval of the policy decides an incoming request at its upper se
       assert.equal(Buffer.from(response.bytes).toString(), expected, JSON.stringify(now));
     }
   } finally {
+    value(registration.close());
     server.closeAllConnections();
     await new Promise<void>((r) => server.close(() => r()));
     await key.release();
