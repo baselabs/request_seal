@@ -148,6 +148,7 @@
 - `Claim.create` and caller stores can receive a framed key of up to 1,536 bytes. If your store column or port limits keys to 256 bytes, raise the limit before you select `encoding: "framed"`.
 - A shared namespace uses one key form. To move a `commitment` policy to a library key, stop the old verifiers and wait for their claims to end. [Steps](docs/reference/replay.md#change-the-key-form)
 - `TelemetryEvent` discriminates events by name. `replayPair` events include `operation` and `position`. Account for this event, `verifyQuorum`, `idempotencyReserve`, `idempotencyStore`, `joseContentAuthentication`, `custodyUnwrap`, `custodyWrap`, and `joseDecryptMany` if your subscriber exhaustively handles event names. `TelemetryOutcome` adds `reserved`, `stored`, `in_progress`, `conflict`, `expired`, and `not_reserved`.
+- `Custody.generate` and ECDH-ES encryption try again when the engine cannot make an Ed25519 or X25519 key. WebKit 27.2 on Linux refused about one key in 256.
 - Parallel operations under one `Context` share one abort listener. Node 22.12.0 reported `MaxListenersExceededWarning` for more than ten of them.
 
 ## 0.6.0 - 2026-11-30

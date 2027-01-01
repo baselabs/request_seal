@@ -186,6 +186,14 @@ for (const {algorithm, curve} of recipients)
       } finally {await owner.release();}
     });
 
+test('repeated Ed25519 and X25519 generation gives working keys', async () => {
+  // Linux WebKit 27.2 refuses a new key with a leading zero byte, about 1 in 256 for each encoded half.
+  for (const [algorithm, options] of [['ed25519', {}], [{jwe: 'ECDH-ES'}, {curve: 'X25519'}]] as const) {
+    if (algorithm === 'ed25519' && limitation('custody/ed25519_empty_message')) continue;
+    for (let count = 0; count < 512; count++) value(await value(await Seal.Custody.generate(algorithm, options)).release());
+  }
+});
+
 test('a zero X25519 agreement is refused when it encrypts and when it decrypts', async () => {
   // RFC 7748 Section 6.1: a point of small order gives an all-zero secret, which engines report differently.
   const epk = {kty: 'OKP', crv: 'X25519', x: Seal.encodeBase64Url(new Uint8Array(32))}, header = [['alg', 'ECDH-ES'], ['enc', 'A128GCM']] as const;
