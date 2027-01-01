@@ -22,6 +22,7 @@ import {
 import {
   JWS_ALGORITHMS,
   context,
+  signingOptions,
   policy,
   resolve,
   selected,
@@ -89,6 +90,7 @@ async function signing(
   payload: unknown,
   handle: unknown,
   c: Context,
+  issuedFor: string | null,
 ): Promise<Result<string>> {
   const data = bytes(payload);
   try {
@@ -110,7 +112,7 @@ async function signing(
           let result: unknown;
           try {
             result = isKeyHandle(handle)
-              ? await handle.sign({ jws: alg }, input, c)
+              ? await handle.sign({ jws: alg }, input, c, { issuedFor, operation: "jws" })
               : await (handle as (selector: unknown, input: Uint8Array) => unknown)({ jws: alg }, input);
           } catch {
             alive(c);
@@ -140,7 +142,11 @@ async function signing(
     data.fill(0);
   }
 }
-/** Sign a compact JWS with an explicit algorithm and caller-owned signer. */
+/**
+ * Sign a compact JWS with an explicit algorithm and caller-owned signer.
+ *
+ * Options are `timeout`, `context`, and `issuedFor`, the purpose of the signing handle.
+ */
 export async function sign(
   protectedPairs: unknown,
   payload: unknown,
@@ -148,12 +154,13 @@ export async function sign(
   options: unknown = {},
 ): Promise<Result<string>> {
   return publicSafe(async () => {
-    const c = context(options, 5000, true);
+    const { context: c, issuedFor } = signingOptions(options);
+    need(issuedFor === (isKeyHandle(handle) ? handle.issuedFor : null), "issued_for_mismatch", "key");
     const data = bytes(payload);
     try {
       need(data.length !== 0, "detached_payload");
       const h = take(serialize(protectedPairs));
-      return await signing(h.protected, h.header, data, handle, c);
+      return await signing(h.protected, h.header, data, handle, c, issuedFor);
     } finally {data.fill(0);}
   });
 }
@@ -165,16 +172,23 @@ export async function signProtected(
   options: unknown = {},
 ): Promise<Result<string>> {
   return publicSafe(async () => {
-    const c = context(options, 5000, true);
+    const { context: c, issuedFor } = signingOptions(options);
+    need(issuedFor === (isKeyHandle(handle) ? handle.issuedFor : null), "issued_for_mismatch", "key");
     const data = bytes(payload);
     try {
       need(data.length !== 0, "detached_payload");
       const raw = bytes(protectedBytes), h = take(json(raw));
-      return await signing(encodeBase64Url(raw), h, data, handle, c);
+      return await signing(encodeBase64Url(raw), h, data, handle, c, issuedFor);
     } finally {data.fill(0);}
   });
 }
-/** Verify a compact JWS under an explicit algorithm and key policy. */
+/**
+ * Verify a compact JWS under an explicit algorithm and key policy.
+ *
+ * The policy holds `algorithms`, `timeout`, `key_resolver`, and optional `requireIssuedFor`. The
+ * resolver answers exactly `{algorithm, key}` with a public key or a handle. A required purpose
+ * accepts only a handle with that purpose.
+ */
 export async function verify(
   input: unknown,
   inputPolicy: unknown,
@@ -203,42 +217,36 @@ export async function verify(
           );
           const entry = await resolve(p, { algorithm: alg, header: h }, c);
           need(
-            Object.keys(entry).length === 2 &&
-              (Object.hasOwn(entry, "key") ||
-                typeof entry.verify === "function"),
+            Object.keys(entry).length === 2 && Object.hasOwn(entry, "key"),
             "key_resolver_failed",
             "key",
           );
+          const key = entry.key,
+            purpose = p.requireIssuedFor;
+          // Only a handle states a purpose, so a public key never meets a required one.
+          need(
+            purpose === null || (isKeyHandle(key) && key.issuedFor === purpose),
+            "issued_for_mismatch",
+            "key",
+          );
+          if (isKeyHandle(key)) {
+            const spec = resolveAlgorithm(key.algorithm, true);
+            need(spec.ok && spec.value.id === "jws:" + alg, "algorithm_mismatch", "key");
+            need(key.issuedFor === purpose, "issued_for_mismatch", "key");
+          }
           const base = encodeUtf8(
             protectedPart + "." + payloadWire,
           );
           let valid = false;
-          if (isKeyHandle(entry.key))
-            valid = (await entry.key.verify({ jws: alg }, signature, base, c))
-              .ok;
-          else if (isPublicKey(entry.key))
+          if (isKeyHandle(key))
             valid = (
-              await verifyPublicKey(entry.key, { jws: alg }, signature, base)
+              await key.verify({ jws: alg }, signature, base, c, { issuedFor: purpose, operation: "jws" })
             ).ok;
-          else if (typeof entry.verify === "function") {
-            try {
-              const r: unknown = await entry.verify(
-                { jws: alg },
-                base,
-                signature,
-                c,
-              );
-              valid =
-                !!r &&
-                typeof r === "object" &&
-                Object.hasOwn(r, "ok") &&
-                (r as Result<true>).ok === true &&
-                Object.hasOwn(r, "value") &&
-                (r as { value: unknown }).value === true;
-            } catch {
-              valid = false;
-            }
-          } else need(false, "key_resolver_failed", "key");
+          else if (isPublicKey(key))
+            valid = (
+              await verifyPublicKey(key, { jws: alg }, signature, base)
+            ).ok;
+          else need(false, "key_resolver_failed", "key");
           alive(c);
           need(valid, "invalid_signature", "crypto");
           return ok(new JwsResult(token, alg, h, protectedPart, payload));

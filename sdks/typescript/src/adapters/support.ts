@@ -148,6 +148,7 @@ export function spec(
       "tag",
       "digest",
       "fieldSchemas",
+      "issuedFor",
     ],
     adapter,
     "sign",

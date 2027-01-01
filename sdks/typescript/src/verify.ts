@@ -15,7 +15,7 @@ import {
 } from "./policy.ts";
 import { resolveAlgorithm, selection, type SigningAlgorithm } from "./crypto/algorithm.ts";
 import { Crypto } from "./crypto/index.ts";
-import { isKeyHandle, type KeyHandle } from "./key_handle.ts";
+import { isKeyHandle, verifyExactKey, type KeyHandle } from "./key_handle.ts";
 import { isPublicKey, type PublicKey } from "./public_key.ts";
 import { KeyIdentity, identitySalt, isKeyIdentity, saltedBy } from "./key_identity.ts";
 import { buildWithComponents } from "./signature-base/index.ts";
@@ -209,7 +209,7 @@ async function replay(
 const TRUST_MEMBERS = ["issuedFor", "credentialId", "identity", "replayScope"] as const;
 type ResolverAnswer = Readonly<Partial<Record<"algorithm" | "key" | typeof TRUST_MEMBERS[number], unknown>>>;
 /** An answer that states trusted facts must hold them as plain own data. */
-function resolverAnswer(value: unknown): Readonly<{answer: ResolverAnswer; trusted: boolean}> {
+function resolverAnswer(value: unknown): ResolverAnswer {
   let trusted: boolean;
   try {
     trusted = typeof value === "object" && value !== null && TRUST_MEMBERS.some(member => Object.hasOwn(value, member));
@@ -220,18 +220,22 @@ function resolverAnswer(value: unknown): Readonly<{answer: ResolverAnswer; trust
     ? snapshotData(value, ["algorithm", "key", ...TRUST_MEMBERS])
     : snapshotOptions(value, ["algorithm", "key"]);
   ensure(r.ok, "key_resolver_failed", "key");
-  return {answer: r.value, trusted};
+  return r.value;
 }
+/** What the verifier holds about the signer besides its key. */
+type SignerFacts = Readonly<{purpose: string | null; scope: KeyScope | null; identity: KeyIdentity | undefined}>;
 /** Check purpose, credential and scope against the policy and against each other. */
 function signerFacts(
-  answer: ResolverAnswer, trusted: boolean, algorithm: SigningAlgorithm, required: string | null,
-): Readonly<{scope: KeyScope | null; identity: KeyIdentity | undefined}> {
-  const key = answer.key, purpose = Object.hasOwn(answer, "issuedFor") ? answer.issuedFor : null;
+  answer: ResolverAnswer, algorithm: SigningAlgorithm, required: string | null,
+): SignerFacts {
+  const key = answer.key, own = isKeyHandle(key) ? key.issuedFor : null;
+  const purpose = Object.hasOwn(answer, "issuedFor") ? answer.issuedFor : own;
   ensure(validPurpose(purpose), "key_resolver_failed", "key");
-  if (trusted && isKeyHandle(key))
+  if (isKeyHandle(key)) {
     ensure(JSON.stringify(key.algorithm) === JSON.stringify(algorithm), "algorithm_mismatch", "key");
-  // Only a public key's resolver can assign a purpose: a handle carries none.
-  ensure(purpose === null || isPublicKey(key), "key_issued_for_mismatch", "key");
+    // A handle states its own purpose. The resolver can only repeat it.
+    ensure(purpose === own, "key_issued_for_mismatch", "key");
+  }
   ensure(purpose === required, "key_issued_for_mismatch", "key");
   ensure(purpose === null || typeof algorithm === "string", "algorithm_mismatch", "key");
   const identity = answer.identity;
@@ -245,7 +249,7 @@ function signerFacts(
     ensure(!stated || sameScope(scope, credential), "key_resolver_failed", "key");
     scope = credential;
   }
-  return {scope, identity: identity as KeyIdentity | undefined};
+  return {purpose, scope, identity: identity as KeyIdentity | undefined};
 }
 function unknownIdentity(): KeyIdentity {
   const unknown = KeyIdentity.unknown();
@@ -440,7 +444,7 @@ export async function checkLabel(
   const resolved = snapshotOptions(resolution.value, ["ok", "value", "error"]);
   ensure(resolved.ok && resolved.value.ok === true && Object.hasOwn(resolved.value, "value"), "key_resolver_failed", "key");
   ensure(resolved.value.value !== null, "unknown_key", "key");
-  const {answer: binding, trusted} = resolverAnswer(resolved.value.value);
+  const binding = resolverAnswer(resolved.value.value);
   const selected = resolveAlgorithm(binding.algorithm),
     algorithm = selected.ok ? selection(selected.value) as SigningAlgorithm : null,
     key = binding.key;
@@ -453,7 +457,7 @@ export async function checkLabel(
     "key",
   );
   ensure(selected.ok && (selected.value.family !== "hmac" || isKeyHandle(key)), "key_resolver_failed", "key");
-  const signer = signerFacts(binding, trusted, algorithm, policy.requireIssuedFor);
+  const signer = signerFacts(binding, algorithm, policy.requireIssuedFor);
   const keyScoped = policy.replay !== "not_required" && "scope" in policy.replay && policy.replay.scope === "key";
   const identified = keyScoped || shared !== undefined;
   const symmetric = selected.value.family === "hmac";
@@ -475,22 +479,19 @@ export async function checkLabel(
     try {
       const sig = new Uint8Array(signature.value.value as Uint8Array),
         data = new Uint8Array(base.value.bytes);
-      const r = isKeyHandle(key)
-        ? await key.verify(algorithm, sig, data, context)
-        : await Crypto.verify(algorithm, key, sig, data);
-      if (!r.ok) {
-        const rejected = (r.error.kind === "crypto" || r.error.kind === "custody") && r.error.reason === "invalid_signature";
-        return err(coreError(rejected ? "invalid_signature" : "verifier_failed", "crypto"));
+      const use = {issuedFor: signer.purpose, operation: "http"} as const;
+      let r: Result<unknown>;
+      if (!isKeyHandle(key)) r = await Crypto.verify(algorithm, key, sig, data);
+      else if (!identified || symmetric) r = await key.verify(algorithm, sig, data, context, use);
+      else {
+        // The exported key identifies the signer only because it verifies the same signature.
+        const held = await verifyExactKey(key, algorithm, sig, data, context, use);
+        if (held.ok) exported = held.value;
+        r = held;
       }
-      if (!identified || symmetric || !isKeyHandle(key)) return ok(true as const);
-      // The exported key identifies the signer only after it verifies the same signature.
-      const held = await key.publicKey(context);
-      const proof = held.ok ? await Crypto.verify(algorithm, held.value, sig, data) : held;
-      if (held.ok && proof.ok) {
-        exported = held.value;
-        return ok(true as const);
-      }
-      return err(coreError(!proof.ok && proof.error.kind === "crypto" && proof.error.reason === "invalid_signature" ? "invalid_signature" : "verifier_failed", "crypto"));
+      if (r.ok) return ok(true as const);
+      const rejected = (r.error.kind === "crypto" || r.error.kind === "custody") && r.error.reason === "invalid_signature";
+      return err(coreError(rejected ? "invalid_signature" : "verifier_failed", "crypto"));
     } catch {
       return err(coreError("verifier_failed", "crypto"));
     }

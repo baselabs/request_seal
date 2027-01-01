@@ -27,6 +27,7 @@ import {
 } from "./structured-fields/index.ts";
 import { checkDigest, digest } from "./digest.ts";
 import { fieldSchemas } from "./policy.ts";
+import { validPurpose } from "./replay/frame.ts";
 import {
   inner,
   label,
@@ -53,6 +54,8 @@ export type SignatureSpec = Readonly<{
   label: string;
   signatureInput: string | Uint8Array | InnerList;
   algorithm: SigningAlgorithm;
+  /** The purpose of the signing key handle. Omitted or null asks for an unassigned key. */
+  issuedFor?: string | null;
 }>;
 /** Explicit freshness, key identifier, nonce, and tag parameters for signing. */
 export type SigningParameters = Readonly<{
@@ -77,6 +80,8 @@ export type SigningSpec = Readonly<{
   tag?: string | null;
   digest?: readonly string[] | null;
   fieldSchemas?: unknown;
+  /** The purpose of the signing key handle. Omitted or null asks for an unassigned key. */
+  issuedFor?: string | null;
 }>;
 function take(
   input: unknown,
@@ -111,7 +116,8 @@ function append(m: HttpMessage, name: string, bytes: unknown): HttpMessage {
  * @param spec - A generated spec with `label`, `components`, `algorithm`, and `expiresIn`, plus
  *   optional `created`, `nonce`, `alg`, `keyid`, `tag` (or the same choices nested under
  *   `parameters`), `digest`, and `fieldSchemas`; or an exact-input spec with only `label`,
- *   `signatureInput`, and `algorithm`.
+ *   `signatureInput`, and `algorithm`. Both accept `issuedFor`, which must equal the purpose of
+ *   the signer's key. A callback has no purpose.
  * @param signer - A KeyHandle for the same algorithm, or a {@link Signer} callback.
  * @param options - Generated specs accept `clock`, `nonce`, `signingTimeout`, and `context`;
  *   exact-input specs accept `fieldSchemas`, `signingTimeout`, and `context`. `signingTimeout`
@@ -144,6 +150,7 @@ export async function sign(
       "tag",
       "digest",
       "fieldSchemas",
+      "issuedFor",
     ]);
     const generated = Object.hasOwn(s, "components");
     const o = take(
@@ -154,9 +161,12 @@ export async function sign(
     );
     const selected = resolveAlgorithm(s.algorithm);
     const algorithm = selected.ok ? selection(selected.value) as SigningAlgorithm : null;
+    const purpose: unknown = Object.hasOwn(s, "issuedFor") ? s.issuedFor : null;
+    ensure(validPurpose(purpose), "invalid_options", "input");
     const validateSigner = () => {
       ensure(validSigner(signer), "invalid_options", "input");
       if (isKeyHandle(signer)) ensure(JSON.stringify(signer.algorithm) === JSON.stringify(algorithm), generated ? "invalid_options" : "signer_algorithm_mismatch", "input");
+      ensure(purpose === (isKeyHandle(signer) ? signer.issuedFor : null), "issued_for_mismatch", "input");
     };
     const unusedLabel = (m: HttpMessage) => {
       const [inputs, signatures] = dictionaries(m, SIGNATURE_DEFAULT_MAX_MEMBERS, false);
@@ -171,7 +181,8 @@ export async function sign(
       const timeout = timeoutMs(Object.hasOwn(o, "signingTimeout") ? o.signingTimeout : 5000);
       ensure(timeout.ok, "invalid_options", "input");
       signingTimeout = timeout.value;
-      ensure(Object.keys(s).length === 3 && Object.hasOwn(s, "signatureInput"), "invalid_options", "input");
+      ensure(Object.keys(s).every(k => ["label", "signatureInput", "algorithm", "issuedFor"].includes(k)) &&
+        Object.hasOwn(s, "algorithm") && Object.hasOwn(s, "signatureInput"), "invalid_options", "input");
       ensure(label(s.label) && algorithm !== null, "invalid_options", "input");
       validateSigner();
     }
@@ -426,7 +437,7 @@ export async function sign(
     let signed: Result<Uint8Array>;
     try {
       signed = isKeyHandle(signer)
-        ? await custodySign(signer, algorithm, base.value, c.value)
+        ? await custodySign(signer, algorithm, base.value, c.value, purpose)
         : await span("custodySign", () => run(c.value, async (context) => {
             try {
               const r = await (signer as Signer)(algorithm, new Uint8Array(base.value), context);

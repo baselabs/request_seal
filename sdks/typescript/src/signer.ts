@@ -11,8 +11,8 @@ export function validSigner(signer: unknown): signer is SigningCapability {
 }
 
 /** The HTTP boundary is stricter than the general custody signature bound. */
-export async function custodySign(handle: KeyHandle, algorithm: unknown, base: Uint8Array, context: Context): Promise<Result<Uint8Array>> {
-  const result = await run(context, c => handle.sign(algorithm, base, c));
+export async function custodySign(handle: KeyHandle, algorithm: unknown, base: Uint8Array, context: Context, issuedFor: string | null): Promise<Result<Uint8Array>> {
+  const result = await run(context, c => handle.sign(algorithm, base, c, {issuedFor, operation: 'http'}));
   if (!result.ok) return err(isRequestSealError(result.error) && result.error.kind === 'custody' ? result.error : custodyError('custodian_failure'));
   return result.value instanceof Uint8Array && result.value.length >= 1 && result.value.length <= SIGNATURE_MAX_BYTES
     ? ok(new Uint8Array(result.value)) : err(custodyError('invalid_signing_output'));

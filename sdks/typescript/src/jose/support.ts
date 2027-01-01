@@ -8,6 +8,7 @@ import {
 } from "../context.ts";
 import { joseError, isRequestSealError } from "../errors/types.ts";
 import { err, ok, type Result } from "../result.ts";
+import { validPurpose } from "../replay/frame.ts";
 import { take, need, fail, type Header } from "./header.ts";
 export const JWS_ALGORITHMS = Object.freeze([
   "RS256",
@@ -31,6 +32,8 @@ export type Resolution = Readonly<Record<string, unknown>>;
 export type Policy = Readonly<{
   algorithms: readonly string[];
   timeout: number;
+  /** The exact purpose of the verifying handle. Null asks for a key without one. */
+  requireIssuedFor: string | null;
   key_resolver: (
     request: Readonly<{
       algorithm: string;
@@ -66,9 +69,12 @@ export function policy(input: unknown, kind: "jws" | "jwe"): Policy {
           "timeout",
           "key_resolver",
         ];
-  const r = snapshotOptions(input, keys);
-  need(r.ok && Object.keys(r.value).length === keys.length, "invalid_policy");
+  const r = snapshotOptions(input, kind === "jws" ? [...keys, "requireIssuedFor"] : keys);
+  need(r.ok, "invalid_policy");
   const p = r.value;
+  need(keys.every((k) => Object.hasOwn(p, k)), "invalid_policy");
+  const purpose = Object.hasOwn(p, "requireIssuedFor") ? p.requireIssuedFor : null;
+  need(validPurpose(purpose), "invalid_policy");
   need(
     Number.isInteger(p.timeout) &&
       (p.timeout as number) >= 1 &&
@@ -83,6 +89,7 @@ export function policy(input: unknown, kind: "jws" | "jwe"): Policy {
   const out = Object.assign(Object.create(null), {
     algorithms,
     timeout: p.timeout,
+    requireIssuedFor: purpose,
     key_resolver: p.key_resolver,
   }) as Policy;
   if (kind === "jwe") {
@@ -97,17 +104,30 @@ export function policy(input: unknown, kind: "jws" | "jwe"): Policy {
   }
   return Object.freeze(out);
 }
+/** The deadline and the requested key purpose of one signature. */
+export function signingOptions(options: unknown): Readonly<{ context: Context; issuedFor: string | null }> {
+  const r = snapshotOptions(options, ["timeout", "context", "issuedFor"]);
+  need(r.ok, "invalid_options");
+  const issuedFor: unknown = Object.hasOwn(r.value, "issuedFor") ? r.value.issuedFor : null;
+  need(validPurpose(issuedFor), "invalid_options");
+  return { context: deadline(r.value, 5000), issuedFor };
+}
 export function context(
   options: unknown,
   timeout = 5000,
-  signing = false,
+  selectable = false,
 ): Context {
   const r = snapshotOptions(
     options,
-    signing ? ["timeout", "context"] : ["context"],
+    selectable ? ["timeout", "context"] : ["context"],
   );
   need(r.ok, "invalid_options");
-  const p = r.value;
+  return deadline(r.value, timeout);
+}
+function deadline(
+  p: Readonly<{ timeout?: unknown; context?: unknown }>,
+  timeout: number,
+): Context {
   if (Object.hasOwn(p, "timeout")) {
     need(
       Number.isInteger(p.timeout) &&
@@ -179,7 +199,6 @@ export async function resolve(
   const entry = snapshotOptions(r.value.value, [
     "algorithm",
     "key",
-    "verify",
     "unwrap",
   ]);
   need(entry.ok, "key_resolver_failed", "key");

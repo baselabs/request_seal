@@ -61,6 +61,7 @@ export async function signWebBotAuth(
       "expires",
       "nonce",
       "components",
+      "issuedFor",
     ]);
     ensure(
       s.ok &&
@@ -179,7 +180,12 @@ export async function signWebBotAuth(
     ensure(fs.ok, "invalid_options", "input");
     return await sign(
       m,
-      { label: a.label, signatureInput: input.value, algorithm: chosen },
+      {
+        label: a.label,
+        signatureInput: input.value,
+        algorithm: chosen,
+        ...(Object.hasOwn(a, "issuedFor") ? { issuedFor: a.issuedFor } : {}),
+      },
       signer,
       {
         fieldSchemas: schemas(fs.value),

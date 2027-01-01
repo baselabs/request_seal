@@ -44,7 +44,7 @@ export type ReplayScope =
 export type ResolvedKey = Readonly<{
   algorithm: SigningAlgorithm;
   key: PublicKey | KeyHandle;
-  /** The purpose the key was issued for. Set it only with a public key. */
+  /** The purpose the key was issued for. A handle states its own purpose, which this must equal. */
   issuedFor?: string | null;
   /** The credential that holds the key: 1 to 256 bytes, or UTF-8 text of that size. */
   credentialId?: Uint8Array | string;
@@ -129,7 +129,7 @@ export type Policy = Readonly<{
   fieldSchemas: Readonly<Record<string, Schema>>;
   extraComponents: "allow" | "reject";
   maxSignatures: number;
-  /** The trusted purpose the resolver must return as `issuedFor`, or null. */
+  /** The trusted purpose the resolver must return as `issuedFor` or as a handle with it, or null. */
   requireIssuedFor: string | null;
   /**
    * A 32-byte salt that gives each HMAC custody handle a salted key identity, or null. Services

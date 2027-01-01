@@ -17,10 +17,10 @@ import {
 } from "./signature-fields.ts";
 import {Message, isMessage, type Message as HttpMessage} from "./message/index.ts";
 import {sign, type Signer} from "./sign.ts";
-import {isKeyHandle} from "./key_handle.ts";
+import {isKeyHandle, type KeyHandle} from "./key_handle.ts";
 import {fieldSchemas} from "./policy.ts";
 import {SF_MAX_INTEGER} from "./constants.ts";
-import {isContext, withDeadline, run} from "./context.ts";
+import {isContext, withDeadline, remainingMs, run} from "./context.ts";
 import {isRequestSealError} from "./errors/types.ts";
 import { Crypto } from "./crypto/index.ts";
 import { ok, err, type Result } from "./result.ts";
@@ -222,8 +222,14 @@ export function serializeAcceptSignature(
     return err(bounded(e, "invalid_accept_signature", "negotiation"));
   }
 }
-/** A chooser's selected algorithm and optional creation and expiration times. */
-export type SignatureChoice = Readonly<{algorithm: string; created: number | null; expires: number | null}>;
+/** A chooser's selected algorithm, optional creation and expiration times, and optional key purpose. */
+export type SignatureChoice = Readonly<{
+  algorithm: string;
+  created: number | null;
+  expires: number | null;
+  /** The purpose of the signing key handle. Omitted or null asks for an unassigned key. */
+  issuedFor?: string | null;
+}>;
 /** Select signing parameters for a signature negotiation request. */
 export type SignatureChooser = (request: SignatureRequest) => Result<SignatureChoice> | Promise<Result<SignatureChoice>>;
 /** Fulfill atomically through caller-owned selection and the single-signature API. */
@@ -247,9 +253,9 @@ export async function fulfillAcceptSignature(
     ensure(isAcceptSignature(requests), "invalid_accept_signature", "negotiation");
     const allowed = applicable(requests, message.kind);
     if (!allowed.ok) return allowed;
-    const selectedSigner: Signer = (algorithm, bytes) => isKeyHandle(signer)
-      ? signer.sign(algorithm, bytes, context.value)
-      : (signer as Signer)(algorithm, bytes, context.value);
+    // The handle itself signs, so its purpose and its protocol are checked as in every other signature.
+    const selectedSigner: KeyHandle | Signer = isKeyHandle(signer)
+      ? signer : (algorithm, bytes) => (signer as Signer)(algorithm, bytes, context.value);
     let current = message;
     for (const request of requests) {
       const selected = await run(context.value, async () => {
@@ -260,11 +266,14 @@ export async function fulfillAcceptSignature(
       ensure(selected.ok, "negotiation_unfulfillable", "negotiation");
       const result = snapshotOptions(selected.value, ["ok", "value", "error"]);
       ensure(result.ok && result.value.ok === true && Object.hasOwn(result.value, "value"), "negotiation_unfulfillable", "negotiation");
-      const choice = snapshotOptions(result.value.value, ["algorithm", "created", "expires"]);
+      const choice = snapshotOptions(result.value.value, ["algorithm", "created", "expires", "issuedFor"]);
       const time = (v: unknown) => v === null || (typeof v === "number" && Number.isSafeInteger(v) && Math.abs(v) <= SF_MAX_INTEGER);
       const algorithms = Crypto.algorithms();
-      ensure(choice.ok && Object.keys(choice.value).length === 3 && algorithms.ok && algorithms.value.includes(choice.value.algorithm as never) && time(choice.value.created) && time(choice.value.expires), "negotiation_unfulfillable", "negotiation");
+      ensure(choice.ok && ["algorithm", "created", "expires"].every(k => Object.hasOwn(choice.value, k)) && algorithms.ok && algorithms.value.includes(choice.value.algorithm as never) && time(choice.value.created) && time(choice.value.expires), "negotiation_unfulfillable", "negotiation");
       const picked = choice.value;
+      const issuedFor: unknown = Object.hasOwn(picked, "issuedFor") ? picked.issuedFor : null;
+      // The negotiation's deadline governs the signature too.
+      const signingTimeout = Math.max(1, Math.min(300_000, Math.ceil(remainingMs(context.value))));
       ensure(!Object.hasOwn(request.parameters, "alg") || request.parameters.alg === picked.algorithm, "negotiation_unfulfillable", "negotiation");
       const params: Parameters = names.filter(k => Object.hasOwn(request.parameters, k)).map(k => {
         const requested = request.parameters[k];
@@ -275,7 +284,7 @@ export async function fulfillAcceptSignature(
         }
         return [k, {kind: "string", value: requested as string}];
       });
-      const signed = await run(context.value, () => sign(current, {label: request.label, signatureInput: {...request.components, parameters: params}, algorithm: picked.algorithm}, selectedSigner, {fieldSchemas: schemas.value, context: context.value}));
+      const signed = await run(context.value, () => sign(current, {label: request.label, signatureInput: {...request.components, parameters: params}, algorithm: picked.algorithm, issuedFor}, selectedSigner, {fieldSchemas: schemas.value, context: context.value, signingTimeout}));
       if (!signed.ok && signed.error.kind === "custody" && signed.error.reason === "deadline_exceeded") return signed;
       ensure(signed.ok, "negotiation_unfulfillable", "negotiation");
       current = signed.value;
