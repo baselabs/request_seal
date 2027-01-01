@@ -13,10 +13,11 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
   const coreRules = ['key.algorithm_mismatch', 'key.key_issued_for_mismatch', 'key.key_identity_changed', 'replay.ambiguous_replay_scope', 'replay.replay_identity_mismatch', 'replay.limit',
     'replay.late_replay', 'replay.maintenance_undeclared', 'replay.install_mismatch', 'replay.maintenance_unverified', 'replay.maintenance_overdue',
     'input.invalid_quorum', 'quorum.deadline', 'quorum.quorum_not_met', 'quorum.binding_unsatisfied', 'quorum.nonqualifying_signature', 'quorum.unexpected_signature', 'quorum.ambiguous_key_identity', 'negotiation.negotiation_unfulfilled'];
+  const source = (file: string) => readFileSync(new URL(file, new URL('../../../', import.meta.url)), 'utf8');
   const kinds: Record<string, string[]> = {};
   // Each error module declares its closed vocabulary as one union type.
   for (const kind of ['idempotency', 'journal']) {
-    const union = /@type reason ::([\s\S]*?)\n\n/.exec(readFileSync(new URL(`../../../lib/request_seal/${kind}/error.ex`, import.meta.url), 'utf8'))![1]!;
+    const union = /@type reason ::([\s\S]*?)\n\n/.exec(source(`lib/request_seal/${kind}/error.ex`))![1]!;
     kinds[kind] = [...union.matchAll(/:([a-z_]+)/g)].map(match => match[1]!);
   }
   assert.equal(kinds.idempotency!.length, 20);
@@ -32,7 +33,6 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
   ];
   // Elixir RequestSeal 2.0.0 is built from this commit. Read only the declarations
   // and adapter outcomes that supply the new vocabulary, independently of the generator.
-  const source = (file: string) => readFileSync(new URL(file, new URL('../../../', import.meta.url)), 'utf8');
   assert.match(source('lib/request_seal/signature_base/error.ex'), /\| :malformed\b/);
   assert.match(source('test/support/conformance/surfaces.ex'), /\{:error, :invalid_input\} -> \{:error, "fingerprint\/invalid_input"\}/);
   for (const reason of replayReasons.slice(0, -1)) assert.match(source('lib/request_seal/replay/error.ex'), new RegExp(`\\| :${reason}\\b`));
