@@ -8,21 +8,21 @@ import {canonicalJson, runCorpus} from '../tools/conformance/loader.ts';
 const root = resolve('../../corpus');
 // RequestSeal 2.0.0, test/support/conformance_pin.ex.
 const indexSha256 = 'd7d7d8d7ec6e4fb45b95dc90d384aa8447180d46746038a544c228dd086f21b3';
-const surfaces = ['fingerprint.digest/v1', 'replay.pair/v1', 'signature_base.parse'];
+const surfaces = ['fingerprint.digest/v1', 'replay.pair/v1', 'signature_base.parse',
+  'service.sign', 'service.verify', 'authority.sign', 'authority.verify', 'authority-response.sign', 'authority-response.verify'];
 
 test('the 2.0.0 repository index executes every selected case plus the known positive', {timeout: 30000}, async t => {
   const report = await runCorpus(root, {repository: {indexSha256, surfaces}});
   assert.equal(report.ok, true, JSON.stringify(report));
   assert.equal(report.cases, 531);
-  assert.equal(report.listed, 47);
-  assert.equal(report.executed, 47);
+  assert.equal(report.listed, 68);
+  assert.equal(report.executed, 68);
   assert.equal(report.known_positive_executed, true);
   assert.equal(report.runtime_limited, 0);
   assert.equal(report.not_applicable, 0);
-  assert.equal(report.unlistedSurfaces?.['authority-response.sign'], 1);
-  assert.equal(report.unlistedSurfaces?.['authority-response.verify'], 1);
+  for (const surface of surfaces) assert.equal(report.unlistedSurfaces?.[surface], undefined);
   assert.equal(report.unlistedSurfaces?.verify, 46);
-  assert.equal(Object.values(report.unlistedSurfaces ?? {}).reduce((a, b) => a + b, 0), 484);
+  assert.equal(Object.values(report.unlistedSurfaces ?? {}).reduce((a, b) => a + b, 0), 463);
   t.diagnostic(JSON.stringify(report.unlistedSurfaces));
   const missing = await runCorpus(root, {repository: {indexSha256, surfaces: [...surfaces, 'missing.surface']}});
   assert.equal(missing.ok, false);
@@ -42,7 +42,7 @@ test('repository mode refuses wrong expected shapes, disagreements and unexecute
   try {
     const index = JSON.parse(await readFile(join(root, 'index.json'), 'utf8'));
     const known = index.cases.find((entry: {id: string}) => entry.id === index.known_positive);
-    const other = index.cases.find((entry: {surface: string}) => entry.surface === 'authority-response.sign');
+    const other = index.cases.find((entry: {surface: string}) => entry.surface === 'accept_signature.parse');
     const paths = new Set([manifestPath, selectedPath, known.manifest, other.manifest, 'sources/rfc9421/rfc9421.json', 'sources/rfc9421/keys/ed25519_public.pem']);
     const files = index.files.filter(({path}: {path: string}) => paths.has(path));
     const cases = index.cases.filter(({manifest}: {manifest: string}) => paths.has(manifest));
@@ -59,7 +59,7 @@ test('repository mode refuses wrong expected shapes, disagreements and unexecute
     const run = async () => runCorpus(scratch, {repository: {indexSha256: await writeIndex(), surfaces: ['fingerprint.digest/v1', 'signature_base.parse']}});
     const good = await run();
     assert.equal(good.ok, true, JSON.stringify(good));
-    assert.equal(good.unlistedSurfaces?.['authority-response.sign'], 1);
+    assert.equal(good.unlistedSurfaces?.['accept_signature.parse'], 1);
     const edit = async (path: string, change: (fixture: Record<string, any>) => void) => {
       const value = JSON.parse(await readFile(join(root, path), 'utf8'));
       change(value);

@@ -1,9 +1,13 @@
-import { Claim, Fingerprint, Replay, createMemoryStore, parseSignatureBase, withDeadline } from '../../src/index.ts';
+import {
+  AuthorityPolicy, AuthorityResponsePolicy, Claim, Custody, Fingerprint, PublicKey, Replay, RULE_IDS, ServicePolicy,
+  createMemoryStore, parseSignatureBase, serializeVerification, signAuthorityRequest, signAuthorityResponse,
+  signServiceRequest, verifyAuthorityRequest, verifyAuthorityResponse, verifyServiceRequest, withDeadline,
+} from '../../src/index.ts';
 import { byteString, decodeBase64Url, encodeBase64Url } from '../../src/bytes.ts';
-import { ok, type Result } from '../../src/result.ts';
-import { ruleId } from '../../src/errors/types.ts';
+import { err, ok, type Result } from '../../src/result.ts';
+import { isRequestSealError, ruleId } from '../../src/errors/types.ts';
 import { canonicalJson, type CorpusCase, type Outcome, type Surface, type SurfaceResult } from './loader.ts';
-import { verifySurface } from './sign-surfaces.ts';
+import { built, verifySurface } from './sign-surfaces.ts';
 import { decoded, resolve } from './wire.ts';
 
 type Compare = (actual: Result<Outcome>) => boolean;
@@ -98,7 +102,105 @@ const pair: RepositorySurface = {
   },
 };
 
+type Profile = "service" | "authority" | "authority-response";
+function profileExpected(manifest: CorpusCase): Compare | undefined {
+  const { expected } = manifest;
+  if (manifest.class === "rejection") {
+    return typeof expected.rule_id === "string" && expected.rule_id.startsWith("core/") && RULE_IDS.has(expected.rule_id)
+      ? rejection(manifest, expected.rule_id) : undefined;
+  }
+  if (manifest.class !== "byte_exact") return undefined;
+  if (manifest.surface.endsWith(".sign")) {
+    if (!exact(expected, "fields") || !Array.isArray(expected.fields) ||
+        !expected.fields.every(pair => Array.isArray(pair) && pair.length === 2 && typeof pair[0] === "string" && taggedBytes(pair[1])))
+      return undefined;
+    return actual => actual.ok && "fields" in actual.value &&
+      canonicalJson(actual.value.fields.map(([name, field]) => [name, { b64: bytes(field) }])) === canonicalJson(expected.fields);
+  }
+  if (!exact(expected, "verification") ||
+      !exact(expected.verification, "authorization,content,freshness,label,principal,profile,replay,signature")) return undefined;
+  return actual => actual.ok && "verification" in actual.value &&
+    canonicalJson(actual.value.verification) === canonicalJson(expected.verification);
+}
+const profileSign = (name: Profile): Surface => async (manifest, resources) => {
+  try {
+    const { inputs } = manifest;
+    if (!exact(inputs, "key,message,options,spec") || inputs.key !== "rfc9421/ed25519") return invalid();
+    const input = built(manifest, resources);
+    if (!input.ok) return input;
+    const pem = resources.read("sources/rfc9421/keys/ed25519_private.pem");
+    if (!pem.ok) return pem;
+    const signer = await Custody.local("ed25519", new TextDecoder().decode(pem.value));
+    if (!signer.ok) return signer;
+    try {
+      const spec = decoded(inputs.spec, resources);
+      const opts = decoded(inputs.options, resources);
+      const options = { clock: () => opts.clock, lifetime: opts.lifetime };
+      const request = { origin: spec.origin, keyid: spec.keyid, idempotencyKey: spec.idempotency_key };
+      const requestOptions = { ...options, nonce: opts.nonce };
+      const output = name === "service" ? await signServiceRequest(input.value, request, signer.value, requestOptions)
+        : name === "authority" ? await signAuthorityRequest(input.value,
+          { ...request, version: spec.version, installation: spec.installation, grant: spec.grant }, signer.value, requestOptions)
+        : await signAuthorityResponse(input.value, {
+          keyid: spec.keyid, requestId: spec.request_id, version: spec.version, location: spec.location,
+          retryAfter: spec.retry_after, provenance: {
+            operation: spec.provenance.operation, tenant: spec.provenance.tenant,
+            consumerIdentity: spec.provenance.consumer_identity, consumerCredential: spec.provenance.consumer_credential,
+            build: spec.provenance.build, contract: spec.provenance.contract,
+          },
+        }, signer.value, options);
+      return output.ok ? ok({ fields: output.value.fields.slice(input.value.fields.length).map(f => [f.name, f.value] as const) }) : output;
+    } finally { await signer.value.release(); }
+  } catch (error) { return isRequestSealError(error) ? err(error) : invalid(); }
+};
+const profileVerify = (name: Profile): Surface => async (manifest, resources) => {
+  try {
+    const { inputs } = manifest;
+    const descriptor = decoded(manifest.policy, resources);
+    if (!exact(inputs, "message") || descriptor?.key !== "rfc9421/ed25519") return invalid();
+    const parsed = built(manifest, resources);
+    if (!parsed.ok) return parsed;
+    const pem = resources.read("sources/rfc9421/keys/ed25519_public.pem");
+    if (!pem.ok) return pem;
+    const key = await PublicKey.import(new TextDecoder().decode(pem.value), "pem");
+    if (!key.ok) return key;
+    const now = decoded(manifest.now, resources);
+    const policyOptions = {
+      keyResolver: ({ keyid }: Readonly<{ keyid: string }>) => ok(descriptor.keyid == null
+        ? { key: key.value, principal: descriptor.principal + keyid }
+        : keyid === descriptor.keyid ? { key: key.value, principal: descriptor.principal } : null),
+      freshness: { clock: () => now, skew: descriptor.skew }, testKeys: descriptor.test_keys,
+    };
+    const requestOptions = { ...policyOptions, origin: descriptor.origin, replay: "not_required" as const };
+    const policy = name === "service" ? ServicePolicy.create(requestOptions)
+      : name === "authority" ? AuthorityPolicy.create(requestOptions) : AuthorityResponsePolicy.create(policyOptions);
+    if (!policy.ok) return policy;
+    const result = name === "service" ? await verifyServiceRequest(parsed.value, policy.value)
+      : name === "authority" ? await verifyAuthorityRequest(parsed.value, policy.value)
+      : await verifyAuthorityResponse(parsed.value, policy.value);
+    if (!result.ok) return result;
+    const serialized = serializeVerification(result.value);
+    if (!serialized.ok) return serialized;
+    const projection = JSON.parse(new TextDecoder().decode(serialized.value));
+    const { profile, content } = result.value;
+    if (content === "not_required") return invalid();
+    projection.content = { ...projection.content, kind: "content", unsupported: { int: String(content.unsupported.length) } };
+    if (name === "authority") projection.profile.grant = Reflect.get(profile, "grant");
+    if (name === "authority-response") {
+      const { consumerIdentity, consumerCredential, status, ...rest } = projection.profile;
+      projection.profile = { ...rest, consumer_identity: consumerIdentity, consumer_credential: consumerCredential, status: { int: String(status) } };
+    }
+    return ok({ verification: projection });
+  } catch (error) { return isRequestSealError(error) ? err(error) : invalid(); }
+};
+const profiles: readonly Profile[] = ["service", "authority", "authority-response"];
+const profileSurfaces: readonly (readonly [string, RepositorySurface])[] = profiles.flatMap(name => [
+  [`${name}.sign`, { run: profileSign(name), expected: profileExpected }] as const,
+  [`${name}.verify`, { run: profileVerify(name), expected: profileExpected }] as const,
+]);
+
 export const repositorySurfaces: ReadonlyMap<string, RepositorySurface> = new Map([
+  ...profileSurfaces,
   ['fingerprint.digest/v1', fingerprint],
   ['signature_base.parse', signatureBase],
   ['replay.pair/v1', pair],

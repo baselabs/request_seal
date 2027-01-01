@@ -10,7 +10,7 @@ Code.require_file("../replay/connection.exs", __DIR__)
 store = Postgres.store(conn, table: table)
 
 defmodule SignedExchange do
-  alias RequestSeal.{Custody, Message, Policy, Profile, Quorum, WebBotAuth}
+  alias RequestSeal.{Authority, Custody, Message, Policy, Profile, Quorum, Replay, Service, WebBotAuth}
 
   @now 1_735_689_600
   @components ~s[("@method" "@authority" "x-note")]
@@ -62,6 +62,53 @@ defmodule SignedExchange do
       {:error, %{reason: reason}} -> Atom.to_string(reason)
     end
   end
+
+  def bounded_sign(input, %{"ed25519" => {handle, _key}}) do
+    module = bounded_profile(input)
+    spec = %{origin: "https://example.com", keyid: "fixture", idempotency_key: nil}
+
+    spec =
+      if module == Authority,
+        do: Map.merge(spec, %{
+          version: "2026-11-26", installation: "00000000-0000-4000-8000-000000000001.1", grant: nil
+        }),
+        else: spec
+
+    {:ok, signed} = module.sign(message(input), spec, handle, clock: fn -> 100 end, nonce: "one-use")
+    fields(signed)
+  end
+
+  def bounded_verify(input, %{"ed25519" => {_handle, key}}, store) do
+    module = bounded_profile(input)
+    policy_module = if module == Authority, do: Authority.Policy, else: Service.Policy
+    encoding = Map.fetch!(%{"digest" => :digest, "framed" => :framed}, input["encoding"])
+    namespace = Base.decode16!(input["namespace"], case: :lower)
+    scope = {:principal, "holder"}
+    request = message(input)
+
+    {:ok, policy} =
+      policy_module.new(%{
+        origin: "https://example.com",
+        key_resolver: fn _ -> {:ok, %{key: key, principal: "holder"}} end,
+        freshness: %{clock: fn -> 101 end, skew: 0},
+        test_keys: :allow,
+        replay: %{scope: :principal, identifier: :nonce, encoding: encoding,
+          namespace: namespace, store: store, timeout: 5_000}
+      })
+
+    case module.verify(request, policy) do
+      {:ok, verified} ->
+        options = if encoding == :framed, do: [encoding: encoding, namespace: namespace], else: []
+        {:ok, derived} = Replay.key(request, verified, scope, :nonce, options)
+        %{status: "accepted", key: Base.encode16(derived, case: :lower), retain_until: verified.replay.retain_until}
+
+      {:error, %{reason: reason}} ->
+        %{status: Atom.to_string(reason)}
+    end
+  end
+
+  defp bounded_profile(%{"profile" => "service"}), do: Service
+  defp bounded_profile(%{"profile" => "authority"}), do: Authority
 
   def verify_quorum(input, signers, store) do
     {:ok, quorum} =
@@ -833,6 +880,12 @@ try do
 
         %{"operation" => "verify"} = input ->
           with_barrier.(input, fn -> SignedExchange.verify(input, signers, store) end)
+
+        %{"operation" => "bounded_sign"} = input ->
+          SignedExchange.bounded_sign(input, signers)
+
+        %{"operation" => "bounded_verify"} = input ->
+          SignedExchange.bounded_verify(input, signers, store)
 
         %{"operation" => "quorum"} = input ->
           SignedExchange.verify_quorum(input, signers, store)

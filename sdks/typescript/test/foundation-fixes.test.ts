@@ -69,10 +69,10 @@ test('CI red proofs require marker and failure count', () => {
   const script = read('../scripts/red-proof.sh');
   assert.match(script, /Intentional red proof/); assert.match(script, /fail/); assert.match(script, /failed/);
 });
-test('core excludes extension-profile layers', () => {
+test('the profile layer admits only registered bounded authority reasons', () => {
   assert.doesNotMatch(read('../src/errors/types.ts'), /Layer<'core'> \| 'profile'/);
-  assert.match(read('../docs/reference/error-parity.md'), /core layer union does not include `profile`/);
-  assert.throws(() => errors.coreError('invalid_options', 'profile' as never), TypeError);
+  assert.match(read('../docs/reference/error-parity.md'), /The `profile` layer includes the built-in Bounded Authority profile refusals/);
+  assert.throws(() => errors.coreError('invalid_options', 'profile'), TypeError);
 });
 test('unknown error reasons and pairs throw TypeError', () => {
   const factories = [errors.messageError, errors.structuredFieldsError, errors.signatureBaseError, errors.digestError, errors.cryptoError, errors.custodyError, errors.discoveryError, errors.replayError, errors.idempotencyError, errors.journalError, errors.verificationRecordError];

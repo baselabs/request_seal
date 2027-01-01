@@ -28,6 +28,7 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
   const joseRules = ['input.deadline_exceeded', 'input.unexpected_member', 'input.protected_mismatch', 'input.unexpected_payload', 'input.payload_mismatch', 'crypto.quorum_not_met'];
   const discoveryReasons = ['key_not_valid_at', 'embedded_key_mismatch', 'not_cached'] as const;
   const adapterReasons = ['single_attempt_required', 'request_not_sent'] as const;
+  const profileRules = ['method_not_permitted', 'target_mismatch', 'unexpected_label', 'invalid_signature_params', 'window_exceeded', 'idempotency_key_required', 'unexpected_idempotency_key', 'invalid_idempotency_key', 'body_not_empty', 'body_required', 'unexpected_grant', 'incomplete_grant', 'invalid_header', 'invalid_nonce', 'invalid_keyid', 'invalid_related_request', 'test_key_rejected', 'origin_mismatch'];
   const supplement = [
     {kind: 'core', layer: 'replay', reason: 'store_indeterminate', rule_id: 'core/replay.store_indeterminate'},
     {kind: 'replay', reason: 'store_indeterminate', rule_id: 'replay/store_indeterminate'},
@@ -46,6 +47,8 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
     ...joseRules.map(rule => ({kind: 'jose', layer: rule.split('.')[0], reason: rule.split('.')[1], rule_id: `jose/${rule}`})),
     ...discoveryReasons.map(reason => ({kind: 'discovery', reason, rule_id: `discovery/${reason}`})),
     ...adapterReasons.map(reason => ({kind: 'adapter', reason, rule_id: `adapter/${reason}`})),
+    ...profileRules.map(reason => ({kind: 'core', layer: 'profile', reason, rule_id: `core/profile.${reason}`})),
+    {kind: 'core', layer: 'input', reason: 'body_unavailable', rule_id: 'core/input.body_unavailable'},
   ];
   // Elixir RequestSeal 2.0.0 is built from this commit. Read only the declarations
   // and adapter outcomes that supply the new vocabulary, independently of the generator.
@@ -65,6 +68,9 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
     }
     assert.ok(layers.some(text => text.startsWith(`${layer}\``) && text.includes(`\`:${reason}\``)), rule);
   }
+  for (const reason of profileRules)
+    assert.match(source('lib/request_seal/error.ex'), new RegExp(`:${reason}\\b`));
+  assert.match(source('lib/request_seal/authority/wire.ex'), /def unwrap\(\{:error, %\{reason: reason\}\}\), do: fail\(reason, :input\)/);
   for (const reason of custodyReasons) assert.match(source('lib/request_seal/custody/error.ex'), new RegExp(`:${reason}\\b`), reason);
   assert.match(source('lib/request_seal/jose/error.ex'), /:issued_for_mismatch\b/);
   assert.match(source('lib/request_seal/jose/jws.ex'), /:issued_for_mismatch, :key\)/);
@@ -83,7 +89,7 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
   assert.deepEqual(ERROR_PARITY.filter(e => rules.has(e.rule_id)), supplement);
   const retryable = Object.fromEntries(fixture.modules.map((m: {kind: string; retryable: {rules: Record<string, unknown>}}) => [m.kind, {...m.retryable.rules}]));
   for (const kind of ['core', 'replay']) retryable[kind].store_indeterminate = {kind: 'constant', value: false};
-  for (const rule of coreRules) retryable.core[rule.split('.')[1]!] = {kind: 'constant', value: false};
+  for (const reason of [...coreRules.map(rule => rule.split('.')[1]!), ...profileRules, 'body_unavailable']) retryable.core[reason] = {kind: 'constant', value: false};
   for (const reason of replayReasons) retryable.replay[reason] = {kind: 'constant', value: false};
   retryable.core.issued_for_mismatch = retryable.jose.issued_for_mismatch = {kind: 'constant', value: false};
   for (const reason of custodyReasons) retryable.custody[reason] = {kind: 'constant', value: reason === 'gate_unavailable'};

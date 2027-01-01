@@ -1,3 +1,6 @@
+import {
+  AuthorityPolicy, ServicePolicy, signAuthorityRequest, signServiceRequest, verifyAuthorityRequest, verifyServiceRequest,
+} from '../src/index.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createHmac} from 'node:crypto';
@@ -123,6 +126,30 @@ const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex');
 const requestWith = async (fields: Fields) => value(await Message.request('GET', 'https://example.com/orders', fields, ''));
 const fieldsOf = (message: HttpMessage): Fields => message.fields.map(field => [field.name, Buffer.from(field.value).toString('latin1')] as const);
 
+// Replay.key in the Elixir peer and the PostgreSQL claim must both match these fixed keys.
+const boundedKeys = {
+  service: {
+    digest: {
+      typescript: 'b845293fb022a534ed892221fd49af081050b2ab36480dd2c80e92923d2f6aa2',
+      elixir: 'b845293fb022a534ed892221fd49af081050b2ab36480dd2c80e92923d2f6aa2',
+    },
+    framed: {
+      typescript: '726571756573742d7365616c207265706c6179206672616d656420763100000019736572766963652d6672616d65642d747970657363726970740000002e657874656e73696f6e00000008626173656c61627300000007736572766963650000000501726561640000000100000000137072696e636970616c00000006686f6c646572000000106e6f6e6365000000076f6e652d757365',
+      elixir: '726571756573742d7365616c207265706c6179206672616d656420763100000015736572766963652d6672616d65642d656c697869720000002e657874656e73696f6e00000008626173656c61627300000007736572766963650000000501726561640000000100000000137072696e636970616c00000006686f6c646572000000106e6f6e6365000000076f6e652d757365',
+    },
+  },
+  authority: {
+    digest: {
+      typescript: '0849ff8864621d6f330906d094ea11175828102013f5fa1bceeb4b3d4e4d6f22',
+      elixir: '0849ff8864621d6f330906d094ea11175828102013f5fa1bceeb4b3d4e4d6f22',
+    },
+    framed: {
+      typescript: '726571756573742d7365616c207265706c6179206672616d65642076310000001b617574686f726974792d6672616d65642d7479706573637269707400000030657874656e73696f6e00000008626173656c61627300000009617574686f726974790000000501726561640000000100000000137072696e636970616c00000006686f6c646572000000106e6f6e6365000000076f6e652d757365',
+      elixir: '726571756573742d7365616c207265706c6179206672616d656420763100000017617574686f726974792d6672616d65642d656c6978697200000030657874656e73696f6e00000008626173656c61627300000009617574686f726974790000000501726561640000000100000000137072696e636970616c00000006686f6c646572000000106e6f6e6365000000076f6e652d757365',
+    },
+  },
+} as const;
+
 /** Published RFC 9421 Appendix B.1.5 shared secret. */
 const sharedSecret = async () => new Uint8Array(Buffer.from((await readFile('conformance/sources/rfc9421/keys/hmac.txt', 'utf8')).trim(), 'base64'));
 /** Sign and verify with this library under the choices that exchange.exs also applies. */
@@ -168,6 +195,29 @@ async function signedPeer() {
         }
       }
       return result.ok ? 'accepted' : result.error.reason;
+    },
+    async signBounded(profile: 'service' | 'authority'): Promise<Fields> {
+      const message = await requestWith([]);
+      const spec = {origin: 'https://example.com', keyid: 'fixture', idempotencyKey: null};
+      const options = {clock: () => 100, nonce: 'one-use'};
+      const result = profile === 'service' ? await signServiceRequest(message, spec, handle, options)
+        : await signAuthorityRequest(message, {...spec, version: '2026-11-26',
+          installation: '00000000-0000-4000-8000-000000000001.1', grant: null}, handle, options);
+      return fieldsOf(value(result));
+    },
+    async verifyBounded(profile: 'service' | 'authority', encoding: 'digest' | 'framed', namespace: Uint8Array,
+      fields: Fields, store: ReplayStore): Promise<{status: string; key?: string; retain_until?: number}> {
+      const request = await requestWith(fields);
+      const policy = {origin: 'https://example.com', testKeys: 'allow' as const,
+        keyResolver: () => ok({key, principal: 'holder'}), freshness: {clock: () => 101, skew: 0},
+        replay: {scope: 'principal' as const, identifier: 'nonce' as const, encoding, namespace, store, timeoutMs: 5000}};
+      const result = profile === 'service' ? await verifyServiceRequest(request, value(ServicePolicy.create(policy)))
+        : await verifyAuthorityRequest(request, value(AuthorityPolicy.create(policy)));
+      if (!result.ok) return {status: result.error.reason};
+      assert.ok(result.value.replay !== 'not_required');
+      const derived = value(await Replay.key(request, result.value, {principal: 'holder'}, 'nonce',
+        encoding === 'framed' ? {encoding, namespace} : {encoding}));
+      return {status: 'accepted', key: hex(derived), retain_until: result.value.replay.retainUntil};
     },
     async verifyQuorum({slots, mode, unit, salt, replay}: QuorumSelection, fields: Fields, store: ReplayStore): Promise<unknown> {
       const clock = () => now;
@@ -246,6 +296,22 @@ test('signed requests spend one claim across TypeScript and Elixir 2.0.0', {time
               if (encoding === 'digest') assert.equal(claim.key.length, 32, name);
               else if (identifier === 'operation') assert.ok(claim.key.length > 256, name);
             }
+
+    for (const profile of ['service', 'authority'] as const)
+      for (const encoding of ['digest', 'framed'] as const)
+        for (const sender of ['typescript', 'elixir'] as const) {
+          const namespace = text(`${profile}-${encoding}-${sender}`);
+          const fields = sender === 'typescript' ? await typescript.signBounded(profile)
+            : await send({operation: 'bounded_sign', profile, fields: []}) as Fields;
+          const local = () => typescript.verifyBounded(profile, encoding, namespace, fields, store);
+          const remote = () => send({operation: 'bounded_verify', profile, encoding, namespace: hex(namespace), fields});
+          claims.length = 0;
+          const results = sender === 'typescript' ? [await remote(), await local()] : [await local(), await remote()];
+          const key = boundedKeys[profile][encoding][sender];
+          assert.deepEqual(results, [{status: 'accepted', key, retain_until: 400}, {status: 'replayed'}]);
+          assert.deepEqual(claims.map(claim => [hex(claim.key), claim.retainUntil]), [[key, 400]]);
+          assert.deepEqual(await rows(namespace), [{namespace: hex(namespace), key, end: '400'}]);
+        }
 
     // An Elixir atom revision is another member type; an integer revision is the same in both.
     {
