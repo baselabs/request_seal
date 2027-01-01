@@ -661,7 +661,7 @@ async function signedFetchOperation(
     );
     // A browser Request silently drops a caller's Host. Check the standalone
     // Headers first and pass that same snapshot to Request.
-    const initHeaders = i.headers === undefined ? undefined : new Headers(i.headers as HeadersInit);
+    const initHeaders = i.headers === undefined ? undefined : new Headers(i.headers as ConstructorParameters<typeof Headers>[0]);
     S.need(
       !initHeaders?.has("host") && !(input instanceof Request && input.headers.has("host")),
       "fetch",

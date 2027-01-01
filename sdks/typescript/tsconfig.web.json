@@ -12,6 +12,7 @@
   ],
   "exclude": [
     "src/node_hasher.ts",
+    "src/node-tls-identity.ts",
     "src/discovery/node.ts",
     "src/adapters/node-http/**/*.ts",
     "src/custody/ssh-agent/**/*.ts"

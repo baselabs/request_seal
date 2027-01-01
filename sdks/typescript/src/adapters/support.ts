@@ -350,8 +350,7 @@ export function signedCallback(
   const callback = options.onSigned;
   need(typeof callback === "function", adapter, "attach", "invalid_options");
   need(
-    (!Object.hasOwn(options, "maxRedirects") || options.maxRedirects === 0) &&
-      (!Object.hasOwn(options, "maxRetries") || options.maxRetries === 0),
+    (options.maxRedirects ?? 0) === 0 && (options.maxRetries ?? 0) === 0,
     adapter, "attach", "single_attempt_required",
   );
   return callback as (message: Message, context: Context) => unknown;

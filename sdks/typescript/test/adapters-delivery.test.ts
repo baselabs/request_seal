@@ -116,7 +116,8 @@ for (const name of ['fetch', 'node-http'] as const) {
     try {
       const refused = name === 'node-http';
       for (const url of [closed, 'http://delivery-canary.invalid/']) {
-        for (const options of [{}, {maxRetries: 1}, {onSigned: () => ok(true)}]) {
+        for (const options of [{}, {maxRetries: 1}, {onSigned: () => ok(true)},
+          {onSigned: () => ok(true), maxRetries: undefined, maxRedirects: 0}]) {
           const result = await send(url, key, options);
           expectFailure(result, refused ? 'request_not_sent' : 'invalid_request',
             refused ? 'transport' : 'sign', 1);
