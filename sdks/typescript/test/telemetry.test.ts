@@ -2,11 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import * as api from "../src/index.ts";
+import { fixture, operation, quorum, refused } from "./support/quorum.ts";
 const value = <T>(r: api.Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
 
 test("verify emits a bounded stop event and detach stops delivery", async () => {
   assert.equal(typeof api.Telemetry, "object", "Telemetry is exported");
-  assert.deepEqual([...api.Telemetry.events()], ["verify", "webBotAuthVerify", "replayClaim", "custodySign", "replayPair"]);
+  assert.deepEqual([...api.Telemetry.events()], ["verify", "verifyQuorum", "webBotAuthVerify", "replayClaim", "custodySign", "replayPair"]);
   const seen: api.TelemetryEvent[] = [];
   const handle = value(api.Telemetry.attach((event: api.TelemetryEvent) => seen.push(event)));
   const h = value(await api.Custody.local("ed25519", execFileSync("openssl", ["genpkey", "-algorithm", "ed25519"], { encoding: "utf8" })));
@@ -97,6 +98,25 @@ test("Web Bot Auth, replay claims, and custody signing all report", async () => 
       assert.equal(failed.outcome, "error");
       assert.equal(failed.reason, "custody/deadline_exceeded");
     } finally { await h.release(); }
+  } finally { handle.detach(); }
+});
+test("a quorum reports one event for all of its signatures", async (t) => {
+  const { message, sign, slot, claim } = await fixture(t);
+  const both = await sign(await sign(message, "primary", "one", "n"), "optional", "two", "n");
+  const rule = quorum([slot("main", "primary", true), slot("other", "optional", true)], claim(operation), {invalid: "reject"});
+  const narrow = quorum([slot("main", "primary", true, {label: "two"})], "not_required", {invalid: "reject"});
+  const seen: api.TelemetryEvent[] = [];
+  const handle = value(api.Telemetry.attach((event: api.TelemetryEvent) => seen.push(event)));
+  try {
+    value(await api.verifyQuorum(both, rule));
+    assert.deepEqual(seen.map((e) => [e.event, e.outcome]), [["replayClaim", "claimed"], ["verifyQuorum", "ok"]]);
+    seen.length = 0;
+    refused(await api.verifyQuorum(both, narrow), "nonqualifying_signature", "quorum", "unknown_key");
+    const events = seen.map(({ durationMs, ...facts }) => ({ ...facts, timed: durationMs >= 0 }));
+    assert.deepEqual(events, [{
+      event: "verifyQuorum", outcome: "error", reason: "core/quorum.nonqualifying_signature", layer: "quorum", detail: "unknown_key", timed: true,
+    }]);
+    assert.doesNotMatch(JSON.stringify(seen), /example\.test|primary|main|"two"/);
   } finally { handle.detach(); }
 });
 test("a throwing subscriber degrades and never fails the operation", async () => {
