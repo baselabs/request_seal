@@ -299,7 +299,7 @@ test('a set of 65,536 entries screens signing and verification', async t => {
 });
 
 test('JWE encryption under a set needs an allowed public key', async t => {
-  const handle = await generated(t, {jwe: 'RSA-OAEP-256'}), key = await publicKey(handle), pairs = [['alg', 'RSA-OAEP-256'], ['enc', 'A128GCM']];
+  const handle = await generated(t, {jwe: 'RSA-OAEP-256'}, {bits: 2048}), key = await publicKey(handle), pairs = [['alg', 'RSA-OAEP-256'], ['enc', 'A128GCM']];
   refused(await api.JWE.encrypt(pairs, data, key, {deny: await denying(key)}), 'jose/input.key_denied');
   refused(await api.JWE.encrypt(pairs, data, handle, {deny: empty}), 'jose/input.key_fingerprint_unknown');
   for (const bad of forged()) refused(await api.JWE.encrypt(pairs, data, key, {deny: bad}), 'jose/input.invalid_options');
