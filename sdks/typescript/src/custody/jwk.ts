@@ -210,8 +210,12 @@ export function validateComponents(j: Jwk, privateKey: boolean, spec?: Spec): vo
         d.fill(0);
       }
     }
-    // RFC 7748 Section 5 accepts every 32-byte u-coordinate. Agreement refuses a zero secret.
-    if (j.crv === 'X25519') return;
+    // RFC 7748 Section 5 maps several strings to one key, and only the reduced one is ever generated. Another
+    // would give the key a second thumbprint, which no deny set lists. Agreement refuses a zero secret.
+    if (j.crv === 'X25519') {
+      ensure(unsigned(x, true) < (1n << 255n) - 19n);
+      return;
+    }
     const y = unsigned(x, true) & ((1n << 255n) - 1n);
     const small = [
       0n,

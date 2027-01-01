@@ -214,10 +214,9 @@ type Batch = Readonly<{surface: string; batch: Readonly<{file: string; item_form
 type Item = Readonly<{result: api.Result<Uint8Array>; expected: Uint8Array}>;
 const gcmKey = (key: Uint8Array<ArrayBuffer>) => crypto.subtle.importKey('raw', key, {name: 'AES-GCM'}, false, ['unwrapKey', 'decrypt']);
 async function sharedX25519(v: Json): Promise<Item> {
-  return {expected: hex(v.shared), result: await step(async () => {
-    const peer = value(value(await PublicKey.import(x25519(hex(v.public)), 'jwk')).jwk());
-    return sharedSecret(await agreementPrivate('X25519', hex(v.private)), agreed(peer));
-  })};
+  // The vectors include values that are not reduced. An `epk` can hold one, and `PublicKey` refuses it.
+  return {expected: hex(v.shared), result: await step(async () =>
+    sharedSecret(await agreementPrivate('X25519', hex(v.private)), agreed(x25519(hex(v.public)))))};
 }
 const formats: Readonly<Record<string, (item: Json, group: Json) => Promise<Item>>> = {
   'wycheproof-aes-gcm/1': async (v, group) => {

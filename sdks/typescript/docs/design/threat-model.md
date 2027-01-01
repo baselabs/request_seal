@@ -356,9 +356,8 @@ same failure path as a failed unwrap.
 
 A received `epk` is checked before the resolver runs: exact members, exact widths, and a point on its
 curve. This stops invalid-curve input. Curve25519 accepts every 32-byte value, so the library refuses an
-all-zero X25519 secret with a check that reads every byte. Several values encode one X25519 key and have
-different thumbprints, so a deny set matches only the listed
-[spelling](../reference/jose.md#jwe-keys).
+all-zero X25519 secret with a check that reads every byte. A recipient key
+must have its one reduced [`x` value](../reference/jose.md#jwe-keys), so a deny set finds it.
 
 Every decryption generates a fresh non-extractable AES fallback key through WebCrypto `generateKey`,
 including successful unwraps. No fallback key bytes enter library memory. Failed unwrap still attempts

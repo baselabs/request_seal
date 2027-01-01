@@ -143,6 +143,17 @@ test('an X25519 public key has only its JWK form', async () => {
   refused(key.pem(), 'crypto/unsupported_format');
 });
 
+test('another spelling of an X25519 key cannot pass a deny set', async () => {
+  const {shared, jwk, key} = await pair('X25519'), masked = unb64(shared.x as string);
+  const deny = value(api.DenySet.create([value(await key.thumbprint())]));
+  // RFC 7748 Section 5 ignores the highest bit, so an engine reads the same key from both strings.
+  masked[31]! |= 128;
+  const respelled = {...shared, x: b64(masked)};
+  refused(await PublicKey.import(respelled), 'crypto/invalid_key');
+  refused(await api.Custody.local({jwe: 'ECDH-ES'}, {...jwk, x: respelled.x}, {deny}), 'custody/invalid_key');
+  refused(await api.Custody.local({jwe: 'ECDH-ES'}, jwk, {deny}), 'custody/key_denied');
+});
+
 test('a private JWK grants unwrap only under its own restrictions', async t => {
   for (const curve of curves) for (const alg of algorithms) {
     const {jwk} = await pair(curve), other = await pair(curve), restricted: Members = {...jwk, alg, use: 'enc', key_ops: ['deriveKey']};
@@ -258,8 +269,9 @@ const smallOrder = [
 test('a zero X25519 secret is refused in both directions', async t => {
   for (const alg of algorithms) {
     const {jwk, key} = await pair('X25519'), handle = await held(t, alg, jwk), token = value(await JWE.encrypt(pairs(alg, 'A128GCM'), payload, key));
-    for (const epk of smallOrder) {
-      refused(await JWE.encrypt(pairs(alg, 'A128GCM'), payload, value(await PublicKey.import(epk))), failed, `encrypt ${epk.x}`);
+    for (const [index, epk] of smallOrder.entries()) {
+      if (index < smallOrder.length - 2) refused(await JWE.encrypt(pairs(alg, 'A128GCM'), payload, value(await PublicKey.import(epk))), failed, `encrypt ${epk.x}`);
+      else refused(await PublicKey.import(epk), 'crypto/invalid_key');
       refused(await opening(withHeader(token, h => ({...h, epk})), alg, 'A128GCM', through(alg, handle)), failed, `decrypt ${epk.x}`);
     }
     assert.deepEqual(value(await opening(token, alg, 'A128GCM', through(alg, handle))).plaintext, payload);

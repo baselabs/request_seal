@@ -179,6 +179,9 @@ test('out-of-registry alg and unsupported kty or curve skip the key, keeping the
   assert.deepEqual(Object.keys(set.keys),[kid]);
   assert.equal(set.keys[kid]!.assertedAlgorithm,null);
   value(await set.lookup(kid,['ed25519'],101));
+  // The skipped key needs no kid, also where the directory names its keys.
+  const named=value(await snapshotKeys(source({keyId:'directory'}),[x25519,{...jwk,kid:'signing'}]));
+  assert.deepEqual(Object.keys(named.keys),['signing']);
   // An explicit null alg is a well-formed key import rejects: skipped like any
   // other unusable entry, not a set rejection.
   const nulled=value(await snapshotKeys(source(),[{...jwk,alg:null},jwk]));

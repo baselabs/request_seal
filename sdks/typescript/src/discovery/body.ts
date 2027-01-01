@@ -359,6 +359,8 @@ export async function bodyKeys(
     }
     const key = attempt.value;
     ensure(!context || remainingMs(context) > 0, "deadline_exceeded");
+    // An X25519 key imports for encryption only, so it is skipped like an encryption `alg`.
+    if (j.crv === "X25519") continue;
     const thumbprint = unwrap(await key.thumbprint(), "invalid_key_set");
     ensure(!context || remainingMs(context) > 0, "deadline_exceeded");
     const kid = source.keyId === "directory" ? j.kid : thumbprint;

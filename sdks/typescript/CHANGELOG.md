@@ -43,7 +43,7 @@
 - Hold every JWE key with `Custody.local`: RSA-OAEP, AES key wrap, AES-GCM key wrap, `dir`, and ECDH-ES. A JWE policy can list all ten algorithms.
 - Add `handle.wrap` and the capability `"wrap"`, and the `params` option of `handle.unwrap`. `createKeyHandle` accepts a `KeyManagementCustodian`, which needs only the methods that its capabilities use. [Key services](docs/guides/key-custody.md#hold-jwe-keys-in-your-key-service)
 - A custodian's `unwrap` can answer the raw 16 or 32 bytes of a content key. The handle copies and confines them.
-- Import and export X25519 public keys as JWK with `PublicKey`. They verify no signature.
+- Import and export X25519 public keys as JWK with `PublicKey`. They verify no signature. An `x` that is not reduced returns `crypto/invalid_key`, and key discovery skips X25519 keys.
 - Add the `custodyWrap` telemetry event, one for each wrap and for each JWE encryption through a handle.
 - Export the types `KeyManagementCustodian`, `UnwrapRequest`, `UnwrapParams`, `GcmKeyWrapParams`, `KeyAgreementParams`, and `WrappedKey`.
 - A discovery `Resolution` has `proofSigners`, the thumbprints of the keys that signed its directory.

@@ -73,7 +73,7 @@ export class PublicKey {
    * Import public JWK, PEM, or SPKI material without discarding metadata restrictions.
    * Ed25519 encodings must decompress under RFC 8032 Section 5.1.3 as well as
    * being canonical and outside the small-order blocklist, in every format. An X25519 key has only
-   * the JWK form of RFC 8037.
+   * the JWK form of RFC 8037, and its `x` must be the reduced value of RFC 7748 Section 5.
    */
   static async import(
     material: unknown,
@@ -100,7 +100,7 @@ export class PublicKey {
         if (!checked.ok) return err(cryptoError('invalid_key'));
         jwk = checked.value;
       } else return err(cryptoError('unsupported_format'));
-      // Each 32-byte string is an X25519 key (RFC 7748 Section 5), so there is no point to check.
+      // Each reduced u-coordinate is an X25519 key (RFC 7748 Section 5), so there is no point to check.
       if (jwk.crv === 'X25519') return ok(new PublicKey(token, jwk, false, undefined));
       const der = publicSpki(jwk, pssOnly);
       if (!der.ok) return err(cryptoError('invalid_key'));

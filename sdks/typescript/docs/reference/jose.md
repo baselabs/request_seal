@@ -199,11 +199,10 @@ X25519 keys have a JWK form only ([RFC 8037](https://www.rfc-editor.org/rfc/rfc8
 refuses their SPKI form with `invalid_key`, and `spki()` and `pem()` return `unsupported_format`. An X25519
 key signs and verifies nothing.
 
-Several `x` values can encode one X25519 key, because
-[RFC 7748](https://www.rfc-editor.org/rfc/rfc7748.html#section-5) ignores the highest bit and reduces large
-values. `PublicKey` keeps `x` as received, so each spelling has its own thumbprint, and a
-[deny set](sign-and-verify.md#deny-sets) matches only the listed spelling. Take recipient keys from a
-source you trust, and do not rely on a deny set against a party that can choose the spelling of its key.
+`PublicKey` and `Custody.local` accept an X25519 `x` only below 2^255 - 19, the form that every key
+generator writes. [RFC 7748](https://www.rfc-editor.org/rfc/rfc7748.html#section-5) also maps larger values to
+the same keys. They return `invalid_key`, so a key has one thumbprint and a
+[deny set](sign-and-verify.md#deny-sets) cannot miss it. An `epk` can hold any 32 bytes.
 
 ## Decryption
 
