@@ -399,6 +399,28 @@ test("freshness rejects missing timestamps and excessive age", async () => {
     await h.release();
   }
 });
+for (const alg of ["ed25519", "ecdsa-p256-sha256", "ecdsa-p384-sha384", "rsa-pss-sha512", "rsa-v1_5-sha256", "hmac-sha256"]) test(`a function is never a verification key for ${alg}`, async () => {
+  const secret = crypto.getRandomValues(new Uint8Array(32)), h = await handle(alg, secret), key = await verificationKey(alg, secret);
+  try {
+    const m = value(await api.Message.request("GET", "https://example.com/", [], ""));
+    const signed = value(await A.sign(m, {label: "s", signatureInput: '("@method")', algorithm: alg}, signing(h)));
+    let calls = 0;
+    const verifier = (algorithm: unknown, base: unknown, signature: unknown) => { calls++; return api.Crypto.verify(algorithm, key, signature, base); };
+    for (const facts of [{}, {credentialId: "credential"}, {replayScope: {principal: "customer"}}, {issuedFor: null}]) {
+      const answered = (answer: unknown) => A.verify(signed, policy(alg, h, {keyResolver: () => ok({algorithm: alg, key: answer, ...facts})}), {label: "s"});
+      // The same answer verifies once it holds the key itself.
+      value(await answered(key));
+      const r = await answered(verifier);
+      assert.equal(r.ok, false);
+      assert.equal(r.error.reason, "key_resolver_failed");
+      assert.equal(r.error.layer, "key");
+    }
+    assert.equal(calls, 0);
+  } finally {
+    await h.release();
+    if (alg === "hmac-sha256") await key.release();
+  }
+});
 test("resolver and custodian faults return bounded errors without callback diagnostics", async () => {
   assert.equal(typeof A.sign, "function");
   const h = await handle("ed25519");

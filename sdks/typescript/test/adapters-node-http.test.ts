@@ -940,3 +940,36 @@ test("capture(server) refuses a shared Context and bounds each request with its 
     await new Promise<void>((r) => server.close(() => r()));
   }
 });
+test("a clock interval of the policy decides an incoming request at its upper second", async () => {
+  const key = value(await Custody.local("hmac-sha256", { hmac: crypto.getRandomValues(new Uint8Array(32)) }));
+  let reading: unknown;
+  const policy = value(Policy.create({
+    algorithms: ["hmac-sha256"], components: '("@method")', keyResolver: () => ok({ algorithm: "hmac-sha256", key }),
+    freshness: { clock: () => reading, maxAge: null, skew: 0, requireExpires: true },
+    content: "not_required", replay: "not_required",
+  }));
+  const server = createServer(async (req, res) => {
+    const r = await adapter.verifyRequest(req, policy, { label: "sig" });
+    res.end(r.ok ? "accepted" : r.error.kind === "adapter" ? String(r.error.source?.reason) : r.error.reason);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  try {
+    // The signature is created at 1000 and expires at 1060.
+    for (const [now, expected] of [[[990, 1000], "accepted"], [[990, 999], "created_in_future"], [[1000, 1059], "accepted"],
+      [[1000, 1060], "expired"], [[1001, 1000], "invalid_clock"]] as const) {
+      reading = now;
+      const response = value(await adapter.signedRequest(
+        { url: `http://127.0.0.1:${address.port}/`, method: "GET", clock: () => 1000 },
+        { label: "sig", components: '("@method")', algorithm: "hmac-sha256", expiresIn: 60 }, key,
+      ));
+      assert.equal(Buffer.from(response.bytes).toString(), expected, JSON.stringify(now));
+    }
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+    await key.release();
+  }
+});

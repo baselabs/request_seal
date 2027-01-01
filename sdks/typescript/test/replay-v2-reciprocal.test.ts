@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {createHmac} from 'node:crypto';
 import {resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {readFile} from 'node:fs/promises';
@@ -7,7 +8,7 @@ import {Claim, Custody, Message, Policy, Profile, PublicKey, Replay, WebBotAuth,
 import {createStore, ddl, ddlIndex} from '../src/replay/postgres.ts';
 import {cleanupReplay} from './support/replay-cleanup.ts';
 import {requireHex, spawnPeer} from './support/peer-process.ts';
-import {framedKey, join, lp, nonce as nonceIdentity, principal, text} from './support/replay-frames.ts';
+import {digestKey, framedKey, join, lp, nonce as nonceIdentity, principal, salted, text} from './support/replay-frames.ts';
 
 function value<T>(result: Result<T>): T {assert.ok(result.ok, JSON.stringify(result)); return result.value;}
 const context = () => value(withDeadline({timeoutMs: 10000}));
@@ -95,48 +96,54 @@ for (const owner of ['typescript', 'elixir'] as const) test(`shared PostgreSQL t
 
 const now = 1735689600, components = '("@method" "@authority" "x-note")', operation = ['"@method"', '"x-note"'];
 type Fields = readonly (readonly [string, string])[];
+type Algorithm = 'ed25519' | 'hmac-sha256';
 type Selection = Readonly<{
   profile: 'rfc9421' | 'web_bot_auth' | 'extension'; scope: 'key' | 'principal' | 'credential';
   identifier: 'nonce' | 'operation'; encoding: 'digest' | 'framed'; namespace: Uint8Array; revision?: string | number;
+  algorithm?: Algorithm; salt?: Uint8Array; clock?: readonly [lower: number, upper: number];
 }>;
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex');
 const requestWith = async (fields: Fields) => value(await Message.request('GET', 'https://example.com/orders', fields, ''));
 const fieldsOf = (message: HttpMessage): Fields => message.fields.map(field => [field.name, Buffer.from(field.value).toString('latin1')] as const);
 
+/** Published RFC 9421 Appendix B.1.5 shared secret. */
+const sharedSecret = async () => new Uint8Array(Buffer.from((await readFile('conformance/sources/rfc9421/keys/hmac.txt', 'utf8')).trim(), 'base64'));
 /** Sign and verify with this library under the choices that exchange.exs also applies. */
 async function signedPeer() {
   // Published RFC 9421 Appendix B.1.4 test key.
   const pem = (name: string) => readFile(`conformance/sources/rfc9421/keys/${name}.pem`, 'utf8');
   const handle = value(await Custody.local('ed25519', await pem('ed25519_private')));
   const key = value(await PublicKey.import(await pem('ed25519_public'), 'pem'));
+  const shared = value(await Custody.local('hmac-sha256', {hmac: await sharedSecret()}));
   return {
-    release: () => handle.release(),
-    async sign(profile: Selection['profile'], fields: Fields, nonce: string): Promise<Fields> {
+    release: async () => {await handle.release(); await shared.release();},
+    async sign(profile: Selection['profile'], fields: Fields, nonce: string, algorithm: Algorithm = 'ed25519'): Promise<Fields> {
       const message = await requestWith(fields);
       return fieldsOf(value(profile === 'web_bot_auth'
         ? await WebBotAuth.sign(message, {label: 's', agent: {location: 'https://signature-agent.test', type: 'directory'}, key,
           algorithm: 'ed25519', created: now, expires: now + 60, nonce, components}, handle)
-        : await sign(message, {label: 's', algorithm: 'ed25519', signatureInput: `${components};created=${now};expires=${now + 60};nonce="${nonce}"`}, handle)));
+        : await sign(message, {label: 's', algorithm, signatureInput: `${components};created=${now};expires=${now + 60};nonce="${nonce}"`},
+          algorithm === 'ed25519' ? handle : shared)));
     },
     async verify(selection: Selection, fields: Fields, store: ReplayStore): Promise<string> {
-      const {profile, scope, identifier, encoding, namespace, revision} = selection, message = await requestWith(fields);
+      const {profile, scope, identifier, encoding, namespace, revision, algorithm = 'ed25519', salt, clock} = selection, message = await requestWith(fields);
       const facts = scope === 'credential' ? {credentialId: 'credential-1', issuedFor: 'orders'}
         : scope === 'principal' && profile !== 'web_bot_auth' ? {replayScope: {principal: 'principal-1'}} : {};
-      const keyResolver = () => ok({algorithm: 'ed25519', key, ...facts});
+      const keyResolver = () => ok({algorithm, key: algorithm === 'ed25519' ? key : shared, ...facts});
       // An attributed Web Bot Auth signature tries discovery first, which cannot meet a required purpose.
       const required = scope === 'credential' && profile !== 'web_bot_auth' ? {requireIssuedFor: 'orders'} : {};
-      const shared = {
-        algorithms: ['ed25519'], components, content: 'not_required', ...required,
+      const choices = {
+        algorithms: [algorithm], components, content: 'not_required', ...required,
         replay: {scope, identifier: identifier === 'nonce' ? 'nonce' : {operation}, encoding, namespace, store, timeoutMs: 5000},
       };
-      const freshness = {clock: () => now, maxAge: 60, skew: 0};
+      const freshness = {clock: () => clock ?? now, maxAge: 60, skew: 0};
       let result: Result<unknown>;
       if (profile === 'web_bot_auth') {
         result = await WebBotAuth.verify(message, value(WebBotAuth.Policy.create({
-          ...shared, freshness, agents: () => ({ok: false}), cache: null, unresolved: {heldKeys: keyResolver}, testKeys: 'allow',
+          ...choices, freshness, agents: () => ({ok: false}), cache: null, unresolved: {heldKeys: keyResolver}, testKeys: 'allow',
         })));
       } else {
-        const policy = value(Policy.create({...shared, freshness: {...freshness, requireExpires: true}, keyResolver}));
+        const policy = value(Policy.create({...choices, ...(salt ? {keyIdentitySalt: salt} : {}), freshness: {...freshness, requireExpires: true}, keyResolver}));
         if (profile === 'rfc9421') result = await verify(message, policy, {label: 's'});
         else {
           const [inputs, signatures] = value(Profile.dictionaries(message, 16));
@@ -169,7 +176,7 @@ test('signed requests spend one claim across TypeScript and Elixir 2.0.0', {time
       return JSON.parse((await answer).slice('RESULT='.length));
     };
     const elixirVerify = (selection: Selection, fields: Fields, extra: object = {}) =>
-      send({operation: 'verify', ...selection, namespace: hex(selection.namespace), fields, ...extra});
+      send({operation: 'verify', ...selection, namespace: hex(selection.namespace), ...(selection.salt ? {salt: hex(selection.salt)} : {}), fields, ...extra});
     const claims: ReplayClaim[] = [];
     const recording = (store: ReplayStore): ReplayStore =>
       ({...store, claim: (claim, c) => {claims.push(claim); return store.claim(claim, c);}});
@@ -182,8 +189,8 @@ test('signed requests spend one claim across TypeScript and Elixir 2.0.0', {time
       // The long value makes every framed operation key longer than a caller key.
       unsigned: [['X-Note', `${sequence} ${'n'.repeat(256)}`]] as const,
     });
-    const signedBy = async (signer: 'typescript' | 'elixir', profile: Selection['profile'], unsigned: Fields, nonce: string) =>
-      signer === 'typescript' ? typescript.sign(profile, unsigned, nonce) : await send({operation: 'sign', profile, nonce, fields: unsigned}) as Fields;
+    const signedBy = async (signer: 'typescript' | 'elixir', profile: Selection['profile'], unsigned: Fields, nonce: string, algorithm: Algorithm = 'ed25519') =>
+      signer === 'typescript' ? typescript.sign(profile, unsigned, nonce, algorithm) : await send({operation: 'sign', profile, nonce, algorithm, fields: unsigned}) as Fields;
 
     for (const profile of ['rfc9421', 'web_bot_auth', 'extension'] as const)
       for (const scope of ['key', 'principal', 'credential'] as const)
@@ -220,6 +227,46 @@ test('signed requests spend one claim across TypeScript and Elixir 2.0.0', {time
       assert.equal(await elixirVerify({...selection, revision: 7}, fields), 'accepted');
       assert.equal(await typescript.verify({...selection, revision: 7}, fields, store), 'replayed');
       assert.ok((await rows(namespace)).some(row => row.key === hex(frame(3, '7'))));
+    }
+
+    // Neither library names the shared secret: only its tag under the policy salt joins the claims.
+    const secret = await sharedSecret();
+    for (const encoding of ['digest', 'framed'] as const) for (const signer of ['typescript', 'elixir'] as const) {
+      const {nonce, namespace, unsigned} = fresh(), name = ['salted', encoding, signer].join(' ');
+      const fields = await signedBy(signer, 'rfc9421', unsigned, nonce, 'hmac-sha256');
+      const keys: string[] = [];
+      for (const salt of [crypto.getRandomValues(new Uint8Array(32)), crypto.getRandomValues(new Uint8Array(32))]) {
+        const selection = {profile: 'rfc9421', scope: 'key', identifier: 'nonce', encoding, namespace, algorithm: 'hmac-sha256', salt} as const;
+        claims.length = 0;
+        const outcomes = signer === 'typescript'
+          ? [await elixirVerify(selection, fields), await typescript.verify(selection, fields, store)]
+          : [await typescript.verify(selection, fields, store), await elixirVerify(selection, fields)];
+        assert.deepEqual(outcomes, ['accepted', 'replayed'], name);
+        const tag = new Uint8Array(createHmac('sha256', secret).update(join(text('request-seal key-identity v1'), lp(salt))).digest());
+        const scope = salted(salt, tag), identity = nonceIdentity(nonce);
+        const expected = hex(encoding === 'digest' ? await digestKey('rfc9421', scope, identity) : framedKey(namespace, 'rfc9421', scope, identity));
+        assert.deepEqual(claims.map(claim => hex(claim.key)), [expected], name);
+        keys.push(expected);
+        // A new salt adds a row; the first claim stays.
+        assert.deepEqual((await rows(namespace)).map(row => row.key), [...keys].sort(), name);
+      }
+    }
+
+    // Both libraries judge one signature at the same interval bounds. It is valid from `now` to `now + 59`.
+    {
+      const {nonce, namespace, unsigned} = fresh();
+      const selection = {profile: 'rfc9421', scope: 'key', identifier: 'nonce', encoding: 'digest', namespace} as const;
+      const fields = await signedBy('elixir', 'rfc9421', unsigned, nonce);
+      for (const [clock, reason] of [[[now - 2, now - 1], 'created_in_future'], [[now, now + 60], 'expired'], [[now + 1, now], 'invalid_clock']] as const) {
+        assert.equal(await elixirVerify({...selection, clock}, fields), reason);
+        assert.equal(await typescript.verify({...selection, clock}, fields, store), reason);
+      }
+      assert.deepEqual(await rows(namespace), []);
+      assert.equal(await elixirVerify({...selection, clock: [now - 1, now]}, fields), 'accepted');
+      assert.equal(await typescript.verify({...selection, clock: [now - 1, now]}, fields, store), 'replayed');
+      assert.equal(await typescript.verify({...selection, clock: [now, now + 59]}, fields, store), 'replayed');
+      assert.equal(await elixirVerify({...selection, clock: [now, now + 59]}, fields), 'replayed');
+      assert.equal((await rows(namespace)).length, 1);
     }
 
     const barrier = crypto.getRandomValues(new Uint32Array(1))[0]! & 0x7fffffff;

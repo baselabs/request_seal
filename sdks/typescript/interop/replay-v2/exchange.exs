@@ -16,15 +16,19 @@ defmodule SignedExchange do
   @components ~s[("@method" "@authority" "x-note")]
   @operation [~s["@method"], ~s["x-note"]]
 
-  # Published RFC 9421 Appendix B.1.4 test key.
-  def signer do
-    pem = File.read!(Path.expand("../../conformance/sources/rfc9421/keys/ed25519_private.pem", __DIR__))
-    {:ok, handle} = Custody.Local.import("ed25519", pem, :pem)
+  # Published RFC 9421 Appendix B.1.4 and B.1.5 test keys. The shared secret has no stated identity.
+  def signers do
+    keys = Path.expand("../../conformance/sources/rfc9421/keys", __DIR__)
+    {:ok, handle} = Custody.Local.import("ed25519", File.read!(Path.join(keys, "ed25519_private.pem")), :pem)
     {:ok, key} = Custody.public_key(handle)
-    {handle, key}
+    secret = keys |> Path.join("hmac.txt") |> File.read!() |> String.trim() |> Base.decode64!()
+    {:ok, shared} = Custody.Local.new("hmac-sha256", {:hmac, secret})
+    %{"ed25519" => {handle, key}, "hmac-sha256" => {shared, shared}}
   end
 
-  def sign(%{"profile" => "web_bot_auth"} = input, {handle, key}) do
+  defp algorithm(input), do: Map.get(input, "algorithm", "ed25519")
+
+  def sign(%{"profile" => "web_bot_auth"} = input, %{"ed25519" => {handle, key}}) do
     spec = %{
       label: "s",
       agent: %{location: "https://signature-agent.test", type: :directory},
@@ -40,14 +44,17 @@ defmodule SignedExchange do
     fields(signed)
   end
 
-  def sign(input, {handle, _}) do
+  def sign(input, signers) do
+    {handle, _} = Map.fetch!(signers, algorithm(input))
     parameters = ~s[;created=#{@now};expires=#{@now + 60};nonce="#{input["nonce"]}"]
-    spec = %{label: "s", algorithm: "ed25519", signature_input: @components <> parameters}
+    spec = %{label: "s", algorithm: algorithm(input), signature_input: @components <> parameters}
     {:ok, signed} = RequestSeal.sign(message(input), spec, handle)
     fields(signed)
   end
 
-  def verify(input, {_, key}, store) do
+  def verify(input, signers, store) do
+    {_, key} = Map.fetch!(signers, algorithm(input))
+
     case verified(input["profile"], message(input), policy(input, key, store), input) do
       {:ok, _} -> "accepted"
       {:error, %{reason: reason}} -> Atom.to_string(reason)
@@ -97,12 +104,12 @@ defmodule SignedExchange do
         _ -> {%{}, nil}
       end
 
-    %{
-      algorithms: ["ed25519"],
+    attrs = %{
+      algorithms: [algorithm(input)],
       components: @components,
-      key_resolver: fn _ -> {:ok, Map.merge(%{algorithm: "ed25519", key: key}, facts)} end,
+      key_resolver: fn _ -> {:ok, Map.merge(%{algorithm: algorithm(input), key: key}, facts)} end,
       require_issued_for: purpose,
-      freshness: %{clock: fn -> @now end, max_age: 60, skew: 0, require_expires: true},
+      freshness: %{clock: fn -> reading(input) end, max_age: 60, skew: 0, require_expires: true},
       content: :not_required,
       replay: %{
         identifier: if(input["identifier"] == "nonce", do: :nonce, else: {:operation, @operation}),
@@ -113,7 +120,15 @@ defmodule SignedExchange do
         timeout: 5_000
       }
     }
+
+    case input do
+      %{"salt" => salt} -> Map.put(attrs, :key_identity_salt, Base.decode16!(salt, case: :lower))
+      _ -> attrs
+    end
   end
+
+  defp reading(%{"clock" => [lower, upper]}), do: {lower, upper}
+  defp reading(_), do: @now
 
   defp message(input) do
     headers = Enum.map(input["fields"], fn [name, value] -> {name, value} end)
@@ -136,7 +151,7 @@ with_barrier = fn input, operation ->
   end
 end
 
-signer = SignedExchange.signer()
+signers = SignedExchange.signers()
 
 if owner == "elixir" do
   Postgrex.query!(conn, Postgres.ddl(table), [])
@@ -164,10 +179,10 @@ try do
           end)
 
         %{"operation" => "sign"} = input ->
-          SignedExchange.sign(input, signer)
+          SignedExchange.sign(input, signers)
 
         %{"operation" => "verify"} = input ->
-          with_barrier.(input, fn -> SignedExchange.verify(input, signer, store) end)
+          with_barrier.(input, fn -> SignedExchange.verify(input, signers, store) end)
 
         %{"operation" => "sweep", "now" => now} ->
           context = %Context{owner: self(), deadline: System.monotonic_time(:millisecond) + 5_000}

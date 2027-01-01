@@ -23,6 +23,8 @@ export const principal = (id: Part): Uint8Array => join(text('principal'), lp(id
 export const credential = (id: Part, purpose: string | null = null): Uint8Array =>
   join(text('credential'), lp(purpose === null ? Uint8Array.of(0) : join(Uint8Array.of(1), text(purpose))), lp(id));
 export const symmetric = (id: Part): Uint8Array => join(text('key'), lp('symmetric'), lp(id));
+/** The key scope of a shared secret identified by its tag under a policy salt. */
+export const salted = (salt: Uint8Array, tag: Uint8Array): Uint8Array => join(text('key'), lp('symmetric'), lp(salt), lp(tag));
 export const thumbprintScope = (thumbprint: string): Uint8Array => join(text('key'), lp('public'), lp(thumbprint));
 export const spkiScope = (der: Uint8Array): Uint8Array => join(text('key'), lp('public'), lp(der));
 export const nonce = (value: Part): Uint8Array => join(text('nonce'), lp(value));
