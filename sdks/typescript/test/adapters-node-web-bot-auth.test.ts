@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import * as Seal from "../src/index.ts";
 import * as N from "../src/adapters/node-http/index.ts";
 import { peer } from "./support/discovery-peer.ts";
+import { nodeAdapterTest } from "./support/node-adapter-test.ts";
 import { custody, now, policy, value } from "./support/web-bot-auth.ts";
 
 type BotVerifier = (
@@ -302,7 +303,7 @@ transportTest("Node Web Bot Auth cannot reuse an attempt reserved by generic ver
     assert.equal(N.verification(req), first);
   });
 });
-transportTest("Node Web Bot Auth captures first, then verifies against captured HTTP and a signed TLS directory", async () => {
+nodeAdapterTest(import.meta.url)("Node Web Bot Auth captures first, then verifies against captured HTTP and a signed TLS directory", async () => {
   verifier();
   await exchange(true, async (req, p, directory) => {
     const captured = await N.captureRequest(req); // First, before any body parser.
