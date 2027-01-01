@@ -15,7 +15,7 @@
 - Add the `idempotencyReserve` and `idempotencyStore` telemetry events.
 - Give a key one purpose with `issuedFor` in `Custody.local`, `Custody.generate`, `createKeyHandle`, and `createSshAgent`. Its custodian refuses another purpose, raw bytes, and another protocol. Both `sign` forms, Accept-Signature, Web Bot Auth, the HTTP adapters, and JWS signing take `issuedFor`; a JWS policy takes `requireIssuedFor`. [Key purposes](docs/guides/key-custody.md#give-a-key-one-purpose)
 - Sign each approved request once with `Custody.local(..., {admission})`, `Custody.generate(..., {admission})`, or `Gate.wrap`. `Gate.commitment` names the approved components, and `Gate.check` admits a signature for an external signer. Decisions are spent in any replay store and, through one PostgreSQL table, together with RequestSeal for Elixir 2.0.0. [One-time approval guide](docs/guides/one-time-approval.md)
-- Create non-extractable signing, RSA-OAEP, and MAC keys with `Custody.generate`.
+- Create non-extractable signing, RSA-OAEP, AES key wrap, ECDH-ES, and MAC keys with `Custody.generate`. An ECDH-ES key requires `curve`: `P-256`, `P-384`, or `X25519`.
 - Check that a handle holds the public key you expect with `handle.confirm` at startup, or with the `expectedThumbprint` option of `Custody.local` and `createSshAgent`.
 - Compute framed HMAC-SHA256 tags with `handle.mac` and a key that has `capabilities: ["mac"]` and grants nothing else.
 - Handles have `issuedFor`, `operationFamily`, and `binding()`. `handle.sign` and `handle.verify` take `issuedFor` and `operation`, and `handle.sign` takes `declaredDigest`.
@@ -37,7 +37,15 @@
 - Require several pinned signers over one payload with `JWS.verifyQuorum`. Each key counts once. [Signature quorums](docs/reference/jose.md#signature-quorums)
 - Read an unverified header and payload with `JWS.peek`. Its `UnverifiedJws` result cannot pass as a verified one.
 - Decode one bounded JSON object with `decodeJoseObject`, or set `content: "object"` in a JWE policy and read `object` from the result. Duplicate members are refused at every depth.
-- Add the `joseContentAuthentication` and `custodyUnwrap` telemetry events. [Decryption events](docs/reference/telemetry.md#decryption-events)
+- Add the `joseContentAuthentication` and `custodyUnwrap` telemetry events. [Encryption and decryption events](docs/reference/telemetry.md#encryption-and-decryption-events)
+- Encrypt to a partner's P-256, P-384, or X25519 `PublicKey` with ECDH-ES, ECDH-ES+A128KW, and ECDH-ES+A256KW, and decrypt such tokens. Put `apu` and `apv` in the protected header if your partner uses them. Direct ECDH-ES and key agreement with AES key wrap have the same wire form as in RequestSeal for Elixir 2.0.0. [JWE keys](docs/reference/jose.md#jwe-keys)
+- Encrypt and decrypt with a shared AES key through a custody handle and A128KW or A256KW.
+- Hold every JWE key with `Custody.local`: RSA-OAEP, AES key wrap, AES-GCM key wrap, `dir`, and ECDH-ES. A JWE policy can list all ten algorithms.
+- Add `handle.wrap` and the capability `"wrap"`, and the `params` option of `handle.unwrap`. `createKeyHandle` accepts a `KeyManagementCustodian`, which needs only the methods that its capabilities use. [Key services](docs/guides/key-custody.md#hold-jwe-keys-in-your-key-service)
+- A custodian's `unwrap` can answer the raw 16 or 32 bytes of a content key. The handle copies and confines them.
+- Import and export X25519 public keys as JWK with `PublicKey`. They verify no signature.
+- Add the `custodyWrap` telemetry event, one for each wrap and for each JWE encryption through a handle.
+- Export the types `KeyManagementCustodian`, `UnwrapRequest`, `UnwrapParams`, `GcmKeyWrapParams`, `KeyAgreementParams`, and `WrappedKey`.
 - A discovery `Resolution` has `proofSigners`, the thumbprints of the keys that signed its directory.
 - A discovery `Resolution` has `notBefore`. A key that starts after the fetch resolves once its time comes, without another fetch.
 
@@ -55,14 +63,48 @@
   };
   ```
 
-- **Breaking type change:** a telemetry subscriber must check `event.event` before it reads `reason`, `layer`, `detail`, or `durationMs`, because `joseContentAuthentication` has only `outcome` and `custodyUnwrap` has only `durationMs` and `items`. `joseContentAuthentication` can have the outcome `failed`.
+- **Breaking type change:** a telemetry subscriber must check `event.event` before it reads `reason`, `layer`, `detail`, or `durationMs`, because `joseContentAuthentication` has only `outcome`, `custodyUnwrap` has only `durationMs` and `items`, and `custodyWrap` has only `durationMs` and `outcome`. `joseContentAuthentication` can have the outcome `failed`.
 - JWE key resolution that is unfinished at `resolve_timeout` returns `jose/key.key_resolver_failed`, and custody that is unfinished at `unwrap_timeout` returns `jose/crypto.decryption_failed`. Both were `jose/crypto.deadline_exceeded` at `timeout`.
 - A JOSE resolver answer without `algorithm` returns `jose/key.key_resolver_failed`. This was `jose/key.algorithm_mismatch`, which now always means a different algorithm.
 - **Breaking type change:** `JweResult` requires `object`, which is null unless the policy has `content: "object"`. Add the member if you build or compare this type.
 - The error vocabulary adds `jose/input.deadline_exceeded`, `unexpected_member`, `protected_mismatch`, `unexpected_payload`, and `payload_mismatch`, and `jose/crypto.quorum_not_met`. Only `deadline_exceeded` is retryable. Update exhaustive matches; the [error reference](docs/reference/errors.md#jose) lists each one.
 - **Breaking:** a key resolver returns a PublicKey or a KeyHandle. A function as `key` returns `core/key.key_resolver_failed`, and the `Verifier` type is removed. Wrap your verification code in a custodian and pass it to `createKeyHandle`; the [migration guide](docs/guides/migrating-from-http-message-signatures.md) has a complete program.
-- **Breaking:** a JWS key resolver returns exactly `{algorithm, key}`. An `{algorithm, verify}` answer returns `jose/key.key_resolver_failed`. Put your verification code in the `verify` method of a custodian, pass it to `createKeyHandle({jws: "EdDSA"}, custodian, ["verify"])`, and return that handle as `key`. JWE `{algorithm, unwrap}` answers are unchanged.
-- **Breaking type change:** `KeyHandle` requires `issuedFor`, `operationFamily`, `confirm`, `binding`, and `mac`, and `capabilities` can hold `"mac"`. Update code that builds the type or matches capabilities exhaustively. A `Custodian` you wrote keeps working without changes.
+- **Breaking:** a JWS key resolver returns exactly `{algorithm, key}`. An `{algorithm, verify}` answer returns `jose/key.key_resolver_failed`. Put your verification code in the `verify` method of a custodian, pass it to `createKeyHandle({jws: "EdDSA"}, custodian, ["verify"])`, and return that handle as `key`.
+- **Breaking:** every JWE key is a `PublicKey` or a custody handle. `KeyManagement`, `KeyManagementHandle`, `isKeyManagementHandle`, and `WrapResult` are removed. Use `Custody.local`, `KeyHandle`, `isKeyHandle`, and `WrappedKey`.
+
+  ```ts
+  // Before
+  const opened = await KeyManagement.local("A256GCMKW", bytes); // Result<KeyManagementHandle>
+  if (isKeyManagementHandle(key)) await key.wrap("A256GCMKW", contentKey, context); // Result<WrapResult>, {encrypted_key, header}
+  // After, to decrypt the tokens of that key
+  const opened = await Custody.local({ jwe: "A256GCMKW" }, { aes: bytes }); // Result<KeyHandle>
+  // After, to wrap with an AES key wrap key
+  if (isKeyHandle(key)) await key.wrap({ jwe: "A256KW" }, contentKey, context); // Result<WrappedKey>, {encrypted_key, params}
+  ```
+
+- **Breaking:** a function as the recipient of `JWE.encrypt` returns `jose/input.invalid_options`. For RSA-OAEP, pass the `PublicKey`. For a shared AES key in your key service, put the code in the `wrap` method of a custodian and use A128KW or A256KW.
+
+  ```ts
+  // Before
+  await JWE.encrypt([["alg", "A256GCMKW"], ["enc", "A256GCM"]], plaintext, (algorithm, contentKey, context) => service.gcmWrap(contentKey));
+  // After
+  const key = createKeyHandle({ jwe: "A256KW" }, custodian, ["wrap"]); // custodian.wrap answers {encrypted_key, params: {}}
+  if (key.ok) await JWE.encrypt([["alg", "A256KW"], ["enc", "A256GCM"]], plaintext, key.value);
+  ```
+
+- **Breaking:** a JWE key resolver returns exactly `{algorithm, key}`. An `{algorithm, unwrap}` answer returns `jose/key.key_resolver_failed`. Put the code in the `unwrap` method of a custodian.
+
+  ```ts
+  // Before
+  const before = () => ok({ algorithm: "RSA-OAEP-256", unwrap: async (encryptedKey, header, context) => ok(await service.unwrap(encryptedKey)) });
+  // After
+  const key = createKeyHandle({ jwe: "RSA-OAEP-256" }, custodian, ["unwrap"]); // custodian.unwrap can answer raw bytes
+  const after = () => key.ok ? ok({ algorithm: "RSA-OAEP-256", key: key.value }) : key;
+  ```
+
+- **Breaking:** encryption with A128GCMKW, A256GCMKW, and `dir` is removed without a replacement and returns `jose/input.algorithm_not_permitted`. Decryption of these tokens stays. Move senders to A128KW or A256KW. The raw content-key bytes that `KeyManagementHandle.decrypt` returned have no replacement either; `handle.unwrap` returns a confined key.
+- **Breaking:** an RSA-OAEP handle is no longer a recipient of `JWE.encrypt` and returns `jose/key.algorithm_mismatch`. Encrypt to its `PublicKey`.
+- **Breaking type change:** `KeyHandle` requires `issuedFor`, `operationFamily`, `confirm`, `binding`, `mac`, and `wrap`, and `capabilities` can hold `"mac"` and `"wrap"`. Update code that builds the type or matches capabilities exhaustively. A `Custodian` you wrote keeps working without changes.
 - HTTP verification with a handle for another algorithm than the resolver's answer returns `core/key.algorithm_mismatch`. Without trusted key facts this was `core/crypto.verifier_failed`.
 - `createSshAgent` asks the agent to sign 69 fresh bytes instead of an empty message.
 - The error vocabulary adds `core/input.issued_for_mismatch`, `jose/key.issued_for_mismatch`, and the custody reasons `issued_for_mismatch`, `digest_mismatch`, `key_fingerprint_unknown`, `gate_malformed_base`, `gate_coverage`, `gate_window`, `gate_denied`, `gate_unavailable`, `gate_mismatch`, `gate_spent`, `gate_store_failed`, and `gate_unrecorded`. Only `gate_unavailable` is retryable. Update exhaustive matches; the [error reference](docs/reference/errors.md#custody) lists each one.
@@ -90,7 +132,7 @@
 - The error vocabulary adds `core/key.algorithm_mismatch`, `core/key.key_issued_for_mismatch`, `core/replay.ambiguous_replay_scope`, `core/replay.replay_identity_mismatch`, and `core/replay.limit` for library keys and trusted key facts.
 - `Claim.create` and caller stores can receive a framed key of up to 1,536 bytes. If your store column or port limits keys to 256 bytes, raise the limit before you select `encoding: "framed"`.
 - A shared namespace uses one key form. To move a `commitment` policy to a library key, stop the old verifiers and wait for their claims to end. [Steps](docs/reference/replay.md#change-the-key-form)
-- `TelemetryEvent` discriminates events by name. `replayPair` events include `operation` and `position`. Account for this event, `verifyQuorum`, `idempotencyReserve`, `idempotencyStore`, `joseContentAuthentication`, and `custodyUnwrap` if your subscriber exhaustively handles event names. `TelemetryOutcome` adds `reserved`, `stored`, `in_progress`, `conflict`, `expired`, and `not_reserved`.
+- `TelemetryEvent` discriminates events by name. `replayPair` events include `operation` and `position`. Account for this event, `verifyQuorum`, `idempotencyReserve`, `idempotencyStore`, `joseContentAuthentication`, `custodyUnwrap`, and `custodyWrap` if your subscriber exhaustively handles event names. `TelemetryOutcome` adds `reserved`, `stored`, `in_progress`, `conflict`, `expired`, and `not_reserved`.
 
 ## 0.6.0 - 2026-11-30
 
