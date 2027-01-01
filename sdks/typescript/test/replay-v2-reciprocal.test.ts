@@ -123,8 +123,10 @@ async function signedPeer() {
       const facts = scope === 'credential' ? {credentialId: 'credential-1', issuedFor: 'orders'}
         : scope === 'principal' && profile !== 'web_bot_auth' ? {replayScope: {principal: 'principal-1'}} : {};
       const keyResolver = () => ok({algorithm: 'ed25519', key, ...facts});
+      // An attributed Web Bot Auth signature tries discovery first, which cannot meet a required purpose.
+      const required = scope === 'credential' && profile !== 'web_bot_auth' ? {requireIssuedFor: 'orders'} : {};
       const shared = {
-        algorithms: ['ed25519'], components, content: 'not_required', ...(scope === 'credential' ? {requireIssuedFor: 'orders'} : {}),
+        algorithms: ['ed25519'], components, content: 'not_required', ...required,
         replay: {scope, identifier: identifier === 'nonce' ? 'nonce' : {operation}, encoding, namespace, store, timeoutMs: 5000},
       };
       const freshness = {clock: () => now, maxAge: 60, skew: 0};

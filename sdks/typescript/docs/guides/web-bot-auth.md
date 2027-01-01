@@ -138,7 +138,7 @@ assert.ok(!refused.ok && refused.error.kind === "core" && refused.error.reason =
 | `testKeys` | `"reject"` (default) refuses published example keys; `"allow"` is for tests. |
 | `untagged` | `"ignore"` (default) records labels that are not Web Bot Auth in `ignored`; `"reject"` refuses them. |
 | `unresolved` | `"reject"` (default), or `{ heldKeys }` to pin keys: a resolver called with `{ label, keyid, tag }` and the Context that returns `{ algorithm, key }` with an `algorithm` from `algorithms`, or `null`. The answer can add `issuedFor` and `credentialId`. |
-| `requireIssuedFor` | The purpose a held key must state. Default null. Discovered keys state none, so a purpose refuses them. |
+| `requireIssuedFor` | The purpose a held key must state. Default null. A signature that names an agent uses discovery, which states none, so a purpose refuses it. |
 | `maxSignatures` | 1 to 64 signatures per message, default 16. |
 | `fieldSchemas` | Structured Fields schemas for covered fields, by lowercase name. |
 

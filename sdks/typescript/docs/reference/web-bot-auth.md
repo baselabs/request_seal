@@ -23,7 +23,8 @@ The answer can add `issuedFor` and `credentialId` for a credential replay scope.
 null with a `credentialId`, and any other member, are `unknown_key`. `requireIssuedFor` in the policy
 names the purpose that a held key must state; without it, a stated purpose is accepted and still
 separates credential claims. Discovery states no purpose, so a required one returns
-`key_issued_for_mismatch` at `key` for every discovered key.
+`key_issued_for_mismatch` at `key` for a signature that names a supported agent, without asking
+`heldKeys`. Only a signature without one can meet a required purpose.
 
 Construction invokes no callbacks. Each own option value is read once.
 

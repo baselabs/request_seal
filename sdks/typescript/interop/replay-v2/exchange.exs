@@ -87,9 +87,11 @@ defmodule SignedExchange do
 
   defp policy(input, key, store) do
     scope = Map.fetch!(%{"key" => :key, "principal" => :principal, "credential" => :credential}, input["scope"])
-    # Web Bot Auth derives the principal from the verified signer.
+    # Web Bot Auth derives the principal from the verified signer. An attributed signature
+    # tries discovery first, which cannot meet a required purpose.
     {facts, purpose} =
       case {scope, input["profile"]} do
+        {:credential, "web_bot_auth"} -> {%{credential_id: "credential-1", issued_for: :orders}, nil}
         {:credential, _} -> {%{credential_id: "credential-1", issued_for: :orders}, :orders}
         {:principal, profile} when profile != "web_bot_auth" -> {%{replay_scope: {:principal, "principal-1"}}, nil}
         _ -> {%{}, nil}
