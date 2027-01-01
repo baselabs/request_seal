@@ -1,3 +1,7 @@
+import {
+  authorityLabel, isAuthorityPolicy, isAuthorityResponsePolicy, isServicePolicy, serviceLabel,
+} from "../../bounded-authority/policy.ts";
+import { verifyAuthorityRequest, verifyServiceRequest } from "../../bounded-authority/request.ts";
 import { classifyDelivery, recordDelivery, recordStatus, transportOutcome, type DeliveryState } from '../delivery.ts';
 import {
   IncomingMessage,
@@ -27,7 +31,7 @@ import { parseAddress } from "../../discovery/address.ts";
 import type { Verification } from "../../verification.ts";
 import { isPolicy } from "../../policy.ts";
 import { type Context, remainingMs, run, withDeadline } from "../../context.ts";
-import { custodyError } from "../../errors/types.ts";
+import { coreError, custodyError } from "../../errors/types.ts";
 import { timeoutMs as validTimeout } from "../../numbers.ts";
 import { err, ok, type Result } from "../../result.ts";
 import {
@@ -68,6 +72,8 @@ export type Capture = Readonly<{
 /** Captured request bytes accompanied by a single-signature verification. */
 export type VerifiedRequest = Readonly<{
   capture: Capture;
+  /** The exact verified message. Use it to link an Authority response. */
+  message: HttpMessage;
   verification: Verification;
   bytes: Uint8Array;
 }>;
@@ -824,13 +830,37 @@ export async function verifyRequest(
       "verify",
       "request_rejected",
     );
-    S.context(a, "node-http", "verify");
+    const context = S.context(a, "node-http", "verify");
+    const service = isServicePolicy(policy), authority = isAuthorityPolicy(policy);
+    S.need(!isAuthorityResponsePolicy(policy), "node-http", "verify", "invalid_options");
+    if (service || authority) {
+      S.need(a.label === (service ? serviceLabel : authorityLabel) &&
+        !Object.hasOwn(a, "representation") && !Object.hasOwn(a, "digestState"),
+        "node-http", "verify", "invalid_options");
+    }
     S.need(
-      !isPolicy(policy) || policy.replay === "not_required" || policy.replay.spend !== "caller",
+      !(service || authority || isPolicy(policy)) ||
+        policy.replay === "not_required" || policy.replay.spend !== "caller",
       "node-http", "verify", "invalid_options",
     );
     const state = beginVerification(req, c);
-    const r = await verify(c.message, policy, a);
+    let message = c.message;
+    let r: Result<Verification>;
+    if (service || authority) {
+      const { scheme, authority: host } = normalized(c.origin.scheme, c.origin.authority);
+      if (`${scheme}://${host}` !== policy.origin) {
+        r = err(coreError("origin_mismatch", "profile"));
+      } else {
+        if (message.targetForm === "origin") {
+          message = S.unwrap(Message.create({ ...message, scheme, authority: host }),
+            "node-http", "verify", "request_rejected");
+        }
+        r = service ? await verifyServiceRequest(message, policy, { context })
+          : await verifyAuthorityRequest(message, policy, { context });
+      }
+    } else {
+      r = await verify(message, policy, a);
+    }
     if (!r.ok) {
       const rejected = err<VerifiedRequest>(
         S.failure("node-http", "verify", "request_rejected", r.error),
@@ -841,6 +871,7 @@ export async function verifyRequest(
     const bytes = c.message.body.bytes!;
     const v = Object.freeze({
       capture: c,
+      message,
       verification: r.value,
       get bytes() {
         return new Uint8Array(bytes);
