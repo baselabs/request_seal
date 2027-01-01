@@ -239,11 +239,12 @@ test('unwrap bounds wrapped keys by their intrinsic size, not a shadowed length'
   const h = value(await Custody.local({jwe: 'RSA-OAEP-256'}, await readFile('test/fixtures/upstream/crypto/rsa_private.pem', 'utf8')));
   try {
     const oversized = new Uint8Array(100_000), empty = new Uint8Array(0);
-    for (const [input, shown] of [[oversized, 5], [empty, 5]] as const) {
-      reason(await h.unwrap({jwe: 'RSA-OAEP-256'}, input, context()), 'invalid_data', 'custody');
+    // An empty encrypted key is right for direct agreement, so custody decides about it and RSA refuses it.
+    for (const [input, shown, refusal] of [[oversized, 5, 'invalid_data'], [empty, 256, 'decryption_failed']] as const) {
+      reason(await h.unwrap({jwe: 'RSA-OAEP-256'}, input, context()), refusal, 'custody');
       Object.defineProperty(input, 'length', {value: shown});
       Object.defineProperty(input, 'byteLength', {value: shown});
-      reason(await h.unwrap({jwe: 'RSA-OAEP-256'}, input, context()), 'invalid_data', 'custody');
+      reason(await h.unwrap({jwe: 'RSA-OAEP-256'}, input, context()), refusal, 'custody');
     }
   } finally {await h.release();}
 });

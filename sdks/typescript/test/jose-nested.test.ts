@@ -70,7 +70,7 @@ test("published nesting authenticates the outer envelope and verifies one inner 
           ["cty", "JWT"],
         ],
         v.encrypt.output.compact,
-        owner,
+        value(await owner.publicKey()),
       ),
     );
     const depth = await Nested.decrypt(
@@ -126,7 +126,7 @@ test('an inner cty naming ordinary typed payload content verifies while JOSE med
       await API.JWE.encrypt(
         [["alg", "RSA-OAEP"], ["enc", "A128GCM"], ["cty", "JWT"]],
         jws,
-        owner,
+        value(await owner.publicKey()),
       ),
     );
   };

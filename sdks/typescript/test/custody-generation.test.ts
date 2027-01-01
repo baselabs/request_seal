@@ -5,6 +5,7 @@ import {createPublicKey, type KeyObject} from 'node:crypto';
 import {inspect} from 'node:util';
 import * as api from '../src/index.ts';
 import {context, generated, refused, text, value} from './support/custody.ts';
+import {jweMembers} from './support/jose-policy.ts';
 
 const data = text('generated inside custody');
 const rsa = ['rsa-pss-sha512', 'rsa-v1_5-sha256', 'RS256', 'PS256', 'PS384', 'PS512'];
@@ -58,6 +59,39 @@ for (const bits of [2048, 3072, 4096]) for (const algorithm of ['rsa-v1_5-sha256
     refused(await handle.unwrap(algorithm, wrapped, context(), {length: 256}), 'custody/decryption_failed');
   });
 
+for (const jwe of ['A128KW', 'A256KW']) test(`a generated ${jwe} key wraps and unwraps, and its capabilities can be narrowed`, async t => {
+  const algorithm = {jwe}, both = await generated(t, algorithm), cek = crypto.getRandomValues(new Uint8Array(32)), iv = crypto.getRandomValues(new Uint8Array(12));
+  assert.deepEqual(both.capabilities, ['wrap', 'unwrap']);
+  assert.equal(value(await both.identity()).kind, 'unknown');
+  refused(await both.publicKey(), 'custody/no_public_key');
+  const {encrypted_key} = value(await both.wrap(algorithm, cek, context()));
+  const content = await crypto.subtle.importKey('raw', cek, {name: 'AES-GCM'}, false, ['encrypt']);
+  const sealed = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv}, content, data));
+  const opened = value(await both.unwrap(algorithm, encrypted_key, context(), {length: 256}));
+  assert.deepEqual(value(await opened.decrypt(sealed, {iv}, context())), data);
+  value(await opened.release());
+  refused(await (await generated(t, algorithm)).unwrap(algorithm, encrypted_key, context()), 'custody/decryption_failed', 'each key is new');
+  const wraps = await generated(t, algorithm, {capabilities: ['wrap']}), unwraps = await generated(t, algorithm, {capabilities: ['unwrap']});
+  assert.deepEqual([wraps.capabilities, unwraps.capabilities], [['wrap'], ['unwrap']]);
+  value(await wraps.wrap(algorithm, cek, context()));
+  refused(await wraps.unwrap(algorithm, encrypted_key, context()), 'custody/unsupported_operation');
+  refused(await unwraps.wrap(algorithm, cek, context()), 'custody/unsupported_operation');
+});
+
+for (const curve of ['P-256', 'P-384', 'X25519']) for (const jwe of ['ECDH-ES', 'ECDH-ES+A128KW', 'ECDH-ES+A256KW']) test(`a generated ${jwe} key on ${curve} states its public key and decrypts`, async t => {
+  const handle = await generated(t, {jwe}, {curve}), key = value(await handle.publicKey()), thumbprint = value(await key.thumbprint());
+  assert.deepEqual(handle.capabilities, ['unwrap']);
+  assert.equal(value(key.jwk()).crv, curve);
+  assert.deepEqual(value(await handle.binding()), {algorithm: {jwe}, operationFamily: 'jwe', issuedFor: null, thumbprint});
+  assert.equal(value(api.KeyIdentity.same(value(await handle.identity()), value(api.KeyIdentity.fromPublic(key)))), true);
+  const token = value(await api.JWE.encrypt([['alg', jwe], ['enc', 'A256GCM']], data, key));
+  const opened = value(await api.JWE.decrypt(token, {
+    algorithms: [jwe], encryption: ['A256GCM'], max_plaintext: 1024, timeout: 5000, ...jweMembers(), key_resolver: () => api.ok({algorithm: jwe, key: handle}),
+  }));
+  assert.deepEqual(opened.plaintext, data);
+  assert.notEqual(value(await value(await (await generated(t, {jwe}, {curve})).publicKey()).thumbprint()), thumbprint);
+});
+
 test('generation refuses unknown, misplaced, missing and invalid options', async () => {
   for (const options of [{curve: 'P-256'}, {bits: 2048}, {bits: undefined}, {timeoutMs: 0}, {timeoutMs: 300_001}, {timeoutMs: Infinity}, {unknown: true}, {capabilities: []},
     {capabilities: ['sign', 'sign']}, {capabilities: ['derive']}, {capabilities: ['mac']}, {capabilities: ['unwrap']}, {capabilities: null}, {capabilities: undefined}, {format: 'jwk'}, null, []])
@@ -66,11 +100,16 @@ test('generation refuses unknown, misplaced, missing and invalid options', async
     refused(await api.Custody.generate('rsa-pss-sha512', options), 'custody/invalid_options');
     refused(await api.Custody.generate({jwe: 'RSA-OAEP'}, options), 'custody/invalid_options');
   }
-  for (const capabilities of [['sign'], ['unwrap', 'unwrap'], ['mac']]) refused(await api.Custody.generate({jwe: 'RSA-OAEP'}, {bits: 2048, capabilities}), 'custody/invalid_options');
+  for (const capabilities of [['sign'], ['wrap'], ['unwrap', 'unwrap'], ['mac']]) refused(await api.Custody.generate({jwe: 'RSA-OAEP'}, {bits: 2048, capabilities}), 'custody/invalid_options');
   refused(await api.Custody.generate({jwe: 'RSA-OAEP'}, {bits: 2048, issuedFor: 'build'}), 'custody/invalid_options');
   for (const capabilities of [['mac', 'sign'], ['mac', 'mac']]) refused(await api.Custody.generate('hmac-sha256', {capabilities}), 'custody/invalid_options');
-  for (const algorithm of [{jwe: 'A128GCMKW'}, {jwe: 'A256KW'}, {jwe: 'ECDH-ES'}, {jwe: 'dir'}, {derive: 'hkdf-sha256'}, 'none', undefined])
-    refused(await api.Custody.generate(algorithm), 'custody/unsupported_algorithm');
+  for (const jwe of ['A128KW', 'A256KW']) for (const options of [{bits: 256}, {curve: 'P-256'}, {bits: 128, curve: 'X25519'}, {issuedFor: 'build'}, {capabilities: []}, {capabilities: ['sign']},
+    {capabilities: ['wrap', 'wrap']}, {capabilities: ['mac']}]) refused(await api.Custody.generate({jwe}, options), 'custody/invalid_options');
+  for (const jwe of ['ECDH-ES', 'ECDH-ES+A128KW', 'ECDH-ES+A256KW']) for (const options of [{}, {curve: undefined}, {curve: 'P-521'}, {curve: 'Ed25519'}, {curve: 'p-256'}, {bits: 2048},
+    {bits: 2048, curve: 'P-256'}, {curve: 'P-256', capabilities: ['wrap']}, {curve: 'X25519', issuedFor: 'build'}]) refused(await api.Custody.generate({jwe}, options), 'custody/invalid_options');
+  // The algorithm is refused first: these options are right for no algorithm.
+  for (const algorithm of [{jwe: 'A128GCMKW'}, {jwe: 'A256GCMKW'}, {jwe: 'dir'}, {derive: 'hkdf-sha256'}, 'none', undefined]) for (const options of [{}, {unknown: true}])
+    refused(await api.Custody.generate(algorithm, options), 'custody/unsupported_algorithm');
   refused(await api.Custody.generate('rsa-pss-sha512', {bits: 4096, timeoutMs: 1}), 'custody/deadline_exceeded');
 });
 

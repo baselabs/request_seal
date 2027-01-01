@@ -67,7 +67,7 @@ export async function oaepCases(
           ["enc", "A256GCM"],
         ],
         new TextEncoder().encode("authenticated plaintext"),
-        h,
+        value(await h.publicKey()),
       ),
     );
     const parts = valid.split(".");

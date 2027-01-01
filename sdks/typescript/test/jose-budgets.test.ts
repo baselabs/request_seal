@@ -13,22 +13,19 @@ function block(ms: number): void {
   const until = performance.now() + ms;
   while (performance.now() < until);
 }
-type Unwrap = (ek: Uint8Array, header: api.JoseProtectedHeader, c: api.Context) => unknown;
-/** One token for a caller's unwrap function, and a policy that counts its callbacks. */
+type Unwrap = NonNullable<api.KeyManagementCustodian['unwrap']>;
+/** One AES key-wrapping token, and a policy whose custodian answers as each test asks. It counts both callbacks. */
 async function wrapped(t: Cleanup) {
-  const key = async () => {
-    const owner = value(await api.KeyManagement.local('A256GCMKW', crypto.getRandomValues(new Uint8Array(32))));
-    t.after(() => owner.release());
-    return owner;
-  };
-  const owner = await key(), other = await key(), calls = {resolver: 0, unwrap: 0};
-  const token = value(await JWE.encrypt([['alg', 'A256GCMKW'], ['enc', 'A256GCM']], text('payload'),
-    (algorithm: string, cek: Uint8Array, c: api.Context) => owner.wrap(algorithm, cek, c)));
-  const answer = (unwrap: Unwrap) => api.ok({algorithm: 'A256GCMKW', unwrap: (ek: Uint8Array, h: api.JoseProtectedHeader, c: api.Context) => {calls.unwrap++; return unwrap(ek, h, c);}});
-  const right: Unwrap = (ek, h) => owner.unwrap(ek, h, context()), wrong: Unwrap = (ek, h) => other.unwrap(ek, h, context());
+  const owner = await generated(t, {jwe: 'A256KW'}), other = await generated(t, {jwe: 'A256KW'}), calls = {resolver: 0, unwrap: 0};
+  const token = value(await JWE.encrypt([['alg', 'A256KW'], ['enc', 'A256GCM']], text('payload'), owner));
+  const answer = (unwrap: Unwrap) => api.ok({algorithm: 'A256KW', key: value(api.createKeyHandle({jwe: 'A256KW'}, custodian(() => owner, 'none', [], {
+    unwrap: (...args) => {calls.unwrap++; return unwrap(...args);},
+  })))});
+  const right: Unwrap = (algorithm, ek, _c, options) => owner.unwrap(algorithm, ek, context(), options);
+  const wrong: Unwrap = (algorithm, ek, _c, options) => other.unwrap(algorithm, ek, context(), options);
   type Changes = Readonly<Record<string, unknown>> & Readonly<{key_resolver?: () => unknown}>;
   const opening = ({key_resolver = () => answer(right), ...changes}: Changes = {}, options: object = {}, input = token) => JWE.decrypt(input, {
-    algorithms: ['A256GCMKW'], encryption: ['A256GCM'], max_plaintext: 1_048_576, timeout: 10_000, resolve_timeout: 4000, unwrap_timeout: 4000,
+    algorithms: ['A256KW'], encryption: ['A256GCM'], max_plaintext: 1_048_576, timeout: 10_000, resolve_timeout: 4000, unwrap_timeout: 4000,
     protected: {expected: {}, permitted: []}, key_resolver: () => {calls.resolver++; return key_resolver();}, ...changes,
   }, options);
   return {token, calls, answer, right, wrong, opening, unwrapping: (unwrap: Unwrap, changes: Changes = {}, options: object = {}) =>
@@ -79,7 +76,7 @@ test('a resolver that misses its budget cannot supply a key', async t => {
   // Each phase has its own budget: a slow resolver takes nothing from custody.
   value(await opening({
     resolve_timeout: 2000, unwrap_timeout: 1000,
-    key_resolver: async () => {await pause(700); return answer(async (ek, h, c) => {await pause(500); return right(ek, h, c);});},
+    key_resolver: async () => {await pause(700); return answer(async (...args) => {await pause(500); return right(...args);});},
   }));
 });
 
@@ -87,10 +84,10 @@ test('every custody failure and a forged tag give deeply equal errors', async t 
   const {opening, unwrapping, token, right, wrong} = await wrapped(t), short = {unwrap_timeout: 200};
   const results = [
     await opening({}, {}, segment(token, 4, b64(new Uint8Array(16)))), await unwrapping(wrong), await opening({}, {}, segment(token, 1, 'AA')),
-    await unwrapping(async (ek, h, c) => {await pause(500); return right(ek, h, c);}, short), await unwrapping(async (ek, h, c) => {block(500); return right(ek, h, c);}, short),
+    await unwrapping(async (...args) => {await pause(500); return right(...args);}, short), await unwrapping(async (...args) => {block(500); return right(...args);}, short),
     await unwrapping(() => new Promise(() => {}), short), await unwrapping(async () => {await pause(500); throw new Error('private marker');}, short),
-    await unwrapping(() => {throw new Error('private marker');}), await unwrapping(() => ({ok: false})), await unwrapping(() => undefined),
-    await unwrapping(() => api.ok(new Uint8Array(32))), await unwrapping(() => api.ok(new Uint8Array(16))),
+    await unwrapping(() => {throw new Error('private marker');}), await unwrapping((() => ({ok: false})) as unknown as Unwrap), await unwrapping((() => undefined) as unknown as Unwrap),
+    await unwrapping(async () => api.ok(new Uint8Array(32))), await unwrapping(async () => api.ok(new Uint8Array(16))),
     await unwrapping(async () => {await pause(500); return api.ok(new Uint8Array(32));}, short),
   ];
   for (const [index, result] of results.entries()) {
@@ -110,25 +107,36 @@ test('a parent abort ends the call in every phase', async t => {
   await aborting((abort, options) => {const pending = opening({}, options); abort(); return pending;}, 'admission');
   await aborting((abort, options) => opening({key_resolver: async () => {abort(); await pause(50); return answer(right);}}, options), 'resolver');
   await aborting((abort, options) => opening({key_resolver: () => {abort(); return new Promise(() => {});}}, options), 'pending resolver');
-  await aborting((abort, options) => unwrapping(async (ek, h, c) => {abort(); return right(ek, h, c);}, {}, options), 'custody');
+  await aborting((abort, options) => unwrapping(async (...args) => {abort(); return right(...args);}, {}, options), 'custody');
   await aborting((abort, options) => unwrapping(() => {abort(); return new Promise(() => {});}, {}, options), 'pending custody');
   // An earlier parent deadline is the total deadline, also when a callback blocks past it.
   const ending = () => ({context: context(300)});
   refused(await unwrapping(() => new Promise(() => {}), {}, ending()), expired);
   refused(await opening({key_resolver: () => new Promise(() => {})}, ending()), expired);
-  refused(await unwrapping(async (ek, h, c) => {block(600); return right(ek, h, c);}, {}, ending()), expired);
+  refused(await unwrapping(async (...args) => {block(600); return right(...args);}, {}, ending()), expired);
   refused(await opening({key_resolver: () => {block(600); return answer(right);}}, ending()), expired);
   await pause(60);
 });
 
-test('a content key from a caller stays usable after it arrived late', async t => {
-  const {unwrapping, token, right} = await wrapped(t), [header, ek] = token.split('.');
-  const parsed: api.JoseProtectedHeader = Object.entries(JSON.parse(Buffer.from(header!, 'base64url').toString()) as Record<string, string>);
-  const held = value(await right(unb64(ek!), parsed, context()) as api.Result<api.UnwrappedKey>);
-  t.after(() => held.release());
-  refused(await unwrapping(async () => {await pause(500); return api.ok(held);}, {unwrap_timeout: 200}), failed);
+test('a custodian can answer the raw content key', async t => {
+  const plaintext = text('payload'), cek = crypto.getRandomValues(new Uint8Array(32)), {opening} = await wrapped(t);
+  const holder = await generated(t, {jwe: 'A256KW'}), wrappedKey = value(await holder.wrap({jwe: 'A256KW'}, cek, context()));
+  const header = b64(JSON.stringify({alg: 'A256KW', enc: 'A256GCM'})), iv = crypto.getRandomValues(new Uint8Array(12));
+  const content = await crypto.subtle.importKey('raw', cek, {name: 'AES-GCM'}, false, ['encrypt']);
+  const sealed = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv, additionalData: text(header)}, content, plaintext));
+  const token = [header, b64(wrappedKey.encrypted_key), b64(iv), b64(sealed.subarray(0, -16)), b64(sealed.subarray(-16))].join('.');
+  const through = (unwrap: Unwrap, changes: object = {}) => opening({...changes, key_resolver: () => api.ok({algorithm: 'A256KW', key: value(api.createKeyHandle(
+    {jwe: 'A256KW'}, custodian(() => holder, 'none', [], {unwrap})))})}, {}, token);
+  const answers: Uint8Array<ArrayBuffer>[] = [];
+  const raw: Unwrap = async () => {const copy = new Uint8Array(cek); answers.push(copy); return api.ok(copy);};
+  assert.deepEqual(value(await through(raw)).plaintext, plaintext);
+  assert.deepEqual(answers[0], cek, 'the custodian keeps its own array');
+  // The handle uses its copy, so a later change of the array has no effect.
+  const shared = new Uint8Array(cek);
+  assert.deepEqual(value(await through(async () => {setTimeout(() => shared.fill(0), 0); return api.ok(shared);})).plaintext, plaintext);
+  for (const length of [0, 16, 31, 33]) refused(await through(async () => api.ok(new Uint8Array(length))), failed, String(length));
+  refused(await through(async () => {await pause(400); return api.ok(new Uint8Array(cek));}, {unwrap_timeout: 100}), failed);
   await pause(350);
-  for (let i = 0; i < 2; i++) assert.deepEqual(value(await unwrapping(() => api.ok(held))).plaintext, text('payload'));
 });
 
 /** An RSA recipient whose custodian can wait, and every content key that it produced. */
@@ -140,7 +148,7 @@ async function recipient(t: Cleanup) {
     await pause(delay.ms);
     return result;
   }})));
-  const sealed = async (plaintext: string) => value(await JWE.encrypt([['alg', 'RSA-OAEP-256'], ['enc', 'A256GCM']], text(plaintext), held));
+  const sealed = async (plaintext: string) => value(await JWE.encrypt([['alg', 'RSA-OAEP-256'], ['enc', 'A256GCM']], text(plaintext), value(await held.publicKey())));
   const opening = (input: string, changes: object = {}) => JWE.decrypt(input, {
     algorithms: ['RSA-OAEP-256'], encryption: ['A256GCM'], max_plaintext: 1_048_576, timeout: 10_000, resolve_timeout: 4000, unwrap_timeout: 4000,
     protected: {expected: {}, permitted: []}, key_resolver: () => api.ok({algorithm: 'RSA-OAEP-256', key: handle}), ...changes,
@@ -178,14 +186,14 @@ test('telemetry reports content authentication, then one unwrap without an outco
   const ek = unb64(token.split('.')[1]!);
   assert.deepEqual(await observed(async () => value(await held.unwrap({jwe: 'RSA-OAEP-256'}, ek, context(), {length: 256}))), [unwrap]);
   assert.deepEqual(await observed(async () => refused(await held.unwrap({jwe: 'RSA-OAEP'}, ek, context()), 'custody/key_mismatch')), [unwrap]);
-  // A caller's function is not library custody.
+  // A custodian over another handle reports the inner unwrap too, because it calls the public method.
   const other = await wrapped(t);
-  assert.deepEqual(await observed(() => other.opening()), [authenticated]);
-  assert.deepEqual(await observed(() => other.unwrapping(other.wrong)), [forged]);
+  assert.deepEqual(await observed(() => other.opening()), [unwrap, authenticated, unwrap]);
+  assert.deepEqual(await observed(() => other.unwrapping(other.wrong)), [unwrap, forged, unwrap]);
 });
 
 test('a subscriber runs after the operation ends', async t => {
   const {opening} = await wrapped(t);
-  const handle = value(api.Telemetry.attach((_event: api.TelemetryEvent) => block(700)));
+  const handle = value(api.Telemetry.attach((event: api.TelemetryEvent) => {if (event.event === 'joseContentAuthentication') block(700);}));
   try {assert.deepEqual(value(await opening({timeout: 600, resolve_timeout: 250, unwrap_timeout: 250})).plaintext, text('payload'));} finally {handle.detach();}
 });

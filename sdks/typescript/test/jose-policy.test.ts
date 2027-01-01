@@ -6,18 +6,16 @@ import {b64, headerOf, segment, signed, signer, utf8, withHeader, without, type 
 
 const {JWE, JWS} = api;
 type Request = Readonly<{algorithm: string; header: api.JoseProtectedHeader; embedded_key?: api.PublicKey}>;
-/** One AES-GCM key wrapping key, a token for it, and a policy that records each resolver request. */
+/** One AES key-wrapping key, a token for it, and a policy that records each resolver request. */
 async function wrapped(t: Cleanup, members: Members = {typ: 'test'}) {
-  const owner = value(await api.KeyManagement.local('A256GCMKW', crypto.getRandomValues(new Uint8Array(32)))), requests: unknown[] = [];
-  t.after(() => owner.release());
-  const token = value(await JWE.encrypt([['alg', 'A256GCMKW'], ['enc', 'A256GCM'], ...Object.entries(members)], text('payload'),
-    (algorithm: string, cek: Uint8Array, c: api.Context) => owner.wrap(algorithm, cek, c)));
+  const owner = await generated(t, {jwe: 'A256KW'}), requests: unknown[] = [];
+  const token = value(await JWE.encrypt([['alg', 'A256KW'], ['enc', 'A256GCM'], ...Object.entries(members)], text('payload'), owner));
   const policy = {
-    algorithms: ['A256GCMKW'], encryption: ['A256GCM'], max_plaintext: 1_048_576, timeout: 5000, resolve_timeout: 2000, unwrap_timeout: 2000,
+    algorithms: ['A256KW'], encryption: ['A256GCM'], max_plaintext: 1_048_576, timeout: 5000, resolve_timeout: 2000, unwrap_timeout: 2000,
     protected: {expected: {typ: 'test'} as unknown, permitted: [] as unknown},
     key_resolver: (request: unknown): unknown => {
       requests.push(request);
-      return api.ok({algorithm: 'A256GCMKW', unwrap: (ek: unknown, h: api.JoseProtectedHeader, c: api.Context) => owner.unwrap(ek, h, c)});
+      return api.ok({algorithm: 'A256KW', key: owner});
     },
   };
   const opening = (changes: object = {}, input: unknown = token) => JWE.decrypt(input, {...policy, ...changes});
@@ -144,7 +142,8 @@ test('a JWE is judged in a fixed order and no refused token reaches the resolver
   await refusing(extra, 'limit', {max_plaintext: 1});
   // The algorithm's own parameters precede the members, even beside an impossible encrypted key.
   for (const [name, member, reason] of [['iv', 'AA', 'invalid_iv'], ['tag', 'AA', 'invalid_tag'], ['iv', '!', 'invalid_base64'], ['tag', '!', 'invalid_base64']] as const)
-    await refusing(segment(withHeader(extra, h => ({...h, [name]: member})), 1, 'AA'), reason);
+    await refusing(segment(withHeader(extra, h => ({...h, alg: 'A256GCMKW', iv: b64(new Uint8Array(12)), tag: b64(new Uint8Array(16)), [name]: member})), 1, 'AA'), reason, {algorithms: ['A256GCMKW']});
+  await refusing(segment(withHeader(extra, h => ({...h, alg: 'ECDH-ES'})), 1, 'AA'), 'invalid_header', {algorithms: ['ECDH-ES']});
   for (const index of [undefined, 1]) {
     const narrow = (input: string) => index === undefined ? input : segment(input, index, 'AA');
     await refusing(narrow(withHeader(token, h => ({...h, extra: true, typ: 'wrong'}))), 'unexpected_member');
@@ -196,12 +195,18 @@ test('a resolver answer names the algorithm of the token', async t => {
     for (const answer of [undefined, null, imported, {ok: true}, api.ok(null)]) refused(await run(answer), 'jose/key.key_resolver_failed');
   }
   value(await verifying(api.ok({algorithm: 'EdDSA', key: imported})));
-  refused(await opening({key_resolver: () => api.ok({algorithm: 'A256GCMKW', key: imported})}), 'jose/key.key_resolver_failed');
+  refused(await opening({key_resolver: () => api.ok({algorithm: 'A256KW', key: imported})}), 'jose/key.key_resolver_failed');
+  // Only a handle under `key` is an answer, and a different algorithm is named first.
+  const handle = await generated(t, {jwe: 'A256KW'}), unwrap = () => api.ok(new Uint8Array(32));
+  for (const entry of [{unwrap}, {unwrap: handle}, {key: handle, unwrap}, {key: handle, extra: true}, {key: unwrap}]) {
+    refused(await opening({key_resolver: () => api.ok({algorithm: 'A256KW', ...entry})}), 'jose/key.key_resolver_failed');
+    if (!('extra' in entry)) refused(await opening({key_resolver: () => api.ok({algorithm: 'A128KW', ...entry})}), 'jose/key.algorithm_mismatch');
+  }
 });
 
 test('a policy is copied once, so its owner cannot change a running call', async t => {
   const {token, policy} = await wrapped(t), key = signer(), imported = value(await api.PublicKey.import(key.jwk));
-  const expected: Members = {typ: 'test'}, permitted = ['other'], algorithms = ['A256GCMKW'], encryption = ['A256GCM'];
+  const expected: Members = {typ: 'test'}, permitted = ['other'], algorithms = ['A256KW'], encryption = ['A256GCM'];
   const owned: Members = {...policy, algorithms, encryption, protected: {expected, permitted}};
   const spoil = () => {
     expected.typ = 'changed'; expected.more = 1; permitted.length = 0; algorithms.length = 0; encryption.length = 0;
@@ -220,7 +225,7 @@ test('a policy is copied once, so its owner cannot change a running call', async
 
 test('the inner nested policy is fixed at entry and judged after the outer token opens', async t => {
   const key = signer(), imported = value(await api.PublicKey.import(key.jwk)), recipient = await generated(t, {jwe: 'RSA-OAEP-256'}, {bits: 2048});
-  const outer = value(await JWE.encrypt([['alg', 'RSA-OAEP-256'], ['enc', 'A256GCM'], ['cty', 'JWT']], signed(key, {alg: 'EdDSA', typ: 'JWT'}, 'payload'), recipient));
+  const outer = value(await JWE.encrypt([['alg', 'RSA-OAEP-256'], ['enc', 'A256GCM'], ['cty', 'JWT']], signed(key, {alg: 'EdDSA', typ: 'JWT'}, 'payload'), value(await recipient.publicKey())));
   const good = (): Members => ({
     algorithms: ['EdDSA'], timeout: 5000, protected: {expected: {typ: 'JWT'}, permitted: [], embedded_key: 'refuse'}, key_resolver: () => api.ok({algorithm: 'EdDSA', key: imported}),
   });
@@ -311,7 +316,7 @@ test('signing and encryption still refuse a jwk member, and a certificate chain 
   const key = signer(), handle = await generated(t, {jws: 'EdDSA'}), recipient = await generated(t, {jwe: 'RSA-OAEP-256'}, {bits: 2048});
   refused(await JWS.sign([['alg', 'EdDSA'], ['jwk', key.jwk]], 'claims', handle), 'jose/input.unsupported_header');
   refused(await JWS.signProtected(JSON.stringify({alg: 'EdDSA', jwk: key.jwk}), 'claims', handle), 'jose/input.unsupported_header');
-  refused(await JWE.encrypt([['alg', 'RSA-OAEP-256'], ['enc', 'A256GCM'], ['jwk', key.jwk]], 'claims', recipient), 'jose/input.unsupported_header');
+  refused(await JWE.encrypt([['alg', 'RSA-OAEP-256'], ['enc', 'A256GCM'], ['jwk', key.jwk]], 'claims', value(await recipient.publicKey())), 'jose/input.unsupported_header');
   const token = signed(key, {alg: 'EdDSA', x5c: ['uninterpreted']}, 'claims'), chains: unknown[] = [];
   const verifying = (permitted: readonly string[]) => JWS.verify(token, {
     algorithms: ['EdDSA'], timeout: 5000, protected: {expected: {}, permitted, embedded_key: 'refuse'},
@@ -328,7 +333,7 @@ test('authenticated content decodes as an object on request', async t => {
     algorithms: ['RSA-OAEP-256'], encryption: ['A256GCM'], max_plaintext: 65_536, timeout: 5000, resolve_timeout: 2000, unwrap_timeout: 2000, content: 'object',
     protected: {expected: {}, permitted: []}, key_resolver: () => api.ok({algorithm: 'RSA-OAEP-256', key: recipient}),
   };
-  const sealed = async (plaintext: string) => value(await JWE.encrypt([['alg', 'RSA-OAEP-256'], ['enc', 'A256GCM']], utf8(plaintext), recipient));
+  const sealed = async (plaintext: string) => value(await JWE.encrypt([['alg', 'RSA-OAEP-256'], ['enc', 'A256GCM']], utf8(plaintext), value(await recipient.publicKey())));
   for (const plaintext of ['{"a":1,"a":2}', '[]', '{"a":1000000000000000}', '{"a":[[[[]]]]}', 'private marker']) {
     const token = await sealed(plaintext), direct = api.decodeJoseObject(utf8(plaintext), {max_bytes: policy.max_plaintext}), opened = await JWE.decrypt(token, policy);
     assert.equal(direct.ok, false);

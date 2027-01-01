@@ -55,6 +55,7 @@ export function custodian(current: () => api.KeyHandle, queries: Queries, calls:
     verify: (algorithm, signature, data, c, request) => {calls.push('verify'); return current().verify(algorithm, signature, data, c, request);},
     publicKey: c => {calls.push('publicKey'); return current().publicKey(c);},
     identity: c => current().identity(c),
+    wrap: (algorithm, contentKey, c) => current().wrap(algorithm, contentKey, c),
     unwrap: (algorithm, wrapped, c, options) => current().unwrap(algorithm, wrapped, c, options),
     release: async () => api.ok(true as const),
     ...(queries === 'binding' || queries === 'both' ? {binding} : {}),

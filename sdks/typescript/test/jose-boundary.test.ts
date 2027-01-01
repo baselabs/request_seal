@@ -5,19 +5,18 @@ import {
   JWS,
   JWE,
   Nested,
-  KeyManagement,
   Custody,
   ok,
   err,
   withDeadline,
-  decodeBase64Url,
   encodeBase64Url,
-  type Context,
-  type JoseProtectedHeader,
+  createKeyHandle,
+  type KeyManagementCustodian,
   type Result,
 } from "../src/index.ts";
 import { joseError } from "../src/errors/types.ts";
-import { random } from "../src/jose/key-management.ts";
+import { random } from "../src/jose/support.ts";
+import { custodian } from "./support/custody.ts";
 import { value } from "./support/jose-oaep.ts";
 import { jweMembers, jwsMembers } from "./support/jose-policy.ts";
 const bytes = (s: string) => new TextEncoder().encode(s);
@@ -151,25 +150,25 @@ test("JWS policies, resolver contracts and byte mutations return the exact bound
     await owner.release();
   }
 });
-test("JWE policies, IV/tag bounds, custody failures and callback deadlines stay closed", async () => {
+test("JWE policies, IV/tag bounds, custody failures and custodian deadlines stay closed", async () => {
   const v = JSON.parse(
     await readFile(
       "conformance/sources/rfc7520/5_6.direct_encryption_using_aes-gcm.json",
       "utf8",
     ),
   );
-  const owner = value(
-    await KeyManagement.local("dir", value(decodeBase64Url(v.input.key.k))),
-  );
-  const unwrap = (ek: unknown, h: JoseProtectedHeader, c: Context) =>
-    owner.unwrap(ek, h, c);
+  const owner = value(await Custody.local({ jwe: "dir" }, v.input.key));
+  const through = (unwrap: NonNullable<KeyManagementCustodian["unwrap"]>) => {
+    const key = value(createKeyHandle({ jwe: "dir" }, custodian(() => owner, "none", [], { unwrap })));
+    return () => ok({ algorithm: "dir", key });
+  };
   const p = {
     algorithms: ["dir"],
     encryption: ["A128GCM"],
     timeout: 5000,
     max_plaintext: 1048576,
     ...jweMembers("kid"),
-    key_resolver: () => ok({ algorithm: "dir", unwrap }),
+    key_resolver: () => ok({ algorithm: "dir", key: owner }),
   };
   try {
     assert.equal((await JWE.decrypt(v.output.compact, p)).ok, true);
@@ -196,27 +195,19 @@ test("JWE policies, IV/tag bounds, custody failures and callback deadlines stay 
     fault(
       await JWE.decrypt(v.output.compact, {
         ...p,
-        key_resolver: () =>
-          ok({
-            algorithm: "dir",
-            unwrap: () => {
-              throw Error("private-canary");
-            },
-          }),
+        key_resolver: through(() => {
+          throw Error("private-canary");
+        }),
       }),
       "decryption_failed",
     );
     const late = {
       ...p,
       unwrap_timeout: 5,
-      key_resolver: () =>
-        ok({
-          algorithm: "dir",
-          unwrap: async (ek: unknown, h: JoseProtectedHeader, c: Context) => {
-            await new Promise((r) => setTimeout(r, 200));
-            return unwrap(ek, h, c);
-          },
-        }),
+      key_resolver: through(async (algorithm, ek, c, options) => {
+        await new Promise((r) => setTimeout(r, 200));
+        return owner.unwrap(algorithm, ek, c, options);
+      }),
     };
     fault(await JWE.decrypt(v.output.compact, late), "decryption_failed");
     fault(
@@ -230,7 +221,7 @@ test("JWE policies, IV/tag bounds, custody failures and callback deadlines stay 
       "invalid_policy",
     );
     const opaque = value(
-      await owner.unwrap(new Uint8Array(), [["alg", "dir"]], value(withDeadline())),
+      await owner.unwrap({ jwe: "dir" }, new Uint8Array(), value(withDeadline()), { length: 128 }),
     );
     assert.equal(JSON.stringify(opaque), '{"kind":"UnwrappedKey"}');
     await opaque.release();
@@ -272,7 +263,7 @@ test("an AES capability cannot authenticate under a different declared content-k
     encodeBase64Url(sealed.slice(0, -16)),
     encodeBase64Url(sealed.slice(-16)),
   ].join(".");
-  const owner = value(await KeyManagement.local("dir", cek));
+  const owner = value(await Custody.local({ jwe: "dir" }, { cek }));
   try {
     const p = {
       algorithms: ["dir"],
@@ -280,12 +271,7 @@ test("an AES capability cannot authenticate under a different declared content-k
       max_plaintext: 1024,
       timeout: 5000,
       ...jweMembers(),
-      key_resolver: () =>
-        ok({
-          algorithm: "dir",
-          unwrap: (ek: unknown, h: JoseProtectedHeader, c: Context) =>
-            owner.unwrap(ek, h, c),
-        }),
+      key_resolver: () => ok({ algorithm: "dir", key: owner }),
     };
     fault(await JWE.decrypt(wire, p), "decryption_failed");
   } finally {

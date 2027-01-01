@@ -16,7 +16,6 @@ const source = async (f: string) =>
 test("published OAEP and direct GCM envelopes authenticate exact protected bytes", async () => {
   assert.ok("JWE" in API, "JWE decrypt API is available");
   const { JWE, isJweResult } = await import("../src/jose/jwe.ts");
-  const { KeyManagement } = await import("../src/jose/key-management.ts");
   for (const f of [
     "rfc7516/rfc7516.json",
     "rfc7520/5_2.key_encryption_using_rsa-oaep_with_aes-gcm.json",
@@ -28,31 +27,14 @@ test("published OAEP and direct GCM envelopes authenticate exact protected bytes
     const h = JSON.parse(
       Buffer.from(wire.split(".")[0], "base64url").toString(),
     );
-    const owner =
-      h.alg === "dir"
-        ? value(
-            await KeyManagement.local("dir", value(API.decodeBase64Url(key.k))),
-          )
-        : value(await Custody.local({ jwe: h.alg }, key));
+    const owner = value(await Custody.local({ jwe: h.alg }, key));
     const policy = {
       algorithms: [h.alg],
       encryption: [h.enc],
       timeout: 5000,
       max_plaintext: 1048576,
       ...jweMembers("kid"),
-      key_resolver: () =>
-        ok(
-          h.alg === "dir"
-            ? {
-                algorithm: h.alg,
-                unwrap: (
-                  ek: unknown,
-                  header: API.JoseProtectedHeader,
-                  c: API.Context,
-                ) => ("unwrap" in owner ? owner.unwrap(ek, header, c) : null),
-              }
-            : { algorithm: h.alg, key: owner },
-        ),
+      key_resolver: () => ok({ algorithm: h.alg, key: owner }),
     };
     try {
       const r = value(await JWE.decrypt(wire, policy));
@@ -86,60 +68,32 @@ test("published OAEP and direct GCM envelopes authenticate exact protected bytes
     }
   }
 });
-test("fresh encryption round trips random plaintext through every wrapping algorithm and both content ciphers", async () => {
-  assert.ok("JWE" in API, "JWE encrypt API is available");
-  const { JWE } = await import("../src/jose/jwe.ts");
-  const { KeyManagement } = await import("../src/jose/key-management.ts");
+test("fresh encryption round trips random plaintext through every recipient algorithm and both content ciphers", async () => {
+  const { JWE } = API;
   const rsa = (await source("rfc7516/rfc7516.json")).key;
   for (const alg of [
     "RSA-OAEP",
     "RSA-OAEP-256",
-    "A128GCMKW",
-    "A256GCMKW",
-    "dir",
+    "A128KW",
+    "A256KW",
+    "ECDH-ES",
+    "ECDH-ES+A128KW",
+    "ECDH-ES+A256KW",
   ])
     for (const enc of ["A128GCM", "A256GCM"]) {
-      const owner = alg.startsWith("RSA")
-        ? value(await Custody.local({ jwe: alg }, rsa))
-        : alg === "dir"
-          ? undefined
-          : value(
-              await KeyManagement.local(
-                alg,
-                crypto.getRandomValues(
-                  new Uint8Array(alg === "A128GCMKW" ? 16 : 32),
-                ),
-              ),
-            );
+      const owner = value(
+        alg.startsWith("RSA")
+          ? await Custody.local({ jwe: alg }, rsa)
+          : await Custody.generate({ jwe: alg }, alg.startsWith("ECDH") ? { curve: "P-256" } : {}),
+      );
       try {
+        const recipient = /^A\d/.test(alg) ? owner : value(await owner.publicKey());
         await fc.assert(
           fc.asyncProperty(
             fc.uint8Array({ maxLength: 256 }),
             async (plaintext) => {
-              let direct:
-                | Awaited<ReturnType<typeof KeyManagement.local>>
-                | undefined;
-              const recipient = alg.startsWith("RSA")
-                ? owner
-                : async (a: string, cek: Uint8Array) => {
-                    if (a === "dir") {
-                      direct = await KeyManagement.local(a, cek);
-                      return ok({
-                        encrypted_key: new Uint8Array(),
-                        header: [],
-                      });
-                    }
-                    return (owner as API.KeyManagementHandle).wrap(a, cek);
-                  };
               const token = value(
-                await JWE.encrypt(
-                  [
-                    ["alg", alg],
-                    ["enc", enc],
-                  ],
-                  plaintext,
-                  recipient,
-                ),
+                await JWE.encrypt([["alg", alg], ["enc", enc]], plaintext, recipient),
               );
               const policy = {
                 algorithms: [alg],
@@ -147,35 +101,18 @@ test("fresh encryption round trips random plaintext through every wrapping algor
                 timeout: 5000,
                 max_plaintext: 1048576,
                 ...jweMembers(),
-                key_resolver: () =>
-                  ok(
-                    alg.startsWith("RSA")
-                      ? { algorithm: alg, key: owner }
-                      : {
-                          algorithm: alg,
-                          unwrap: (
-                            ek: unknown,
-                            h: API.JoseProtectedHeader,
-                            c: API.Context,
-                          ) =>
-                            (alg === "dir"
-                              ? value(direct!)
-                              : (owner as API.KeyManagementHandle)
-                            ).unwrap(ek, h, c),
-                        },
-                  ),
+                key_resolver: () => ok({ algorithm: alg, key: owner }),
               };
               assert.deepEqual(
                 value(await JWE.decrypt(token, policy)).plaintext,
                 plaintext,
               );
-              if (direct) await value(direct).release();
             },
           ),
           { seed: 7516, numRuns: 12 },
         );
       } finally {
-        await owner?.release();
+        await owner.release();
       }
     }
 });

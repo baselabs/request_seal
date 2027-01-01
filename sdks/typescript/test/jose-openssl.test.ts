@@ -6,13 +6,10 @@ import { join } from "node:path";
 import {
   Custody,
   JWE,
-  KeyManagement,
   withDeadline,
   ok,
   encodeBase64Url,
   decodeBase64Url,
-  type Context,
-  type JoseProtectedHeader,
 } from "../src/index.ts";
 import { writePem } from "../src/custody/der.ts";
 import { value } from "./support/jose-oaep.ts";
@@ -20,7 +17,7 @@ import { jweMembers } from "./support/jose-policy.ts";
 function decode(s: string | undefined) {
   return value(decodeBase64Url(s));
 }
-test("OpenSSL reciprocates OAEP, GCM key wrapping and direct GCM in both directions", async (t) => {
+test("OpenSSL reciprocates OAEP, and its GCM key wrapping and direct GCM open in custody", async (t) => {
   const root = await mkdtemp("test/.tmp-jose-openssl-");
   const command = (tool: string, args: string[], expected = 0) => {
     const shellPeer = "Deno" in globalThis && tool.endsWith("/gcm-peer");
@@ -150,7 +147,7 @@ test("OpenSSL reciprocates OAEP, GCM key wrapping and direct GCM in both directi
                 ["enc", "A256GCM"],
               ],
               plaintext,
-              owner,
+              value(await owner.publicKey()),
             ),
           ),
           parts = token.split(".");
@@ -217,24 +214,12 @@ test("OpenSSL reciprocates OAEP, GCM key wrapping and direct GCM in both directi
     }
     for (const algorithm of ["A128GCMKW", "A256GCMKW"]) {
       const kek = crypto.getRandomValues(new Uint8Array(algorithm === "A128GCMKW" ? 16 : 32));
-      const owner = value(await KeyManagement.local(algorithm, kek));
+      const owner = value(await Custody.local({ jwe: algorithm }, { aes: kek }));
       await put("kek", kek);
       try {
         for (const length of [16, 32]) {
           const enc = length === 16 ? "A128GCM" : "A256GCM";
-          // Library wrap and content encryption -> independent EVP unwrap and decrypt.
-          const fresh = value(await JWE.encrypt([["alg", algorithm], ["enc", enc]], plaintext,
-            (a: string, cek: Uint8Array) => owner.wrap(a, cek)));
-          const parts = fresh.split(".");
-          const h = JSON.parse(Buffer.from(parts[0]!, "base64url").toString("utf8"));
-          await put("wrap-iv", decode(h.iv)); await put("empty-aad", new Uint8Array());
-          await put("wrapped", Buffer.concat([decode(parts[1]), decode(h.tag)]));
-          command(peer, ["decrypt", join(root, "kek"), join(root, "wrap-iv"), join(root, "empty-aad"), join(root, "wrapped"), join(root, "cek")]);
-          await put("iv", decode(parts[2])); await put("aad", parts[0]!);
-          await put("sealed", Buffer.concat([decode(parts[3]), decode(parts[4])]));
-          command(peer, ["decrypt", join(root, "cek"), join(root, "iv"), join(root, "aad"), join(root, "sealed"), join(root, "recovered")]);
-          assert.deepEqual(new Uint8Array(await readFile(join(root, "recovered"))), plaintext);
-
+          await put("empty-aad", new Uint8Array());
           // Independent EVP wrap and content encryption -> library unwrap and decrypt.
           const cek = crypto.getRandomValues(new Uint8Array(length)), wrapIv = crypto.getRandomValues(new Uint8Array(12)), iv = crypto.getRandomValues(new Uint8Array(12));
           await put("cek", cek); await put("wrap-iv", wrapIv);
@@ -246,10 +231,10 @@ test("OpenSSL reciprocates OAEP, GCM key wrapping and direct GCM in both directi
           const sealed = await readFile(join(root, "sealed"));
           const token = [protectedPart, encodeBase64Url(wrapped.subarray(0, -16)), encodeBase64Url(iv), encodeBase64Url(sealed.subarray(0, -16)), encodeBase64Url(sealed.subarray(-16))].join(".");
           const policy = {algorithms: [algorithm], encryption: [enc], max_plaintext: 1048576, timeout: 5000, ...jweMembers(),
-            key_resolver: () => ok({algorithm, unwrap: (ek: unknown, header: JoseProtectedHeader, c: Context) => owner.unwrap(ek, header, c)})};
+            key_resolver: () => ok({algorithm, key: owner})};
           assert.deepEqual(value(await JWE.decrypt(token, policy)).plaintext, plaintext);
           cek.fill(0);
-          t.diagnostic(algorithm + "/" + enc + " EVP exchange: both directions; key wrapping uses empty AAD");
+          t.diagnostic(algorithm + "/" + enc + " EVP wrap and encryption opened in custody; key wrapping uses empty AAD");
         }
       } finally {kek.fill(0); await owner.release();}
     }
@@ -279,72 +264,28 @@ test("OpenSSL reciprocates OAEP, GCM key wrapping and direct GCM in both directi
           encodeBase64Url(sealed.subarray(0, -16)),
           encodeBase64Url(sealed.subarray(-16)),
         ].join(".");
-      const owner = value(await KeyManagement.local("dir", cek));
+      const owner = value(await Custody.local({ jwe: "dir" }, { cek }));
       const policy = {
         algorithms: ["dir"],
         encryption: [enc],
         max_plaintext: 1048576,
         timeout: 5000,
         ...jweMembers(),
-        key_resolver: () =>
-          ok({
-            algorithm: "dir",
-            unwrap: (ek: unknown, header: JoseProtectedHeader, c: Context) =>
-              owner.unwrap(ek, header, c),
-          }),
+        key_resolver: () => ok({ algorithm: "dir", key: owner }),
       };
       try {
         assert.deepEqual(
           value(await JWE.decrypt(token, policy)).plaintext,
           plaintext,
         );
+        const bad = new Uint8Array(sealed);
+        bad[bad.length - 1]! ^= 1;
+        const forged = [...token.split(".").slice(0, 4), encodeBase64Url(bad.subarray(-16))].join(".");
+        const refused = await JWE.decrypt(forged, policy);
+        assert.equal(!refused.ok && refused.error.reason, "decryption_failed");
       } finally {
         await owner.release();
       }
-      const fresh = value(
-        await JWE.encrypt(
-          [
-            ["alg", "dir"],
-            ["enc", enc],
-          ],
-          plaintext,
-          async (_: string, generated: Uint8Array) => {
-            await put("cek", generated);
-            return ok({ encrypted_key: new Uint8Array(), header: [] });
-          },
-        ),
-      );
-      const parts = fresh.split(".");
-      await put("iv", decode(parts[2]));
-      await put("aad", parts[0]!);
-      await put("sealed", Buffer.concat([decode(parts[3]), decode(parts[4])]));
-      command(peer, [
-        "decrypt",
-        join(root, "cek"),
-        join(root, "iv"),
-        join(root, "aad"),
-        join(root, "sealed"),
-        join(root, "recovered"),
-      ]);
-      assert.deepEqual(
-        new Uint8Array(await readFile(join(root, "recovered"))),
-        plaintext,
-      );
-      const bad = await readFile(join(root, "sealed"));
-      bad[bad.length - 1]! ^= 1;
-      await put("sealed", bad);
-      command(
-        peer,
-        [
-          "decrypt",
-          join(root, "cek"),
-          join(root, "iv"),
-          join(root, "aad"),
-          join(root, "sealed"),
-          join(root, "recovered"),
-        ],
-        1,
-      );
     }
   } finally {
     await rm(root, { recursive: true, force: true });

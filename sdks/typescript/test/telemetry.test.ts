@@ -3,15 +3,15 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import * as api from "../src/index.ts";
 import { fixture, operation, quorum, refused } from "./support/quorum.ts";
-/** Every event but the two that JWE decryption and unwrapping emit. */
+/** Every event but the three that JWE decryption, unwrapping and wrapping emit. They have no reason. */
 type Outcome = Extract<api.TelemetryEvent, {reason: string | null}>;
 const outcomes = (seen: readonly api.TelemetryEvent[]): Outcome[] =>
-  seen.flatMap((e) => e.event === "joseContentAuthentication" || e.event === "custodyUnwrap" ? [] : [e]);
+  seen.flatMap((e) => e.event === "joseContentAuthentication" || e.event === "custodyUnwrap" || e.event === "custodyWrap" ? [] : [e]);
 const value = <T>(r: api.Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
 
 test("verify emits a bounded stop event and detach stops delivery", async () => {
   assert.equal(typeof api.Telemetry, "object", "Telemetry is exported");
-  assert.deepEqual([...api.Telemetry.events()], ["verify", "verifyQuorum", "webBotAuthVerify", "replayClaim", "custodySign", "replayPair", "idempotencyReserve", "idempotencyStore", "joseContentAuthentication", "custodyUnwrap"]);
+  assert.deepEqual([...api.Telemetry.events()], ["verify", "verifyQuorum", "webBotAuthVerify", "replayClaim", "custodySign", "replayPair", "idempotencyReserve", "idempotencyStore", "joseContentAuthentication", "custodyUnwrap", "custodyWrap"]);
   const seen: api.TelemetryEvent[] = [];
   const handle = value(api.Telemetry.attach((event: api.TelemetryEvent) => seen.push(event)));
   const h = value(await api.Custody.local("ed25519", execFileSync("openssl", ["genpkey", "-algorithm", "ed25519"], { encoding: "utf8" })));

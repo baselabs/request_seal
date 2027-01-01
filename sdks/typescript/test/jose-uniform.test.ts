@@ -3,10 +3,9 @@ import assert from "node:assert/strict";
 import fc from "fast-check";
 import {
   JWE,
-  KeyManagement,
+  Custody,
   ok,
-  type Context,
-  type JoseProtectedHeader,
+  type KeyHandle,
   decodeBase64Url,
   encodeBase64Url,
   isRequestSealError,
@@ -71,12 +70,12 @@ test("OAEP leading zero, masked seed, masked data block and tag corruption yield
   }
 });
 
-test("wrong content keys and callback failures share the complete frozen error", async () => {
+test("wrong and released content keys share the complete frozen error", async () => {
   const source = await import('node:fs/promises');
   const v = JSON.parse(await source.readFile('conformance/sources/rfc7520/5_6.direct_encryption_using_aes-gcm.json', 'utf8'));
-  const real = value(await KeyManagement.local('dir', value(decodeBase64Url(v.input.key.k))));
-  const wrong = value(await KeyManagement.local('dir', crypto.getRandomValues(new Uint8Array(16))));
-  const makePolicy = (unwrap: Function) => ({algorithms: ['dir'], encryption: ['A128GCM'], max_plaintext: 1048576, timeout: 5000, ...jweMembers('kid'), key_resolver: () => ok({algorithm: 'dir', unwrap})});
+  const real = value(await Custody.local({jwe: 'dir'}, v.input.key));
+  const wrong = value(await Custody.local({jwe: 'dir'}, {cek: crypto.getRandomValues(new Uint8Array(16))}));
+  const makePolicy = (key: KeyHandle) => ({algorithms: ['dir'], encryption: ['A128GCM'], max_plaintext: 1048576, timeout: 5000, ...jweMembers('kid'), key_resolver: () => ok({algorithm: 'dir', key})});
   const expected = '{"kind":"jose","reason":"decryption_failed","layer":"crypto","correlation":null,"retryable":false}';
   const check = (r: Awaited<ReturnType<typeof JWE.decrypt>>) => {
     assert.equal(r.ok, false);
@@ -85,12 +84,10 @@ test("wrong content keys and callback failures share the complete frozen error",
     assert.equal(JSON.stringify(r.error), expected);
   };
   try {
-    const open = (ek: unknown, h: JoseProtectedHeader, c: Context) => real.unwrap(ek, h, c);
-    assert.equal((await JWE.decrypt(v.output.compact, makePolicy(open))).ok, true);
-    check(await JWE.decrypt(v.output.compact, makePolicy((ek: unknown, h: JoseProtectedHeader, c: Context) => wrong.unwrap(ek, h, c))));
-    check(await JWE.decrypt(v.output.compact, makePolicy(() => {throw Error('private-canary');})));
+    assert.equal((await JWE.decrypt(v.output.compact, makePolicy(real))).ok, true);
+    check(await JWE.decrypt(v.output.compact, makePolicy(wrong)));
     await wrong.release();
-    check(await JWE.decrypt(v.output.compact, makePolicy((ek: unknown, h: JoseProtectedHeader, c: Context) => wrong.unwrap(ek, h, c))));
+    check(await JWE.decrypt(v.output.compact, makePolicy(wrong)));
     for (const segment of [0, 1, 2, 3, 4]) await fc.assert(fc.asyncProperty(fc.constant(segment), fc.nat(), fc.integer({min: 0, max: 7}), async (index, offset, bit) => {
       const parts = v.output.compact.split('.');
       const expected = ['algorithm_not_permitted', 'decryption_failed', 'decryption_failed', 'decryption_failed', 'decryption_failed'][index];
@@ -100,7 +97,7 @@ test("wrong content keys and callback failures share the complete frozen error",
         data[at + offset % 3]! ^= 1 << (bit % 5); parts[0] = encodeBase64Url(data);
       } else if (index === 1) parts[1] = encodeBase64Url(new Uint8Array([1 << bit]));
       else {const data = value(decodeBase64Url(parts[index])); data[offset % data.length]! ^= 1 << bit; parts[index] = encodeBase64Url(data);}
-      const result = await JWE.decrypt(parts.join('.'), makePolicy(open));
+      const result = await JWE.decrypt(parts.join('.'), makePolicy(real));
       assert.equal(!result.ok && result.error.reason, expected, 'segment ' + index);
       if (index !== 0) check(result);
     }), {seed: 7516, numRuns: 48});

@@ -25,25 +25,29 @@ Object.defineProperty(native, 'wrapKey', {configurable: true, value: async (...a
 }});
 async function main() {
   const {Custody} = await import('../../src/index.ts');
-  for (const [algorithm, options, type] of [
+  for (const [algorithm, options, type, usage] of [
     ['ed25519', {}, 'private'], [{jws: 'ES384'}, {}, 'private'], ['rsa-pss-sha512', {bits: 2048, timeoutMs: 20_000}, 'private'],
     [{jwe: 'RSA-OAEP-256'}, {bits: 2048, timeoutMs: 20_000}, 'private'],
-    ['hmac-sha256', {}, 'secret'], [{jws: 'HS256'}, {capabilities: ['verify']}, 'secret'], ['hmac-sha256', {capabilities: ['mac']}, 'secret'],
+    [{jwe: 'ECDH-ES'}, {curve: 'P-256'}, 'private', 'deriveBits'], [{jwe: 'ECDH-ES+A256KW'}, {curve: 'X25519'}, 'private', 'deriveBits'],
+    ['hmac-sha256', {}, 'secret', 'sign'], [{jws: 'HS256'}, {capabilities: ['verify']}, 'secret', 'sign'], ['hmac-sha256', {capabilities: ['mac']}, 'secret', 'sign'],
+    [{jwe: 'A256KW'}, {capabilities: ['unwrap']}, 'secret', 'wrapKey'],
   ] as const) {
     created.length = 0;
     exported.length = 0;
     const result = await Custody.generate(algorithm, options);
     assert.ok(result.ok);
-    assert.equal(created.length, 1);
+    // The proof of a new agreement key uses one ephemeral key, which also leaves only its public half.
+    const keys = usage === 'deriveBits' ? 2 : 1;
+    assert.equal(created.length, keys);
+    for (const other of created) assert.equal(other.extractable, false);
     const key: CryptoKey = created[0]!;
     assert.equal(key.type, type);
-    assert.equal(key.extractable, false);
     if (type === 'secret') {
       // Web Crypto's default for HMAC with SHA-256 is 512 bits.
       assert.equal((key.algorithm as unknown as {length: number}).length, 256);
-      assert.ok(key.usages.includes('sign'), 'the engine usage is separate from the capabilities');
     }
-    assert.deepEqual([...exported], type === 'secret' ? [] : ['public']);
+    if (usage) assert.ok(key.usages.includes(usage), 'the engine usage is separate from the capabilities');
+    assert.deepEqual([...exported], type === 'secret' ? [] : Array<string>(keys).fill('public'));
     await result.value.release();
   }
 }

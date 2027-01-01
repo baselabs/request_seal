@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {Custody, KeyManagement, type Result} from '../../src/index.ts';
+import {Custody, type Result} from '../../src/index.ts';
 import {decodeKey} from '../../src/custody/der.ts';
 
 const Original = Uint8Array;
@@ -34,20 +34,16 @@ async function main(): Promise<void> {
     assert.ok(control.every(byte => byte === 0), 'byte tracker leaves erasure native');
     clear();
     for (const algorithm of ['RSA-OAEP', 'RSA-OAEP-256'] as const) {
-      for (const construct of [
-        () => Custody.local({jwe: algorithm}, material, {format: 'pkcs8'}),
-        () => KeyManagement.local(algorithm, material),
-      ]) {
-        const result = await construct(); assert.ok(result.ok, algorithm + ' custody construction succeeds');
-        const owner = result.value;
-        try {
-          assert.equal(erased.length, 1, 'each constructor executes the real custody CEK health check once');
-          const entry = erased[0]!;
-          assert.equal(entry.before.length, 32, 'health-check CEK is 32 octets');
-          assert.equal(entry.before[0], 1, 'health-check CEK has a fixed nonzero first octet');
-          assert.ok(entry.buffer.every(byte => byte === 0), 'the health-check CEK is erased after native import');
-        } finally {await owner.release(); clear();}
-      }
+      const result = await Custody.local({jwe: algorithm}, material, {format: 'pkcs8'});
+      assert.ok(result.ok, algorithm + ' custody construction succeeds');
+      const owner = result.value;
+      try {
+        assert.equal(erased.length, 1, 'the constructor executes the real custody CEK health check once');
+        const entry = erased[0]!;
+        assert.equal(entry.before.length, 32, 'health-check CEK is 32 octets');
+        assert.equal(entry.before[0], 1, 'health-check CEK has a fixed nonzero first octet');
+        assert.ok(entry.buffer.every(byte => byte === 0), 'the health-check CEK is erased after native import');
+      } finally {await owner.release(); clear();}
     }
     console.log('PASS real RSA-OAEP health-check CEKs observed and erased');
   } finally {globalThis.Uint8Array = Original; material.fill(0); clear();}
