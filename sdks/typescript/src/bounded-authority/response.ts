@@ -119,6 +119,7 @@ function decodeProvenance(wire: string): AuthorityResponseProvenance {
 export function signAuthorityResponse(
   message: Message, input: AuthorityResponseSpec, signer: KeyHandle, options?: AuthorityResponseSignOptions,
 ): Promise<Result<Message>>;
+/** The same call for values that are not typed yet. Every argument is checked at run time. */
 export function signAuthorityResponse(message: unknown, input: unknown, signer: unknown, options?: unknown): Promise<Result<Message>>;
 export function signAuthorityResponse(message: unknown, input: unknown, signer: unknown, options: unknown = {}): Promise<Result<Message>> {
   return protect(async () => {
@@ -157,6 +158,7 @@ export function signAuthorityResponse(message: unknown, input: unknown, signer: 
 
 /** Verify a decision response against the exact signed Authority request it answers. */
 export function verifyAuthorityResponse(message: Message, policy: AuthorityResponsePolicy, options?: BoundedAuthorityVerifyOptions): Promise<Result<Verification>>;
+/** The same call for values that are not typed yet. Every argument is checked at run time. */
 export function verifyAuthorityResponse(message: unknown, policy: unknown, options?: unknown): Promise<Result<Verification>>;
 export function verifyAuthorityResponse(message: unknown, policy: unknown, options: unknown = {}): Promise<Result<Verification>> {
   return protect(async () => {

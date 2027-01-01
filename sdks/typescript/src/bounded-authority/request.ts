@@ -122,6 +122,7 @@ function readGrant(message: Message, kind: Kind): boolean {
 export function signServiceRequest(
   message: Message, input: ServiceRequestSpec, signer: KeyHandle, options?: AuthorityRequestSignOptions,
 ): Promise<Result<Message>>;
+/** The same call for values that are not typed yet. Every argument is checked at run time. */
 export function signServiceRequest(message: unknown, input: unknown, signer: unknown, options?: unknown): Promise<Result<Message>>;
 export function signServiceRequest(message: unknown, input: unknown, signer: unknown, options: unknown = {}): Promise<Result<Message>> {
   return protect(async () => {
@@ -155,6 +156,7 @@ export function signServiceRequest(message: unknown, input: unknown, signer: unk
 
 /** Verify a management request's signature, content, principal, and replay policy. */
 export function verifyServiceRequest(message: Message, policy: ServicePolicy, options?: BoundedAuthorityVerifyOptions): Promise<Result<Verification>>;
+/** The same call for values that are not typed yet. Every argument is checked at run time. */
 export function verifyServiceRequest(message: unknown, policy: unknown, options?: unknown): Promise<Result<Verification>>;
 export function verifyServiceRequest(message: unknown, policy: unknown, options: unknown = {}): Promise<Result<Verification>> {
   return protect(async () => {
@@ -183,6 +185,7 @@ export function verifyServiceRequest(message: unknown, policy: unknown, options:
 export function signAuthorityRequest(
   message: Message, input: AuthorityRequestSpec, signer: KeyHandle, options?: AuthorityRequestSignOptions,
 ): Promise<Result<Message>>;
+/** The same call for values that are not typed yet. Every argument is checked at run time. */
 export function signAuthorityRequest(message: unknown, input: unknown, signer: unknown, options?: unknown): Promise<Result<Message>>;
 export function signAuthorityRequest(message: unknown, input: unknown, signer: unknown, options: unknown = {}): Promise<Result<Message>> {
   return protect(async () => {
@@ -229,6 +232,7 @@ export function signAuthorityRequest(message: unknown, input: unknown, signer: u
 
 /** Verify a decision request's content, covered profile fields, principal, and replay policy. */
 export function verifyAuthorityRequest(message: Message, policy: AuthorityPolicy, options?: BoundedAuthorityVerifyOptions): Promise<Result<Verification>>;
+/** The same call for values that are not typed yet. Every argument is checked at run time. */
 export function verifyAuthorityRequest(message: unknown, policy: unknown, options?: unknown): Promise<Result<Verification>>;
 export function verifyAuthorityRequest(message: unknown, policy: unknown, options: unknown = {}): Promise<Result<Verification>> {
   return protect(async () => {
