@@ -82,8 +82,12 @@ defmodule RequestSeal.ECDHTest do
     {recipient, material} = pair("X25519")
     assert {:ok, _} = PublicKey.import({:x25519, encode.(prime - 1)}, :raw)
     {:ok, low} = PublicKey.import({:x25519, encode.(9)}, :raw)
+    {:ok, thumbprint} = PublicKey.thumbprint(low)
+    {:ok, deny} = DenySet.new([thumbprint])
     protected = [{"alg", "ECDH-ES"}, {"enc", "A128GCM"}]
     assert {:ok, _} = JWE.encrypt(protected, "payload", low)
+
+    assert {:error, %{reason: :key_denied}} = JWE.encrypt(protected, "payload", low, deny: deny)
 
     for value <- [prime, prime + 9, Bitwise.bsl(1, 255) + 9, Bitwise.bsl(1, 256) - 1] do
       bytes = encode.(value)
@@ -93,7 +97,7 @@ defmodule RequestSeal.ECDHTest do
 
       supplied = %{low | material: {:x25519, bytes}}
       assert {:error, %{reason: :invalid_key}} = PublicKey.thumbprint(supplied)
-      assert {:error, _} = JWE.encrypt(protected, "payload", supplied)
+      assert {:error, _} = JWE.encrypt(protected, "payload", supplied, deny: deny)
     end
 
     # These are three encodings of base point 9. Each gives the scalar's own public key.

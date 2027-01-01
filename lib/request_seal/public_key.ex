@@ -956,7 +956,7 @@ defmodule RequestSeal.PublicKey do
   end
 
   # RFC 7748 Section 5 maps several strings to one key. Accepting only the reduced
-  # one gives each key one thumbprint.
+  # one gives each key one thumbprint, which deny sets compare.
   defp material!({:x25519, bytes} = material) do
     ensure(bounded_binary?(bytes, 32, 32), :invalid_key)
     ensure(:binary.decode_unsigned(bytes, :little) < @ed25519_p, :invalid_key)

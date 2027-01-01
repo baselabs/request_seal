@@ -156,6 +156,7 @@ following that release's changelog migration guidance.
 | Advisory | Affected | Fixed | Summary |
 | --- | --- | --- | --- |
 | [GHSA-vj55-78vg-59wf](https://github.com/baselabs/request_seal/security/advisories/GHSA-vj55-78vg-59wf) | 0.1.0 to 0.5.2 | 1.0.0 | Web Bot Auth required replay could accept a captured request again after relabeling, removing or recombining its signatures. Generic `RequestSeal.verify/3` is not affected. 0.1.0 to 0.5.2 are retired on Hex with reason `security`. |
+| [GHSA-gxc9-4fq4-59pc](https://github.com/baselabs/request_seal/security/advisories/GHSA-gxc9-4fq4-59pc) | 2.0.0 | 2.0.1 | A deny set could miss an X25519 public key supplied in another encoding, so JWE encryption to a denied key could succeed. Signatures are not affected. |
 
 The changelog's [1.0.0 entry](../../../CHANGELOG.md) says who is affected and what to change when
 upgrading.
