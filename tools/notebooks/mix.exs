@@ -18,7 +18,7 @@ defmodule RequestSealNotebooks.MixProject do
         # This tooling executes importer/exporter only; every override is lockfile-audited.
         {:bandit, "~> 1.15", override: true, runtime: false},
         # Livebook 0.19.13 pins ecto 3.13.6 (EEF-CVE-2026-118391); 3.14.3 is the fixed release.
-        {:ecto, "~> 3.14.3", override: true, runtime: false},
+        {:ecto, "~> 3.15.0", override: true, runtime: false},
         {:phoenix, "~> 1.8.18", override: true, runtime: false},
         {:phoenix_html, "~> 4.4", override: true, runtime: false},
         {:phoenix_live_view, "~> 1.2.17", override: true, runtime: false},
@@ -28,7 +28,7 @@ defmodule RequestSealNotebooks.MixProject do
         {:protobuf, "~> 0.17.0", override: true, runtime: false},
         {:req, "~> 0.7.5", override: true, runtime: false},
         # Livebook 0.19.13 pins yaml_elixir 2.11.0 (EEF-CVE-2026-140436); 2.13.0 is the fixed release.
-        {:yaml_elixir, "~> 2.13.0", override: true, runtime: false}
+        {:yaml_elixir, "~> 2.14.0", override: true, runtime: false}
       ]
     ]
   end
