@@ -4,7 +4,7 @@
 
 ### Security
 
-- Refuse an X25519 public key that is not the reduced value of RFC 7748 Section 5. Version 2.0.0 accepted more than one encoding of a key. Each encoding has its own thumbprint, so a deny set with the standard thumbprint did not stop encryption to the same key in another encoding. `RequestSeal.PublicKey.import/2` and every use of a supplied key now return `:invalid_key` for any other encoding. Key generators already produce the reduced value. A received `epk` may still use any encoding. See [GHSA-gxc9-4fq4-59pc](https://github.com/baselabs/request_seal/security/advisories/GHSA-gxc9-4fq4-59pc).
+- Refuse an X25519 public key that is not the reduced value of RFC 7748 Section 5. Version 2.0.0 accepted more than one encoding of a key. Each encoding has its own thumbprint, so a deny set with the standard thumbprint did not stop encryption to the same key in another encoding. `RequestSeal.PublicKey.import/2` and every use of a supplied key now return `:invalid_key` for any other encoding. Key generators already produce the reduced value. A received `epk` may still use any encoding. See security advisory GHSA-gxc9-4fq4-59pc.
 
 ### Fixed
 
