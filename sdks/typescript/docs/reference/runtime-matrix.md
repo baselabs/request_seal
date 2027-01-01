@@ -168,15 +168,18 @@ The planted assertion comes from the shared native planted-failure file and
 must produce one failure with its intentional marker. `test:red` exits nonzero;
 the proof wrapper succeeds only after observing all three engine failures.
 
-## Delivery phase evidence
+## IPv6 loopback delivery
 
-Both send adapters classify successful received statuses as answered except 502
-and 504. A verify-stage failure is unknown. Refused means every attempt of the
-call sent no request bytes; a later failure after a redirect or retry is unknown,
-even when that later attempt's DNS or connection failed before sending.
-Fetch transport errors on Deno, Bun and browsers are unknown: these runtimes
-provide no portable phase evidence. On Node, Fetch inspects undici's cause inside
-its boundary and retains only the classification of proven DNS and connect-phase
-errors. Node HTTP recognizes a system error's `getaddrinfo` or `connect` syscall;
-a reset or timeout without phase evidence is unknown. Classification never
-schedules a retry. See [adapters](adapters.md#delivery-classification).
+The delivery tests use a real `::1` listener when the host supports IPv6
+loopback. The HTTP probes check the signed authority and wire Host in the
+Node, Deno, Bun, and browser lanes. The Node HTTPS probes use a trusted
+test CA and a certificate with an IP subject alternative name.
+
+[Node 22.23.1's TLS identity check](https://github.com/nodejs/node/blob/v22.23.1/lib/tls.js#L372)
+rejects an IPv6 literal even when the certificate names it. On that version,
+`signedFetch` inherits the TLS refusal, returns `adapter/invalid_request`, and
+classifies the transport failure as `"unknown"`. Use `signedRequest` for HTTPS
+to an IPv6 literal on that version.
+
+See [delivery classification](adapters.md#delivery-classification) for transport
+evidence across runtimes.

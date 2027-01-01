@@ -11,8 +11,8 @@ grant no authorization. The core imports no Node modules. Node transports and SS
 package subpaths. Adapter errors are `{kind: "adapter", reason, adapter, stage, attempt, source,
 correlation, retryable: false}`.
 
-`stage` is `attach`, `capture`, `sign`, or `verify`; `attempt` counts client attempts (0 before the
-first); `source` carries the underlying core, custody, or message error. A signing `digest_mismatch` is
+`stage` is `attach`, `capture`, `sign`, `transport`, or `verify`. `attempt` counts client attempts
+(0 before the first). `source` carries the underlying core, custody, or message error. A signing `digest_mismatch` is
 reported as `digest_conflict`. An expired or canceled Context is not wrapped: it returns
 `custody/deadline_exceeded` directly.
 
@@ -189,10 +189,17 @@ components; anything else returns invalid_options. It returns the signed Message
 not change signed headers or body bytes.
 
 `signedRequest({url, method?, headers?, body?, ca?, context?, clock?, nonce?, maxBytes?, maxRedirects?,
-maxRetries?, allowedOrigins?, credentialHeaders?, verify?}, spec, signer, context?)` sends through
-http.request or https.request. Headers are ordered pairs and bodies are bytes. Caller-supplied Host
-returns invalid_options; the transport derives it from each final URL. Nonempty GET or HEAD bodies return
-invalid_options before delivery.
+maxRetries?, allowedOrigins?, credentialHeaders?, verify?, onSigned?}, spec, signer, context?)` sends
+through `http.request` or `https.request`. Headers are ordered pairs and bodies are bytes. Nonempty GET
+or HEAD bodies return `invalid_options` before delivery.
+
+One caller-supplied `Host` is accepted if it exactly equals the signed authority. A mismatch or
+duplicate returns `invalid_options`. Cover `@authority` in the signature. On a redirect to a different
+authority the adapter drops the old `Host` and writes the new authority.
+
+IPv6 literals use brackets in both `Host` and `@authority`, with the port included only when it differs
+from the scheme's default. For HTTPS the adapter checks chain trust and matches the unbracketed IPv6
+literal against the certificate's IP subject alternative names before writing HTTP bytes.
 
 The Node client uppercases the method before signing to match ClientRequest delivery. Incoming capture
 preserves wire method case. Explicit CA material is PEM bytes. Defaults make no redirect or retry;
@@ -240,11 +247,13 @@ and repeated leading slashes whose wire representation was not preserved.
 `signedFetch(input, init, {spec, signer}, options)` sets redirect to manual and Accept-Encoding to
 identity. `init` accepts method, headers, body, credentials, cache, mode, referrer, referrerPolicy,
 integrity, keepalive, and signal; any other key, including redirect, returns invalid_options. Options are
-context, maxBytes, maxRedirects, maxRetries, allowedOrigins, credentialHeaders, verify, clock, nonce, and
-signingTimeout; a `nonce` option applies to the first attempt only.
+context, maxBytes, maxRedirects, maxRetries, allowedOrigins, credentialHeaders, verify, clock, nonce,
+signingTimeout, and onSigned. A `nonce` option applies to the first attempt only.
 
-A caller-supplied Host or an Accept-Encoding value other than identity returns invalid_options before
-delivery. Limits, explicit cross-origin approval, credential removal, fresh signing per retry/hop, and
+A caller-supplied `Host` or an `Accept-Encoding` value other than `identity` returns `invalid_options`
+before delivery. The adapter checks `init.headers` before constructing a `Request`. When a browser has
+already removed `Host` from a caller-constructed `Request`, the adapter cannot detect it. Limits,
+explicit cross-origin approval, credential removal, fresh signing per retry/hop, and
 optional `{policy, label}` verification match the Node exchange contract. The caller's body is retained
 within maxBytes. With `verify` selected, a runtime outside `FETCH_VERIFICATION_RUNTIMES` returns
 `invalid_request` before delivery.
@@ -393,30 +402,40 @@ chunks, as well as enforcing the byte bound and Context deadline. Empty chunks
 are discarded. Reaching the work ceiling returns `limit` before another pull;
 a stalled producer is canceled through the operation's Context.
 
+## Approve a signed request before delivery
+
+`onSigned(message, context)` receives the signed Message after signing and before either adapter calls
+its transport. It accepts a synchronous or asynchronous Result. Return `ok(true)` to send. Any other
+value, throw, or rejection returns `signing_failed` at `sign` with a null source and opens no connection.
+If the Context ends while the callback is pending, the adapter returns `custody/deadline_exceeded`.
+A late approval sends nothing. Both errors classify as `"refused"`.
+
+With `onSigned`, both `maxRetries` and `maxRedirects` must be zero, their defaults. A different value
+returns `single_attempt_required` at `attach` before reading the body or signing. A non-function
+`onSigned` returns `invalid_options`. A call with both counters at zero needs no additional option.
+See the [send journal guide](../guides/send-journal.md#send-again-after-a-lost-answer) for a callback
+that records a signed attempt.
+
 ## Delivery classification
 
-`classify(result)` inspects the actual Result returned by this adapter's `signedFetch` or
-`signedRequest` operation. A successful send with a received status is `"answered"`, except for 502
-and 504, which are `"unknown"`. Failed response verification and every verify-stage failure are
-`"unknown"`: an unverified response does not prove that the origin answered. Other post-send
-failures, open-connection resets, socket timeouts, TLS alerts without phase evidence, and
-unrecognized values are also `"unknown"`.
+`classify(result, {unknownStatuses}?)` reads private delivery evidence from the actual Result returned
+by this adapter's `signedFetch` or `signedRequest` call. Structural copies lose the evidence. A
+received status is `"answered"` on a successful call except 502, 504, and any status in
+`unknownStatuses`. Pass distinct integers from 100 through 599. The list is read for that
+classification. An invalid option returns `"unknown"`.
 
-`"refused"` means no attempt of the entire call sent an HTTP request byte. It covers a first pre-send
-attach/sign refusal or a first transport failure with proof that no bytes were sent. After a redirect or
-retry follows an earlier response, a later sign/attach refusal or DNS/connect failure is `"unknown"`,
-even when that later attempt sent no bytes. The earlier attempt may have delivered the request, and the
-final error carries no verified earlier answer. Structural copies lose the private delivery evidence.
+`"refused"` means the call sent no request bytes. A failure before the first transport call can
+establish this. On `signedRequest`, a DNS or connect phase failure, or a rejection by the IPv6
+certificate identity check, can establish it on the first and only transport call. That call returns
+`request_not_sent` at `transport`. A configured retry or redirect counts only if it happened.
 
-Classification never drives a retry or grants authorization; existing explicit retry options remain
-caller choices.
+Every Fetch transport error classifies as `"unknown"`. For example, Node's Fetch can send again
+internally after a 421 and report only the second connection error. Use `signedRequest` if you
+need proof of a pre-write transport failure. Failures after an earlier hop or retry, verification
+failures, and transport errors without definitive phase evidence also classify as `"unknown"`.
 
-Only the three-value classification is retained privately. Runtime error codes, messages, stack
-traces and addresses are absent from public Results. Node system errors must identify `getaddrinfo`
-or `connect` in `syscall`; an undici connect timeout also proves that phase. An error code without
-phase evidence does not. Fetch transport failures on Deno, Bun and browsers are always `"unknown"`,
-because these runtimes provide no portable Fetch phase evidence. The Node HTTP client sends HTTP/1.1
-only; its HTTP/2 server support supplies no client REFUSED_STREAM or GOAWAY evidence.
+Classification never schedules a retry. The adapter retains only the outcome and the observed status.
+Public errors omit runtime diagnostics, addresses, and stacks.
 
 ## Standards
 

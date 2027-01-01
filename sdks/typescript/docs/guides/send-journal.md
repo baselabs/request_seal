@@ -7,13 +7,14 @@ Your client sends a signed order and crashes, or the connection drops. Did the s
 The journal keeps the request before its first signature, and each send before it leaves.
 
 1. `Journal.entry` captures the method, target, fields and body under an operation key. `Journal.record` saves it.
-2. `Journal.reissue` loads the entry, calls your signer once and returns a signed request with a fresh nonce.
-3. `Journal.sent` saves the attempt. Send the request only after it returns a number.
+2. Sign for the first send or use `Journal.reissue` to rebuild and sign a stored request with a fresh nonce.
+3. `Journal.sent` saves the attempt. When an adapter signs, call it from `onSigned` and return
+   `ok(true)` only after receiving an attempt number.
 4. `Journal.outcome` states how the attempt ended.
 
 | Outcome | Use it when |
 | --- | --- |
-| `answered` | The receiver processed the request and answered. The entry takes no further sends. |
+| `answered` | The adapter received an answer that you consider definitive. The entry takes no further sends. |
 | `refused` | You have proof that no request byte was sent. |
 | `unknown` | Anything else: a timeout, a dropped connection, or a 502 or 504 from a proxy. |
 
@@ -28,7 +29,8 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { Custody, Journal, Message, createJournalMemoryStore, sign, withDeadline, type Result } from "@request-seal/core";
+import { Custody, Journal, Message, createJournalMemoryStore, ok, sign, withDeadline, type Result } from "@request-seal/core";
+import { classify, signedRequest } from "@request-seal/core/node-http";
 
 const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
 const received: string[] = [];
@@ -55,40 +57,54 @@ const request = must(await Message.request("POST", `http://127.0.0.1:${port}/ord
 const entry = must(await Journal.entry(request, { namespace: "orders", operationKey, retainUntil: Math.floor(Date.now() / 1000) + 86_400 }));
 assert.equal(must(await Journal.record(journal, entry, deadline())), "recorded");
 
-const attempt = async () => {
+try {
+  let number: number | undefined;
+  const first = await signedRequest({
+    url: entry.target,
+    method: entry.method,
+    headers: entry.fields,
+    body: entry.body,
+    context: deadline(),
+    onSigned: async (signed, context) => {
+      const sent = await Journal.sent(journal, entry, signed, {}, context);
+      assert.ok(sent.ok && typeof sent.value === "number", "The signed attempt must be recorded");
+      number = sent.value;
+      return ok(true);
+    },
+  }, spec, key);
+  const outcome = classify(first);
+  assert.equal(outcome, "unknown");
+  assert.ok(typeof number === "number");
+  must(await Journal.outcome(journal, entry, number, outcome, deadline()));
+
   const signed = must(await Journal.reissue(journal, "orders", operationKey, { sign: (rebuilt: Message) => sign(rebuilt, spec, key) }, deadline()));
   assert.ok(signed !== "not_found");
-  // Save the attempt first. If this fails, do not send.
-  const number = must(await Journal.sent(journal, entry, signed, {}, deadline()));
-  assert.ok(number !== "not_found");
-  let outcome: "answered" | "unknown" = "unknown";
-  try {
-    const response = await fetch(entry.target, {
-      method: entry.method, redirect: "manual", body: new Uint8Array(entry.body),
-      headers: signed.fields.map((field): [string, string] => [field.name, Buffer.from(field.value).toString("latin1")]),
-    });
-    await response.arrayBuffer();
-    if (response.status !== 502 && response.status !== 504) outcome = "answered";
-  } catch { /* The server may have done the work, so the outcome stays unknown. */ }
-  must(await Journal.outcome(journal, entry, number, outcome, deadline()));
-  return outcome;
-};
-assert.equal(await attempt(), "unknown");
-assert.equal(await attempt(), "answered");
-assert.deepEqual(received, [operationKey, operationKey]);
+  const next = must(await Journal.sent(journal, entry, signed, {}, deadline()));
+  assert.ok(next !== "not_found");
+  const response = await fetch(entry.target, {
+    method: entry.method, redirect: "manual", body: new Uint8Array(entry.body),
+    headers: signed.fields.map((field): [string, string] => [field.name, Buffer.from(field.value).toString("latin1")]),
+  });
+  await response.arrayBuffer();
+  assert.equal(response.status, 201);
+  must(await Journal.outcome(journal, entry, next, "answered", deadline()));
+  assert.deepEqual(received, [operationKey, operationKey]);
 
-const settled = must(await Journal.load(journal, "orders", operationKey, deadline()));
-assert.ok(settled !== "not_found");
-assert.deepEqual(settled.attempts.map((sent) => sent.outcome), ["unknown", "answered"]);
-// An answered operation is never signed again.
-const again = await Journal.reissue(journal, "orders", operationKey, { sign: (rebuilt: Message) => sign(rebuilt, spec, key) }, deadline());
-assert.ok(!again.ok && again.error.reason === "already_answered");
-server.close();
-server.closeAllConnections();
-await key.release();
+  const settled = must(await Journal.load(journal, "orders", operationKey, deadline()));
+  assert.ok(settled !== "not_found");
+  assert.deepEqual(settled.attempts.map((sent) => sent.outcome), ["unknown", "answered"]);
+  const again = await Journal.reissue(journal, "orders", operationKey, { sign: (rebuilt: Message) => sign(rebuilt, spec, key) }, deadline());
+  assert.ok(!again.ok && again.error.reason === "already_answered");
+} finally {
+  server.close();
+  server.closeAllConnections();
+  await key.release();
+}
 ```
 
-Send the message that `reissue` returned. `signedFetch` and `signedRequest` sign again for themselves, so their attempts would not match the journal.
+Send the Message that `reissue` returned through your transport after saving that attempt.
+If you want `signedFetch` or `signedRequest` to sign for an attempt, save the Message
+through its `onSigned` callback as the first send does above.
 
 ## Recover after a crash
 

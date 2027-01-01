@@ -127,15 +127,28 @@ This program sends a bodyless GET to a local server that echoes the signature he
 ```ts
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { Custody } from "@request-seal/core";
-import { signedFetch } from "@request-seal/core/fetch";
+import { Custody, ok } from "@request-seal/core";
+import { classify, signedFetch } from "@request-seal/core/fetch";
 const key = await Custody.local("hmac-sha256", { hmac: crypto.getRandomValues(new Uint8Array(32)) });
 const server = createServer((req, res) => res.end(String(req.headers["signature-input"]))).listen(0, "127.0.0.1");
 await new Promise((ready) => server.once("listening", ready));
 const spec = { label: "sig", components: '("@method" "@scheme" "@authority" "@path")', algorithm: "hmac-sha256", expiresIn: 60 };
-const sent = await signedFetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/reports`, { method: "GET" }, { spec, signer: key.ok ? key.value : assert.fail() });
-assert.ok(sent.ok && (await sent.value.response.text()).startsWith('sig=("@method" "@scheme" "@authority" "@path")')); server.close();
-if (key.ok) await key.value.release();
+try {
+  const sent = await signedFetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/reports`,
+    { method: "GET" }, { spec, signer: key.ok ? key.value : assert.fail() }, {
+      onSigned(message, context) {
+        assert.equal(message.rawTarget, "/reports");
+        assert.equal(context.signal.aborted, false);
+        return ok(true);
+      },
+    });
+  assert.ok(sent.ok && (await sent.value.response.text()).startsWith('sig=("@method" "@scheme" "@authority" "@path")'));
+  assert.equal(classify(sent, { unknownStatuses: [429, 503] }), "answered");
+} finally {
+  server.close();
+  server.closeAllConnections();
+  if (key.ok) await key.value.release();
+}
 ```
 
 Next: [getting started](getting-started.md) for a core sign/verify round trip, or [Node HTTP](node-http.md) for server verification. The Fetch adapter cannot verify `@path`; see the [Fetch guide](#verify-incoming-requests).
@@ -149,30 +162,16 @@ a stalled producer is canceled through the operation's Context.
 
 ## Delivery classification
 
-`classify(result)` inspects the actual Result returned by `signedFetch`.
-A successful send with a received status is `"answered"`, except for 502 and 504,
-which are `"unknown"`. Failed response verification and every verify-stage failure
-are `"unknown"`: an unverified response does not prove that the origin answered.
-Other post-send failures, open-connection resets, socket timeouts, TLS alerts
-without phase evidence, and unrecognized values are also `"unknown"`.
+Keep the original Result for `classify`. If a gateway can return additional statuses
+after the origin has already processed the request, add those statuses to
+`unknownStatuses`. Every Fetch transport error is `"unknown"`, including a connection
+error. Use [Node HTTP](node-http.md#delivery-classification) if you need proof of a
+pre-write transport failure.
 
-`"refused"` means no attempt of the entire call sent an HTTP request byte. It
-covers a first pre-send attach/sign refusal or a first transport failure with
-proof that no bytes were sent. After a redirect or retry follows an earlier
-response, a later sign/attach refusal or DNS/connect failure is `"unknown"`, even
-when that later attempt sent no bytes. The earlier attempt may have delivered the
-request, and the final error carries no verified earlier answer. Structural copies
-lose the private delivery evidence. Classification never drives a retry or grants
-authorization; existing explicit retry options remain caller choices.
-
-Only the three-value classification is retained privately. Runtime error codes,
-messages, stack traces and addresses are absent from public Results. Node system
-errors must identify `getaddrinfo` or `connect` in `syscall`; an undici connect
-timeout also proves that phase. An error code without phase evidence does not.
-Fetch transport failures on Deno, Bun and browsers are always `"unknown"`, because
-these runtimes provide no portable Fetch phase evidence. The Node HTTP client
-sends HTTP/1.1 only; its HTTP/2 server support supplies no client REFUSED_STREAM
-or GOAWAY evidence.
+To record the signed request before handing it to Fetch, save it from `onSigned` and
+return `ok(true)` when the save succeeds. Keep redirects and retries disabled.
+See the [adapter reference](../reference/adapters.md#approve-a-signed-request-before-delivery)
+for the callback's deadline and the [send journal guide](send-journal.md) for recovery.
 
 ## Where to go next
 

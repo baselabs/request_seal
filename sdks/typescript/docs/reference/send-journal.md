@@ -36,6 +36,10 @@ The entry's `digest` covers the method, target, operation key, ordered fields, b
 
 `sent` accepts a signed request with the entry's method, target, body and field values. A transport can reorder fields or change the case of their names. The attempt stores a digest of the signed request without its credential fields, and the time.
 
+Use a send adapter's `onSigned` hook to record the Message it is about to send.
+Translate a numeric attempt from `Journal.sent` to `ok(true)`. A `not_found` result
+means the attempt was never recorded. See the [adapter callback contract](adapters.md#approve-a-signed-request-before-delivery).
+
 An entry holds at most 64 attempts. After an `answered` attempt, `sent` and `reissue` return `already_answered`. The first classification of an attempt is kept. An entry that was removed and recorded again with another request returns `not_found` for the old one.
 
 ### Reissue

@@ -58,6 +58,10 @@ server.closeAllConnections();
 
 `signedRequest` is the matching client. It sends through `http.request` or `https.request`, signs every hop and retry afresh, and defaults to no redirects and no retries (each accepts up to 10). It returns `{ request, message, status, bytes }`. Retries resend the body: enable `maxRetries` only for idempotent operations or application-level deduplication. A 5xx does not prove the request was not processed.
 
+Use a bracketed URL such as `https://[::1]:8443/reports` for an IPv6 literal.
+Sign `@authority`. When the server uses a private CA, supply its PEM bytes in
+`ca`. The certificate must name the IPv6 address in an IP subject alternative name.
+
 ## Behind a reverse proxy
 
 Behind a proxy or load balancer the socket peer is the proxy, and the public scheme and host arrive in a `Forwarded` or `X-Forwarded-*` header. Anyone can send those headers, so the adapter ignores them unless you configure `trustedProxies: { peers, field }`: the proxies you trust (1 to 1,024 exact IP addresses or CIDR ranges), and which field to read (`forwarded` or `x-forwarded`). Prefer exact proxy addresses over broad ranges. With this option, an unlisted peer fails capture with `adapter/untrusted_proxy`; a listed peer without a usable selected header fails with `adapter/invalid_request`. When the actual socket peer matches, the last element supplies the external scheme and authority. Observed connection facts stay separate in `capture.ingress`.
@@ -244,30 +248,17 @@ a stalled producer is canceled through the operation's Context.
 
 ## Delivery classification
 
-`classify(result)` inspects the actual Result returned by `signedRequest`.
-A successful send with a received status is `"answered"`, except for 502 and 504,
-which are `"unknown"`. Failed response verification and every verify-stage failure
-are `"unknown"`: an unverified response does not prove that the origin answered.
-Other post-send failures, open-connection resets, socket timeouts, TLS alerts
-without phase evidence, and unrecognized values are also `"unknown"`.
+Keep the original Result and call `classify(result)`. If the receiver or your
+gateway uses additional statuses for uncertain outcomes, pass them as in
+`classify(result, { unknownStatuses: [503] })`. A first connection failure
+that proves no HTTP bytes were sent returns `request_not_sent` at `transport`
+and classifies as `"refused"`. The [adapter reference](../reference/adapters.md#delivery-classification)
+lists the conditions for each outcome.
 
-`"refused"` means no attempt of the entire call sent an HTTP request byte. It
-covers a first pre-send attach/sign refusal or a first transport failure with
-proof that no bytes were sent. After a redirect or retry follows an earlier
-response, a later sign/attach refusal or DNS/connect failure is `"unknown"`, even
-when that later attempt sent no bytes. The earlier attempt may have delivered the
-request, and the final error carries no verified earlier answer. Structural copies
-lose the private delivery evidence. Classification never drives a retry or grants
-authorization; existing explicit retry options remain caller choices.
-
-Only the three-value classification is retained privately. Runtime error codes,
-messages, stack traces and addresses are absent from public Results. Node system
-errors must identify `getaddrinfo` or `connect` in `syscall`; an undici connect
-timeout also proves that phase. An error code without phase evidence does not.
-Fetch transport failures on Deno, Bun and browsers are always `"unknown"`, because
-these runtimes provide no portable Fetch phase evidence. The Node HTTP client
-sends HTTP/1.1 only; its HTTP/2 server support supplies no client REFUSED_STREAM
-or GOAWAY evidence.
+To save a signed attempt before delivery, pass `onSigned(message, context)` to
+`signedRequest` and keep redirects and retries disabled. Return `ok(true)`
+only after your save succeeds. The [send journal program](send-journal.md#send-again-after-a-lost-answer)
+shows the callback and recovery after a lost response.
 
 ## Where to go next
 

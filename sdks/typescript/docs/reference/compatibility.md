@@ -94,10 +94,10 @@ caller-built message under an explicit policy independently of the Fetch adapter
 
 | Integration | Entry point | Proved by |
 | --- | --- | --- |
-| Node `http`, `https`, and `http2` | `@request-seal/core/node-http` | Real servers and clients on loopback. |
+| Node `http`, `https`, and `http2` | `@request-seal/core/node-http` | Real servers and clients on loopback, including HTTP and HTTPS delivery to IPv6 literals. |
 | Express 5.2.1 | `captureRequest`, `verifyRequest` | The [Node HTTP guide](../guides/node-http.md) program, and the framework tests. |
 | Fastify 5.12.5 | `capture`, `captureRequest` | The Node HTTP guide program, and the framework tests. |
-| Fetch, signing on Node, Deno, and Bun; verification on Deno 2.5.6 | `@request-seal/core/fetch` | The [Fetch guide](../guides/fetch.md) programs, and wire tests on each runtime. |
+| Fetch signing on Node, Deno, Bun, and browsers, with verification on Deno 2.5.6 | `@request-seal/core/fetch` | The [Fetch guide](../guides/fetch.md) programs and the [runtime matrix](runtime-matrix.md#ipv6-loopback-delivery). |
 | Hono on Deno | `WebBotAuth.verify` | The [Hono program](../guides/web-bot-auth-http.md#hono-on-deno). |
 | PostgreSQL replay store, with `pg` 8.23.1 | `@request-seal/core/replay-postgres` | A real PostgreSQL 18 server in CI. |
 | PostgreSQL stored-response and journal stores, with `pg` 8.23.1 | `@request-seal/core/idempotency-postgres`, `@request-seal/core/journal-postgres` | A real PostgreSQL 18 server in CI. |

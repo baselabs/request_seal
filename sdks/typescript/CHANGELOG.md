@@ -4,6 +4,10 @@
 
 ### Added
 
+- Record or approve the final signed request before delivery with `onSigned(message, context)` on `signedFetch` and `signedRequest`. Return `ok(true)` to send with retries and redirects disabled.
+- Pass `{unknownStatuses}` to either adapter's `classify` to mark additional HTTP statuses as unknown.
+- Send through `signedRequest` to IPv6 literals over HTTP and HTTPS. A caller-supplied `Host` can match the signed authority exactly, and a redirect to another authority replaces it.
+
 - Let callers verify RFC 9421 and Web Bot Auth signatures before atomically spending the derived replay claim with `Replay.spend`.
 - Add `Fingerprint.digest` for one-shot framed SHA-256 and `Fingerprint.init`, `update`, and `finish` for reusable incremental states. The `node-hasher` entry point adds `createNodeFingerprintHasher` for the incremental port.
 - Build replay keys in the library. A replay policy with `scope` (`"key"`, `"principal"`, or `"credential"`) and `identifier` (`"nonce"` or `{operation: [...]}`) needs no `commitment` and claims the key bytes that RequestSeal for Elixir 2.0.0 builds. `encoding` selects a 32-byte digest or a framed key; `retainUntil` fixes the retention end. [Key bytes and rules](docs/reference/replay.md#library-keys)
@@ -60,6 +64,10 @@
 - A discovery source can select `addressOrder: "lowest"` and record the selected peer on the key set, resolutions, and 304 outcomes. Web Bot Auth exposes that address in agent provenance.
 
 ### Changed
+
+- **Breaking:** when the only `signedRequest` transport call proves it wrote no HTTP bytes, its error is now `request_not_sent` at `transport`. It previously returned `invalid_request` at `sign`. The delivery result remains `"refused"`.
+- `signedFetch` transport failures now classify as `"unknown"` on every runtime. Node Fetch can resend after a 421 and return only the later connection error. Use `signedRequest` when the caller needs evidence of a pre-write transport failure.
+- `signedFetch` rejects `Host` in `init.headers` before browser Request construction can discard it.
 
 - **Breaking:** replace `Discovery.fetchWithValidators(source, etag, storedLifetime, options)` with `Discovery.fetchWithValidators(source, validators, options)`. Obtain the frozen `{etag, freshness}` or null from `Discovery.validators(set)` or the cache callback's `options.validators`. A custom `NotModified` now supplies merged `freshness` header pairs and may supply `address`.
 - Discovery verification maps branded `unknown_key`, `revoked_key`, and `key_not_valid_at` errors to `unknown_key` at the key stage. These previously surfaced as `key_resolver_failed` in `verify`. Unavailable cache data, bad clocks, and resolver deadlines surface as `key_resolver_failed`. JOSE verification and decryption reported these as `unknown_key`. The [status guide](docs/guides/signing-and-verifying.md#reason-to-http-status-recommendation) maps key misses to 401 and resolver failures to 503.
