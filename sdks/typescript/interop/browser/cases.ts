@@ -125,16 +125,11 @@ test('RSA-OAEP preserves leading-zero CEKs or returns its exact declared limitat
     const pair = await keyPair('RSA-OAEP', algorithm === 'RSA-OAEP' ? 'SHA-1' : 'SHA-256');
     const material = new Uint8Array(await crypto.subtle.exportKey('pkcs8', pair.privateKey));
     const owner = value(await Seal.Custody.local({jwe: algorithm}, material, {format: 'pkcs8'}));
-    let manager: Seal.KeyManagementHandle | undefined;
     try {
-      manager = value(await Seal.KeyManagement.local(algorithm, material));
       for (const encryption of ['A128GCM', 'A256GCM'] as const) {
         const length = encryption === 'A128GCM' ? 16 : 32;
         const protectedPart = Seal.encodeBase64Url(new TextEncoder().encode(JSON.stringify({alg: algorithm, enc: encryption})));
-        const policies = [
-          {algorithms: [algorithm], encryption: [encryption], timeout: 5000, max_plaintext: 1048576, ...openingBudgets, protected: {expected: {}, permitted: []}, key_resolver: () => Seal.ok({algorithm, key: owner})},
-          {algorithms: [algorithm], encryption: [encryption], timeout: 5000, max_plaintext: 1048576, ...openingBudgets, protected: {expected: {}, permitted: []}, key_resolver: () => Seal.ok({algorithm, unwrap: (ek: unknown, h: Seal.JoseProtectedHeader, c: Seal.Context) => manager!.unwrap(ek, h, c)})},
-        ];
+        const policy = {algorithms: [algorithm], encryption: [encryption], timeout: 5000, max_plaintext: 1048576, ...openingBudgets, protected: {expected: {}, permitted: []}, key_resolver: () => Seal.ok({algorithm, key: owner})};
         for (const first of [0, 1]) {
           const cek = Uint8Array.from({length}, (_, i) => i + 1); cek[0] = first;
           const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -143,45 +138,41 @@ test('RSA-OAEP preserves leading-zero CEKs or returns its exact declared limitat
           const sealed = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(protectedPart), tagLength: 128}, aes, bytes));
           const parts = [protectedPart, Seal.encodeBase64Url(encryptedKey), Seal.encodeBase64Url(iv), Seal.encodeBase64Url(sealed.subarray(0, -16)), Seal.encodeBase64Url(sealed.subarray(-16))];
           const wire = parts.join('.'), recovered = new Uint8Array(await crypto.subtle.decrypt({name: 'RSA-OAEP'}, pair.privateKey, encryptedKey));
-          // Probe the engine independently of both native-unwrap library paths.
+          // Probe the engine independently of the library's native unwrap.
           assert.deepEqual(recovered, first === 0 && limit ? cek.subarray(1) : cek, 'engine RSA-OAEP recovery of a fixed CEK');
           recovered.fill(0); cek.fill(0);
-          for (const [index, policy] of policies.entries()) {
-            const result = await Seal.JWE.decrypt(wire, policy);
-            if (first === 0 && algorithm === 'RSA-OAEP' && encryption === 'A128GCM' && index === 0) assertOutcome('custody/rsa_oaep_leading_zero_cek', result);
-            if (first === 0 && limit) assert.equal(!result.ok && result.error.kind + '/' + result.error.reason, limit.observed);
-            else assert.deepEqual(value(result).plaintext, bytes);
-            if (first !== 0) {
-              const tag = value(Seal.decodeBase64Url(parts[4])); tag[0]! ^= 1;
-              const changed = [...parts]; changed[4] = Seal.encodeBase64Url(tag);
-              const rejected = await Seal.JWE.decrypt(changed.join('.'), policy);
-              assert.equal(!rejected.ok && rejected.error.kind + '/' + rejected.error.reason, 'jose/decryption_failed');
-            }
+          const result = await Seal.JWE.decrypt(wire, policy);
+          if (first === 0 && algorithm === 'RSA-OAEP' && encryption === 'A128GCM') assertOutcome('custody/rsa_oaep_leading_zero_cek', result);
+          if (first === 0 && limit) assert.equal(!result.ok && result.error.kind + '/' + result.error.reason, limit.observed);
+          else assert.deepEqual(value(result).plaintext, bytes);
+          if (first !== 0) {
+            const tag = value(Seal.decodeBase64Url(parts[4])); tag[0]! ^= 1;
+            const changed = [...parts]; changed[4] = Seal.encodeBase64Url(tag);
+            const rejected = await Seal.JWE.decrypt(changed.join('.'), policy);
+            assert.equal(!rejected.ok && rejected.error.kind + '/' + rejected.error.reason, 'jose/decryption_failed');
           }
         }
       }
-    } finally {material.fill(0); await owner.release(); await manager?.release();}
+    } finally {material.fill(0); await owner.release();}
   }
 });
 
-for (const algorithm of ['RSA-OAEP', 'RSA-OAEP-256', 'A128GCMKW', 'A256GCMKW', 'dir'] as const)
+type Recipient = Readonly<{algorithm: 'RSA-OAEP' | 'RSA-OAEP-256' | 'A128KW' | 'A256KW' | 'ECDH-ES' | 'ECDH-ES+A128KW' | 'ECDH-ES+A256KW'; curve?: string}>;
+const recipients: readonly Recipient[] = [
+  ...(['RSA-OAEP', 'RSA-OAEP-256', 'A128KW', 'A256KW'] as const).map(algorithm => ({algorithm})),
+  ...(['ECDH-ES', 'ECDH-ES+A128KW', 'ECDH-ES+A256KW'] as const).flatMap(algorithm => ['P-256', 'P-384', 'X25519'].map(curve => ({algorithm, curve}))),
+];
+for (const {algorithm, curve} of recipients)
   for (const encryption of ['A128GCM', 'A256GCM'] as const)
-    test(`JWE ${algorithm} ${encryption} authenticates round trips and refuses a changed tag`, async () => {
+    test(`JWE ${algorithm}${curve ? ' on ' + curve : ''} ${encryption} authenticates round trips and refuses a changed tag`, async () => {
       const pair = algorithm.startsWith('RSA') ? await keyPair('RSA-OAEP', algorithm === 'RSA-OAEP' ? 'SHA-1' : 'SHA-256') : undefined;
-      const owner = pair ? value(await Seal.Custody.local({jwe: algorithm}, new Uint8Array(await crypto.subtle.exportKey('pkcs8', pair.privateKey)), {format: 'pkcs8'})) : undefined;
-      const manager = algorithm === 'dir' || owner ? undefined : value(await Seal.KeyManagement.local(algorithm, crypto.getRandomValues(new Uint8Array(algorithm === 'A128GCMKW' ? 16 : 32))));
-      let direct: Seal.KeyManagementHandle | undefined;
+      const owner = value(pair
+        ? await Seal.Custody.local({jwe: algorithm}, new Uint8Array(await crypto.subtle.exportKey('pkcs8', pair.privateKey)), {format: 'pkcs8'})
+        : await Seal.Custody.generate({jwe: algorithm}, curve ? {curve} : {}));
       try {
-        const recipient = owner ?? (async (selected: string, cek: Uint8Array) => {
-          if (selected === 'dir') {
-            if (direct) await direct.release();
-            direct = value(await Seal.KeyManagement.local('dir', cek));
-            return Seal.ok({encrypted_key: new Uint8Array(), header: []});
-          }
-          return manager!.wrap(selected, cek);
-        });
+        const recipient = pair || curve ? value(await owner.publicKey()) : owner;
         const policy = {algorithms: [algorithm], encryption: [encryption], timeout: 5000, max_plaintext: 1048576, ...openingBudgets, protected: {expected: {}, permitted: []},
-          key_resolver: () => Seal.ok(owner ? {algorithm, key: owner} : {algorithm, unwrap: (ek: unknown, h: Seal.JoseProtectedHeader, c: Seal.Context) => (direct ?? manager)!.unwrap(ek, h, c)})};
+          key_resolver: () => Seal.ok({algorithm, key: owner})};
         for (const bytes of [new Uint8Array(), payload()]) {
           const wire = value(await Seal.JWE.encrypt([['alg', algorithm], ['enc', encryption]], bytes, recipient));
           const result = await Seal.JWE.decrypt(wire, policy);
@@ -192,8 +183,23 @@ for (const algorithm of ['RSA-OAEP', 'RSA-OAEP-256', 'A128GCMKW', 'A256GCMKW', '
           const rejected = await Seal.JWE.decrypt(parts.join('.'), policy);
           assert.equal(!rejected.ok && rejected.error.kind + '/' + rejected.error.reason, 'jose/decryption_failed');
         }
-      } finally {await owner?.release(); await manager?.release(); await direct?.release();}
+      } finally {await owner.release();}
     });
+
+test('a zero X25519 agreement is refused when it encrypts and when it decrypts', async () => {
+  // RFC 7748 Section 6.1: a point of small order gives an all-zero secret, which engines report differently.
+  const epk = {kty: 'OKP', crv: 'X25519', x: Seal.encodeBase64Url(new Uint8Array(32))}, header = [['alg', 'ECDH-ES'], ['enc', 'A128GCM']] as const;
+  const encrypted = await Seal.JWE.encrypt(header, payload(), value(await Seal.PublicKey.import(epk)));
+  assert.equal(!encrypted.ok && encrypted.error.kind + '/' + encrypted.error.reason, 'jose/decryption_failed');
+  const owner = value(await Seal.Custody.generate({jwe: 'ECDH-ES'}, {curve: 'X25519'}));
+  try {
+    const wire = value(await Seal.JWE.encrypt(header, payload(), value(await owner.publicKey())));
+    const changed = [Seal.encodeBase64Url(new TextEncoder().encode(JSON.stringify({alg: 'ECDH-ES', enc: 'A128GCM', epk}))), ...wire.split('.').slice(1)].join('.');
+    const result = await Seal.JWE.decrypt(changed, {algorithms: ['ECDH-ES'], encryption: ['A128GCM'], timeout: 5000, max_plaintext: 1048576, ...openingBudgets,
+      protected: {expected: {}, permitted: []}, key_resolver: () => Seal.ok({algorithm: 'ECDH-ES', key: owner})});
+    assert.equal(!result.ok && result.error.kind + '/' + result.error.reason, 'jose/decryption_failed');
+  } finally {await owner.release();}
+});
 
 test('nested JOSE releases the authenticated inner payload and rejects deeper nesting', async () => {
   const pair = await keyPair('RSA-OAEP');
@@ -203,7 +209,8 @@ test('nested JOSE releases the authenticated inner payload and rejects deeper ne
     const bytes = payload();
     const inner = value(await Seal.JWS.sign([['alg', 'HS256']], bytes, signer));
     const headers = [['alg', 'RSA-OAEP-256'], ['enc', 'A256GCM'], ['cty', 'JWT']] as const;
-    const outer = value(await Seal.JWE.encrypt(headers, inner, recipient));
+    const publicKey = value(await recipient.publicKey());
+    const outer = value(await Seal.JWE.encrypt(headers, inner, publicKey));
     const policy = {
       jwe: {algorithms: ['RSA-OAEP-256'], encryption: ['A256GCM'], timeout: 5000, max_plaintext: 1048576, ...openingBudgets, protected: {expected: {}, permitted: ['cty']}, key_resolver: () => Seal.ok({algorithm: 'RSA-OAEP-256', key: recipient})},
       jws: {algorithms: ['HS256'], timeout: 5000, protected: algOnly, key_resolver: () => Seal.ok({algorithm: 'HS256', key: signer})},
@@ -211,7 +218,7 @@ test('nested JOSE releases the authenticated inner payload and rejects deeper ne
     const opened = await Seal.Nested.decrypt(outer, policy, {content_types: ['JWT']});
     if (!opened.ok) await assertRsaOaepLimit(opened, outer, pair.privateKey, 32);
     else assert.deepEqual(opened.value.jws.payload, bytes);
-    const deeper = value(await Seal.JWE.encrypt(headers, outer, recipient));
+    const deeper = value(await Seal.JWE.encrypt(headers, outer, publicKey));
     const rejected = await Seal.Nested.decrypt(deeper, policy, {content_types: ['JWT']});
     if (!rejected.ok && rejected.error.reason === 'decryption_failed') await assertRsaOaepLimit(rejected, deeper, pair.privateKey, 32);
     else assert.equal(!rejected.ok && rejected.error.reason, 'nesting_depth');
