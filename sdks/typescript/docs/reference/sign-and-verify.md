@@ -69,10 +69,10 @@ code, wrap it with [`createKeyHandle`](../guides/key-custody.md#hardware-vaults-
 A handle that reports a wrong signature gives `invalid_signature` at `crypto`. Any other handle
 failure gives `verifier_failed`, except an expired Context, which gives `custody/deadline_exceeded`.
 
-The resolver's algorithm is authoritative. `ok(null)` maps to `unknown_key`. A resolver that throws
-or returns an error, a function as `key`, a malformed binding, and an unknown result member,
-including `verify`, return `key_resolver_failed` at `key`. Resolver errors never pass through as
-reasons.
+The resolver's algorithm is authoritative. `ok(null)` maps to `unknown_key`, as do
+branded discovery errors with `unknown_key`, `revoked_key`, or `key_not_valid_at`.
+Other resolver errors, throws, malformed bindings, and unknown result members
+return `key_resolver_failed` at `key`. See the [HTTP status guide](../guides/signing-and-verifying.md#reason-to-http-status-recommendation).
 
 ### Deny sets
 

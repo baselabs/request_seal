@@ -1,8 +1,9 @@
 # Discovery
 
-Core discovery validates caller-supplied snapshots. It starts no connection or
-background refresh. Callers who retrieve bytes themselves own DNS, address and
-redirect policy. A key ID never supplies a discovery URL.
+Core discovery validates caller-supplied snapshots and resolves caller-pinned
+keys. It starts no connection or background refresh. Callers who retrieve bytes
+themselves own DNS, address and redirect policy. A key ID never supplies a
+discovery URL.
 
 API sketches below use caller-supplied values; runnable examples are in the [guides](../../README.md#documentation).
 
@@ -34,7 +35,7 @@ userinfo, fragments, malformed escapes, dot segments, and escaped line breaks.
 ID has 1 to 256 printable ASCII bytes.
 
 Sources accept `keyId`, `cacerts`, `permittedAddresses`, `revoked`,
-`requireSignedDirectory`, `redirectScope`, and the numeric settings below.
+`requireSignedDirectory`, `redirectScope`, `addressOrder`, and the numeric settings below.
 Numeric settings may instead appear together in `limits`; supplying a setting
 in both places rejects. Unknown keys reject. Options are owned snapshots.
 DER CA certificates and body buffers are copied on entry. `cacerts` defaults to
@@ -49,6 +50,15 @@ DER CA certificates and body buffers are copied on entry. `cacerts` defaults to
 | `maxRedirects` | 0 | 3 |
 | `minTtl`, `maxTtl` | 300 / 86,400 seconds | 604,800 each |
 | `negativeTtl` | 30 seconds | 300 |
+
+### Check a literal address
+
+`Discovery.checkAddress(address, {permitted}?)` applies the same address policy
+as the Node transport. It returns `ok(true)` for an admitted IPv4 or IPv6
+literal and `address_denied` for an invalid or denied address. A zone index is
+invalid. Options are checked first. Unknown options and a `permitted` list with
+more than 16 entries or anything other than exact literal addresses return
+`invalid_options`.
 
 JSON has a 32-container depth ceiling and 256 members/items per container.
 Individual JWK objects have at most 32 members. CIMD documents also have an
@@ -79,7 +89,8 @@ one of them may be valid.
 Every discovery time accepts a Unix second or `[lower, upper]`: `fetchedAt`, the `lookup()` time,
 and each `clock`. A key or directory signature must have started at `lower` and must end after
 `upper`. A set is fresh while `upper` is before its `expiresAt`. HTTP freshness counts from `lower`,
-so an uncertain clock never extends a cached set. An invalid time returns `invalid_options`.
+so an uncertain clock never extends a cached set. A key's expiry only affects
+lookups for that key. An invalid time returns `invalid_options`.
 
 A Resolution records `upper` as `fetchedAt`, the first valid second as `notBefore`, and the first
 second after validity as `expiresAt`. In a signed directory, both ends include the signing keys and
@@ -113,6 +124,33 @@ never changes what other callers of a shared cache see. A clock that throws or r
 an invalid time makes the lookup fail with `invalid_options` on both paths. RequestSeal for Elixir has no
 resolver clock and uses system time.
 
+## Pinned keys
+
+`await Discovery.pinned(entries)` returns a branded `PinnedKeySet`. Supply 1 to
+4,096 entries, each with exactly `{id, key, validFrom, validBefore}`. IDs hold 1
+to 256 printable ASCII bytes and keys are branded `PublicKey` values. The window
+includes the Unix second `validFrom` and excludes `validBefore`, which must be
+later or `"unbounded"`. The call copies the entries before computing thumbprints.
+Extra members, accessors, duplicates by ID or thumbprint, and empty input return
+`invalid_key_set`. More than 4,096 entries returns `limit`.
+
+`set.keyAt(id, at, {algorithms, embedded?})` accepts a Unix second or an inclusive
+interval that must fit entirely inside the window. It selects the first of 1 to
+64 allowed algorithms the key can use. If present, `embedded` must match the full
+key including its restrictions. Failure precedence is `invalid_options` for
+options, time, or a foreign embedded value, `unknown_key` for a bad or missing ID,
+`key_not_valid_at` for the window, `unknown_key` for incompatible algorithms, then
+`embedded_key_mismatch`.
+
+The frozen `PinnedResolution` exposes `key`, `keyId`, `thumbprint`, `algorithm`,
+`validFrom`, and `validBefore`. JSON and inspection expose the algorithm and
+window. `isPinnedKeySet` and `isPinnedResolution` check the private brands. A
+pinned key set has no source, freshness, revision, or proof. Use `keyAt` or
+`Discovery.resolver(pinned, {algorithms, at})`. A pinned resolver requires `at`
+and refuses `clock` and `fetch`. Fetched sets and cache resolvers refuse `at`.
+Cache snapshots and Web Bot Auth agents require fetched or caller-owned HTTP
+representations, so a pinned key set is refused.
+
 ## Explicit Node transport
 
 ```text
@@ -126,13 +164,12 @@ const source = DiscoverySource.create({
 });
 if (source.ok) {
   const fetched = await Discovery.fetch(source.value, { timeoutMs: 5_000 });
-  // A key set carries the publisher's ETag; conditional revalidation answers
-  // 304 with a NotModified outcome instead of a key set (RFC 9111 Section 4.3.4).
-  const revalidated = await Discovery.fetchWithValidators(source.value, '"keys-v1"', 3_600, { timeoutMs: 5_000 });
+  if (fetched.ok) {
+    const validators = Discovery.validators(fetched.value);
+    const revalidated = await Discovery.fetchWithValidators(source.value, validators, { timeoutMs: 5_000 });
+  }
   const cache = createCache({
-    fetch: (s, o) => o.validators
-      ? Discovery.fetchWithValidators(s, o.validators.etag, o.validators.lifetime, o)
-      : Discovery.fetch(s, o),
+    fetch: (s, o) => Discovery.fetchWithValidators(s, o.validators, o),
   });
   if (cache.ok) {
     const resolution = await cache.value.resolve(source.value, keyId, {
@@ -166,11 +203,21 @@ only shorten the source's `timeoutMs`. The default
 resolver uses `dns.lookup(host, {all: true})`. An explicit `dnsServers` list uses
 an independent real DNS resolver for A and AAAA, without changing process or OS
 settings; it has at most 16 IP server endpoints, with optional ports. Every
-answer still passes the same address policy. As in the reference, IPv6 addresses
-are tried before IPv4, keeping resolver order within each family; duplicates are
-removed before the 64-address bound applies. A host with an unreachable IPv6 route
-spends the deadline on that address first. Context cancellation and deadlines
-destroy owned sockets. Every refusal returns only bounded discovery facts.
+answer still passes the same address policy. The default `addressOrder: "resolver"`
+tries IPv6 before IPv4, retaining resolver order within each family. Duplicate
+addresses are removed before the 64-address bound. An unreachable IPv6 route
+can spend the deadline on that address first. With `addressOrder: "lowest"`,
+the transport tries only the lowest admitted address, with IPv4 ordered before
+IPv6 and numeric ordering within each family. The option is part of the cache
+source identity. Cancellation and deadlines destroy owned sockets.
+
+In lowest-address mode, `KeySet.address`, `Resolution.address`, and a 304's
+`NotModified.address` hold the canonical peer address. A CIMD set records the
+peer that supplied the nested JWKS if one was fetched. Resolver order and
+caller-supplied snapshots have null addresses. After a 304, every retained
+candidate uses the response's address, including keys that start later. Web Bot
+Auth exposes the address with the agent's provenance, outside replay facts.
+
 Non-200 statuses map to `unexpected_status`, except for permitted redirects and
 conditional 304 responses described below.
 5xx are retryable; 4xx are not. The rule comes from the pinned status call site.
@@ -182,19 +229,25 @@ NXDOMAIN across the selected resolver queries returns nonretryable
 
 ## Conditional revalidation
 
-`Discovery.fetch` fetches unconditionally.
-`Discovery.fetchWithValidators(source, etag, storedLifetime, options)` sends
-`If-None-Match` and returns either a `KeySet` or a branded `NotModified` outcome.
-A 304 renews the stored set using its freshness directives, or retains
-`storedLifetime` when none are present. A changed ETag on a 304 rejects with
-`invalid_response`; validators never cross redirects. ETags are bounded to
-512 bytes.
+`Discovery.validators(set)` returns a frozen `{etag, freshness}` or null for a
+redirected set, a CIMD set, or a set without a usable ETag. An ETag must be an
+[RFC 9110 entity tag](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.8.3)
+of at most 512 wire bytes. `freshness` is the frozen header list of Cache-Control,
+Date, Expires, and Age from the stored response.
 
-A cache fetch callback receives `{context, clock, timeoutMs, validators?}`. To
-enable conditional revalidation, forward a present `validators.etag` and
-`validators.lifetime` to `fetchWithValidators`; otherwise call `fetch`. The cache
-withholds validators if any stored key has expired, and CIMD sources always
-fetch unconditionally because a metadata 304 cannot renew a nested key set.
+`Discovery.fetchWithValidators(source, validators, options)` accepts that value.
+Null fetches unconditionally, as does `Discovery.fetch`. A matching 304 returns
+`NotModified`, with updated freshness fields replacing stored fields of the same
+name. The remaining fields persist and the merged list determines expiry. An
+absolute Expires remains absolute. A missing or unusable ETag starts an
+unconditional request with a new request time under the original deadline. A
+different usable ETag returns `invalid_response`.
+
+A cache fetch callback receives `{context, clock, validators}`. Forward
+`validators` to `fetchWithValidators` to enable conditional revalidation. The
+cache sends null if any stored key has expired. A `NotModified` from a caller
+must match the ETag that was sent and carry the merged `freshness` header list.
+An omitted address is null. A malformed or unsolicited 304 is a failed fetch.
 See the [complete cache wiring](../guides/key-discovery.md#fetching-over-https-on-node).
 
 ## Caller-owned cache
@@ -207,15 +260,23 @@ evicted, and no timers or refresh jobs run while the cache is idle.
 
 `refresh(source)` invokes the explicitly configured fetch function;
 `refresh(source, snapshot)` installs a validated branded snapshot.
-`resolve(source, keyId, {algorithms?, clock?, context?, timeoutMs?})` reuses fresh
+`resolve(source, keyId, {algorithms?, clock?, context?, timeoutMs?, fetch?})` reuses fresh
 keys and fetches on expiry only through that configured function. `algorithms`
 defaults to every supported HTTP algorithm, and `timeoutMs` can only shorten the
 source's `timeoutMs`. A fresh unknown
 ID does not trigger a fetch. Without a fetch function, a miss returns
 `source_unavailable`. The resolver bridge also accepts `{cache, source}`.
 
+Set `fetch: false` here or in `Discovery.resolver({cache, source}, {algorithms, fetch: false})`
+for cache-only resolution. A missing or stale set, or an ID whose previously
+live keys have all expired, returns nonretryable `not_cached`. A fresh snapshot
+still serves during negative freshness. Absent IDs and keys already expired at
+the time of fetch return `unknown_key` from a fresh snapshot. Cache-only calls
+neither enroll a source nor start or join a fetch. The option must be boolean
+and is available only for a cache.
+
 Freshness follows max-age before Expires, adjusted for Date, Age, and each request's response delay (RFC 9111 Section 4.2.3), and capped
-by source policy, key expiry and proof expiry. Explicit freshness is never
+by source policy, outer CIMD freshness, and directory proof expiry. Explicit freshness is never
 extended by `minTtl`. No-cache/no-store responses serve current waiters only.
 Failures never extend the last observed snapshot; stale keys are never served.
 CIMD failures are never negatively cached. Concurrent callers share one fetch;

@@ -68,7 +68,7 @@ Returned by `sign`, `verify`, `verifyQuorum`, Web Bot Auth, Accept-Signature, an
 | `core/key.key_fingerprint_unknown` | The policy has a `deny` set, and the key is an HMAC key or its handle cannot state a public key. In Web Bot Auth, also a directory proof that does not name 1 to 64 signers. | Reject the request. Resolve public keys when the policy has a set. |
 | `core/key.key_identity_changed` | Under the policy's `keyIdentitySalt`, the resolver's `identity` is a tag for that salt, and the custodian computes another tag or none. | Correct the recorded identity, or the handle that the resolver returns. |
 | `core/key.key_issued_for_mismatch` | The key's purpose differs from the policy's `requireIssuedFor`, or the answer's `issuedFor` differs from the handle's own purpose. | Reject the request, or correct the purpose in your key records. |
-| `core/key.key_resolver_failed` | Your key resolver threw, returned an error, or returned a malformed entry, such as a function as the key; or its `identity` or `replayScope` contradicts the key or the `credentialId`. | Fix the resolver; return `ok(null)` for unknown keys. |
+| `core/key.key_resolver_failed` | The resolver could not decide, threw, or returned an invalid entry or inconsistent key facts. | Check resolver availability and configuration. Return `ok(null)` for an unknown key. |
 | `core/key.unknown_key` | The resolver returned `ok(null)`. | Reject the request. |
 | `core/negotiation.inapplicable_component` | An Accept-Signature request names a component that cannot apply to its target. | Reject the Accept-Signature field. |
 | `core/negotiation.invalid_accept_signature` | An Accept-Signature value is malformed. | Reject the field or fix the option. |
@@ -256,7 +256,7 @@ Returned by discovery sources, snapshots, key sets, caches, and the Node transpo
 
 | Reason | Meaning | What to do |
 | --- | --- | --- |
-| `discovery/address_denied` | The host resolves to a private, loopback, or reserved address not in `permittedAddresses`. | Reject the destination. Permit an exact address only for a publisher you intentionally configured. |
+| `discovery/address_denied` | An address is malformed or denied by the discovery address policy. | Reject the destination. Permit an exact address only for a publisher you intentionally configured. |
 | `discovery/ambiguous_key_source` | A client metadata document carries both `jwks` and `jwks_uri`. | Reject the document. |
 | `discovery/cache_overloaded` | The cache is at its source or waiter bound. Retryable. | Retry later or raise the bounds. |
 | `discovery/client_id_mismatch` | A client metadata document's `client_id` differs from its location. | Reject the document. |
@@ -264,11 +264,14 @@ Returned by discovery sources, snapshots, key sets, caches, and the Node transpo
 | `discovery/deadline_exceeded` | The fetch ran out of time. Retryable. | Retry later. |
 | `discovery/directory_signature_invalid` | A key directory's possession proof does not verify. | Reject the directory. |
 | `discovery/directory_unsigned` | A directory has no proof and the source requires one. | Require the signed proof, or explicitly trust an offline snapshot through a separate trusted channel. |
+| `discovery/embedded_key_mismatch` | The embedded key differs from the pinned key or its restrictions. | Reject the signature or supply the correct public key. |
 | `discovery/invalid_key_set` | The key set is malformed or contains a key the source refuses, such as a private or duplicate key. | Reject the response. |
 | `discovery/invalid_options` | Options are malformed. | Fix the options. |
 | `discovery/invalid_response` | The response is malformed: bad JSON, encoding, cache headers, or framing. | Reject the response. |
 | `discovery/invalid_source` | A source description is malformed. | Fix the source. |
+| `discovery/key_not_valid_at` | The pinned key's validity window excludes part of the evaluation time. | Verify against a key pinned for the trusted evaluation time. |
 | `discovery/limit` | The response exceeds a size, key, or removal bound. | Reject, or raise the source limits. |
+| `discovery/not_cached` | Cache-only resolution would need a fresh fetch for this lookup. It is nonretryable. | Refresh separately before requesting cache-only resolution. |
 | `discovery/redirect_denied` | A redirect is not allowed: `maxRedirects` is 0, the `Location` is malformed, or it leaves `redirectScope`. | Fix the source URL, or allow the redirect. |
 | `discovery/redirect_limit` | More redirects than `maxRedirects`. | Raise `maxRedirects` if intended. |
 | `discovery/domain_not_found` | DNS answered authoritatively that the configured domain does not exist. Not marked retryable. | Fix the configured location. |
@@ -327,7 +330,7 @@ Returned by `JWS`, `JWE`, and `Nested`.
 | `jose/key.issued_for_mismatch` | The key's purpose differs from `issuedFor` when signing, or from the policy's `requireIssuedFor` when verifying. An embedded key has no purpose. | Use a key with that purpose. |
 | `jose/key.key_denied` | The JWS policy's `deny` set lists the verification key. | Reject. |
 | `jose/key.key_fingerprint_unknown` | The JWS policy has a `deny` set, and the resolved key is symmetric or its handle cannot state a public key. | Reject. Resolve public keys when the policy has a set. |
-| `jose/key.key_resolver_failed` | Your resolver threw, returned a malformed entry, or did not answer a JWE within `resolve_timeout`; or it gave another key where the policy requires the embedded one, or `"embedded"` where it does not. | Fix the resolver. |
+| `jose/key.key_resolver_failed` | The resolver could not decide, threw, returned a malformed entry, missed a JWE resolution deadline, or returned a key that conflicts with the embedded-key policy. | Check resolver availability and configuration. |
 | `jose/key.unknown_key` | Your resolver returned an error, or no quorum pin has the token's `kid`. | Reject. |
 | `jose/nesting.content_type_mismatch` | The outer `cty` is not one of your `content_types`. | Reject. |
 | `jose/nesting.nesting_depth` | The inner token is not a single compact JWS, or its `cty` declares another JOSE envelope. Ordinary payload types such as `application/json` are allowed. | Reject. |

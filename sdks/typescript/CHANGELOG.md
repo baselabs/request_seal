@@ -54,8 +54,17 @@
 - Export the types `DerivationAlgorithm`, `DerivationResult`, `DerivationCleanup`, `DerivationCustodian`, `DeriveRequest`, `DerivedCandidate`, and `UnwrapItem`.
 - A discovery `Resolution` has `proofSigners`, the thumbprints of the keys that signed its directory.
 - A discovery `Resolution` has `notBefore`. A key that starts after the fetch resolves once its time comes, without another fetch.
+- Check literal addresses with `Discovery.checkAddress`, using the same policy as the Node transport.
+- Verify an archived signature offline with `Discovery.pinned`, `PinnedKeySet.keyAt`, and `Discovery.resolver(pinned, {algorithms, at})`. The resolution preserves the caller's validity window and key restrictions. The new nonretryable discovery errors are `key_not_valid_at` and `embedded_key_mismatch`.
+- Resolve from an existing cache entry with `fetch: false` on `cache.resolve` or its resolver bridge. If a fetch would be required, the result is nonretryable `not_cached`.
+- A discovery source can select `addressOrder: "lowest"` and record the selected peer on the key set, resolutions, and 304 outcomes. Web Bot Auth exposes that address in agent provenance.
 
 ### Changed
+
+- **Breaking:** replace `Discovery.fetchWithValidators(source, etag, storedLifetime, options)` with `Discovery.fetchWithValidators(source, validators, options)`. Obtain the frozen `{etag, freshness}` or null from `Discovery.validators(set)` or the cache callback's `options.validators`. A custom `NotModified` now supplies merged `freshness` header pairs and may supply `address`.
+- Discovery verification maps branded `unknown_key`, `revoked_key`, and `key_not_valid_at` errors to `unknown_key` at the key stage. These previously surfaced as `key_resolver_failed` in `verify`. Unavailable cache data, bad clocks, and resolver deadlines surface as `key_resolver_failed`. The [status guide](docs/guides/signing-and-verifying.md#reason-to-http-status-recommendation) maps key misses to 401 and resolver failures to 503.
+- Discovery set freshness follows HTTP, with caps for the source, outer CIMD document, and directory proof. Each key's expiry applies to its own lookups.
+- Conditional discovery keeps a validator with the URL that supplied it and reuses only valid RFC 9110 entity tags. A matching 304 merges freshness fields by name. A 304 without a usable ETag refetches unconditionally under the same deadline.
 
 - **Breaking:** every JWS and JWE policy requires `protected`, also inside `Nested.decrypt`, and a JWE policy requires `resolve_timeout` and `unwrap_timeout`, which together must be less than `timeout`. A policy without them returns `jose/input.invalid_policy`. List each member that your tokens carry other than `alg`, `enc`, and the parameters of the algorithm, such as `typ`, `kid`, and `cty`; earlier versions ignored them. Put a member in `expected` if you can state its value, otherwise in `permitted`.
 

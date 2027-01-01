@@ -121,7 +121,7 @@ facts map: `identifier` (nonce), `algorithm`, `keyid`, `agent`, `created`,
 verification shape with `agent` in place of `tag`; one commitment function can
 serve both paths. Within the caller's namespace, commit to `identifier`, `keyid`,
 and the agent's `identifier`. Agent facts are `{kind, identifier, type, origin, thumbprint}`
-without `provenance`, so they omit source proof, cache revision, and fetch time;
+without `provenance`, so they omit source proof, cache revision, fetch time, and peer address;
 held-key facts are `{kind: "key", thumbprint}` and have no agent identifier.
 The facts have no signature list or label, and remain stable across directory
 refreshes. Full provenance stays in the verification result. The

@@ -47,6 +47,8 @@ Look up the HTTP, custody, verification and replay terms used in the SDK.
 | Send journal | The client's record of a request before it is sent, and of each send attempt with its outcome. | [The send journal](../guides/send-journal.md) |
 | Discovery source | A described location of public keys: a key directory, a JWKS URI, or a client metadata document. | [Key discovery](../guides/key-discovery.md#sources-and-key-sets) |
 | Key set | The validated keys from one discovery response, looked up by RFC 7638 thumbprint for the algorithms you allow. | [Key discovery](../guides/key-discovery.md#sources-and-key-sets) |
+| Pinned key set | Caller-owned public key history with an explicit validity window for each key. | [Pinned keys](discovery.md#pinned-keys) |
+| Cache-only resolution | Resolve from a fresh cached representation or return a bounded refusal before fetching. | [Resolve only from cache](../guides/key-discovery.md#resolve-only-from-cache) |
 | Snapshot | Response bytes you fetched yourself, turned into a key set with `Discovery.resolver.fromSnapshot`. | [Key discovery](../guides/key-discovery.md#snapshots-the-path-for-any-runtime) |
 | Agent | In Web Bot Auth, an automated client that signs its requests and names its key directory in `Signature-Agent`. | [Web Bot Auth](../guides/web-bot-auth.md) |
 | Capture | The Node adapter's retained copy of an incoming request's line, headers, and body, taken before any parser runs. | [Node HTTP](../guides/node-http.md#why-capture-comes-first) |

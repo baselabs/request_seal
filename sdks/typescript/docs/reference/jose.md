@@ -31,8 +31,11 @@ Return `ok({algorithm, key})` with a PublicKey or KeyHandle. An entry must have
 exactly these two members; any other entry, including `{algorithm, verify}` and one without
 `algorithm`, means `key_resolver_failed`. To verify through your own code, wrap it with
 [`createKeyHandle`](../guides/key-custody.md#hardware-vaults-and-key-services). The entry and the key must
-match the selected wire algorithm (otherwise `algorithm_mismatch`). Resolver errors
-mean `unknown_key`; throws mean `key_resolver_failed`.
+match the selected wire algorithm (otherwise `algorithm_mismatch`).
+A refusal of `{ok: false}` means `unknown_key`. An error supplied with a refusal
+must be a branded library error. Discovery errors that establish a key miss
+give `unknown_key`. Discovery errors that leave the key undecided, throws, and
+malformed error values give `key_resolver_failed`.
 
 `requireIssuedFor` in the policy names the [purpose](../guides/key-custody.md#give-a-key-one-purpose)
 that the handle must have. It is optional and null by default. A handle with another

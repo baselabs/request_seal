@@ -18,7 +18,7 @@ Three rules hold in both halves.
 | `jwks_uri` | The full address of a JSON Web Key Set. | Public JWKs, as many identity providers publish. |
 | `cimd` | A client metadata document address, with a path. | A client document that holds or points to a key set. |
 
-Addresses must be HTTPS and may not carry user information, fragments, dot segments, or malformed escapes. Other options include `permittedAddresses`, `cacerts`, `revoked` thumbprints, `requireSignedDirectory`, `redirectScope`, and the limits below.
+Addresses must be HTTPS and may not carry user information, fragments, dot segments, or malformed escapes. Source options include `permittedAddresses`, `cacerts`, `revoked` thumbprints, `requireSignedDirectory`, `redirectScope`, `addressOrder`, and the limits below.
 
 | Limit | Default | Ceiling |
 | --- | --- | --- |
@@ -37,7 +37,7 @@ A key set is the validated result. Look a key up with `keySet.lookup(thumbprint,
 
 `Discovery.resolver.fromSnapshot(source, bodyBytes, fetchedAt, headers)` validates a response that you fetched yourself and returns a key set. It starts no connection, imports no Node module, and runs on Node, Deno, and Bun. Use it when you already have a trusted fetch path (your own HTTP client, a proxy, a build-time download) or when you run outside Node.
 
-You own the network when you take this path: DNS, address filtering, redirects, TLS, and timeouts. Pass the response body bytes unchanged, the time you received them (a Unix second, or `[lower, upper]` from a clock with a known error), and the response headers as ordered pairs, including a `content-type` that matches the source type (otherwise the snapshot fails with `unexpected_media_type`), so cache headers are honored. `Discovery.resolver(keySet, { algorithms, clock })` then gives you a resolver that you can use inside a policy's `keyResolver`. Pass the policy's freshness clock as `clock` so key freshness and signature freshness use the same time; without it, the key set is checked against system time.
+You own DNS, address filtering, redirects, TLS, and timeouts. Use `Discovery.checkAddress` on each resolved destination before connecting. Pass the response body bytes unchanged, the time you received them (a Unix second, or `[lower, upper]` from a clock with a known error), and the response headers as ordered pairs, including a `content-type` that matches the source type (otherwise the snapshot fails with `unexpected_media_type`), so cache headers are honored. `Discovery.resolver(keySet, { algorithms, clock })` then gives you a resolver that you can use inside a policy's `keyResolver`. Pass the policy's freshness clock as `clock` so key freshness and signature freshness use the same time; without it, the key set is checked against system time.
 
 The program runs under Deno. It turns a literal JWKS response into a key set, looks a key up, shows that unknown and stale keys are refused, and verifies a signature through the key set.
 
@@ -45,7 +45,7 @@ The program runs under Deno. It turns a literal JWKS response into a key set, lo
 ```ts
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { Custody, Discovery, DiscoverySource, Message, Policy, PublicKey, ok, sign, verify, type KeyResolver, type Result } from "@request-seal/core";
+import { Custody, Discovery, DiscoverySource, Message, Policy, PublicKey, sign, verify, type Result } from "@request-seal/core";
 
 const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
 const now = Math.floor(Date.now() / 1000);
@@ -70,13 +70,8 @@ const clock = () => now;
 const resolve = must(Discovery.resolver(keys, { algorithms: ["ed25519"], clock }));
 const signer = must(await Custody.local("ed25519", pair.privateKey.export({ type: "pkcs8", format: "pem" }) as string));
 const components = '("@method" "@authority")';
-// An unknown key is not an error: return ok(null) and verification reports unknown_key.
-const keyResolver: KeyResolver = async ({ keyid }) => {
-  const resolved = keyid === null ? null : await resolve({ keyid });
-  return resolved?.ok ? resolved : ok(null);
-};
 const policy = must(Policy.create({
-  algorithms: ["ed25519"], components, keyResolver,
+  algorithms: ["ed25519"], components, keyResolver: resolve,
   freshness: { clock, maxAge: 60, skew: 5, requireExpires: true }, content: "not_required", replay: "not_required",
 }));
 const request = must(await Message.request("GET", "https://api.example.com/", [], ""));
@@ -84,9 +79,88 @@ const signed = must(await sign(request, { label: "sig", components, algorithm: "
 must(await verify(signed, policy, { label: "sig" }));
 ```
 
-The same program also passes under Node and Bun 1.3.14. Return `ok(null)` for a key the set does not hold; the policy then reports `unknown_key`.
+The same program runs under Node and Bun 1.3.14. A key miss from the discovery resolver appears as `unknown_key` in verification.
 
 A signed directory carries a proof that its publisher holds the keys in it. By default a directory snapshot must verify that proof, and `requireSignedDirectory: false` is an explicit opt-out for key sets you already trust by other means. The [Web Bot Auth guide](web-bot-auth.md) builds a signed directory end to end.
+
+## Verify an old signature with a pinned key
+
+Pin the keys and validity windows from your own records. Choose an evaluation
+time from a trusted record of the original operation. The signature's claimed
+creation time alone gives no assurance about when it was signed.
+
+The program issues a signature with the retired key, then verifies the archived
+message at the original time. It uses a generated key for the example. A
+verifier of an existing archive only needs the pinned public key.
+
+<!-- run: deno -->
+```ts
+import assert from "node:assert/strict";
+import { Custody, Discovery, Message, Policy, sign, verify, type Result } from "@request-seal/core";
+
+const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return r.value; };
+const old = must(await Custody.generate("ed25519"));
+try {
+  const archivedAt = 1_735_689_600;
+  const key = must(await old.publicKey());
+  const history = must(await Discovery.pinned([
+    { id: "retired", key, validFrom: archivedAt - 60, validBefore: archivedAt + 60 },
+  ]));
+  const algorithms = ["ed25519"];
+  const components = '("@method" "@authority")';
+  const message = must(await Message.request("GET", "https://api.example.com/", [], ""));
+  const archived = must(await sign(message, {
+    label: "sig", algorithm: "ed25519", keyid: "retired", components, expiresIn: 60,
+  }, old, { clock: () => archivedAt }));
+  const resolver = must(Discovery.resolver(history, { algorithms, at: archivedAt }));
+  const policy = must(Policy.create({
+    algorithms, components, keyResolver: resolver,
+    freshness: { clock: () => archivedAt, maxAge: 60, skew: 0, requireExpires: true },
+    content: "not_required", replay: "not_required",
+  }));
+  must(await verify(archived, policy, { label: "sig" }));
+  const outside = history.keyAt("retired", archivedAt + 60, { algorithms });
+  assert.equal(!outside.ok && outside.error.reason, "key_not_valid_at");
+} finally {
+  await old.release();
+}
+```
+
+## Resolve only from cache
+
+Use `fetch: false` on a request path that cannot wait on the network. The
+application can refresh the cache separately. The example installs a snapshot,
+reads it while fresh, and handles `not_cached` after it expires.
+
+<!-- run: deno -->
+```ts
+import assert from "node:assert/strict";
+import { Discovery, DiscoverySource, createCache, type Result } from "@request-seal/core";
+
+const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return r.value; };
+const source = must(DiscoverySource.create({ type: "jwks_uri", location: "https://partner.example/keys" }));
+// Public key and thumbprint from RFC 8037 Appendix A.
+const body = new TextEncoder().encode(JSON.stringify({ keys: [
+  { kty: "OKP", crv: "Ed25519", x: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo" },
+] }));
+const keyid = "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k";
+let now = 1_735_689_600;
+const cache = must(createCache({ clock: () => now }));
+try {
+  const snapshot = must(await Discovery.resolver.fromSnapshot(source, body, now, [
+    ["content-type", "application/jwk-set+json"],
+    ["cache-control", "max-age=30"],
+  ]));
+  must(await cache.refresh(source, snapshot));
+  must(await cache.resolve(source, keyid, { fetch: false }));
+  const resolver = must(Discovery.resolver({ cache, source }, { algorithms: ["ed25519"], fetch: false }));
+  now += 30;
+  const miss = await resolver({ keyid });
+  assert.equal(!miss.ok && miss.error.reason, "not_cached");
+} finally {
+  cache.close();
+}
+```
 
 ## Fetching over HTTPS on Node
 
@@ -103,21 +177,18 @@ A signed directory carries a proof that its publisher holds the keys in it. By d
 
 A qualified `no-cache="content-type"` or `no-store="x"` zeroes freshness exactly like its bare form: the directive's name before any `=` decides, so a publisher cannot smuggle a caching directive past the revalidation rule by qualifying it.
 
-A key set carries the publisher's `ETag` when it sent one (at most 512 bytes). `Discovery.fetchWithValidators(source, etag, storedLifetime, options)` sends `If-None-Match` with that validator (RFC 9111 Section 4.3.4); an unchanged source answers `304` and the result is a `NotModified` outcome without keys. The 304's own freshness directives renew the stored lifetime, which stays unchanged when the 304 carries none. A validator never crosses a redirect, and a 304 naming a different validator rejects with `invalid_response`. To make a cache revalidate conditionally, wire the fetch so the cache's `validators` hint reaches the conditional call:
+To revalidate conditionally, forward the cache callback's validator to the Node
+transport. Redirected representations and CIMD are fetched unconditionally.
+See the [validator and 304 rules](../reference/discovery.md#conditional-revalidation).
 
 ```ts
-import { createCache } from "@request-seal/core";
+import { createCache, type DiscoveryFetch } from "@request-seal/core";
 import { Discovery } from "@request-seal/core/discovery-node";
 
-const cache = createCache({
-  fetch: (source, options) =>
-    options.validators
-      ? Discovery.fetchWithValidators(source, options.validators.etag, options.validators.lifetime, options)
-      : Discovery.fetch(source, options),
-});
+const revalidate: DiscoveryFetch = (source, options) =>
+  Discovery.fetchWithValidators(source, options.validators, options);
+const cache = createCache({ fetch: revalidate });
 ```
-
-The cache sends its stored validator only when every stored key is still inside its own expiry. A set with any expired key is fetched unconditionally. So is a `cimd` source, because its 304 says nothing about the nested key set it names. A plain `Discovery.fetch` ignores the hint and fetches unconditionally, which is always correct and only gives up the bandwidth saving.
 
 Wrap the fetch in a cache. `createCache({ fetch: Discovery.fetch })` returns a capability that fetches on demand and reuses fresh keys. Concurrent callers share one fetch. It follows `Cache-Control` and `Expires`, capped by your maximum, caches negative results briefly, serves nothing stale, and starts no background timers; call `cache.close()` when you are done.
 

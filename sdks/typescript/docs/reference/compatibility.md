@@ -86,7 +86,8 @@ major (or, before 1.0, a documented new minor boundary).
 
 See the [runtime matrix](runtime-matrix.md) for the exact releases, browser versions, permissions,
 and adapter limitations. Fetch verification runs only on the measured Deno release. HTTPS discovery
-requires Node. Other runtimes accept caller-owned discovery snapshots. Core `verify` checks a
+requires Node. Other runtimes accept caller-owned discovery snapshots, cache-only resolution,
+literal address checks, and pinned key histories. Core `verify` checks a
 caller-built message under an explicit policy independently of the Fetch adapter.
 
 ## Integration coverage
