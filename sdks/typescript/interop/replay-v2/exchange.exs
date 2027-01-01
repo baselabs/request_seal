@@ -535,6 +535,107 @@ defmodule RecordExchange do
   defp unhex(text), do: Base.decode16!(text, case: :lower)
 end
 
+defmodule JoseExchange do
+  alias RequestSeal.{Custody, PublicKey}
+  alias RequestSeal.JOSE.JWS
+
+  # RFC 7515 compact signatures with new keys. The answer holds public keys and tokens only.
+  def sign(%{"form" => form, "payload" => payload}) do
+    payload = unhex(payload)
+    [first, second] = [signer(), signer()]
+    %{keys: [first.jwk, second.jwk], tokens: tokens(form, payload, first, second)}
+  end
+
+  # RFC 9449, Section 4.2 puts the public key in the protected header. `JWS.sign/4` refuses
+  # that member, so this token is signed with the primitive.
+  defp tokens("embedded", payload, %{jwk: jwk, seed: seed}, _) do
+    header = IO.iodata_to_binary(:json.encode(%{"alg" => "EdDSA", "jwk" => jwk}))
+    base = b64(header) <> "." <> b64(payload)
+    [base <> "." <> b64(:crypto.sign(:eddsa, :none, base, [seed, :ed25519]))]
+  end
+
+  defp tokens("detached", payload, first, _) do
+    [protected, _, signature] = first |> signed("first", payload) |> String.split(".")
+    [protected <> ".." <> signature]
+  end
+
+  defp tokens("quorum", payload, first, second),
+    do: [signed(first, "first", payload), signed(second, "second", payload)]
+
+  def verify(%{"form" => form} = input) do
+    keys = Enum.map(input["keys"], &public/1)
+
+    case verified(form, input["tokens"], keys, unhex(input["payload"])) do
+      {:ok, %JWS.QuorumResult{} = result} ->
+        %{payload: hex(result.payload), signers: result.signer_thumbprints}
+
+      {:ok, result} ->
+        %{payload: hex(result.payload)}
+
+      {:error, error} ->
+        "jose/#{error.layer}.#{error.reason}"
+    end
+  end
+
+  # The caller accepts the token's own key only when it is the key that it expects.
+  defp verified("embedded", [token], [expected, _], _) do
+    resolver = fn %{embedded_key: key} ->
+      if PublicKey.thumbprint(key) == PublicKey.thumbprint(expected),
+        do: {:ok, %{algorithm: "EdDSA", key: :embedded}},
+        else: :error
+    end
+
+    JWS.verify(token, policy(:require, [], resolver))
+  end
+
+  defp verified("detached", [token], [key, _], payload) do
+    resolver = fn _ -> {:ok, %{algorithm: "EdDSA", key: key}} end
+    JWS.verify_detached(token, payload, policy(:refuse, ["kid"], resolver))
+  end
+
+  defp verified("quorum", tokens, [first, second], _) do
+    JWS.verify_quorum(tokens, %{
+      signers: %{
+        "first" => %{algorithm: "EdDSA", key: first},
+        "second" => %{algorithm: "EdDSA", key: second}
+      },
+      mode: {:threshold, 2},
+      timeout: 5_000,
+      protected: %{expected: %{}, permitted: [], embedded_key: :refuse}
+    })
+  end
+
+  defp policy(embedded_key, permitted, resolver) do
+    %{
+      algorithms: ["EdDSA"],
+      timeout: 5_000,
+      protected: %{expected: %{}, permitted: permitted, embedded_key: embedded_key},
+      key_resolver: resolver
+    }
+  end
+
+  defp signer do
+    {public, seed} = :crypto.generate_key(:eddsa, :ed25519)
+    %{seed: seed, jwk: %{"kty" => "OKP", "crv" => "Ed25519", "x" => b64(public)}}
+  end
+
+  defp signed(%{seed: seed}, kid, payload) do
+    {:ok, handle} = Custody.Local.new({:jws, "EdDSA"}, {:ed25519, seed})
+    {:ok, token} = JWS.sign([{"alg", "EdDSA"}, {"kid", kid}], payload, handle)
+    :ok = Custody.Local.release(handle)
+    token
+  end
+
+  defp public(jwk) do
+    {:ok, key} = PublicKey.import(jwk, :jwk)
+    key
+  end
+
+  defp b64(bytes), do: Base.url_encode64(bytes, padding: false)
+  defp hex(bytes), do: Base.encode16(bytes, case: :lower)
+  defp unhex(text), do: Base.decode16!(text, case: :lower)
+end
+
 # Hold the shared lock around one operation so that both peers start together.
 with_barrier = fn input, operation ->
   barrier = Map.get(input, "barrier")
@@ -606,6 +707,12 @@ try do
 
         %{"operation" => "reverify"} = input ->
           RecordExchange.check(input)
+
+        %{"operation" => "jose_sign"} = input ->
+          JoseExchange.sign(input)
+
+        %{"operation" => "jose_verify"} = input ->
+          JoseExchange.verify(input)
 
         %{"operation" => "state_tables"} ->
           StoredExchange.create(conn, state_tables)

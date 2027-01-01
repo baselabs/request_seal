@@ -4,7 +4,7 @@ import {createHmac} from 'node:crypto';
 import {resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {readFile} from 'node:fs/promises';
-import {Claim, Custody, DiscoverySource, Fingerprint, Gate, Idempotency, Journal, Message, Policy, Profile, PublicKey, Quorum, Replay, VerificationRecord, WebBotAuth, buildSignatureBase, ok, ruleId, sign, verify, verifyQuorum, withDeadline, type KeyHandle, type Message as HttpMessage, type ReplayClaim, type ReplayStore, type Result} from '../src/index.ts';
+import {Claim, Custody, DiscoverySource, Fingerprint, Gate, Idempotency, JWS, Journal, Message, Policy, Profile, PublicKey, Quorum, Replay, VerificationRecord, WebBotAuth, buildSignatureBase, ok, ruleId, sign, verify, verifyQuorum, withDeadline, type JwsQuorumResult, type JwsResult, type KeyHandle, type Message as HttpMessage, type ReplayClaim, type ReplayStore, type Result} from '../src/index.ts';
 import * as responses from '../src/idempotency/postgres.ts';
 import * as journals from '../src/journal/postgres.ts';
 import {importRecordKey} from '../src/public_key.ts';
@@ -15,6 +15,7 @@ import {keys, response, trusting} from './support/directory.ts';
 import {peer as httpsPeer} from './support/discovery-peer.ts';
 import {requireHex, spawnPeer} from './support/peer-process.ts';
 import {databaseClock, untilClock, waitingOnLock} from './support/postgres.ts';
+import {b64, flipped, segment, signed as tokenOf, signer as tokenSigner, unb64} from './support/jose-tokens.ts';
 import * as state from './support/stored-state.ts';
 import {digestKey, framedKey, join, lp, nonce as nonceIdentity, operationDigest, operationFramed, principal, principals, salted, text} from './support/replay-frames.ts';
 
@@ -749,4 +750,84 @@ test('verification records agree between TypeScript and Elixir 2.0.0', {timeout:
     for (const handle of owned) await handle.release();
     await cleanupReplay({...(peer ? {peer} : {}), control, claimant, db, table, bodyFailed});
   }
+});
+
+type Form = 'embedded' | 'detached' | 'quorum';
+/** Public keys and tokens from one library. */
+type Issued = Readonly<{keys: readonly Readonly<Record<string, unknown>>[]; tokens: readonly string[]}>;
+/** New keys and tokens of one form. Only the embedded form is signed outside the library, which refuses `jwk`. */
+async function issue(form: Form, payload: Uint8Array): Promise<Issued> {
+  const first = tokenSigner(), second = tokenSigner(), keys = [first.jwk, second.jwk];
+  if (form === 'embedded') return {keys, tokens: [tokenOf(first, {alg: 'EdDSA', jwk: first.jwk}, payload)]};
+  const tokens: string[] = [];
+  for (const [kid, {key}] of [['first', first], ['second', second]] as const) {
+    const handle = value(await Custody.local({jws: 'EdDSA'}, key.export({format: 'jwk'})));
+    try {tokens.push(value(await JWS.sign([['alg', 'EdDSA'], ['kid', kid]], payload, handle)));}
+    finally {value(await handle.release());}
+  }
+  return {keys, tokens: form === 'quorum' ? tokens : [segment(tokens[0]!, 1, '')]};
+}
+/** Verify one form with the policy that the peer uses. The answer is the verified facts or the refusal. */
+async function verifyTokens(form: Form, {keys: jwks, tokens}: Issued, payload: Uint8Array): Promise<unknown> {
+  const first = value(await PublicKey.import(jwks[0])), second = value(await PublicKey.import(jwks[1]));
+  const members = {expected: {}, permitted: [], embedded_key: 'refuse'}, answer = {algorithm: 'EdDSA', key: first};
+  const policy = {algorithms: ['EdDSA'], timeout: 5000, protected: members, key_resolver: () => ok(answer)};
+  if (form === 'quorum') {
+    const result: Result<JwsQuorumResult> = await JWS.verifyQuorum(tokens, {
+      signers: {first: answer, second: {algorithm: 'EdDSA', key: second}}, mode: {threshold: 2}, timeout: 5000, protected: members,
+    });
+    return result.ok ? {payload: hex(result.value.payload), signers: result.value.signer_thumbprints} : ruleId(result.error);
+  }
+  const expected = value(await first.thumbprint());
+  const result: Result<JwsResult> = form === 'detached'
+    ? await JWS.verifyDetached(tokens[0], payload, {...policy, protected: {...members, permitted: ['kid']}})
+    : await JWS.verify(tokens[0], {
+      ...policy, protected: {...members, embedded_key: 'require'},
+      // Accept the token's own key only when it is the key that the caller expects.
+      key_resolver: async (request: Readonly<{embedded_key: PublicKey}>) =>
+        value(await request.embedded_key.thumbprint()) === expected ? ok({algorithm: 'EdDSA', key: 'embedded'}) : {ok: false},
+    });
+  return result.ok ? {payload: hex(result.value.payload)} : ruleId(result.error);
+}
+
+test('embedded keys, detached payloads and JWS quorums agree between TypeScript and Elixir 2.0.0', {timeout: 60000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
+  const url = process.env.REQUESTSEAL_REPLAY_PG_URL;
+  assert.ok(url, 'The reciprocal qualification job requires PostgreSQL');
+  const {pool} = await import('../interop/replay/pg.mjs');
+  const db = pool(url), table = 'jose_v2_' + crypto.randomUUID().replaceAll('-', '');
+  const control = await db.connect(), claimant = await db.connect();
+  let peer: ReturnType<typeof spawnPeer> | undefined;
+  let bodyFailed = false;
+  try {
+    await requireHex({cwd, signal: t.signal});
+    const child = spawnPeer('mix', ['run', '--no-compile', '--no-deps-check', 'exchange.exs', table, 'elixir'], {cwd, signal: t.signal});
+    peer = child;
+    await child.waitLine(line => line === 'READY=2.0.0', 15000);
+    const send = async (request: Record<string, unknown>): Promise<unknown> => {
+      const answer = child.waitLine(line => line.startsWith('RESULT='), 10000);
+      child.write(JSON.stringify(request) + '\n');
+      return JSON.parse((await answer).slice('RESULT='.length));
+    };
+    const payload = new Uint8Array([0, 255, 128, ...new TextEncoder().encode('{"édition":1}')]);
+    for (const issuer of ['typescript', 'elixir'] as const) for (const form of ['embedded', 'detached', 'quorum'] as const) {
+      const issued = issuer === 'typescript' ? await issue(form, payload) : await send({operation: 'jose_sign', form, payload: hex(payload)}) as Issued;
+      const both = async (presented: Issued, bytes: Uint8Array): Promise<unknown> => {
+        const local = await verifyTokens(form, presented, bytes), remote = await send({operation: 'jose_verify', form, ...presented, payload: hex(bytes)});
+        assert.deepEqual(local, remote, `both libraries give one answer to the ${form} form from ${issuer}`);
+        return local;
+      };
+      const signers: string[] = [];
+      for (const jwk of issued.keys) signers.push(value(await value(await PublicKey.import(jwk)).thumbprint()));
+      assert.deepEqual(await both(issued, payload), {payload: hex(payload), ...(form === 'quorum' ? {signers: signers.sort()} : {})});
+      const [token] = issued.tokens;
+      assert.ok(token);
+      // A changed signature, a changed payload and a missing signer.
+      if (form === 'embedded') assert.equal(await both({...issued, tokens: [segment(token, 2, b64(flipped(unb64(token.split('.')[2]!))))]}, payload), 'jose/crypto.invalid_signature');
+      else if (form === 'detached') assert.equal(await both(issued, flipped(payload)), 'jose/crypto.invalid_signature');
+      else assert.equal(await both({...issued, tokens: [token, token]}, payload), 'jose/crypto.quorum_not_met');
+    }
+    child.end();
+    assert.equal(await child.waitExit(5000), 0);
+  } catch (error) {bodyFailed = true; throw error;}
+  finally {await cleanupReplay({...(peer ? {peer} : {}), control, claimant, db, table, bodyFailed});}
 });
