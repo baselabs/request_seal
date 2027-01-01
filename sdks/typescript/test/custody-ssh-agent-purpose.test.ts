@@ -69,7 +69,7 @@ socketTest('each agent handle proves possession with fresh bytes after its publi
       const upstream = connect(socket), chunks: Buffer[] = [];
       client.on('data', chunk => {chunks.push(Buffer.from(chunk as Uint8Array));});
       for (const stream of [client, upstream]) stream.on('error', () => {client.destroy(); upstream.destroy();});
-      closed.push(once(client, 'close').then(() => {upstream.destroy(); inputs.push(...signedInputs(Buffer.concat(chunks)));}));
+      closed.push(new Promise(resolve => client.once('close', resolve)).then(() => {upstream.destroy(); inputs.push(...signedInputs(Buffer.concat(chunks)));}));
       client.pipe(upstream);
       upstream.pipe(client);
     });
