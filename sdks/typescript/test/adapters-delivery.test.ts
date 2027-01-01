@@ -312,10 +312,8 @@ for (const name of ['fetch', 'node-http'] as const) {
       res.writeHead(421, {connection: 'close', 'content-length': '0'}).end();
     });
     await withPeer(server, async (url, key) => {
-      let signed = 0;
-      const result = await send(url, key, {onSigned: () => {signed++; return ok(true);}});
+      const result = await send(url, key);
       assert.equal(answered, 1);
-      assert.equal(signed, 1);
       if (name === 'fetch' && (nativeNode || !result.ok)) {
         expectFailure(result, 'invalid_request', 'sign', 1);
         assert.equal(classify(result), 'unknown');
@@ -396,7 +394,9 @@ for (const name of ['fetch', 'node-http'] as const) {
       assert.notEqual(reissued, 'not_found');
       assert.ok(reissued !== 'not_found');
       assert.equal(reissued.rawTarget, approved?.rawTarget);
-      assert.notDeepEqual(reissued.fields.find(field => field.name.toLowerCase() === 'signature')?.value, signature.value);
+      const fresh = reissued.fields.find(field => field.name.toLowerCase() === 'signature');
+      assert.ok(fresh);
+      assert.notDeepEqual(fresh.value, signature.value);
     } finally {
       server.close();
       for (const socket of sockets) socket.destroy();
@@ -461,14 +461,20 @@ for (const name of ['fetch', 'node-http'] as const) {
         return;
       }
       assert.match(url, /^http:\/\/\[::1\]:\d+$/);
+      let approved: Message | undefined;
+      const onSigned = (signed: Message) => {
+        approved = signed;
+        return ok(true as const);
+      };
       let message: Message;
       if (name === 'fetch') {
-        const result = value(await fetchAdapter.signedFetch(url, undefined, {spec: authoritySpec, signer: key}));
+        const result = value(await fetchAdapter.signedFetch(url, undefined, {spec: authoritySpec, signer: key}, {onSigned}));
         message = result.request.message;
         await result.response.arrayBuffer();
       } else {
-        message = value(await nodeAdapter.signedRequest({url}, authoritySpec, key)).request;
+        message = value(await nodeAdapter.signedRequest({url, onSigned}, authoritySpec, key)).request;
       }
+      assert.equal(approved, message);
       assert.equal(observed[0], new URL(url).host);
       assert.equal(message.authority, observed[0]);
       const signature = message.fields.find(field => field.name.toLowerCase() === 'signature');
