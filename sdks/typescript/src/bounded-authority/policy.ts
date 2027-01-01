@@ -45,13 +45,18 @@ export type BoundedAuthorityReplayFacts = Readonly<{
 }>;
 /** A caller-built replay commitment over authenticated Bounded Authority request facts. */
 export type BoundedAuthorityReplayPolicy = Omit<ReplayPolicy, "commitment"> & Readonly<{
+  /** Return the replay key bytes for these authenticated facts. */
   commitment: (facts: BoundedAuthorityReplayFacts, context: Context) =>
     Result<Uint8Array> | Promise<Result<Uint8Array>>;
 }>;
 /** Key trust and freshness for an authority response bound to its related request. */
 export type AuthorityResponsePolicy = Readonly<{
   keyResolver: BoundedAuthorityKeyResolver;
-  freshness: Readonly<{ clock: () => ClockReading; skew: number }>;
+  freshness: Readonly<{
+    /** Return the current time in Unix seconds, or an inclusive interval. */
+    clock: () => ClockReading;
+    skew: number;
+  }>;
   testKeys: "allow" | "reject";
 }>;
 /** Trust and replay choices shared by the two Bounded Authority request policies. */
@@ -173,8 +178,17 @@ function createResponse(input: unknown): Result<AuthorityResponsePolicy> {
   }
 }
 /** Construct a policy for verifying Bounded Authority management requests. */
-export const ServicePolicy = Object.freeze({ create: createService });
+export const ServicePolicy = Object.freeze({
+  /** Check the choices and return a frozen policy. */
+  create: createService,
+});
 /** Construct a policy for verifying Bounded Authority decision requests. */
-export const AuthorityPolicy = Object.freeze({ create: createAuthority });
+export const AuthorityPolicy = Object.freeze({
+  /** Check the choices and return a frozen policy. */
+  create: createAuthority,
+});
 /** Construct a policy for verifying request-bound Bounded Authority responses. */
-export const AuthorityResponsePolicy = Object.freeze({ create: createResponse });
+export const AuthorityResponsePolicy = Object.freeze({
+  /** Check the choices and return a frozen policy. */
+  create: createResponse,
+});

@@ -40,6 +40,7 @@ const testKeys = new Set(DenySet.publishedTestKeys());
 
 /** Signing options common to requests and their responses. */
 export type AuthorityResponseSignOptions = Readonly<{
+  /** Return the creation time in Unix seconds. The default is the system clock. */
   clock?: () => number;
   lifetime?: number;
   context?: Context;
