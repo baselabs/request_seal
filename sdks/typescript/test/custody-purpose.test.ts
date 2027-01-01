@@ -226,12 +226,13 @@ test('confirmation proves the private half with a fresh challenge and no purpose
     sign: (algorithm, data, c, request) => {challenges.push(Buffer.from(data).toString('latin1')); operations.push(request.operation); return inner.sign(algorithm, data, c);},
   })));
   for (let i = 0; i < 2; i++) value(await observed.confirm(key, context()));
-  assert.equal(new Set(challenges).size, 2);
+  value(await value(api.createKeyHandle('ed25519', observed)).confirm(key, context()));
+  assert.equal(new Set(challenges).size, 3);
   for (const challenge of challenges) {
     assert.equal(challenge.length, 69);
     assert.ok(challenge.startsWith('request-seal custody confirmation v1\0'));
   }
-  assert.deepEqual(operations, ['raw', 'raw'], 'a custodian without an assignment signs ordinary bytes');
+  assert.deepEqual(operations, ['raw', 'raw', 'raw'], 'a custodian without an assignment signs ordinary bytes');
   const pending = value(api.createKeyHandle('ed25519', custodian(() => inner, 'none', [], {sign: () => new Promise(() => {})})));
   refused(await pending.confirm(key, context(50)), 'custody/deadline_exceeded');
   refused(await (await generated(t, 'hmac-sha256')).confirm(key, context()), 'custody/no_public_key');

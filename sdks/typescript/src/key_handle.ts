@@ -189,7 +189,10 @@ class ManagedHandle implements KeyHandle {
       const own = handle as ManagedHandle;
       return own.#invoke(context, (p, c) => own.#assignment(p, c), (v): v is Held => v !== undefined, 'custodian_failure');
     };
-    heldSign = (handle, bytes, context, request) => (handle as ManagedHandle).#signBytes(bytes, context, request);
+    heldSign = (handle, bytes, context, request) => {
+      const own = handle as ManagedHandle;
+      return own.#signBytes(bytes, context, request.operation === 'confirm' ? Object.freeze({...request, operation: own.#confirmation()}) : request);
+    };
     heldVerify = (handle, algorithm, signature, data, context, options) =>
       (handle as ManagedHandle).#verifyExact(algorithm, signature, data, context, options);
     bindingOffered = handle => (handle as ManagedHandle).#port?.binding !== undefined;
@@ -212,6 +215,10 @@ class ManagedHandle implements KeyHandle {
     this.#gated = gated;
     handles.add(this);
     Object.freeze(this);
+  }
+  /** A custodian that states no assignment signs the confirmation challenge as ordinary raw input. */
+  #confirmation(): 'confirm' | 'raw' {
+    return this.#holder || this.#port?.binding || this.#port?.signingAssignment ? 'confirm' : 'raw';
   }
   /** Why no further step may start, if the handle was released or its deadline passed. */
   #ended(c: Context): 'key_not_found' | 'deadline_exceeded' | undefined {
@@ -449,9 +456,7 @@ class ManagedHandle implements KeyHandle {
       const wanted = await expected.thumbprint(), actual = await held.thumbprint();
       if (!wanted.ok || !actual.ok) return err(custodyError('invalid_key'));
       if (wanted.value !== actual.value) return err(custodyError('key_mismatch'));
-      // A custodian that states no assignment signs the challenge as ordinary raw input.
-      const operation = this.#holder || p.binding || p.signingAssignment ? 'confirm' : 'raw';
-      const request = custodianRequest({...use.value, operation});
+      const request = custodianRequest({...use.value, operation: this.#confirmation()});
       const challenge = confirmationChallenge();
       const permitted = await this.#refusal(p, c, request);
       if (!permitted.ok) return permitted;
@@ -679,11 +684,24 @@ function construct(
  * Wrap trusted custodian code under deadline, result validation, and fault containment.
  *
  * @param algorithm - The key's exact algorithm.
- * @param port - The custodian, or an existing handle.
+ * @param port - The custodian.
  * @param capabilities - The operations to grant. Omitted, a signing key grants `sign` and `verify`.
  *   An HMAC custodian with a `mac` method can grant exactly `['mac']`.
  * @param options - `{issuedFor}` assigns the key's purpose. It needs a custodian with `binding` or `signingAssignment`.
  */
+export function createKeyHandle(
+  algorithm: unknown,
+  port: Custodian,
+  capabilities?: KeyHandle['capabilities'],
+  options?: unknown,
+): Result<KeyHandle>;
+/** Put a new handle, which can grant fewer operations, in front of an existing handle. */
+export function createKeyHandle(
+  algorithm: unknown,
+  port: KeyHandle,
+  capabilities?: KeyHandle['capabilities'],
+  options?: unknown,
+): Result<KeyHandle>;
 export function createKeyHandle(
   algorithm: unknown,
   port: Custodian | KeyHandle,

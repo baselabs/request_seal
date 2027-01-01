@@ -245,7 +245,7 @@
     "createClaim": "function createClaim ( input : unknown ) : Result < ReplayClaim > ;",
     "createIdempotencyMemoryStore": "function createIdempotencyMemoryStore(options: unknown): Result<IdempotencyStore>;",
     "createJournalMemoryStore": "function createJournalMemoryStore(options: unknown): Result<JournalStore>;",
-    "createKeyHandle": "function createKeyHandle(algorithm: unknown, port: Custodian | KeyHandle, capabilities?: KeyHandle['capabilities'], options?: unknown): Result<KeyHandle>;",
+    "createKeyHandle": "function createKeyHandle(algorithm: unknown, port: Custodian, capabilities?: KeyHandle['capabilities'], options?: unknown): Result<KeyHandle>;\nfunction createKeyHandle(algorithm: unknown, port: KeyHandle, capabilities?: KeyHandle['capabilities'], options?: unknown): Result<KeyHandle>;",
     "createMemoryStore": "function createMemoryStore ( options : unknown ) : Result < ReplayStore > ;",
     "createMessage": "function createMessage ( a : unknown ) : Result < Message > ;",
     "createPolicy": "function createPolicy ( input : unknown ) : Result < Policy > ;",
