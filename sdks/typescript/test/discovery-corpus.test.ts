@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {runCorpus} from '../tools/conformance/loader.ts';
+import {keepCases} from './support/corpus-subset.ts';
 test('tampered discovery expected keys report outcome mismatch through the body surface', async () => {
   const {cp, mkdtemp, readFile, writeFile, rm} = await import('node:fs/promises');
   const {join} = await import('node:path'); const {tmpdir} = await import('node:os');
@@ -8,6 +9,7 @@ test('tampered discovery expected keys report outcome mismatch through the body 
   const root = await mkdtemp(join(tmpdir(), 'request-seal-discovery-tamper-'));
   try {
     await cp('conformance', root, {recursive: true});
+    await keepCases(root, ['discovery/']);
     const index = JSON.parse(await readFile(join(root, 'index.json'), 'utf8'));
     const entry = index.cases.find((c: any) => c.surface === 'discovery.body' && c.class !== 'rejection'); assert.ok(entry);
     const manifest = JSON.parse(await readFile(join(root, entry.manifest), 'utf8')); manifest.expected.keys = ['tampered'];

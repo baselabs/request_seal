@@ -24,10 +24,11 @@ import {
   rm,
   cp,
 } from 'node:fs/promises';
-import {join, resolve} from 'node:path';
+import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
+import {keepCases} from './support/corpus-subset.ts';
 import {canonicalJson, runCorpus, selectRuntimeLimits, classifyRuntimeResult} from '../tools/conformance/loader.ts';
 const sha = (bytes: Uint8Array | string) =>
   createHash('sha256').update(bytes).digest('hex');
@@ -154,8 +155,15 @@ test('public-only corpus import projects private JWK examples without changing t
     assert.ok(JSON.parse(new TextDecoder().decode(source)).keys?.some((k: {d?: string}) => k.d) || JSON.parse(new TextDecoder().decode(source)).d);
     before.set(path, source);
   }
-  const report = await runCorpus('conformance');
-  assert.deepEqual(report.failures.filter(f => ids.some(id => f.id === 'key/' + id)), []);
+  const root = await mkdtemp(join(tmpdir(), 'request-seal-public-import-'));
+  try {
+    await cp('conformance', root, {recursive: true});
+    await keepCases(root, ids.map(id => 'key/' + id));
+    const report = await runCorpus(root, {unpinned: true});
+    assert.deepEqual(report.failures, []);
+    assert.equal(report.executed, ids.length + 1);
+    for (const [path, source] of before) assert.deepEqual(new Uint8Array(await readFile(join(root, path.slice('conformance/'.length)))), source);
+  } finally {await rm(root, {recursive: true, force: true});}
   for (const [path, source] of before) assert.deepEqual(new Uint8Array(await readFile(path)), source);
 });
 
@@ -180,6 +188,10 @@ test('platform-scoped limitations execute elsewhere and fail stale on this platf
     await cp('test/fixtures/upstream/httpwg-structured-fields/PINNED.ts', join(root, 'test/fixtures/upstream/httpwg-structured-fields/PINNED.ts'));
     await cp('tools/conformance', join(root, 'tools/conformance'), {recursive: true});
     await writeFile(join(root, 'package.json'), '{"type":"module"}');
+    const corpus = join(root, 'corpus');
+    await cp('conformance', corpus, {recursive: true});
+    await keepCases(corpus, ['crypto/ed25519_test']);
+    const {batch} = JSON.parse(await readFile(join(corpus, 'cases/crypto/ed25519_test.json'), 'utf8'));
     const table = JSON.parse(await readFile('tools/conformance/runtime-limits.json', 'utf8'));
     const runtime = process.versions.bun ? 'bun' : process.versions.deno ? 'deno' : 'node';
     const version = process.versions[runtime]!;
@@ -189,14 +201,14 @@ test('platform-scoped limitations execute elsewhere and fail stale on this platf
     const prefix = runtime === 'deno' ? ['run', '--allow-read'] : runtime === 'bun' ? ['run'] : ['--experimental-strip-types', '--no-warnings'];
     const execute = async () => {
       await writeFile(join(root, 'tools/conformance/runtime-limits.json'), JSON.stringify(table));
-      return spawnSync(process.execPath, [...prefix, join(root, 'tools/conformance/cli.ts'), '--corpus', resolve('conformance')], {encoding: 'utf8', timeout: 25_000});
+      return spawnSync(process.execPath, [...prefix, join(root, 'tools/conformance/cli.ts'), '--corpus', corpus, '--unpinned'], {encoding: 'utf8', timeout: 25_000});
     };
     const elsewhere = await execute();
     assert.equal(elsewhere.status, 0, elsewhere.stderr || elsewhere.stdout);
     const executed = JSON.parse(elsewhere.stdout);
     assert.equal(executed.ok, true);
     assert.deepEqual(executed.failures, []);
-    assert.equal(executed.executed + executed.runtime_limited + executed.elixir_only, 5643);
+    assert.equal(executed.executed, Number(batch.count.int) + 1);
     table[runtime][version].at(-1).platforms = [`${process.platform}-${process.arch}`];
     const child = await execute();
     assert.equal(child.status, 1, child.stderr || child.stdout);

@@ -5,6 +5,7 @@ import {
   canonicalJson,
 } from "../tools/conformance/loader.ts";
 import { jweMembers, jwsMembers } from "./support/jose-policy.ts";
+import { keepCases } from "./support/corpus-subset.ts";
 test("RFC 7520 compact, detached and JSON serialization classes follow the explicit policy", async (t) => {
   const { readFile } = await import("node:fs/promises");
   const { Custody, JWS, JWE, PublicKey, ok } = await import("../src/index.ts");
@@ -84,6 +85,7 @@ test(
     const root = await mkdtemp("test/.tmp-jose-override-");
     try {
       await cp("conformance", root, { recursive: true });
+      await keepCases(root, ["jwe/aes_gcm_test"]);
       const path = "cases/jwe/aes_gcm_test.json",
         m = JSON.parse(await readFile(root + "/" + path, "utf8"));
       m.overrides["1"] = {

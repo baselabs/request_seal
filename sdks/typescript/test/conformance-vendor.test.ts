@@ -7,14 +7,15 @@ import {join, resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {spawnWithEnvSync} from './support/child-env.ts';
+import {keepCases} from './support/corpus-subset.ts';
 import {createHash} from 'node:crypto';
 import {runCorpus, canonicalJson, surfaceRegistry, matches, type CorpusCase, type CorpusReport} from '../tools/conformance/loader.ts';
 import {ELIXIR_ONLY_CASES, nodeHttpLimits} from '../tools/conformance/runtime-limits.ts';
 import {corpusRelease} from '../tools/conformance/release.ts';
 const prefix = Object.hasOwn(process.versions, 'deno') ? ['run', '--allow-read'] : Object.hasOwn(process.versions, 'bun') ? ['run'] : ['--experimental-strip-types', '--no-warnings'];
-async function copy(action: (root: string) => Promise<void>) {
+async function copy(action: (root: string) => Promise<void>, kept?: readonly string[]) {
   const root = await mkdtemp(join(tmpdir(), 'request-seal-vendor-test-'));
-  try {await cp(resolve('conformance'), root, {recursive: true}); await action(root);}
+  try {await cp(resolve('conformance'), root, {recursive: true}); if (kept) await keepCases(root, kept); await action(root);}
   finally {await rm(root, {recursive: true, force: true});}
 }
 async function rewrite(root: string, path: string, change: (v: any) => void) {
@@ -134,10 +135,10 @@ for (const [name, bytes, allowed] of [
 ] as const) test(`inventory identifies ${name}`, {timeout: 90_000}, async () => {
   await copy(async root => {
     await writeFile(join(root, 'sources/.DS_Store'), bytes);
-    const report = await runCorpus(root, {});
+    const report = await runCorpus(root, {unpinned: true});
     assert.equal(report.ok, allowed, canonicalJson(report));
     if (!allowed) assert.equal(report.failures[0]?.reason, 'unlisted_or_missing_file');
-  });
+  }, ['structured_fields/httpwg-binary']);
 });
 test('Finder-named symlink cannot bypass inventory', {timeout: 90_000}, async () => {
   await copy(async root => {
@@ -162,7 +163,7 @@ test('changed upstream expectation reports the individual item and both values',
     const disagreement = report.failures.find(f => f.reason === 'outcome_mismatch');
     assert.ok(disagreement); assert.ok(disagreement.id.startsWith('structured_fields/httpwg-examples/0:'));
     assert.equal(disagreement.expected, 'wrong'); assert.notEqual(disagreement.actual, 'wrong');
-  });
+  }, ['structured_fields/httpwg-examples']);
 });
 test('a declared known positive must match, not merely return a success', {timeout: 90_000}, async () => {
   const root = await mkdtemp(join(tmpdir(), 'request-seal-known-positive-'));
@@ -238,10 +239,10 @@ for (const [name, bytes, allowed] of [
 ] as const) test(`root inventory identifies ${name}`, {timeout: 90_000}, async () => {
   await copy(async root => {
     await writeFile(join(root, '.DS_Store'), bytes);
-    const report = await runCorpus(root, {});
+    const report = await runCorpus(root, {unpinned: true});
     assert.equal(report.ok, allowed, canonicalJson(report));
     if (!allowed) assert.equal(report.failures[0]?.reason, 'unlisted_or_missing_file');
-  });
+  }, ['structured_fields/httpwg-binary']);
 });
 test('listing ordinary Finder-named bytes does not make them corpus data', {timeout: 90_000}, async () => {
   await copy(async root => {
@@ -301,12 +302,12 @@ for (const path of ['cases/jwe/aes_gcm_test.json', 'cases/jwe/rsa_oaep_2048_sha2
         c.not_applicable.int = String(Number(c.not_applicable.int) + 1);
       });
       const report = await runCorpus(root, {unpinned: true});
-      assert.equal(report.not_applicable, 118, canonicalJson(report));
       assert.equal(report.ok, true, canonicalJson(report));
-      // One newly excluded item leaves each registered Wycheproof batch format.
-      assert.equal(report.executed + report.runtime_limited + report.elixir_only, 5642);
-      assert.ok(report.failures.every(f => !['invalid_overrides', 'unexpected_item_shape', 'not_applicable_count'].includes(f.reason)));
-    });
+      const {count, not_applicable} = manifest.batch, excluded = Number(not_applicable.int) + 1;
+      assert.equal(report.not_applicable, excluded);
+      // The other items of the batch and the known positive still execute.
+      assert.equal(report.executed + report.runtime_limited, Number(count.int) - excluded + 1);
+    }, [path.slice('cases/'.length, -'.json'.length)]);
   });
 }
 test('signature transformations use their own parameters over the parent', {timeout: 90_000}, async () => {
@@ -319,7 +320,7 @@ test('signature transformations use their own parameters over the parent', {time
     });
     const report = await runCorpus(root, {unpinned: true});
     assert.equal(report.ok, true, canonicalJson(report));
-  });
+  }, ['signature_base/rfc9421-bases']);
 });
 test('message overrides reject undocumented body members before execution', {timeout: 90_000}, async () => {
   await copy(async root => {
@@ -332,7 +333,7 @@ test('message overrides reject undocumented body members before execution', {tim
     await rewrite(root, 'index.json', i => {i.cases.find((c: any) => c.id === 'message/ipv6-literal').class = 'rejection';});
     const report = await runCorpus(root, {unpinned: true});
     assert.ok(report.failures.some(f => f.reason === 'invalid_manifest'));
-  });
+  }, ['message/ipv6-literal']);
 });
 test('Structured Fields rejection cannot pass on an options error', {timeout: 90_000}, async () => {
   await copy(async root => {
@@ -342,7 +343,7 @@ test('Structured Fields rejection cannot pass on an options error', {timeout: 90
     const report = await runCorpus(root, {unpinned: true});
     assert.equal(report.ok, false);
     assert.ok(report.failures.some(f => f.id === 'structured_fields/nonzero-pad-bits-one-byte' && f.reason === 'outcome_mismatch'));
-  });
+  }, ['structured_fields/nonzero-pad-bits-one-byte']);
 });
 const liveVendorSkip = (() => {
   if (Object.hasOwn(process.env, 'REQUEST_SEAL_OFFLINE')) return 'REQUEST_SEAL_OFFLINE is set';
@@ -452,12 +453,12 @@ test('message overrides reject undocumented keys and decode tagged field bytes',
     await rewrite(root, 'cases/message/ipv6-literal.json', m => {m.inputs.message_override = {body: 'unavailable'};});
     const report = await runCorpus(root, {unpinned: true});
     assert.ok(report.failures.some(f => f.reason === 'invalid_manifest'));
-  });
+  }, ['message/ipv6-literal']);
   await copy(async root => {
     await rewrite(root, 'cases/message/ipv6-literal.json', m => {m.inputs.message_override = {fields: [['X-Test', {b64: 'YQ'}]], authority: '[2001:db8::1]', scheme: 'https'};});
     const report = await runCorpus(root, {unpinned: true});
     assert.ok(report.ok, canonicalJson(report));
-  });
+  }, ['message/ipv6-literal']);
 });
 test('smoke rejection matching declares its JOSE error family', async () => {
   const {joseError} = await import('../src/errors/types.ts');
@@ -488,5 +489,5 @@ test('message override containers must be documented objects', {timeout: 30_000}
     await rewrite(root, 'cases/message/ipv6-literal.json', m => {m.inputs.message_override = override;});
     const report = await runCorpus(root, {unpinned: true});
     assert.ok(report.failures.some(f => f.reason === 'invalid_manifest'), canonicalJson(report));
-  });
+  }, ['message/ipv6-literal']);
 });
