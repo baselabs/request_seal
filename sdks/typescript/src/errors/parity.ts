@@ -1529,6 +1529,78 @@ const entries = [
     "kind": "journal",
     "reason": "store_failed",
     "rule_id": "journal/store_failed"
+  },
+  {
+    "kind": "core",
+    "layer": "input",
+    "reason": "issued_for_mismatch",
+    "rule_id": "core/input.issued_for_mismatch"
+  },
+  {
+    "kind": "jose",
+    "layer": "key",
+    "reason": "issued_for_mismatch",
+    "rule_id": "jose/key.issued_for_mismatch"
+  },
+  {
+    "kind": "custody",
+    "reason": "issued_for_mismatch",
+    "rule_id": "custody/issued_for_mismatch"
+  },
+  {
+    "kind": "custody",
+    "reason": "digest_mismatch",
+    "rule_id": "custody/digest_mismatch"
+  },
+  {
+    "kind": "custody",
+    "reason": "key_fingerprint_unknown",
+    "rule_id": "custody/key_fingerprint_unknown"
+  },
+  {
+    "kind": "custody",
+    "reason": "gate_malformed_base",
+    "rule_id": "custody/gate_malformed_base"
+  },
+  {
+    "kind": "custody",
+    "reason": "gate_coverage",
+    "rule_id": "custody/gate_coverage"
+  },
+  {
+    "kind": "custody",
+    "reason": "gate_window",
+    "rule_id": "custody/gate_window"
+  },
+  {
+    "kind": "custody",
+    "reason": "gate_denied",
+    "rule_id": "custody/gate_denied"
+  },
+  {
+    "kind": "custody",
+    "reason": "gate_unavailable",
+    "rule_id": "custody/gate_unavailable"
+  },
+  {
+    "kind": "custody",
+    "reason": "gate_mismatch",
+    "rule_id": "custody/gate_mismatch"
+  },
+  {
+    "kind": "custody",
+    "reason": "gate_spent",
+    "rule_id": "custody/gate_spent"
+  },
+  {
+    "kind": "custody",
+    "reason": "gate_store_failed",
+    "rule_id": "custody/gate_store_failed"
+  },
+  {
+    "kind": "custody",
+    "reason": "gate_unrecorded",
+    "rule_id": "custody/gate_unrecorded"
   }
 ] as const;
 
@@ -1847,6 +1919,10 @@ const retryableRules = {
       "value": false
     },
     "negotiation_unfulfilled": {
+      "kind": "constant",
+      "value": false
+    },
+    "issued_for_mismatch": {
       "kind": "constant",
       "value": false
     }
@@ -2189,6 +2265,54 @@ const retryableRules = {
     "unsupported_operation": {
       "kind": "constant",
       "value": false
+    },
+    "issued_for_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "digest_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "key_fingerprint_unknown": {
+      "kind": "constant",
+      "value": false
+    },
+    "gate_malformed_base": {
+      "kind": "constant",
+      "value": false
+    },
+    "gate_coverage": {
+      "kind": "constant",
+      "value": false
+    },
+    "gate_window": {
+      "kind": "constant",
+      "value": false
+    },
+    "gate_denied": {
+      "kind": "constant",
+      "value": false
+    },
+    "gate_unavailable": {
+      "kind": "constant",
+      "value": true
+    },
+    "gate_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "gate_spent": {
+      "kind": "constant",
+      "value": false
+    },
+    "gate_store_failed": {
+      "kind": "constant",
+      "value": false
+    },
+    "gate_unrecorded": {
+      "kind": "constant",
+      "value": false
     }
   },
   "discovery": {
@@ -2390,6 +2514,10 @@ const retryableRules = {
       "value": false
     },
     "unsupported_serialization": {
+      "kind": "constant",
+      "value": false
+    },
+    "issued_for_mismatch": {
       "kind": "constant",
       "value": false
     }

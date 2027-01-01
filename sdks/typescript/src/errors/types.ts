@@ -68,7 +68,7 @@ export const fingerprintError = (reason: Reason<'fingerprint'>) => simple('finge
 export const cryptoError = (reason: Reason<'crypto'>) => simple('crypto', reason);
 export function custodyError(reason: Reason<'custody'>): CustodyError {
   reason = reasonFor('custody', reason);
-  return freeze({kind: 'custody', reason, retryable: reason === 'deadline_exceeded' || reason === 'custodian_unavailable'});
+  return freeze({kind: 'custody', reason, retryable: ERROR_RETRYABLE.custody[reason].value});
 }
 export function discoveryError(reason: Reason<'discovery'>, status?: number): DiscoveryError {
   reason = reasonFor('discovery', reason);

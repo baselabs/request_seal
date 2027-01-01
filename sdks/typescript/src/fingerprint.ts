@@ -13,6 +13,8 @@ const maxStreamFields = 1_048_576;
 const lengthOf = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint16Array.prototype), 'length')!.get!;
 const sha256 = globalThis.crypto.subtle.digest.bind(globalThis.crypto.subtle);
 const prefix64 = encodeUtf8('\0request-seal fingerprint 64 v1\0');
+/** Labels the library keeps for its own inputs. */
+const reserved = encodeUtf8('request-seal ');
 const invalid = () => err(fingerprintError('invalid_input'));
 
 /** A SHA-256 session whose independent clone starts with the same input prefix. */
@@ -57,34 +59,60 @@ function framedLength(count: number, width: 4 | 8): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
+/** Copy 1 to 256 binary fields whose bytes total at most `maxTotal`. Undefined refuses the list. */
+export function copyFields(fields: unknown, maxTotal = Infinity): Uint8Array<ArrayBuffer>[] | undefined {
+  if (!Array.isArray(fields)) return undefined;
+  const count = fields.length;
+  if (count < 1 || count > maxFields) return undefined;
+  const selected: Uint8Array<ArrayBuffer>[] = [];
+  let remaining = maxTotal;
+  for (let i = 0; i < count; i++) {
+    const field: unknown = fields[i];
+    if (!(field instanceof Uint8Array) || lengthOf.call(field) > maxFieldBytes) return undefined;
+    // A view over shared storage or a resizable buffer is copied before framing.
+    const bytes = new Uint8Array(field);
+    remaining -= bytes.length;
+    if (bytes.length > maxFieldBytes || remaining < 0) return undefined;
+    selected.push(bytes);
+  }
+  return selected;
+}
+/** The prefix, then a four-byte big-endian byte count and the bytes of each field. */
+function framed(prefix: Uint8Array, fields: readonly Uint8Array[]): Uint8Array<ArrayBuffer> {
+  const input = new Uint8Array(fields.reduce((size, field) => size + 4 + field.length, prefix.length));
+  input.set(prefix);
+  let offset = prefix.length;
+  const view = new DataView(input.buffer);
+  for (const field of fields) {
+    view.setUint32(offset, field.length);
+    input.set(field, offset + 4);
+    offset += 4 + field.length;
+  }
+  return input;
+}
+
 async function digest(domain: unknown, fields: unknown): Promise<Result<Uint8Array<ArrayBuffer>>> {
   try {
-    const prefix = domainBytes(domain);
-    if (!prefix || !Array.isArray(fields)) return invalid();
-    const count = fields.length;
-    if (count < 1 || count > maxFields) return invalid();
-    const selected: Uint8Array[] = [];
-    let size = prefix.length;
-    for (let i = 0; i < count; i++) {
-      const field: unknown = fields[i];
-      if (!(field instanceof Uint8Array) || lengthOf.call(field) > maxFieldBytes) return invalid();
-      // A view over shared storage or a resizable buffer is copied before framing.
-      const bytes = new Uint8Array(field);
-      if (bytes.length > maxFieldBytes) return invalid();
-      selected.push(bytes);
-      size += 4 + bytes.length;
-    }
-    const input = new Uint8Array(size);
-    input.set(prefix);
-    let offset = prefix.length;
-    const view = new DataView(input.buffer);
-    for (const field of selected) {
-      view.setUint32(offset, field.length);
-      input.set(field, offset + 4);
-      offset += 4 + field.length;
-    }
-    return ok(new Uint8Array(await sha256('SHA-256', input)));
+    const prefix = domainBytes(domain), selected = copyFields(fields);
+    if (!prefix || !selected) return invalid();
+    return ok(new Uint8Array(await sha256('SHA-256', framed(prefix, selected))));
   } catch {return invalid();}
+}
+
+/** The bytes of a framed MAC label, or undefined when it could be read as another input of the key. */
+export function macLabel(label: unknown): Uint8Array<ArrayBuffer> | undefined {
+  const bytes = domainBytes(label);
+  // JWS input has no space, and every signature base starts with a quote.
+  if (!bytes || !bytes.includes(32) || bytes[0] === 34 || reserved.every((byte, i) => bytes[i] === byte)) return undefined;
+  return bytes;
+}
+/** The exact HMAC input of one framed MAC. */
+export function macInput(label: unknown, fields: unknown): Uint8Array<ArrayBuffer> | undefined {
+  const prefix = macLabel(label), selected = copyFields(fields, maxFieldBytes);
+  if (!prefix || !selected) return undefined;
+  const input = framed(prefix, selected);
+  for (const field of selected) field.fill(0);
+  return input;
 }
 
 function session(input: unknown): FingerprintHashSession {

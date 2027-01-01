@@ -213,7 +213,7 @@ export function bytes(input: unknown): Uint8Array<ArrayBuffer> {
 }
 export function compact(
   input: unknown,
-  count: 3 | 5,
+  count: 2 | 3 | 5,
   checkPrefix = true,
 ): Result<readonly string[]> {
   return safe(() => {

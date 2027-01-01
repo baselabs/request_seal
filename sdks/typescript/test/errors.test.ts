@@ -22,6 +22,8 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
   }
   assert.equal(kinds.idempotency!.length, 20);
   assert.equal(kinds.journal!.length, 18);
+  const custodyReasons = ['issued_for_mismatch', 'digest_mismatch', 'key_fingerprint_unknown', 'gate_malformed_base', 'gate_coverage', 'gate_window', 'gate_denied',
+    'gate_unavailable', 'gate_mismatch', 'gate_spent', 'gate_store_failed', 'gate_unrecorded'];
   const supplement = [
     {kind: 'core', layer: 'replay', reason: 'store_indeterminate', rule_id: 'core/replay.store_indeterminate'},
     {kind: 'replay', reason: 'store_indeterminate', rule_id: 'replay/store_indeterminate'},
@@ -30,6 +32,9 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
     ...replayReasons.map(reason => ({kind: 'replay', reason, rule_id: `replay/${reason}`})),
     ...coreRules.map(rule => ({kind: 'core', layer: rule.split('.')[0], reason: rule.split('.')[1], rule_id: `core/${rule}`})),
     ...Object.entries(kinds).flatMap(([kind, reasons]) => reasons.map(reason => ({kind, reason, rule_id: `${kind}/${reason}`}))),
+    {kind: 'core', layer: 'input', reason: 'issued_for_mismatch', rule_id: 'core/input.issued_for_mismatch'},
+    {kind: 'jose', layer: 'key', reason: 'issued_for_mismatch', rule_id: 'jose/key.issued_for_mismatch'},
+    ...custodyReasons.map(reason => ({kind: 'custody', reason, rule_id: `custody/${reason}`})),
   ];
   // Elixir RequestSeal 2.0.0 is built from this commit. Read only the declarations
   // and adapter outcomes that supply the new vocabulary, independently of the generator.
@@ -49,6 +54,10 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
     }
     assert.ok(layers.some(text => text.startsWith(`${layer}\``) && text.includes(`\`:${reason}\``)), rule);
   }
+  for (const reason of custodyReasons) assert.match(source('lib/request_seal/custody/error.ex'), new RegExp(`:${reason}\\b`), reason);
+  assert.match(source('lib/request_seal/jose/error.ex'), /:issued_for_mismatch\b/);
+  assert.match(source('lib/request_seal/jose/jws.ex'), /:issued_for_mismatch, :key\)/);
+  assert.match(source('lib/request_seal/error.ex'), /:issued_for_mismatch\b/);
   const rules = new Set(supplement.map(entry => entry.rule_id));
   assert.equal(new Set(ERROR_PARITY.map(e => e.rule_id)).size, fixture.entries.length + supplement.length);
   assert.deepEqual(ERROR_PARITY.filter(e => !rules.has(e.rule_id)), fixture.entries);
@@ -57,6 +66,8 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
   for (const kind of ['core', 'replay']) retryable[kind].store_indeterminate = {kind: 'constant', value: false};
   for (const rule of coreRules) retryable.core[rule.split('.')[1]!] = {kind: 'constant', value: false};
   for (const reason of replayReasons) retryable.replay[reason] = {kind: 'constant', value: false};
+  retryable.core.issued_for_mismatch = retryable.jose.issued_for_mismatch = {kind: 'constant', value: false};
+  for (const reason of custodyReasons) retryable.custody[reason] = {kind: 'constant', value: reason === 'gate_unavailable'};
   for (const [kind, reasons] of Object.entries(kinds))
     retryable[kind] = Object.fromEntries(reasons.map(reason => [reason, {kind: 'constant', value: false}]));
   assert.deepEqual(ERROR_RETRYABLE, retryable);
@@ -92,6 +103,11 @@ test('stored-response and journal errors are branded, frozen and carry only a no
   }
   assert.throws(() => idempotencyError('journal_corrupt' as never), TypeError);
   assert.throws(() => journalError('legacy_response' as never), TypeError);
+});
+test('an unavailable approval port is the only retryable signing approval refusal', () => {
+  assert.equal(custodyError('gate_unavailable').retryable, true);
+  for (const reason of ['gate_denied', 'gate_spent', 'gate_store_failed', 'issued_for_mismatch', 'digest_mismatch'] as const)
+    assert.equal(custodyError(reason).retryable, false);
 });
 test('parity data cannot be rewritten through the public API', () => {
   assert.ok(Object.isFrozen(ERROR_PARITY));

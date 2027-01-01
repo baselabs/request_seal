@@ -1,4 +1,4 @@
-import {snapshotOptions} from '../brand.ts';
+import {snapshotList, snapshotOptions} from '../brand.ts';
 import {
   CRYPTO_MAX_BYTES_CEILING,
   HMAC_MIN_BYTES,
@@ -6,11 +6,14 @@ import {
   KEY_MAX_BYTES,
   SIGNATURE_MAX_BYTES,
 } from '../constants.ts';
-import {custodyError} from '../errors/types.ts';
+import type {Reason} from '../errors/parity.ts';
+import {custodyError, isRequestSealError} from '../errors/types.ts';
+import {macInput} from '../fingerprint.ts';
 import {err, ok, type Result} from '../result.ts';
-import {withDeadline, run, type Context} from '../context.ts';
+import {withDeadline, remainingMs, run, type Context} from '../context.ts';
 import {
-  createKeyHandle,
+  createHolderHandle,
+  type KeyCapability,
   type KeyHandle,
   type Custodian,
 } from '../key_handle.ts';
@@ -36,47 +39,95 @@ import {
   type Jwk,
 } from './jwk.ts';
 import {confineContentKey, type UnwrappedKey} from './content_key.ts';
+import {gateRules, signAdmitted, type GateRules} from './gate.ts';
+import {digestMatches, Lifetime, permittedInput, protocolInput, refusedUse, thumbprintText, type CustodyBinding, type CustodyRequest} from './support.ts';
+import {sameBytes, validPurpose} from '../replay/frame.ts';
 const IDENTITY_DOMAIN = 'request-seal key-identity v1';
+/** What a local holder keeps about its key. */
+type Retained = Readonly<{
+  key: CryptoKey;
+  verification: CryptoKey | undefined;
+  publicKey: PublicKey | undefined;
+  identity: KeyIdentity;
+  spec: Spec;
+  capabilities: KeyHandle['capabilities'];
+  issuedFor: string | null;
+  admission: GateRules | undefined;
+}>;
 /** @internal Direct custodian implementation; use the public factory for handles. */
 export class LocalPort implements Custodian {
   #key: CryptoKey | undefined;
   #verify: CryptoKey | undefined;
   #public: PublicKey | undefined;
-  #identity: KeyIdentity;
-  #spec: Spec;
-  constructor(
-    key: CryptoKey,
-    verify: CryptoKey | undefined,
-    publicKey: PublicKey | undefined,
-    identity: KeyIdentity,
-    spec: Spec,
-  ) {
+  readonly #lifetime = new Lifetime();
+  readonly #retained: Omit<Retained, 'key' | 'verification' | 'publicKey'>;
+  constructor({key, verification, publicKey, ...retained}: Retained) {
     this.#key = key;
-    this.#verify = verify;
+    this.#verify = verification;
     this.#public = publicKey;
-    this.#identity = identity;
-    this.#spec = spec;
+    this.#retained = retained;
     Object.freeze(this);
   }
+  /** Compare the request with the retained state in the call that uses the key. */
+  #refusal(algorithm: unknown, capability: 'sign' | 'verify', request: CustodyRequest): Reason<'custody'> | undefined {
+    const {spec, capabilities, issuedFor, admission} = this.#retained;
+    const requested = resolveAlgorithm(algorithm, true);
+    if (!requested.ok || requested.value.id !== spec.id) return 'key_mismatch';
+    if (!capabilities.includes(capability)) return 'unsupported_operation';
+    return refusedUse(spec, issuedFor, request, admission !== undefined);
+  }
   async sign(
-    _algorithm: unknown,
+    algorithm: unknown,
     data: unknown,
-    _context: Context,
+    context: Context,
+    request: CustodyRequest,
   ): Promise<Result<Uint8Array<ArrayBuffer>>> {
     if (!boundedBinary(data, CRYPTO_MAX_BYTES_CEILING)) return err(custodyError('invalid_data'));
-    return this.#key
-      ? signKey(this.#spec, this.#key, data, CRYPTO_MAX_BYTES_CEILING)
+    const {spec, issuedFor, admission} = this.#retained;
+    const refused = this.#refusal(algorithm, 'sign', request);
+    if (refused) return err(custodyError(refused));
+    if (!await digestMatches(data, request)) return err(custodyError('digest_mismatch'));
+    const signature = async (): Promise<Result<Uint8Array<ArrayBuffer>>> => this.#key
+      ? signKey(spec, this.#key, data, CRYPTO_MAX_BYTES_CEILING)
       : err(custodyError('key_not_found'));
+    if (admission) return signAdmitted(admission, data, context, this.#lifetime, signature);
+    if (!permittedInput(data, spec, issuedFor, request, 'sign')) return err(custodyError('invalid_data'));
+    return remainingMs(context) > 0 ? signature() : err(custodyError('deadline_exceeded'));
   }
   async verify(
-    _algorithm: unknown,
+    algorithm: unknown,
     signature: unknown,
     data: unknown,
     _context: Context,
+    request: CustodyRequest,
   ): Promise<Result<true>> {
     if (!boundedBinary(data, CRYPTO_MAX_BYTES_CEILING)) return err(custodyError('invalid_data'));
+    const {spec, issuedFor, admission} = this.#retained;
+    const refused = this.#refusal(algorithm, 'verify', request);
+    if (refused) return err(custodyError(refused));
+    if ((issuedFor !== null || admission) && !protocolInput(data, spec, 'verify')) return err(custodyError('invalid_data'));
     return this.#verify
-      ? verifyKey(this.#spec, this.#verify, signature, data, CRYPTO_MAX_BYTES_CEILING)
+      ? verifyKey(spec, this.#verify, signature, data, CRYPTO_MAX_BYTES_CEILING)
+      : err(custodyError('key_not_found'));
+  }
+  async mac(label: unknown, fields: unknown, _context: Context, {issuedFor}: CustodyRequest): Promise<Result<Uint8Array<ArrayBuffer>>> {
+    const {spec, capabilities} = this.#retained;
+    if (!capabilities.includes('mac')) return err(custodyError('unsupported_operation'));
+    if (issuedFor !== this.#retained.issuedFor) return err(custodyError('issued_for_mismatch'));
+    const input = macInput(label, fields);
+    if (!input) return err(custodyError('invalid_data'));
+    try {
+      return this.#key
+        ? await signKey(spec, this.#key, input, CRYPTO_MAX_BYTES_CEILING)
+        : err(custodyError('key_not_found'));
+    } finally {
+      input.fill(0);
+    }
+  }
+  async binding(): Promise<Result<CustodyBinding>> {
+    const {spec, issuedFor} = this.#retained;
+    return this.#key
+      ? ok(Object.freeze({algorithm: selection(spec), issuedFor, publicKey: this.#public ?? null}))
       : err(custodyError('key_not_found'));
   }
   async publicKey(): Promise<Result<PublicKey>> {
@@ -87,15 +138,16 @@ export class LocalPort implements Custodian {
         : err(custodyError('no_public_key'));
   }
   async identity(): Promise<Result<KeyIdentity>> {
-    return this.#key ? ok(this.#identity) : err(custodyError('key_not_found'));
+    return this.#key ? ok(this.#retained.identity) : err(custodyError('key_not_found'));
   }
   async saltedIdentity(salt: unknown): Promise<Result<KeyIdentity>> {
+    const {spec, capabilities} = this.#retained;
     if (!this.#key) return err(custodyError('key_not_found'));
-    if (this.#spec.family !== 'hmac') return err(custodyError('unsupported_operation'));
+    if (spec.family !== 'hmac' || capabilities.includes('mac')) return err(custodyError('unsupported_operation'));
     const owned = copySalt(salt);
     if (!owned) return err(custodyError('invalid_options'));
     const length = Uint8Array.of(0, 0, 0, owned.length);
-    const tag = await signKey(this.#spec, this.#key, concat(encodeUtf8(IDENTITY_DOMAIN), length, owned));
+    const tag = await signKey(spec, this.#key, concat(encodeUtf8(IDENTITY_DOMAIN), length, owned));
     return tag.ok ? KeyIdentity.symmetric(tag.value, {salt: owned}) : err(custodyError('custodian_failure'));
   }
   async unwrap(
@@ -135,6 +187,7 @@ export class LocalPort implements Custodian {
     }
   }
   async release(): Promise<Result<true>> {
+    this.#lifetime.end();
     this.#key = undefined;
     this.#verify = undefined;
     this.#public = undefined;
@@ -154,6 +207,58 @@ function sanitized(jwk: Jwk, privateKey: boolean): {kty?: string} {
 function familyMatches(j: Jwk, spec: Spec): boolean {
   return compatible(j, spec);
 }
+/** The checked purpose and approval of a new key. It returns the refusal reason of a bad one. */
+function assignment(algorithm: unknown, spec: Spec, attrs: Readonly<{issuedFor?: unknown; admission?: unknown}>):
+  Result<Readonly<{issuedFor: string | null; admission: GateRules | undefined}>> {
+  const issuedFor: unknown = Object.hasOwn(attrs, 'issuedFor') ? attrs.issuedFor : null;
+  if (!validPurpose(issuedFor) || issuedFor !== null && spec.unwrap) return err(custodyError('invalid_options'));
+  try {
+    return ok({issuedFor, admission: Object.hasOwn(attrs, 'admission') ? gateRules(attrs.admission, algorithm) : undefined});
+  } catch (e) {
+    return err(isRequestSealError(e) ? e : custodyError('invalid_options'));
+  }
+}
+/** Whether the option asks for a key that only computes framed MACs. */
+function macOnly(capabilities: unknown): boolean {
+  const names = snapshotList(capabilities, 1);
+  return names?.length === 1 && names[0] === 'mac';
+}
+/** Read a nonempty list of distinct capabilities from the allowed ones. */
+function selectedCapabilities(input: unknown, allowed: readonly KeyCapability[]): readonly KeyCapability[] | undefined {
+  const names = snapshotList(input, allowed.length);
+  const selected = allowed.filter(name => names?.includes(name));
+  return names && names.length > 0 && selected.length === names.length ? selected : undefined;
+}
+/** Prove that both halves of a new or imported key belong together and work on this engine. */
+async function roundTrip(spec: Spec, key: CryptoKey, verification: CryptoKey): Promise<boolean> {
+  if (!spec.unwrap) {
+    const signature = await signKey(spec, key, new Uint8Array());
+    if (!signature.ok) return false;
+    const valid = await verifyKey(spec, verification, signature.value, new Uint8Array());
+    signature.value.fill(0);
+    return valid.ok;
+  }
+  const cek = subtle.random(new Uint8Array(32));
+  // WebKit's libgcrypt mpiData drops leading zeros on RSA-OAEP decrypt.
+  cek[0] = 1;
+  const aes = await subtle.importKey('raw', cek, {name: 'AES-GCM'}, true, ['encrypt', 'decrypt']);
+  cek.fill(0);
+  const wrapped = await subtle.wrapKey('raw', aes, verification, {name: 'RSA-OAEP'});
+  const recovered = await subtle.unwrapKey('raw', wrapped, key, {name: 'RSA-OAEP'}, {name: 'AES-GCM', length: 256}, false, ['decrypt']);
+  const iv = new Uint8Array(12), message = new Uint8Array([1, 2, 3]);
+  const ciphertext = await subtle.encrypt({name: 'AES-GCM', iv}, aes, message);
+  const plain = new Uint8Array(await subtle.decrypt({name: 'AES-GCM', iv}, recovered, ciphertext));
+  const same = sameBytes(plain, message);
+  plain.fill(0);
+  return same;
+}
+const engineRefusal = (e: unknown): Result<never> =>
+  err(custodyError(e instanceof DOMException && e.name === 'NotSupportedError' ? 'unsupported_algorithm' : 'invalid_key'));
+
+function held(retained: Retained): Result<KeyHandle> {
+  const {spec, capabilities, issuedFor, admission} = retained;
+  return createHolderHandle(spec, new LocalPort(retained), capabilities, issuedFor, admission !== undefined);
+}
 /** Import explicitly owned material. All persistent CryptoKey references stay in private fields. */
 export async function local(
   algorithm: unknown,
@@ -163,9 +268,17 @@ export async function local(
   const resolved = resolveAlgorithm(algorithm, true);
   if (!resolved.ok) return err(custodyError('unsupported_algorithm'));
   const spec = resolved.value;
-  const opts = snapshotOptions(options, ['format', 'equivalence']);
+  const opts = snapshotOptions(options, ['format', 'equivalence', 'issuedFor', 'admission', 'expectedThumbprint', 'capabilities']);
   if (!opts.ok) return err(custodyError('invalid_options'));
   const attrs = opts.value;
+  const mac = Object.hasOwn(attrs, 'capabilities');
+  // An imported signing key takes its capabilities from its JWK. Only the MAC restriction is a choice.
+  if (mac && (spec.family !== 'hmac' || !macOnly(attrs.capabilities) || Object.hasOwn(attrs, 'admission')))
+    return err(custodyError('invalid_options'));
+  const assigned = assignment(algorithm, spec, attrs);
+  if (!assigned.ok) return assigned;
+  if (Object.hasOwn(attrs, 'expectedThumbprint') && !thumbprintText(attrs.expectedThumbprint))
+    return err(custodyError('invalid_options'));
   if (
     Object.hasOwn(attrs, 'format') &&
     !['pem', 'pkcs8', 'jwk'].includes(attrs.format as string)
@@ -244,6 +357,8 @@ export async function local(
         if (!r.ok) return r;
         identity = r.value;
       }
+      // A symmetric key has no public half to compare.
+      if (secret && Object.hasOwn(attrs, 'expectedThumbprint')) return err(custodyError('key_fingerprint_unknown'));
       const params = importParameters(spec);
       let key: CryptoKey,
         verification: CryptoKey | undefined,
@@ -254,12 +369,7 @@ export async function local(
           'verify',
         ]);
         verification = key;
-        const sig = await signKey(spec, key, new Uint8Array());
-        if (!sig.ok)
-          return err(custodyError(sig.error.reason as 'invalid_key'));
-        const v = await verifyKey(spec, key, sig.value, new Uint8Array());
-        sig.value.fill(0);
-        if (!v.ok) return err(custodyError('invalid_key'));
+        if (!await roundTrip(spec, key, verification)) return err(custodyError('invalid_key'));
         identity ??= (KeyIdentity.unknown() as {ok: true; value: KeyIdentity})
           .value;
       } else {
@@ -295,6 +405,10 @@ export async function local(
           if (!result.ok) return err(custodyError('invalid_key'));
           publicKey = result.value;
         }
+        if (Object.hasOwn(attrs, 'expectedThumbprint')) {
+          const actual = await publicKey.thumbprint();
+          if (!actual.ok || actual.value !== attrs.expectedThumbprint) return err(custodyError('key_mismatch'));
+        }
         key = decoded
           ? await subtle.importKey('pkcs8', decoded.der, params, false, [
               spec.unwrap ? 'unwrapKey' : 'sign',
@@ -313,83 +427,81 @@ export async function local(
           false,
           spec.unwrap ? ['encrypt', 'wrapKey'] : ['verify'],
         );
-        if (spec.unwrap) {
-          const cek = subtle.random(new Uint8Array(32));
-          // WebKit's libgcrypt mpiData drops leading zeros on RSA-OAEP decrypt.
-          cek[0] = 1;
-          const aes = await subtle.importKey(
-            'raw',
-            cek,
-            {name: 'AES-GCM'},
-            true,
-            ['encrypt', 'decrypt'],
-          );
-          cek.fill(0);
-          const wrapped = await subtle.wrapKey('raw', aes, verification, {
-            name: 'RSA-OAEP',
-          });
-          const recovered = await subtle.unwrapKey(
-            'raw',
-            wrapped,
-            key,
-            {name: 'RSA-OAEP'},
-            {name: 'AES-GCM', length: 256},
-            false,
-            ['decrypt'],
-          );
-          const iv = new Uint8Array(12),
-            message = new Uint8Array([1, 2, 3]);
-          const ciphertext = await subtle.encrypt(
-            {name: 'AES-GCM', iv},
-            aes,
-            message,
-          );
-          const plain = new Uint8Array(
-            await subtle.decrypt({name: 'AES-GCM', iv}, recovered, ciphertext),
-          );
-          if (
-            plain.length !== message.length ||
-            plain.some((b, i) => b !== message[i])
-          )
-            return err(custodyError('invalid_key'));
-          plain.fill(0);
-        } else {
-          const sig = await signKey(spec, key, new Uint8Array());
-          if (!sig.ok) return err(custodyError('invalid_key'));
-          const valid = await verifyKey(
-            spec,
-            verification,
-            sig.value,
-            new Uint8Array(),
-          );
-          sig.value.fill(0);
-          if (!valid.ok) return err(custodyError('invalid_key'));
-        }
+        if (!await roundTrip(spec, key, verification)) return err(custodyError('invalid_key'));
         const id = KeyIdentity.fromPublic(publicKey);
         if (!id.ok) return id;
         identity = id.value;
       }
       const capabilities: KeyHandle['capabilities'] = spec.unwrap
         ? ['unwrap']
+        : mac ? ['mac']
         : jwk?.key_ops && !permitted(jwk, spec, 'verify')
           ? ['sign']
           : ['sign', 'verify'];
-      return createKeyHandle(
-        selection(spec),
-        new LocalPort(key, verification, publicKey, identity!, spec),
-        capabilities,
-      );
+      return held({key, verification, publicKey, identity: identity!, spec, capabilities, ...assigned.value});
     } catch (e) {
-      return err(
-        custodyError(
-          e instanceof DOMException && e.name === 'NotSupportedError'
-            ? 'unsupported_algorithm'
-            : 'invalid_key',
-        ),
-      );
+      return engineRefusal(e);
     } finally {
       secret?.fill(0);
       decoded?.der.fill(0);
+    }
+  });
+}
+const RSA_BITS: readonly unknown[] = [2048, 3072, 4096];
+/** The engine's parameters for a new key. */
+function generation(spec: Spec, bits: unknown): Parameters<typeof subtle.generateKey>[0] {
+  const parameters = importParameters(spec);
+  if (spec.family === 'rsa') {
+    const rsa = {...parameters, modulusLength: bits, publicExponent: Uint8Array.of(1, 0, 1)};
+    return rsa;
+  }
+  // Web Crypto's default HMAC length is the block size of the hash.
+  const secret = {...parameters, length: 256};
+  return spec.family === 'hmac' ? secret : parameters;
+}
+/**
+ * Generate a key inside custody. Its private bytes are never exported.
+ *
+ * @param algorithm - Any HTTP or JWS signing algorithm, or the RSA-OAEP selectors.
+ * @param options - `bits` is required for RSA and is 2048, 3072, or 4096. `capabilities` narrows the
+ *   defaults, or is exactly `['mac']` for HMAC. `issuedFor` and `admission` are those of `local`.
+ *   `timeoutMs` is 1 through 300,000 (default 5,000).
+ */
+export async function generate(algorithm: unknown, options: unknown = {}): Promise<Result<KeyHandle>> {
+  const resolved = resolveAlgorithm(algorithm, true);
+  if (!resolved.ok) return err(custodyError('unsupported_algorithm'));
+  const spec = resolved.value, rsa = spec.family === 'rsa';
+  const opts = snapshotOptions(options, ['bits', 'capabilities', 'timeoutMs', 'issuedFor', 'admission']);
+  if (!opts.ok) return err(custodyError('invalid_options'));
+  const attrs = opts.value, defaults: readonly KeyCapability[] = spec.unwrap ? ['unwrap'] : ['sign', 'verify'];
+  const context = withDeadline(Object.hasOwn(attrs, 'timeoutMs') ? {timeoutMs: attrs.timeoutMs} : {});
+  if (!context.ok || rsa !== Object.hasOwn(attrs, 'bits') || rsa && !RSA_BITS.includes(attrs.bits)) return err(custodyError('invalid_options'));
+  const assigned = assignment(algorithm, spec, attrs);
+  if (!assigned.ok) return assigned;
+  const capabilities = !Object.hasOwn(attrs, 'capabilities') ? defaults
+    : spec.family === 'hmac' && macOnly(attrs.capabilities) ? ['mac'] as const : selectedCapabilities(attrs.capabilities, defaults);
+  if (!capabilities || capabilities[0] === 'mac' && assigned.value.admission) return err(custodyError('invalid_options'));
+  return run(context.value, async () => {
+    try {
+      // The engine's usages serve the library's own checks. The handle grants only its capabilities.
+      const usages: Parameters<typeof subtle.generateKey>[2] = spec.unwrap ? ['encrypt', 'wrapKey', 'unwrapKey'] : ['sign', 'verify'];
+      const created = await subtle.generateKey(generation(spec, attrs.bits), false, usages);
+      const pair = 'privateKey' in created ? created : undefined;
+      const key = pair ? pair.privateKey : created as CryptoKey, verification = pair ? pair.publicKey : key;
+      if (remainingMs(context.value) <= 0) return err(custodyError('deadline_exceeded'));
+      let publicKey: PublicKey | undefined, identity = KeyIdentity.unknown();
+      if (pair) {
+        const exported = await PublicKey.import(publicMembers(await subtle.exportKey('jwk', verification) as Jwk), 'jwk');
+        if (!exported.ok) return err(custodyError('invalid_key'));
+        publicKey = exported.value;
+        identity = KeyIdentity.fromPublic(publicKey);
+      }
+      if (!identity.ok) return identity;
+      if (remainingMs(context.value) <= 0) return err(custodyError('deadline_exceeded'));
+      if (!await roundTrip(spec, key, verification)) return err(custodyError('invalid_key'));
+      return held({key, verification, publicKey, identity: identity.value, spec, capabilities, ...assigned.value});
+    } catch (e) {
+      return engineRefusal(e);
     }
   });
 }

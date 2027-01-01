@@ -2,6 +2,7 @@ import {CRYPTO_MAX_BYTES_CEILING} from "../../constants.ts";
 import {boundedBinary} from "../../crypto/primitive.ts";
 import { connect, type Socket } from "node:net";
 import { run, type Context } from "../../context.ts";
+import type { Reason } from "../../errors/parity.ts";
 import { custodyError, isRequestSealError } from "../../errors/types.ts";
 import {
   type Custodian,
@@ -12,10 +13,19 @@ import {
   type PublicKey,
 } from "../../public_key.ts";
 import {
+  resolveAlgorithm,
   selection,
   type Spec,
 } from "../../crypto/algorithm.ts";
 import { ok, err, type Result } from "../../result.ts";
+import {
+  confirmationChallenge,
+  digestMatches,
+  permittedInput,
+  refusedUse,
+  type CustodyBinding,
+  type CustodyRequest,
+} from "../support.ts";
 import {
   MAX_FRAME,
   uint32,
@@ -37,12 +47,14 @@ export class AgentPort implements Custodian {
   #public: PublicKey;
   #spec: Spec;
   #blob: Buffer;
+  #issuedFor: string | null;
   #live = true;
   #sockets = new Set<Socket>();
-  constructor(path: string, publicKey: PublicKey, spec: Spec) {
+  constructor(path: string, publicKey: PublicKey, spec: Spec, issuedFor: string | null) {
     this.#path = path;
     this.#public = publicKey;
     this.#spec = spec;
+    this.#issuedFor = issuedFor;
     this.#blob = keyBlob(publicKey);
     Object.freeze(this);
   }
@@ -137,11 +149,44 @@ export class AgentPort implements Custodian {
       });
     });
   }
-  async possession(
-    c: Context,
-    initial = false,
-  ): Promise<Result<Uint8Array<ArrayBuffer>>> {
-    return this.#sign(new Uint8Array(), c, initial);
+  /** Prove once that the agent holds the key. Each proof signs a fresh challenge. */
+  async possession(c: Context): Promise<Result<Uint8Array<ArrayBuffer>>> {
+    return this.#sign(confirmationChallenge(), c, true);
+  }
+  /** Connect and check that the agent lists the key. The caller closes the returned socket. */
+  async #member(c: Context, absent: "custodian_rejected" | "key_not_found"): Promise<Result<Socket>> {
+    if (!this.#live) return err(custodyError("key_not_found"));
+    const connected = await this.#connect(c);
+    if (!connected.ok) return connected;
+    const socket = connected.value;
+    let listed = false;
+    try {
+      const reply = await this.#exchange(socket, Buffer.from([11]), c);
+      if (!reply.ok) return reply;
+      listed = identities(reply.value).some((k) => k.equals(this.#blob));
+      return listed ? connected : err(custodyError(absent));
+    } finally {
+      if (!listed) socket.destroy();
+    }
+  }
+  /** Compare the request with the retained state in the call that uses the key. */
+  #refusal(algorithm: unknown, data: Uint8Array, request: CustodyRequest, action: "sign" | "verify"): Reason<"custody"> | undefined {
+    const requested = resolveAlgorithm(algorithm);
+    if (!requested.ok || requested.value.id !== this.#spec.id) return "key_mismatch";
+    return refusedUse(this.#spec, this.#issuedFor, request, false) ??
+      (permittedInput(data, this.#spec, this.#issuedFor, request, action) ? undefined : "invalid_data");
+  }
+  async binding(c: Context): Promise<Result<CustodyBinding>> {
+    return run(c, async () => {
+      try {
+        const member = await this.#member(c, "key_not_found");
+        if (!member.ok) return member;
+        member.value.destroy();
+        return ok(Object.freeze({algorithm: selection(this.#spec), issuedFor: this.#issuedFor, publicKey: this.#public}));
+      } catch (e) {
+        return failure(e);
+      }
+    });
   }
   async #sign(
     data: Uint8Array,
@@ -149,18 +194,11 @@ export class AgentPort implements Custodian {
     initial = false,
   ): Promise<Result<Uint8Array<ArrayBuffer>>> {
     return run(c, async () => {
-      if (!this.#live) return err(custodyError("key_not_found"));
-      const connected = await this.#connect(c);
-      if (!connected.ok) return connected;
-      const socket = connected.value;
+      let socket: Socket | undefined;
       try {
-        const reply = await this.#exchange(socket, Buffer.from([11]), c);
-        if (!reply.ok) return reply;
-        const keys = identities(reply.value);
-        if (!keys.some((k) => k.equals(this.#blob)))
-          return err(
-            custodyError(initial ? "custodian_rejected" : "key_not_found"),
-          );
+        const member = await this.#member(c, initial ? "custodian_rejected" : "key_not_found");
+        if (!member.ok) return member;
+        socket = member.value;
         const signed = await this.#exchange(
           socket,
           Buffer.concat([
@@ -188,25 +226,33 @@ export class AgentPort implements Custodian {
       } catch (e) {
         return failure(e);
       } finally {
-        socket.destroy();
+        socket?.destroy();
       }
     });
   }
   async sign(
-    _algorithm: unknown,
+    algorithm: unknown,
     data: unknown,
     c: Context,
+    request: CustodyRequest,
   ): Promise<Result<Uint8Array<ArrayBuffer>>> {
     if (!boundedBinary(data, CRYPTO_MAX_BYTES_CEILING)) return err(custodyError("invalid_data"));
-    return this.#sign(new Uint8Array(data), c);
+    const refused = this.#refusal(algorithm, data, request, "sign");
+    if (refused) return err(custodyError(refused));
+    const owned = new Uint8Array(data);
+    if (!await digestMatches(owned, request)) return err(custodyError("digest_mismatch"));
+    return this.#sign(owned, c);
   }
   async verify(
     algorithm: unknown,
     sig: unknown,
     data: unknown,
     _c: Context,
+    request: CustodyRequest,
   ): Promise<Result<true>> {
     if (!boundedBinary(data, CRYPTO_MAX_BYTES_CEILING)) return err(custodyError("invalid_data"));
+    const refused = this.#refusal(algorithm, data, request, "verify");
+    if (refused) return err(custodyError(refused));
     return verifyPublicKey(this.#public, algorithm, sig, data, CRYPTO_MAX_BYTES_CEILING);
   }
   async publicKey(): Promise<Result<PublicKey>> {

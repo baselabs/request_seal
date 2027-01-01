@@ -1,6 +1,5 @@
-import {denoInspection} from './brand.ts';
-import {byteLimit} from './crypto/options.ts';
-import {snapshotOptions} from './brand.ts';
+import {denoInspection, snapshotData, snapshotOptions} from './brand.ts';
+import {snapshotLimit} from './crypto/options.ts';
 import {
   withDeadline,
   isContext,
@@ -10,6 +9,7 @@ import {
 } from './context.ts';
 import {CRYPTO_MAX_BYTES_CEILING, SIGNATURE_MAX_BYTES, CUSTODY_SIGNATURE_MAX_BYTES} from './constants.ts';
 import {custodyError, isRequestSealError} from './errors/types.ts';
+import type {Reason} from './errors/parity.ts';
 import {ok, err, type Result} from './result.ts';
 import {
   resolveAlgorithm,
@@ -18,22 +18,56 @@ import {
   type Spec,
 } from './crypto/algorithm.ts';
 import {dataBytes, boundedBinary, binaryByteLength} from './crypto/primitive.ts';
-import {isPublicKey, type PublicKey} from './public_key.ts';
+import {
+  confirmationChallenge,
+  digestMatches,
+  familyOf,
+  unrestricted,
+  type CustodyBinding,
+  type CustodyRequest,
+  type OperationFamily,
+  type SigningAssignment,
+  type SigningOperation,
+} from './custody/support.ts';
+import {copyFields, macLabel} from './fingerprint.ts';
+import {isPublicKey, verifyPublicKey, type PublicKey} from './public_key.ts';
 import {copySalt, identitySalt, isKeyIdentity, KeyIdentity, saltedBy} from './key_identity.ts';
 import {isUnwrappedKey, type UnwrappedKey} from './custody/content_key.ts';
+import {validPurpose} from './replay/frame.ts';
+import {decodeUtf8} from './runtime.ts';
 import { emit, monotonicMs, span } from "./telemetry.ts";
+/** One operation that a key handle grants. */
+export type KeyCapability = 'sign' | 'verify' | 'unwrap' | 'mac';
+/** What custody retains about a handle's key. */
+export type KeyBinding = SigningAssignment & Readonly<{
+  /** The protocol of the algorithm. */
+  operationFamily: OperationFamily;
+  /** The RFC 7638 thumbprint of the public key, or null when the key has none. */
+  thumbprint: string | null;
+}>;
 /** A branded algorithm-bound capability that confines private key operations. */
 export type KeyHandle = Readonly<{
+  /** The exact algorithm of the key. */
   algorithm: CustodyAlgorithm;
-  capabilities: readonly ('sign' | 'verify' | 'unwrap')[];
-  /** Sign bounded bytes with the algorithm-bound custody capability. */
+  /** The operations this handle grants. */
+  capabilities: readonly KeyCapability[];
+  /** The application's name for the key's one purpose, or null for an unassigned key. */
+  issuedFor: string | null;
+  /** The protocol of the algorithm: `http`, `jws`, or `jwe`. */
+  operationFamily: OperationFamily;
+  /**
+   * Sign bounded bytes with the algorithm-bound custody capability. Options are `maxBytes`,
+   * `issuedFor` (the key's purpose, null when omitted), `operation` (`raw` when omitted, `http`
+   * for a signature base, `jws` for a compact signing input), and `declaredDigest` (the 32-byte
+   * SHA-256 digest of the bytes). An assigned key accepts only its own purpose and protocol.
+   */
   sign: (
     algorithm: unknown,
     data: unknown,
     context: Context,
     options?: unknown,
   ) => Promise<Result<Uint8Array<ArrayBuffer>>>;
-  /** Verify a signature through the algorithm-bound custody capability. */
+  /** Verify a signature through the custody capability. Options are `maxBytes`, `issuedFor`, and `operation`. */
   verify: (
     algorithm: unknown,
     signature: unknown,
@@ -41,6 +75,18 @@ export type KeyHandle = Readonly<{
     context: Context,
     options?: unknown,
   ) => Promise<Result<true>>;
+  /**
+   * Prove that the handle holds the private half of the expected public key. Custody signs a
+   * fresh challenge, and the public key verifies it. The option `issuedFor` names the key's purpose.
+   */
+  confirm: (expected: unknown, context: Context, options?: unknown) => Promise<Result<true>>;
+  /** Read the algorithm, purpose, and public key thumbprint that custody retains. */
+  binding: (context?: Context) => Promise<Result<KeyBinding>>;
+  /**
+   * Compute a 32-byte HMAC-SHA256 tag over a label and length-prefixed fields with a MAC-only key.
+   * The label is 1 to 64 printable ASCII bytes with a space. The option `issuedFor` names the key's purpose.
+   */
+  mac: (label: unknown, fields: unknown, context: Context, options?: unknown) => Promise<Result<Uint8Array<ArrayBuffer>>>;
   /** Return the handle's branded public key. */
   publicKey: (context?: Context) => Promise<Result<PublicKey>>;
   /** Return the handle's branded key identity. */
@@ -62,51 +108,122 @@ export type KeyHandle = Readonly<{
   /** Release retained custody and invalidate the capability. */
   release: () => Promise<Result<true>>;
 }>;
-/** The caller-provided operation port wrapped by a branded key handle. `saltedIdentity` is optional. */
+/**
+ * The caller-provided operation port wrapped by a branded key handle. `binding`,
+ * `signingAssignment`, `mac`, and `saltedIdentity` are optional.
+ *
+ * A handle checks the request before it calls the custodian. The assignment can change between
+ * that check and the use of the key, so `sign`, `verify`, and `mac` must compare the request with
+ * the retained assignment again in the call that uses the key.
+ */
 export type Custodian = Pick<
   KeyHandle,
-  'sign' | 'publicKey' | 'identity' | 'unwrap' | 'release'
+  'publicKey' | 'identity' | 'unwrap' | 'release'
 > & Partial<Pick<KeyHandle, 'saltedIdentity'>> & Readonly<{
+  /** Sign the bytes for exactly the requested purpose, operation, and declared digest. */
+  sign: (algorithm: CustodyAlgorithm, data: Uint8Array<ArrayBuffer>, context: Context, request: CustodyRequest) => Promise<Result<Uint8Array<ArrayBuffer>>>;
   /** Check a signature. `ok(false)` reports a wrong signature, which the handle returns as `invalid_signature`. */
-  verify: (...args: Parameters<KeyHandle['verify']>) => Promise<Result<boolean>>;
+  verify: (algorithm: CustodyAlgorithm, signature: Uint8Array<ArrayBuffer>, data: Uint8Array<ArrayBuffer>, context: Context, request: CustodyRequest) => Promise<Result<boolean>>;
+  /** Compute HMAC-SHA256 over the label and each field behind its four-byte big-endian length. */
+  mac?: (label: string, fields: readonly Uint8Array<ArrayBuffer>[], context: Context, request: CustodyRequest) => Promise<Result<Uint8Array<ArrayBuffer>>>;
+  /** Read the algorithm, purpose, and public key together. It is used before `signingAssignment`. */
+  binding?: (context: Context) => Promise<Result<CustodyBinding>>;
+  /** Read the algorithm and purpose when the custodian cannot read its public key in the same answer. */
+  signingAssignment?: (context: Context) => Promise<Result<SigningAssignment>>;
 }>;
 const handles = new WeakSet<object>();
 const token = Object.freeze({});
+const MAC_MAX_BYTES = 1_048_576;
+const TAG_BYTES = 32;
 /** Check the private brand of a custody handle. */
 export function isKeyHandle(value: unknown): value is KeyHandle {
   return typeof value === 'object' && value !== null && handles.has(value);
 }
+type Use = CustodyRequest & Readonly<{operation: SigningOperation}>;
+function signingOperation(value: unknown): value is SigningOperation {
+  return value === 'raw' || value === 'http' || value === 'jws';
+}
+/** Read the caller's options once. An omitted purpose is null and an omitted operation is raw. */
+function readUse(options: unknown, keys: readonly (keyof CustodyRequest)[]): Result<Use> {
+  const snapshot = snapshotOptions(options, keys);
+  if (!snapshot.ok) return err(custodyError('invalid_options'));
+  const a = snapshot.value, limit = snapshotLimit(a);
+  const issuedFor: unknown = Object.hasOwn(a, 'issuedFor') ? a.issuedFor : null;
+  const operation: unknown = Object.hasOwn(a, 'operation') ? a.operation : 'raw';
+  const declaredDigest = copySalt(a.declaredDigest);
+  if (!limit.ok || !validPurpose(issuedFor) || !signingOperation(operation) ||
+    Object.hasOwn(a, 'declaredDigest') && !declaredDigest) return err(custodyError('invalid_options'));
+  return ok(Object.freeze({maxBytes: limit.value, issuedFor, operation, ...(declaredDigest ? {declaredDigest} : {})}));
+}
+/** The caller's bound applied to the input already; the custodian gets the library's ceiling. */
+function custodianRequest(use: CustodyRequest): CustodyRequest {
+  return Object.freeze({...use, maxBytes: CRYPTO_MAX_BYTES_CEILING});
+}
+/** Custodian code is not type checked here, so only the exact success discriminant passes. */
+function answer(result: unknown): Result<unknown> {
+  if (!result || typeof result !== 'object') return err(custodyError('custodian_failure'));
+  const {ok: succeeded, value, error} = result as Readonly<Record<'ok' | 'value' | 'error', unknown>>;
+  if (succeeded === true) return ok(value);
+  return err(custodyError(isRequestSealError(error) && (error.kind === 'custody' || error.kind === 'crypto') ? error.reason : 'custodian_failure'));
+}
+const validSignature = (v: unknown): v is Uint8Array<ArrayBuffer> =>
+  boundedBinary(v, CUSTODY_SIGNATURE_MAX_BYTES) && binaryByteLength(v) > 0;
+/** What a custodian stated about its key. `stated` is false when it offers neither query. */
+type Held = Readonly<{publicKey: PublicKey | null; stated: boolean}>;
+type Construction = Readonly<{issuedFor: string | null; holder: boolean; gated: boolean}>;
+let heldAssignment!: (handle: KeyHandle, context: Context) => Promise<Result<Held>>;
+let heldSign!: (handle: KeyHandle, bytes: Uint8Array<ArrayBuffer>, context: Context, request: CustodyRequest) => Promise<Result<Uint8Array<ArrayBuffer>>>;
+let heldVerify!: (handle: KeyHandle, algorithm: unknown, signature: unknown, data: unknown, context: Context, options: unknown) => Promise<Result<PublicKey>>;
+let bindingOffered!: (handle: KeyHandle) => boolean;
 class ManagedHandle implements KeyHandle {
   readonly algorithm: CustodyAlgorithm;
-  readonly capabilities: readonly ('sign' | 'verify' | 'unwrap')[];
+  readonly capabilities: readonly KeyCapability[];
+  readonly issuedFor: string | null;
+  readonly operationFamily: OperationFamily;
   #port: Custodian | undefined;
   #spec: Spec;
+  #holder: boolean;
+  #gated: boolean;
+  static {
+    heldAssignment = (handle, context) => {
+      const own = handle as ManagedHandle;
+      return own.#invoke(context, (p, c) => own.#assignment(p, c), (v): v is Held => v !== undefined, 'custodian_failure');
+    };
+    heldSign = (handle, bytes, context, request) => (handle as ManagedHandle).#signBytes(bytes, context, request);
+    heldVerify = (handle, algorithm, signature, data, context, options) =>
+      (handle as ManagedHandle).#verifyExact(algorithm, signature, data, context, options);
+    bindingOffered = handle => (handle as ManagedHandle).#port?.binding !== undefined;
+  }
   constructor(
     t: object,
     spec: Spec,
     port: Custodian,
     capabilities: KeyHandle['capabilities'],
+    {issuedFor, holder, gated}: Construction,
   ) {
     if (t !== token) throw new TypeError('Invalid handle construction');
     this.algorithm = selection(spec);
     this.capabilities = Object.freeze([...capabilities]);
+    this.issuedFor = issuedFor;
+    this.operationFamily = familyOf(spec);
     this.#spec = spec;
     this.#port = port;
+    this.#holder = holder;
+    this.#gated = gated;
     handles.add(this);
     Object.freeze(this);
   }
+  /** Why no further step may start, if the handle was released or its deadline passed. */
+  #ended(c: Context): 'key_not_found' | 'deadline_exceeded' | undefined {
+    return !this.#port ? 'key_not_found' : remainingMs(c) <= 0 ? 'deadline_exceeded' : undefined;
+  }
   async #invoke<T>(
-    op: 'sign' | 'verify' | 'unwrap' | 'publicKey' | 'identity' | 'saltedIdentity',
     context: Context | undefined,
-    work: (port: Custodian, c: Context) => Promise<Result<T>>,
+    work: (port: Custodian, c: Context) => Promise<Result<unknown>>,
     valid: (v: unknown) => v is T,
+    malformed: Reason<'custody'>,
   ): Promise<Result<T>> {
     if (!this.#port) return err(custodyError('key_not_found'));
-    if (
-      ['sign', 'verify', 'unwrap'].includes(op) &&
-      !this.capabilities.includes(op as 'sign' | 'verify' | 'unwrap')
-    )
-      return err(custodyError('unsupported_operation'));
     const c =
       context === undefined
         ? withDeadline()
@@ -115,34 +232,55 @@ class ManagedHandle implements KeyHandle {
           : err(custodyError('invalid_options'));
     if (!c.ok) return c;
     const port = this.#port;
-    return run(c.value, async () => {
+    return run<T>(c.value, async () => {
       const result = await work(port, c.value);
-      if (!this.#port || remainingMs(c.value) <= 0) {
+      const ended = this.#ended(c.value);
+      if (ended) {
         if (result.ok && result.value instanceof Uint8Array)
           result.value.fill(0);
         if (result.ok && isUnwrappedKey(result.value))
           await result.value.release();
-        return err(
-          custodyError(this.#port ? 'deadline_exceeded' : 'key_not_found'),
-        );
+        return err(custodyError(ended));
       }
-      if (!result || typeof result !== 'object')
-        return err(custodyError('custodian_failure'));
-      // Custodian code is not type checked here, so only the exact success discriminant passes.
-      if (result.ok !== true) {
-        if (!isRequestSealError(result.error))
-          return err(custodyError('custodian_failure'));
-        if (result.error.kind === 'custody' || result.error.kind === 'crypto')
-          return err(custodyError(result.error.reason));
-        return err(custodyError('custodian_failure'));
-      }
-      if (!valid(result.value)) return err(custodyError(op === 'sign' ? 'invalid_signing_output' : 'custodian_failure'));
-      return ok(
-        result.value instanceof Uint8Array
-          ? new Uint8Array(result.value)
-          : result.value,
-      ) as Result<T>;
+      const checked = answer(result);
+      if (!checked.ok) return checked;
+      const value: unknown = checked.value;
+      if (!valid(value)) return err(custodyError(malformed));
+      return ok((value instanceof Uint8Array ? new Uint8Array(value) : value) as T);
     });
+  }
+  /** Read the retained assignment and compare it with this handle. */
+  async #assignment(port: Custodian, c: Context): Promise<Result<Held>> {
+    const {binding, signingAssignment} = port;
+    if (!binding && !signingAssignment)
+      return this.issuedFor === null ? ok({publicKey: null, stated: false}) : err(custodyError('unsupported_operation'));
+    const stated = answer(await (binding ? binding(c) : signingAssignment!(c)));
+    if (!stated.ok) return stated;
+    const members = binding ? ['algorithm', 'issuedFor', 'publicKey'] as const : ['algorithm', 'issuedFor'] as const;
+    const r = snapshotData<'algorithm' | 'issuedFor' | 'publicKey'>(stated.value, members);
+    if (!r.ok || Object.keys(r.value).length !== members.length) return err(custodyError('custodian_failure'));
+    const spec = resolveAlgorithm(r.value.algorithm, true), purpose = r.value.issuedFor;
+    const publicKey = binding ? r.value.publicKey : null;
+    if (!spec.ok || !validPurpose(purpose) || publicKey !== null && !isPublicKey(publicKey)) return err(custodyError('custodian_failure'));
+    if (spec.value.id !== this.#spec.id || purpose !== this.issuedFor) return err(custodyError('key_mismatch'));
+    return ok({publicKey, stated: true});
+  }
+  /** Check a caller's custodian before it uses the key. Built-in custodians check their own state in that call. */
+  async #refusal(port: Custodian, c: Context, request: CustodyRequest, bytes?: Uint8Array): Promise<Result<true>> {
+    if (this.#holder) return ok(true);
+    if (bytes && !await digestMatches(bytes, request)) return err(custodyError('digest_mismatch'));
+    const before = this.#ended(c);
+    if (before) return err(custodyError(before));
+    const held = await this.#assignment(port, c);
+    if (!held.ok) return held;
+    const after = this.#ended(c);
+    return after ? err(custodyError(after)) : ok(true);
+  }
+  /** The requested purpose, then the protocol, then the capability. */
+  #refusedUse(capability: 'sign' | 'verify', use: CustodyRequest): Reason<'custody'> | undefined {
+    if (use.issuedFor !== this.issuedFor) return 'issued_for_mismatch';
+    if (this.issuedFor !== null && use.operation !== this.operationFamily) return 'unsupported_operation';
+    return this.capabilities.includes(capability) ? undefined : 'unsupported_operation';
   }
   #matches(algorithm: unknown): boolean {
     const resolved = resolveAlgorithm(algorithm, true);
@@ -154,18 +292,17 @@ class ManagedHandle implements KeyHandle {
     context: Context,
     options: unknown = {},
   ): Promise<Result<Uint8Array<ArrayBuffer>>> {
-    // Byte options precede every handle touch, so a hostile receiver with bad
+    // Options precede every handle touch, so a hostile receiver with bad
     // options still reports invalid_options; the span covers the whole call.
-    const early = byteLimit(options);
+    const early = readUse(options, ['maxBytes', 'issuedFor', 'operation', 'declaredDigest']);
     const start = monotonicMs();
     if (!early.ok) {
-      const error = custodyError('invalid_options');
-      emit("custodySign", monotonicMs() - start, "error", error);
-      return err(error);
+      emit("custodySign", monotonicMs() - start, "error", early.error);
+      return early;
     }
     return span("custodySign", () => {
       try {
-        return this == null ? Promise.resolve(err(custodyError('invalid_data'))) : this.#signSpanned(algorithm, data, context, early);
+        return this == null ? Promise.resolve(err(custodyError('invalid_data'))) : this.#signSpanned(algorithm, data, context, early.value);
       } catch {
         // An unbranded receiver cannot reach the private path; the failure
         // stays a bounded custody error, never an escaping TypeError.
@@ -177,34 +314,52 @@ class ManagedHandle implements KeyHandle {
     algorithm: unknown,
     data: unknown,
     context: Context,
-    maximum: ReturnType<typeof byteLimit>,
+    use: Use,
   ): Promise<Result<Uint8Array<ArrayBuffer>>> {
-    // Options were read once and validated by the public wrapper.
-    if (!maximum.ok) return err(custodyError('invalid_options'));
     try {
       if (!this.#port) return err(custodyError('key_not_found'));
       if (!isContext(context)) return err(custodyError('invalid_options'));
       if (!this.#matches(algorithm)) return err(custodyError('key_mismatch'));
-      if (!this.capabilities.includes('sign')) return err(custodyError('unsupported_operation'));
-      const bytes = dataBytes(data, maximum.value);
+      const refused = this.#refusedUse('sign', use);
+      if (refused) return err(custodyError(refused));
+      const bytes = dataBytes(data, use.maxBytes);
       if (!bytes.ok) return err(custodyError('invalid_data'));
-      return this.#invoke(
-        'sign',
-        context,
-        async (p, c) => {
-          try {
-            return await p.sign(this.algorithm, bytes.value, c, {maxBytes: CRYPTO_MAX_BYTES_CEILING});
-          } finally {
-            bytes.value.fill(0);
-          }
-        },
-        (v): v is Uint8Array<ArrayBuffer> =>
-          boundedBinary(v, CUSTODY_SIGNATURE_MAX_BYTES) &&
-          binaryByteLength(v) > 0,
-      );
+      return this.#signBytes(bytes.value, context, custodianRequest(use));
     } catch {
       return err(custodyError('invalid_data'));
     }
+  }
+  /** Sign owned bytes, then clear them. */
+  #signBytes(bytes: Uint8Array<ArrayBuffer>, context: Context, request: CustodyRequest): Promise<Result<Uint8Array<ArrayBuffer>>> {
+    return this.#invoke(context, async (p, c) => {
+      try {
+        const permitted = await this.#refusal(p, c, request, bytes);
+        return permitted.ok ? await p.sign(this.algorithm, bytes, c, request) : permitted;
+      } finally {
+        bytes.fill(0);
+      }
+    }, validSignature, 'invalid_signing_output');
+  }
+  /** Check a verification call and copy its inputs. */
+  #verification(algorithm: unknown, signature: unknown, data: unknown, context: Context, use: Use): Result<Readonly<{signature: Uint8Array<ArrayBuffer>; data: Uint8Array<ArrayBuffer>}>> {
+    if (!this.#port) return err(custodyError('key_not_found'));
+    if (!isContext(context)) return err(custodyError('invalid_options'));
+    if (!this.#matches(algorithm)) return err(custodyError('key_mismatch'));
+    const refused = this.#refusedUse('verify', use);
+    if (refused) return err(custodyError(refused));
+    const bytes = dataBytes(data, use.maxBytes);
+    if (!bytes.ok) return err(custodyError('invalid_data'));
+    if (!(signature instanceof Uint8Array))
+      return err(custodyError('invalid_signature'));
+    if (!boundedBinary(signature, CUSTODY_SIGNATURE_MAX_BYTES))
+      return err(custodyError('limit'));
+    return ok({signature: new Uint8Array(signature), data: bytes.value});
+  }
+  /** Ask the custodian for its verdict. Wrong is `invalid_signature`. */
+  async #verdict(port: Custodian, signature: Uint8Array<ArrayBuffer>, data: Uint8Array<ArrayBuffer>, c: Context, request: CustodyRequest): Promise<Result<true>> {
+    const verdict = answer(await port.verify(this.algorithm, signature, data, c, request));
+    if (!verdict.ok) return verdict;
+    return verdict.value === true ? ok(true) : err(custodyError(verdict.value === false ? 'invalid_signature' : 'custodian_failure'));
   }
   async verify(
     algorithm: unknown,
@@ -213,55 +368,156 @@ class ManagedHandle implements KeyHandle {
     context: Context,
     options: unknown = {},
   ): Promise<Result<true>> {
-    const maximum = byteLimit(options);
-    if (!maximum.ok) return err(custodyError('invalid_options'));
+    const use = readUse(options, ['maxBytes', 'issuedFor', 'operation']);
+    if (!use.ok) return use;
     try {
-      if (!this.#port) return err(custodyError('key_not_found'));
-      if (!isContext(context)) return err(custodyError('invalid_options'));
-      if (!this.#matches(algorithm)) return err(custodyError('key_mismatch'));
-      if (!this.capabilities.includes('verify')) return err(custodyError('unsupported_operation'));
-      const bytes = dataBytes(data, maximum.value);
-      if (!bytes.ok) return err(custodyError('invalid_data'));
-      if (!(signature instanceof Uint8Array))
-        return err(custodyError('invalid_signature'));
-      if (!boundedBinary(signature, CUSTODY_SIGNATURE_MAX_BYTES))
-        return err(custodyError('limit'));
-      const copied = new Uint8Array(signature);
+      const input = this.#verification(algorithm, signature, data, context, use.value);
+      if (!input.ok) return input;
+      const owned = input.value, request = custodianRequest(use.value);
       return this.#invoke(
-        'verify',
         context,
         async (p, c) => {
           try {
-            const r = await p.verify(this.algorithm, copied, bytes.value, c, {maxBytes: CRYPTO_MAX_BYTES_CEILING});
-            return r?.ok === true && r.value === false
-              ? err(custodyError('invalid_signature'))
-              : r as Result<true>;
+            const permitted = await this.#refusal(p, c, request);
+            return permitted.ok ? await this.#verdict(p, owned.signature, owned.data, c, request) : permitted;
           } finally {
-            copied.fill(0);
-            bytes.value.fill(0);
+            owned.signature.fill(0);
+            owned.data.fill(0);
           }
         },
         (v): v is true => v === true,
+        'custodian_failure',
       );
     } catch {
       return err(custodyError('invalid_signature'));
     }
   }
+  /**
+   * Verify in custody and with the exact public key, and return that key. A custodian that
+   * states its assignment must give the key in the same answer. Any other one is asked once.
+   */
+  async #verifyExact(algorithm: unknown, signature: unknown, data: unknown, context: Context, options: unknown): Promise<Result<PublicKey>> {
+    const use = readUse(options, ['maxBytes', 'issuedFor', 'operation']);
+    if (!use.ok) return use;
+    const input = this.#verification(algorithm, signature, data, context, use.value);
+    if (!input.ok) return input;
+    const owned = input.value, request = custodianRequest(use.value);
+    return this.#invoke(context, async (p, c) => {
+      try {
+        // A built-in custodian never changes its key, and checks its assignment when it verifies.
+        const held = this.#holder ? ok<Held>({publicKey: null, stated: false}) : await this.#assignment(p, c);
+        if (!held.ok) return held;
+        let ended = this.#ended(c);
+        if (ended) return err(custodyError(ended));
+        let key: unknown = held.value.publicKey;
+        if (!held.value.stated) {
+          const read = answer(await p.publicKey(c));
+          if (!read.ok) return read;
+          key = read.value;
+          ended = this.#ended(c);
+          if (ended) return err(custodyError(ended));
+        }
+        if (key === null) return err(custodyError('unsupported_operation'));
+        if (!isPublicKey(key)) return err(custodyError('custodian_failure'));
+        // The custodian gets its own copies: it cannot change what the public key checks.
+        const approved = await this.#verdict(p, new Uint8Array(owned.signature), new Uint8Array(owned.data), c, request);
+        if (!approved.ok) return approved;
+        ended = this.#ended(c);
+        if (ended) return err(custodyError(ended));
+        const proof = await verifyPublicKey(key, this.algorithm, owned.signature, owned.data, CRYPTO_MAX_BYTES_CEILING);
+        return proof.ok ? ok(key) : proof;
+      } finally {
+        owned.signature.fill(0);
+        owned.data.fill(0);
+      }
+    }, isPublicKey, 'custodian_failure');
+  }
+  async confirm(expected: unknown, context: Context, options: unknown = {}): Promise<Result<true>> {
+    const use = readUse(options, ['issuedFor']);
+    if (!use.ok) return use;
+    if (!this.#port) return err(custodyError('key_not_found'));
+    if (!isContext(context)) return err(custodyError('invalid_options'));
+    if (use.value.issuedFor !== this.issuedFor) return err(custodyError('issued_for_mismatch'));
+    if (this.#gated || !this.capabilities.includes('sign')) return err(custodyError('unsupported_operation'));
+    if (!isPublicKey(expected)) return err(custodyError('invalid_key'));
+    if (this.#spec.family === 'hmac') return err(custodyError('no_public_key'));
+    return this.#invoke(context, async (p, c) => {
+      const read = answer(await p.publicKey(c));
+      if (!read.ok) return read;
+      const held: unknown = read.value;
+      if (!isPublicKey(held)) return err(custodyError('custodian_failure'));
+      const wanted = await expected.thumbprint(), actual = await held.thumbprint();
+      if (!wanted.ok || !actual.ok) return err(custodyError('invalid_key'));
+      if (wanted.value !== actual.value) return err(custodyError('key_mismatch'));
+      // A custodian that states no assignment signs the challenge as ordinary raw input.
+      const operation = this.#holder || p.binding || p.signingAssignment ? 'confirm' : 'raw';
+      const request = custodianRequest({...use.value, operation});
+      const challenge = confirmationChallenge();
+      const permitted = await this.#refusal(p, c, request);
+      if (!permitted.ok) return permitted;
+      const before = this.#ended(c);
+      if (before) return err(custodyError(before));
+      const signed = answer(await p.sign(this.algorithm, new Uint8Array(challenge), c, request));
+      if (!signed.ok) return signed;
+      const signature: unknown = signed.value;
+      if (!validSignature(signature)) return err(custodyError('invalid_signing_output'));
+      const after = this.#ended(c);
+      if (after) return err(custodyError(after));
+      // A signing-only JWK cannot verify in ordinary use. This proof uses its components alone.
+      const proof = await unrestricted(held);
+      return proof.ok ? verifyPublicKey(proof.value, this.algorithm, signature, challenge) : proof;
+    }, (v): v is true => v === true, 'custodian_failure');
+  }
+  async binding(context?: Context): Promise<Result<KeyBinding>> {
+    return this.#invoke(context, async (p, c) => {
+      if (!p.binding) return err(custodyError('unsupported_operation'));
+      const held = await this.#assignment(p, c);
+      if (!held.ok) return held;
+      const thumbprint = held.value.publicKey ? await held.value.publicKey.thumbprint() : ok(null);
+      if (!thumbprint.ok) return thumbprint;
+      return ok(Object.freeze({
+        algorithm: this.algorithm, operationFamily: this.operationFamily, issuedFor: this.issuedFor, thumbprint: thumbprint.value,
+      }));
+    }, (v): v is KeyBinding => v !== undefined, 'custodian_failure');
+  }
+  async mac(label: unknown, fields: unknown, context: Context, options: unknown = {}): Promise<Result<Uint8Array<ArrayBuffer>>> {
+    const use = readUse(options, ['issuedFor']);
+    if (!use.ok) return use;
+    if (!this.#port) return err(custodyError('key_not_found'));
+    if (!isContext(context)) return err(custodyError('invalid_options'));
+    const compute = this.#port.mac;
+    if (!compute || !this.capabilities.includes('mac')) return err(custodyError('unsupported_operation'));
+    const name = macLabel(label);
+    if (!name) return err(custodyError('invalid_options'));
+    let owned: Uint8Array<ArrayBuffer>[] | undefined;
+    try {owned = copyFields(fields, MAC_MAX_BYTES);} catch {/* An unreadable list is refused below. */}
+    if (!owned) return err(custodyError('invalid_data'));
+    if (use.value.issuedFor !== this.issuedFor) return err(custodyError('issued_for_mismatch'));
+    const copies = Object.freeze(owned), request = Object.freeze({...use.value, maxBytes: MAC_MAX_BYTES});
+    return this.#invoke(context, async (p, c) => {
+      try {
+        const permitted = await this.#refusal(p, c, request);
+        return permitted.ok ? await compute(decodeUtf8(name), copies, c, request) : permitted;
+      } finally {
+        for (const field of copies) field.fill(0);
+      }
+    }, (v): v is Uint8Array<ArrayBuffer> => boundedBinary(v, TAG_BYTES) && binaryByteLength(v) === TAG_BYTES, 'custodian_failure');
+  }
   async publicKey(context?: Context): Promise<Result<PublicKey>> {
     return this.#invoke(
-      'publicKey',
       context,
       (p, c) => p.publicKey(c),
       isPublicKey,
+      'custodian_failure',
     );
   }
   async identity(context?: Context): Promise<Result<KeyIdentity>> {
     return this.#invoke(
-      'identity',
       context,
       (p, c) => p.identity(c),
       // A salted tag answers only the operation that names its salt.
       (v): v is KeyIdentity => isKeyIdentity(v) && identitySalt(v) === undefined,
+      'custodian_failure',
     );
   }
   async saltedIdentity(salt: unknown, context?: Context): Promise<Result<KeyIdentity>> {
@@ -269,13 +525,14 @@ class ManagedHandle implements KeyHandle {
     if (!owned || (context !== undefined && !isContext(context)))
       return err(custodyError('invalid_options'));
     if (!this.#port) return err(custodyError('key_not_found'));
+    if (this.capabilities.includes('mac')) return err(custodyError('unsupported_operation'));
     const operation = this.#port.saltedIdentity;
     if (!operation) return KeyIdentity.unknown();
     return this.#invoke(
-      'saltedIdentity',
       context,
       (_p, c) => operation(new Uint8Array(owned), c),
       (v): v is KeyIdentity => isKeyIdentity(v) && v.kind === 'symmetric' && saltedBy(v, owned),
+      'custodian_failure',
     );
   }
   async unwrap(
@@ -304,7 +561,6 @@ class ManagedHandle implements KeyHandle {
         return err(custodyError('invalid_data'));
       const copied = new Uint8Array(wrappedKey);
       return this.#invoke(
-        'unwrap',
         context,
         async (p, c) => {
           try {
@@ -314,6 +570,7 @@ class ManagedHandle implements KeyHandle {
           }
         },
         isUnwrappedKey,
+        'custodian_failure',
       );
     } catch {
       return err(custodyError('invalid_data'));
@@ -350,63 +607,103 @@ class ManagedHandle implements KeyHandle {
     return denoInspection(render, this.toJSON());
   }
 }
-/** Wrap trusted custodian code under deadline, result validation, and fault containment. */
-export function createKeyHandle(
+/** The custodian behind an existing handle. Its own checks stay in force. */
+function handleCustodian(inner: KeyHandle): Custodian {
+  const query = async <T>(c: Context, view: (held: Held) => T): Promise<Result<T>> => {
+    const held = await heldAssignment(inner, c);
+    return held.ok ? ok(view(held.value)) : held;
+  };
+  const assignment = {algorithm: inner.algorithm, issuedFor: inner.issuedFor};
+  return {
+    // Only the library asks for a confirmation signature, so the public method has no such operation.
+    sign: (algorithm, data, c, request) => request.operation === 'confirm'
+      ? heldSign(inner, data, c, request) : inner.sign(algorithm, data, c, request),
+    verify: (algorithm, signature, data, c, {maxBytes, issuedFor, operation}) =>
+      inner.verify(algorithm, signature, data, c, {maxBytes, issuedFor, operation}),
+    mac: (label, fields, c, {issuedFor}) => inner.mac(label, fields, c, {issuedFor}),
+    publicKey: c => inner.publicKey(c),
+    identity: c => inner.identity(c),
+    saltedIdentity: (salt, c) => inner.saltedIdentity(salt, c),
+    unwrap: (algorithm, wrapped, c, options) => inner.unwrap(algorithm, wrapped, c, options),
+    release: () => inner.release(),
+    signingAssignment: c => query(c, () => assignment),
+    ...(bindingOffered(inner) ? {binding: (c: Context) => query(c, ({publicKey}) => ({...assignment, publicKey}))} : {}),
+  };
+}
+const REQUIRED_METHODS = ['sign', 'verify', 'publicKey', 'identity', 'unwrap', 'release'] as const;
+const OPTIONAL_METHODS = ['saltedIdentity', 'mac', 'binding', 'signingAssignment'] as const;
+function construct(
   algorithm: unknown,
   port: Custodian,
+  capabilities: unknown,
+  construction: Construction,
+): Result<KeyHandle> {
+  const resolved = resolveAlgorithm(algorithm, true);
+  if (!resolved.ok) return err(custodyError('unsupported_algorithm'));
+  const spec = resolved.value,
+    allowed: KeyHandle['capabilities'] = spec.unwrap
+      ? ['unwrap']
+      : spec.family === 'hmac' ? ['sign', 'verify', 'mac'] : ['sign', 'verify'];
+  const input = capabilities ?? (spec.unwrap ? ['unwrap'] : ['sign', 'verify']);
+  if (!Array.isArray(input)) return err(custodyError('invalid_handle'));
+  const length = input.length;
+  if (!Number.isInteger(length) || length < 1 || length > allowed.length)
+    return err(custodyError('invalid_handle'));
+  const selected: KeyCapability[] = [];
+  for (let i = 0; i < length; i++) {
+    const capability: unknown = Object.hasOwn(input, i) ? input[i] : undefined;
+    const known = allowed.find(name => name === capability);
+    if (!known || selected.includes(known)) return err(custodyError('invalid_handle'));
+    selected.push(known);
+  }
+  const captured = Object.create(null) as Custodian;
+  for (const name of REQUIRED_METHODS) {
+    const method: unknown = port[name];
+    if (typeof method !== 'function')
+      return err(custodyError('invalid_handle'));
+    Object.defineProperty(captured, name, {value: method.bind(port)});
+  }
+  for (const name of OPTIONAL_METHODS) {
+    const method: unknown = port[name];
+    if (method === undefined) continue;
+    if (typeof method !== 'function') return err(custodyError('invalid_handle'));
+    Object.defineProperty(captured, name, {value: method.bind(port)});
+  }
+  // A MAC-only key grants nothing else, so a tag can never pass as a signature.
+  if (selected.includes('mac') && (selected.length !== 1 || !captured.mac)) return err(custodyError('invalid_handle'));
+  if (construction.issuedFor !== null && (spec.unwrap || !captured.binding && !captured.signingAssignment))
+    return err(custodyError('invalid_handle'));
+  return ok(new ManagedHandle(token, spec, Object.freeze(captured), selected, construction));
+}
+/**
+ * Wrap trusted custodian code under deadline, result validation, and fault containment.
+ *
+ * @param algorithm - The key's exact algorithm.
+ * @param port - The custodian, or an existing handle.
+ * @param capabilities - The operations to grant. Omitted, a signing key grants `sign` and `verify`.
+ *   An HMAC custodian with a `mac` method can grant exactly `['mac']`.
+ * @param options - `{issuedFor}` assigns the key's purpose. It needs a custodian with `binding` or `signingAssignment`.
+ */
+export function createKeyHandle(
+  algorithm: unknown,
+  port: Custodian | KeyHandle,
   capabilities?: KeyHandle['capabilities'],
+  options: unknown = {},
 ): Result<KeyHandle> {
   try {
-    const resolved = resolveAlgorithm(algorithm, true);
-    if (!resolved.ok) return err(custodyError('unsupported_algorithm'));
-    const spec = resolved.value,
-      allowed: KeyHandle['capabilities'] = spec.unwrap
-        ? ['unwrap']
-        : ['sign', 'verify'];
-    const input = capabilities ?? allowed;
-    if (!Array.isArray(input)) return err(custodyError('invalid_handle'));
-    const length = input.length;
-    if (!Number.isInteger(length) || length < 1 || length > allowed.length)
-      return err(custodyError('invalid_handle'));
-    const snapshot = Object.create(null) as Record<number, KeyHandle['capabilities'][number]>;
-    for (let i = 0; i < length; i++) {
-      if (!Object.hasOwn(input, i)) return err(custodyError('invalid_handle'));
-      snapshot[i] = input[i]!;
-    }
-    const selected = Array.from({length}, (_, i) => snapshot[i]!);
-    if (
-      !Array.isArray(selected) ||
-      !selected.length ||
-      new Set(selected).size !== selected.length ||
-      selected.some((v) => !allowed.includes(v))
-    )
-      return err(custodyError('invalid_handle'));
-    const methods = [
-      'sign',
-      'verify',
-      'publicKey',
-      'identity',
-      'unwrap',
-      'release',
-    ] as const;
-    const captured = Object.create(null) as Custodian;
-    for (const name of methods) {
-      const method = port[name];
-      if (typeof method !== 'function')
-        return err(custodyError('invalid_handle'));
-      Object.defineProperty(captured, name, {value: method.bind(port)});
-    }
-    const salted = port.saltedIdentity;
-    if (salted !== undefined) {
-      if (typeof salted !== 'function') return err(custodyError('invalid_handle'));
-      Object.defineProperty(captured, 'saltedIdentity', {value: salted.bind(port)});
-    }
-    return ok(
-      new ManagedHandle(token, spec, Object.freeze(captured), selected),
-    );
+    const attrs = snapshotOptions(options, ['issuedFor']);
+    const issuedFor: unknown = attrs.ok && Object.hasOwn(attrs.value, 'issuedFor') ? attrs.value.issuedFor : null;
+    if (!attrs.ok || !validPurpose(issuedFor)) return err(custodyError('invalid_handle'));
+    return construct(algorithm, isKeyHandle(port) ? handleCustodian(port) : port, capabilities, {issuedFor, holder: false, gated: false});
   } catch {
     return err(custodyError('invalid_handle'));
   }
+}
+/** Wrap a built-in custodian, which checks each request against its own state in the call that uses the key. */
+export function createHolderHandle(
+  spec: Spec, port: Custodian, capabilities: KeyHandle['capabilities'], issuedFor: string | null, gated = false,
+): Result<KeyHandle> {
+  return construct(selection(spec), port, capabilities, {issuedFor, holder: true, gated});
 }
 
 Object.freeze(ManagedHandle.prototype);
@@ -422,3 +719,11 @@ export function verifyHandle(
 ): Promise<Result<true>> {
   return managedVerify(key, algorithm, signature, data, context, options);
 }
+/** Verify in custody and with the key's exact public half, and return that public key. */
+export const verifyExactKey = (...args: Parameters<typeof heldVerify>): Promise<Result<PublicKey>> => heldVerify(...args);
+/** The inner key of a signing approval: its assignment check and its signature without a second telemetry event. */
+export const innerKey = Object.freeze({
+  assignment: (handle: KeyHandle, context: Context): Promise<Result<Held>> => heldAssignment(handle, context),
+  sign: (...args: Parameters<typeof heldSign>): Promise<Result<Uint8Array<ArrayBuffer>>> => heldSign(...args),
+  offersBinding: (handle: KeyHandle): boolean => bindingOffered(handle),
+});

@@ -7,6 +7,7 @@ type Fixture = {entries: Entry[]; modules: {kind: string; retryable: {rules: Rec
 // Elixir 2.0.0 (77ba2b1): signature_base/error.ex, conformance/surfaces.ex
 // (framed_fingerprint), replay/error.ex, the replay sweep port in replay.ex, and
 // error.ex for the core reasons of library replay keys, trusted key purposes, salted key identities and quorums.
+// custody/error.ex and jose/error.ex supply the reasons for assigned keys, and custody/error.ex those of signing approval.
 // idempotency/error.ex and journal/error.ex supply two kinds that the baseline release does not have.
 const added = {
   idempotency: ['invalid_options', 'invalid_message', 'invalid_verification', 'method_not_covered', 'target_not_covered',
@@ -30,7 +31,13 @@ const supplement: Entry[] = [
       return {kind: 'core', layer, reason, rule_id: `core/${rule}`};
     }),
   ...Object.entries(added).flatMap(([kind, reasons]) => reasons.map(reason => ({kind, reason, rule_id: `${kind}/${reason}`}))),
+  {kind: 'core', layer: 'input', reason: 'issued_for_mismatch', rule_id: 'core/input.issued_for_mismatch'},
+  {kind: 'jose', layer: 'key', reason: 'issued_for_mismatch', rule_id: 'jose/key.issued_for_mismatch'},
+  ...['issued_for_mismatch', 'digest_mismatch', 'key_fingerprint_unknown', 'gate_malformed_base', 'gate_coverage', 'gate_window', 'gate_denied',
+    'gate_unavailable', 'gate_mismatch', 'gate_spent', 'gate_store_failed', 'gate_unrecorded']
+    .map(reason => ({kind: 'custody', reason, rule_id: `custody/${reason}`})),
 ];
+const retryableSupplement: ReadonlySet<string> = new Set(['custody/gate_unavailable']);
 
 /** Include the 2.0.0 reasons used by the TypeScript library. */
 export function parityData(fixture: Fixture) {
@@ -40,13 +47,14 @@ export function parityData(fixture: Fixture) {
       : [entry]);
   entries.push(...supplement);
   const nonretryable = {kind: 'constant', value: false};
-  const nonretryableRules = (kind: string) => Object.fromEntries(supplement.filter(e => e.kind === kind).map(e => [e.reason, nonretryable]));
+  const supplementRules = (kind: string) => Object.fromEntries(supplement.filter(e => e.kind === kind)
+    .map(e => [e.reason, {kind: 'constant', value: retryableSupplement.has(e.rule_id)}]));
   const retryable = Object.fromEntries(fixture.modules.map(({kind, retryable: {rules}}) => [
     kind,
-    kind === 'core' || kind === 'replay'
-      ? {...rules, store_indeterminate: nonretryable, ...nonretryableRules(kind)}
+    kind === 'core' || kind === 'replay' ? {...rules, store_indeterminate: nonretryable, ...supplementRules(kind)}
+      : kind === 'custody' || kind === 'jose' ? {...rules, ...supplementRules(kind)}
       : rules,
   ]));
-  for (const kind of Object.keys(added)) retryable[kind] = nonretryableRules(kind);
+  for (const kind of Object.keys(added)) retryable[kind] = supplementRules(kind);
   return {entries, retryable};
 }
