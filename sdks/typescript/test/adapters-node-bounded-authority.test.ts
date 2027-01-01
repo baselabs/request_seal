@@ -121,7 +121,8 @@ test("authority exchange over TLS uses the verified canonical origin and exact r
     const req = httpsRequest({
       hostname: "127.0.0.1", port: tls.port, method: message.method!, path: message.rawTarget!, agent: false,
       ca: new X509Certificate(tls.ca).toString(),
-      headers: [...wireFields(message), ...additional].flatMap(([name, field]) => [name, field]),
+      headers: [...wireFields(message), ...additional, ["Content-Length", String(message.body.bytes?.length ?? 0)]]
+        .flatMap(([name, field]) => [name, field]),
     }, res => { void receive(res, message).then(resolve, reject); });
     req.on("error", reject);
     req.end(message.body.bytes);

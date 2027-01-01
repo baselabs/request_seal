@@ -89,7 +89,8 @@ try {
     origin, version, keyid: "client", installation: installation + ".1", idempotencyKey: "decision-1", grant: null,
   }, clientSigner));
   const headers = signed.fields.flatMap(field => [field.name, Buffer.from(field.value).toString("latin1")]);
-  headers.push("Forwarded", "proto=https;host=authority.example.test");
+  headers.push("Host", "proxy.internal", "Forwarded", "proto=https;host=authority.example.test",
+    "Content-Length", String(signed.body.bytes?.length ?? 0));
   const incoming = await new Promise<IncomingMessage>((resolve, reject) => {
     const outgoing = request({
       hostname: "127.0.0.1", port: listener.port, method: signed.method!, path: signed.rawTarget!, headers, agent: false,

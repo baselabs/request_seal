@@ -4,7 +4,7 @@ import {
   AuthorityPolicy, AuthorityResponsePolicy, Custody, DenySet, Discovery, DiscoverySource, Idempotency, Message, Policy,
   Profile, PublicKey, Replay, ServicePolicy, createCache, createMemoryStore, isAuthorityPolicy, isAuthorityResponsePolicy,
   isServicePolicy, isVerification, ok, ruleId, serializeVerification, signAuthorityRequest, signAuthorityResponse,
-  signServiceRequest, verifyAuthorityRequest, verifyAuthorityResponse, verifyServiceRequest, withDeadline,
+  sign, signServiceRequest, verifyAuthorityRequest, verifyAuthorityResponse, verifyServiceRequest, withDeadline,
   type AuthorityResponseSpec, type BoundedAuthorityKeyResolver, type BoundedAuthorityReplayPolicy,
   type ClockReading, type KeyHandle, type Result,
   err,
@@ -139,13 +139,22 @@ test("ordered components and parameters are exact for each profile", async () =>
   await withKey(async (handle, key) => {
     const unsigned = await request(), read = value(await signAuthorityRequest(unsigned, authority, handle, signing));
     const management = value(await signServiceRequest(unsigned, spec, handle, signing));
+    const mutation = await request("POST", "{}", [["content-type", "application/json"]]);
+    const writing = { ...authority, idempotencyKey: "one" };
+    const managementMutation = value(await signServiceRequest(mutation, { ...spec, idempotencyKey: "one" }, handle, signing));
+    const authorityMutation = value(await signAuthorityRequest(mutation, writing, handle, signing));
+    const authorityGrant = value(await signAuthorityRequest(mutation,
+      { ...writing, grant: { grant: "a.b.c", proof: "d.e.f" } }, handle, signing));
     const reply = value(await signAuthorityResponse(await response(read), responseSpec, handle, { clock: signing.clock }));
     const servicePolicy = value(ServicePolicy.create(policyOptions(key)));
     const requestPolicy = value(AuthorityPolicy.create(policyOptions(key)));
     const responsePolicy = value(AuthorityResponsePolicy.create(responseOptions(key)));
     const cases = [
       [management, (m: Message) => verifyServiceRequest(m, servicePolicy)],
+      [managementMutation, (m: Message) => verifyServiceRequest(m, servicePolicy)],
       [read, (m: Message) => verifyAuthorityRequest(m, requestPolicy)],
+      [authorityMutation, (m: Message) => verifyAuthorityRequest(m, requestPolicy)],
+      [authorityGrant, (m: Message) => verifyAuthorityRequest(m, requestPolicy)],
       [reply, (m: Message) => verifyAuthorityResponse(m, responsePolicy)],
     ] as const;
     for (const [signed, verify] of cases) {
@@ -311,4 +320,136 @@ test("replay spends once, pending claims recheck once, and generic stamps keep b
     const competing = await Promise.all([verifyServiceRequest(signed, second), verifyServiceRequest(signed, second)]);
     assert.deepEqual(competing.map(result => result.ok ? "accepted" : result.error.reason).sort(), ["accepted", "replayed"]);
   });
+});
+
+test("decision response variants validate provenance and optional fields before cryptography", async () => {
+  await withKey(async (handle, key) => {
+    const sent = value(await signAuthorityRequest(await request(), authority, handle, signing));
+    const unsigned = await response(sent);
+    const policy = value(AuthorityResponsePolicy.create(responseOptions(key)));
+    const opts = { clock: signing.clock };
+    for (const location of [null, "/api/operations/ab_.~-09"]) {
+      for (const retryAfter of [null, 9_999_999_999]) {
+        const signed = value(await signAuthorityResponse(unsigned, { ...responseSpec, location, retryAfter }, handle, opts));
+        const verified = value(await verifyAuthorityResponse(signed, policy));
+        const covered = verified.signature.covered.map(([name]) => name);
+        assert.equal(covered.includes("location"), location !== null);
+        assert.equal(covered.includes("retry-after"), retryAfter !== null);
+        for (const [name, wire] of [["location", "/api/operations/a"], ["retry-after", "1"]] as const) {
+          const changed = covered.includes(name)
+            ? value(Message.create({ ...signed, fields: signed.fields.filter(f => f.name.toLowerCase() !== name) }))
+            : field(signed, name, wire);
+          refusal(await verifyAuthorityResponse(changed, policy), "core/profile.invalid_signature_params");
+        }
+      }
+    }
+
+    const id = "req_abcdefghijklmnopqrstuvwxyz";
+    const invalid = [
+      ["requestId", "request-id", id.toUpperCase()],
+      ["location", "location", "/api/operations/a/b"],
+      ["location", "location", "/api/operations/" + "a".repeat(2033)],
+    ] as const;
+    const signed = value(await signAuthorityResponse(unsigned, responseSpec, handle, opts));
+    for (const [property, name, wire] of invalid) {
+      const rule = name.replaceAll("-", "_");
+      refusal(await signAuthorityResponse(unsigned, { ...responseSpec, [property]: wire }, handle, opts), "core/profile.invalid_header", rule);
+      refusal(await verifyAuthorityResponse(field(signed, name, wire), policy), "core/profile.invalid_header", rule);
+    }
+    for (const wire of ["1.5", "-1", "01", "Wed, 21 Oct 2015 07:28:00 GMT", "10000000000"])
+      refusal(await verifyAuthorityResponse(field(signed, "retry-after", wire), policy), "core/profile.invalid_header", "retry_after");
+
+    const name = "bounded-authority-provenance";
+    const canonical = header(signed, name);
+    const [first, second, ...rest] = canonical.split(", ");
+    for (const wire of [canonical.replace(", ", ",  "), [second, first, ...rest].join(", "),
+      canonical + ', source="extra"', canonical.replace('operation="decisions.create"', "operation=decisions.create")])
+      refusal(await verifyAuthorityResponse(field(signed, name, wire), policy), "core/profile.invalid_header", "bounded_authority_provenance");
+    for (const [member, value] of [["operation", "_create"], ["tenant", "not-a-uuid"], ["build", "A".repeat(40)],
+      ["contract", "v1.0.0"], ["consumerIdentity", "not-an-id"], ["consumerCredential", "not-an-id"]] as const)
+      refusal(await signAuthorityResponse(unsigned, { ...responseSpec,
+        provenance: { ...responseSpec.provenance, [member]: value } }, handle, opts),
+        "core/profile.invalid_header", "bounded_authority_provenance");
+
+    const undotted = value(await signAuthorityResponse(unsigned, { ...responseSpec,
+      provenance: { ...responseSpec.provenance, operation: "read" } }, handle, opts));
+    value(await verifyAuthorityResponse(undotted, policy));
+    const empty = value(await Message.response(202, [["content-type", "application/json"]], "", { request: sent }));
+    refusal(await signAuthorityResponse(empty, responseSpec, handle, opts), "core/profile.body_required");
+    refusal(await signAuthorityResponse(unsigned, responseSpec, handle, { clock: () => 9_999_999_999, lifetime: 1 }),
+      "core/freshness.invalid_clock");
+    refusal(await signAuthorityResponse(signed, responseSpec, handle, opts), "core/fields.label_in_use");
+  });
+});
+
+test("authority request mutations enforce exact headers, labels, versions and windows", async () => {
+  await withKey(async (handle, key) => {
+    const policy = value(AuthorityPolicy.create(policyOptions(key)));
+    const read = await request();
+    const post = await request("POST", "{}", [["content-type", "application/json"]]);
+    const mutation = { ...authority, idempotencyKey: "k".repeat(255) };
+    const signed = value(await signAuthorityRequest(post, mutation, handle, signing));
+    value(await verifyAuthorityRequest(signed, policy));
+    for (const idempotencyKey of ["k".repeat(256), " leading", "trailing ", "\t", "é"]) {
+      refusal(await signAuthorityRequest(post, { ...mutation, idempotencyKey }, handle, signing), "core/profile.invalid_idempotency_key");
+      refusal(await verifyAuthorityRequest(field(signed, "idempotency-key", idempotencyKey), policy), "core/profile.invalid_idempotency_key");
+    }
+    for (const [name, bytes] of [
+      ["bounded-authority-installation", uuid + ".01"], ["bounded-authority-version", "2026-11-26.01"],
+      ["content-digest", "sha-256=:nope:"],
+    ] as const) refusal(await verifyAuthorityRequest(field(signed, name, bytes), policy),
+      "core/profile.invalid_header", name.replaceAll("-", "_"));
+
+    const authorityGet = value(await signAuthorityRequest(read, authority, handle, { ...signing, lifetime: 300 }));
+    value(await verifyAuthorityRequest(authorityGet, policy));
+    const wrongTag = header(authorityGet, "signature-input").replace('tag="ba-authority"', 'tag="other"');
+    refusal(await verifyAuthorityRequest(field(authorityGet, "signature-input", wrongTag), policy), "core/profile.invalid_signature_params");
+    const wrongAlg = header(authorityGet, "signature-input").replace('alg="ed25519"', 'alg="other"');
+    refusal(await verifyAuthorityRequest(field(authorityGet, "signature-input", wrongAlg), policy), "core/profile.invalid_signature_params");
+    const proofTrailer = value(Message.create({ ...authorityGet,
+      trailers: [{ name: "ba-proof", section: "trailers", value: "a.b.c" }] }));
+    refusal(await verifyAuthorityRequest(proofTrailer, policy), "core/profile.invalid_header", "ba_proof");
+    refusal(await signAuthorityRequest(read, { ...authority, keyid: "key~1" }, handle, signing), "core/profile.invalid_keyid");
+    refusal(await signAuthorityRequest(read, authority, handle, { ...signing, nonce: "invalid nonce" }), "core/profile.invalid_nonce");
+    refusal(await signAuthorityRequest(read, authority, handle, { ...signing, clock: () => 9_999_999_941 }), "core/freshness.invalid_clock");
+    refusal(await signAuthorityRequest(await request("PUT"), authority, handle, signing), "core/profile.method_not_permitted");
+    refusal(await signAuthorityRequest(await request("GET", "{}"), authority, handle, signing), "core/profile.body_not_empty");
+    const differentlySealed = value(await sign(read, { label: "other", signatureInput: '("@method")', algorithm: "ed25519" }, handle));
+    refusal(await signAuthorityRequest(differentlySealed, authority, handle, signing), "core/profile.unexpected_label");
+
+    const published = value(await PublicKey.import({
+      kty: "OKP", crv: "Ed25519", x: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+    }));
+    const keyResolver = () => ok({ key: published, principal: "fixture" });
+    refusal(await verifyAuthorityRequest(authorityGet, value(AuthorityPolicy.create({ ...policyOptions(key), keyResolver }))),
+      "core/profile.test_key_rejected");
+    refusal(await verifyAuthorityRequest(authorityGet, value(AuthorityPolicy.create({ ...policyOptions(key), keyResolver, testKeys: "allow" }))),
+      "core/crypto.invalid_signature");
+    const responsePolicy = value(AuthorityResponsePolicy.create({ ...responseOptions(key), keyResolver }));
+    const responseSigned = value(await signAuthorityResponse(await response(authorityGet), responseSpec, handle, { clock: signing.clock }));
+    refusal(await verifyAuthorityResponse(responseSigned, responsePolicy), "core/profile.test_key_rejected");
+  });
+});
+
+test("credential scope crosses key rotation while key scope distinguishes the two keys", async () => {
+  await withKey(async (first, firstKey) => withKey(async (second, secondKey) => {
+    const unsigned = await request();
+    const a = value(await signServiceRequest(unsigned, { ...spec, keyid: "first" }, first, signing));
+    const b = value(await signServiceRequest(unsigned, { ...spec, keyid: "second" }, second, signing));
+    const resolver: BoundedAuthorityKeyResolver = ({ keyid }) => {
+      const key = keyid === "first" ? firstKey : keyid === "second" ? secondKey : null;
+      return ok(key && { key, principal: "operator", credentialId: "credential" });
+    };
+    for (const scope of ["principal", "credential", "key"] as const) {
+      const replay = { scope, identifier: "nonce" as const, spend: "caller" as const,
+        namespace: new TextEncoder().encode(scope), store: value(createMemoryStore({ maxEntries: 16 })), timeoutMs: 1000 };
+      const policy = value(ServicePolicy.create({ ...policyOptions(firstKey), keyResolver: resolver, replay }));
+      const first = value(await verifyServiceRequest(a, policy));
+      const second = value(await verifyServiceRequest(b, policy));
+      value(await Replay.spend(first.replay));
+      const spent = await Replay.spend(second.replay);
+      if (scope === "key") value(spent);
+      else refusal(spent, "core/replay.replayed");
+    }
+  }));
 });

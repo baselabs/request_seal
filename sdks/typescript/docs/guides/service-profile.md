@@ -62,7 +62,8 @@ try {
     [["content-type", "application/json"]], '{"role":"operator"}'));
   const signed = must(await signServiceRequest(message, { origin, keyid, idempotencyKey: "create-operator-1" }, signer));
   const headers = signed.fields.flatMap(field => [field.name, Buffer.from(field.value).toString("latin1")]);
-  headers.push("Forwarded", "proto=https;host=management.example.test");
+  headers.push("Host", "proxy.internal", "Forwarded", "proto=https;host=management.example.test",
+    "Content-Length", String(signed.body.bytes?.length ?? 0));
 
   const send = () => new Promise<number>((resolve, reject) => {
     const outgoing = request({
