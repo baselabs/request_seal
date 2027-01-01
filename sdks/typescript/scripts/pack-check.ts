@@ -57,12 +57,24 @@ async function main(): Promise<void> {
     }
     assert.equal(require('@request-seal/core/package.json').name, '@request-seal/core');
     for (const [name, entry] of [['node-http', 'captureRequest'], ['fetch', 'signRequest'], ['custody-ssh-agent', 'createSshAgent']]) assert.equal(typeof require(`@request-seal/core/${name}`)[entry!], 'function');
-    assert.equal(typeof require('@request-seal/core/node-http').verifyWebBotAuth, 'function');
+    const nodeHttp = require('@request-seal/core/node-http');
+    assert.equal(typeof nodeHttp.verifyWebBotAuth, 'function');
+    assert.equal(typeof nodeHttp.PathScope.create, 'function');
+    assert.equal(typeof nodeHttp.scopeRequest, 'function');
+    assert.equal(typeof nodeHttp.requestScope, 'function');
     const discovery = require('@request-seal/core/discovery-node');
     assert.equal(typeof discovery.Discovery.fetch, 'function');
     assert.equal(typeof discovery.Discovery.resolver.fromSnapshot, 'function');
     writeFileSync(join(scratch, 'consumer.mts'), `import { DiscoverySource } from '@request-seal/core/discovery-node';
-import { verifyWebBotAuth, verification, type VerifiedWebBotAuthRequest, type WebBotAuthVerification } from '@request-seal/core/node-http';
+import { ok } from '@request-seal/core';
+import { PathScope, requestScope, scopeRequest, type PathBinding, verifyWebBotAuth, verification, type VerifiedWebBotAuthRequest, type WebBotAuthVerification } from '@request-seal/core/node-http';
+async function bindTenant(req: unknown): Promise<PathBinding | null> {
+  const policy = PathScope.create({ template: '/tenants/:tenant', tenant: 'tenant', principalTenant: () => ok('acme') });
+  if (!policy.ok || !(await scopeRequest(req, policy.value)).ok) return null;
+  const binding = requestScope(req);
+  return binding.ok ? binding.value : null;
+}
+void bindTenant;
 async function verifyBot(req: unknown, policy: unknown): Promise<WebBotAuthVerification | null> {
   const result = await verifyWebBotAuth(req, policy);
   if (!result.ok) return null;

@@ -279,11 +279,9 @@ async function agree(
     const result = await run(child.value, async context => {
       const lookup = await policy.principalTenant(principal, context);
       const answer = snapshotData(lookup, ["ok", "value"]);
-      return answer.ok && answer.value.ok === true && answer.value.value === tenant
-        ? ok(true as const)
-        : refused("tenant_mismatch");
+      return ok(answer.ok && answer.value.ok === true && answer.value.value === tenant);
     });
-    if (result.ok) return result;
+    if (result.ok) return result.value ? ok(true) : refused("tenant_mismatch");
     return refused(result.error.reason === "deadline_exceeded" ? "tenant_lookup_timeout" : "tenant_mismatch");
   } finally {
     releaseContext(child.value);
@@ -337,7 +335,7 @@ function bind(
     if (hasHeader(latestHeaders, policy.refuseHeaders)) return refused("scope_in_header");
     if (latest.value !== query) return refused("invalid_query");
     if (bytes.length > 0 && bodyMediaType(message, latestHeaders) === undefined) return refused("body_uninspected");
-    return ok(viewed({ tenant, captures: Object.freeze(captures) }, () => ({})));
+    return ok(viewed({ tenant, captures: viewed(captures, () => ({})) }, () => ({})));
   });
 }
 

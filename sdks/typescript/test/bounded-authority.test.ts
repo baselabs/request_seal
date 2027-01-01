@@ -9,6 +9,7 @@ import {
   type ClockReading, type KeyHandle, type Result,
   err,
 } from "../src/index.ts";
+import { isBoundedAuthorityVerification } from "../src/bounded-authority/verification.ts";
 
 const origin = "https://authority.example.test";
 const uuid = "00000000-0000-4000-8000-000000000001";
@@ -294,6 +295,8 @@ test("replay spends once, pending claims recheck once, and generic stamps keep b
     const extension = value(await Profile.verifyLabel(signed, generic, label, input, signature,
       { name: ["baselabs", "service"], kind: "read" }));
     assert.equal(extension.principal, "unattributed");
+    assert.equal(isBoundedAuthorityVerification(verified), true);
+    assert.equal(isBoundedAuthorityVerification(extension), false);
     const binary = value(await Replay.key(signed, extension, { principal: "operator" }, "nonce", { namespace, encoding: "framed" }));
     assert.ok(expected.some((byte, index) => byte !== binary[index]));
 

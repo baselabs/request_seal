@@ -71,6 +71,10 @@ async function receive(res: IncomingMessage, request: Message): Promise<Message>
   return value(await Message.response(res.statusCode, rawFields(res.rawHeaders), await collect(res), { request }));
 }
 
+const wrongTenant = value(PathScope.create({
+  template: "/tenants/:tenant/decisions", tenant: "tenant", principalTenant: () => ok("other"),
+}));
+
 nativeTest("a grant of 65,536 bytes signs and verifies", async () => {
   const signer = value(await Custody.generate("ed25519"));
   try {
@@ -118,14 +122,17 @@ test("authority exchange over TLS uses the verified canonical origin and exact r
       res.end();
       return;
     }
-    if (req.headers["x-test"] === "management") {
+    const testCase = req.headers["x-test"];
+    if (testCase === "management" || testCase === "management-mismatch" || testCase === "management-rewrite") {
       const verified = value(await verifyRequest(req, service, { label: "ba-management" }));
       assert.equal(verified.message.authority, "authority.example.test");
       assert.deepEqual(verified.verification.principal, { kind: ["baselabs", "service_principal"], value: "sender" });
-      const scoped = await scopeRequest(req, pathScope);
-      assert.equal(value(scoped).tenant, "acme");
+      if (testCase === "management-rewrite") req.url = "/tenants/other/decisions?";
+      const scoped = await scopeRequest(req, testCase === "management-mismatch" ? wrongTenant : pathScope);
       assert.equal(requestScope(req), scoped);
-      res.statusCode = 204;
+      if (testCase === "management") assert.equal(value(scoped).tenant, "acme");
+      else failure(scoped, testCase === "management-rewrite" ? "path_rewritten" : "tenant_mismatch");
+      res.statusCode = scoped.ok ? 204 : 403;
       res.end();
       return;
     }
@@ -177,11 +184,14 @@ test("authority exchange over TLS uses the verified canonical origin and exact r
       assert.equal(response.status, 202, String(problem));
       value(await verifyAuthorityResponse(response, responsePolicy));
     }
-    const management = value(await signServiceRequest(
-      value(await Message.request("GET", origin + path, [], "")), { origin, keyid: "sender", idempotencyKey: null },
-      sender, { clock, nonce: "management" },
-    ));
-    assert.equal((await send(management, [["Host", "Authority.example.test:443"], ["X-Test", "management"]])).status, 204, String(problem));
+    for (const [testCase, status] of [["management", 204], ["management-mismatch", 403], ["management-rewrite", 403]] as const) {
+      const management = value(await signServiceRequest(
+        value(await Message.request("POST", origin + path, [["content-type", "application/json"]], '{"operation":"check"}')),
+        { origin, keyid: "sender", idempotencyKey: "one" }, sender, { clock, nonce: testCase },
+      ));
+      const response = await send(management, [["Host", "Authority.example.test:443"], ["X-Test", testCase]]);
+      assert.equal(response.status, status, String(problem));
+    }
   } finally {
     await tls.close();
     tls.tlsOptions.key.fill(0);

@@ -190,6 +190,7 @@ test("signed paths bind once and the accessor returns the current result", async
       assert.ok(Object.isFrozen(binding));
       assert.ok(Object.isFrozen(binding.captures));
       assert.doesNotMatch(JSON.stringify(binding) + inspect(binding), /tenant|acme|orders/);
+      assert.doesNotMatch(JSON.stringify(binding.captures) + inspect(binding.captures), /tenant|acme|orders/);
       const second = await scopeRequest(req, scope);
       const error = refusal(second, "already_scoped");
       assert.equal(requestScope(req), second);
@@ -203,7 +204,7 @@ test("signed paths bind once and the accessor returns the current result", async
       refusal(await scopeRequest(req, scope), "already_scoped");
     });
     await send({}, async req => {
-      refusal(await scopeRequest(req, scope, { context: {} }), "invalid_options");
+      refusal(await scopeRequest(req, scope, { context: {} } as never), "invalid_options");
     });
   });
 });
@@ -443,7 +444,7 @@ test("principal lookup requires exact agreement and a live child context", async
           principalTenant: (_principal, context) => { entered.resolve(context); return waiting.promise; },
         }));
         const pending = scopeRequest(req, scope, { context: caller });
-        const child = await entered.promise;
+        const child = await Promise.race([entered.promise, pending.then(result => assert.fail(JSON.stringify(result)))]);
         assert.notEqual(child, caller);
         if (limit === "caller") {
           assert.equal(child.deadline, caller.deadline);
@@ -474,7 +475,7 @@ test("a second scope call or a live rewrite prevents an in-flight lookup from bi
           principalTenant: () => { entered.resolve(); return waiting.promise; },
         }));
         const pending = scopeRequest(req, scope);
-        await entered.promise;
+        await Promise.race([entered.promise, pending.then(result => assert.fail(JSON.stringify(result)))]);
         unbound(req);
         if (change === "repeat") {
           const second = await scopeRequest(req, scope);

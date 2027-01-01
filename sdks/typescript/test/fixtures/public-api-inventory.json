@@ -425,7 +425,7 @@
     "captureRequest": "function captureRequest ( req : unknown , options ? : unknown ) : Promise < Result < Capture > > ;",
     "classify": "function classify ( result : unknown , options ? : unknown ) : 'answered' | 'refused' | 'unknown' ;",
     "requestScope": "function requestScope(req: unknown): Result<PathBinding>;",
-    "scopeRequest": "function scopeRequest(req: unknown, scope: unknown, options?: unknown): Promise<Result<PathBinding>>;",
+    "scopeRequest": "function scopeRequest(req: unknown, scope: PathScope, options?: Readonly<{ context?: Context; }>): Promise<Result<PathBinding>>;",
     "signResponse": "function signResponse ( res : unknown , input : unknown , signer : unknown , options ? : unknown ) : Promise < Result < HttpMessage > > ;",
     "signedRequest": "function signedRequest ( options : { readonly onSigned ? : ( message : HttpMessage , context : Context ) => Result < true > | Promise < Result < true > > ; readonly [ name : string ] : unknown ; } , input : unknown , signer : unknown , ctx ? : Context ) : Promise < Result < ClientResponse > > ;\nfunction signedRequest ( options : unknown , input : unknown , signer : unknown , ctx ? : Context ) : Promise < Result < ClientResponse > > ;",
     "verification": "function verification ( req : unknown ) : Result < Verification | WebBotAuthVerification > ;",

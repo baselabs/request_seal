@@ -42,7 +42,7 @@ import {
 } from "../../constants.ts";
 import * as S from "../support.ts";
 import { deepFreeze, snapshotOptions } from "../../brand.ts";
-import { bindPathScope, type PathBinding } from "./scope.ts";
+import { bindPathScope, type PathBinding, type PathScope } from "./scope.ts";
 export { PathScope, requestScope, type PathBinding, type PathScopeOptions } from "./scope.ts";
 type Request = IncomingMessage | Http2ServerRequest;
 /** Lossless incoming Node HTTP method, target, field, and transport facts. */
@@ -972,7 +972,9 @@ export function verification(
     : err(S.failure("node-http", "verify", "not_captured"));
 }
 /** Bind a captured and verified request to the tenant named in its signed path. */
-export function scopeRequest(req: unknown, scope: unknown, options: unknown = {}): Promise<Result<PathBinding>> {
+export function scopeRequest(
+  req: unknown, scope: PathScope, options: Readonly<{ context?: Context }> = {},
+): Promise<Result<PathBinding>> {
   if (!(req instanceof IncomingMessage || req instanceof Http2ServerRequest)) {
     return Promise.resolve(err(S.failure("node-http", "scope", "unverified")));
   }
