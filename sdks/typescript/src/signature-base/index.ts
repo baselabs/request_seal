@@ -72,12 +72,14 @@ function sf<T>(result: Result<T>, reason: Reason<'signature_base'>): T {
   if (!result.ok) fail(result.error.reason === 'limit' ? 'limit' : reason);
   return result.value;
 }
-const text = (b: Uint8Array) => {
+/** One UTF-16 unit for each byte, the inverse of byteString. */
+export const byteText = (b: Uint8Array): string => {
   const out: string[] = [];
   for (let i = 0; i < b.length; i += 8192)
     out.push(String.fromCharCode(...b.subarray(i, i + 8192)));
   return out.join('');
 };
+const text = byteText;
 // The shared TypedArray getter also works when Uint8Array allocations are instrumented.
 const typedArrayLength = Object.getOwnPropertyDescriptor(
   Object.getPrototypeOf(Uint16Array.prototype), 'length',

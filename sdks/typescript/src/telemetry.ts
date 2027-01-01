@@ -8,9 +8,12 @@ export type TelemetryEventName =
   | "webBotAuthVerify"
   | "replayClaim"
   | "custodySign"
-  | "replayPair";
+  | "replayPair"
+  | "idempotencyReserve"
+  | "idempotencyStore";
 /** What an event reports: the operation's outcome within a closed vocabulary. */
-export type TelemetryOutcome = "ok" | "error" | "claimed" | "already_claimed";
+export type TelemetryOutcome = "ok" | "error" | "claimed" | "already_claimed" |
+  "reserved" | "stored" | "in_progress" | "conflict" | "expired" | "not_reserved";
 /** One bounded, low-cardinality observation of a RequestSeal operation. */
 export type TelemetryEvent = Readonly<{
   outcome: TelemetryOutcome;
@@ -34,6 +37,8 @@ const names: readonly TelemetryEventName[] = Object.freeze([
   "replayClaim",
   "custodySign",
   "replayPair",
+  "idempotencyReserve",
+  "idempotencyStore",
 ]);
 const MAX_SUBSCRIBERS = 16;
 const handles = new WeakSet<object>();

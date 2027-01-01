@@ -19,7 +19,8 @@ export function signedLines(message: HttpMessage, input: InnerList, ids: readonl
   const parts = components(message, input, {fieldSchemas: schemas});
   return parts.ok ? operationLines(ids, parts.value.components) : null;
 }
-function namedInput(message: HttpMessage, label: string): InnerList | undefined {
+/** The Signature-Input member of one label when both signature fields name the same labels. */
+export function namedInput(message: HttpMessage, label: string): InnerList | undefined {
   try {
     const [inputs, signatures] = dictionaries(message, MAX_LABELS);
     return inputs.size === signatures.size && [...inputs.keys()].every(name => signatures.has(name)) ? inputs.get(label) : undefined;

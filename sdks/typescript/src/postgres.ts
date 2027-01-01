@@ -71,12 +71,12 @@ export function statements(query: Query): Statement {
     } catch (error) {return refused(queryFailure(error, context));}
   };
 }
-const HEX = /^(?:[0-9a-f]{2})*$/;
+const digit = (code: number) => code <= 57 ? code - 48 : code - 87;
 /** Bytes of an `encode(column, 'hex')` value. */
 export function hexBytes(value: string | null): Uint8Array<ArrayBuffer> | undefined {
-  if (value === null || !HEX.test(value)) return undefined;
+  if (value === null || value.length % 2 !== 0 || !/^[0-9a-f]*$/.test(value)) return undefined;
   const bytes = new Uint8Array(value.length / 2);
-  for (let at = 0; at < bytes.length; at++) bytes[at] = Number.parseInt(value.slice(at * 2, at * 2 + 2), 16);
+  for (let at = 0; at < bytes.length; at++) bytes[at] = digit(value.charCodeAt(at * 2)) * 16 + digit(value.charCodeAt(at * 2 + 1));
   return bytes;
 }
 /** A PostgreSQL bigint sent as text, when JavaScript holds it exactly. */

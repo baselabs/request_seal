@@ -46,7 +46,7 @@ export function operationComponents(ids: readonly unknown[]): ids is readonly st
 }
 
 /** Reads length-prefixed fields; undefined marks a missing, oversized or truncated field. */
-class Reader {
+export class Reader {
   readonly #bytes: Uint8Array;
   #at: number;
   constructor(bytes: Uint8Array, at = 0) {this.#bytes = bytes; this.#at = at;}

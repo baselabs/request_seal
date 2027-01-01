@@ -12,6 +12,25 @@ export function inspection(view: () => unknown): PropertyDescriptorMap {
 export function denoInspection(render: unknown, view: unknown): unknown {
   return typeof render === 'function' ? (render as (value: unknown) => string)(view) : view;
 }
+/** Freeze an owned object. Its JSON and inspection show only `view()`. */
+export function viewed<T extends object>(value: T, view: () => unknown): T {
+  Object.defineProperties(value, {toJSON: {value: view}, ...inspection(view)});
+  return Object.freeze(value);
+}
+/** Copy an array of at most `max` own data elements. Holes and accessors refuse. */
+export function snapshotList(input: unknown, max: number): readonly unknown[] | undefined {
+  try {
+    if (!Array.isArray(input)) return undefined;
+    const count: number = input.length, items: unknown[] = [];
+    if (count > max) return undefined;
+    for (let i = 0; i < count; i++) {
+      const element = Object.getOwnPropertyDescriptor(input, i);
+      if (!element || !Object.hasOwn(element, 'value')) return undefined;
+      items.push(element.value);
+    }
+    return Object.freeze(items);
+  } catch { return undefined; }
+}
 /** Snapshot plain data, then freeze the owned structures. Uint8Array copies remain mutable:
  * JavaScript cannot freeze nonempty typed arrays; caller buffers are never retained.
  * Accessors and other object types reject without being invoked or frozen.
