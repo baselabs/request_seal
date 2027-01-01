@@ -316,6 +316,9 @@ async function checkPublic(
   base: Uint8Array<ArrayBuffer>,
   deny: DenySet | null,
 ): Promise<void> {
+  // An X25519 key verifies nothing, so it is the wrong key before it is a refused one.
+  const jwk = key.jwk();
+  need(!jwk.ok || jwk.value.crv !== "X25519", "algorithm_mismatch", "key");
   const denial = await screened(deny, key);
   if (denial) fail(denial, "key");
   const checked = await verifyPublicKey(key, { jws: alg }, signature, base);

@@ -1,8 +1,7 @@
 import {concat, decodeKey, publicSpki} from '../custody/der.ts';
 import {snapshotJwk} from '../custody/jwk.ts';
-import {decodeBase64Url} from '../bytes.ts';
 import {KEY_IDENTITY_MAX_BYTES, PROFILE_MAX_ATOM_CODE_POINTS, PROFILE_MAX_VALUE_BYTES, SF_MAX_INTEGER, SIGNATURE_MAX_BYTES} from '../constants.ts';
-import {unsigned} from '../crypto/primitive.ts';
+import {onCurve} from '../crypto/curve.ts';
 import {boundedText, inner, signatureSchema} from '../signature-fields.ts';
 import {serialize, type InnerList} from '../structured-fields/index.ts';
 import {decodeUtf8, decodeUtf8Fatal, encodeUtf8} from '../runtime.ts';
@@ -112,25 +111,6 @@ function profileFrame(bytes: Uint8Array): boolean {
   const [packageName, kind, profileKind, revision] = fields as [Uint8Array, Uint8Array, Uint8Array, Uint8Array];
   const name = atom(packageName);
   return name !== null && !RESERVED_PACKAGES.has(name) && atom(kind) !== null && profileMember(profileKind) && profileMember(revision);
-}
-function mod(value: bigint, p: bigint): bigint {const r = value % p; return r < 0n ? r + p : r;}
-// SEC 1 Section 3.2.2.1: the point satisfies y^2 = x^3 - 3x + b on the curves of FIPS 186-4 Appendix D.1.2.
-const curves = Object.freeze({
-  'P-256': Object.freeze({
-    p: (1n << 256n) - (1n << 224n) + (1n << 192n) + (1n << 96n) - 1n,
-    b: 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604bn,
-  }),
-  'P-384': Object.freeze({
-    p: (1n << 384n) - (1n << 128n) - (1n << 96n) + (1n << 32n) - 1n,
-    b: 0xb3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aefn,
-  }),
-});
-function onCurve(jwk: Readonly<Record<string, unknown>>): boolean {
-  const x = decodeBase64Url(jwk.x), y = decodeBase64Url(jwk.y);
-  if (!x.ok || !y.ok) return false;
-  const {p, b} = curves[jwk.crv as keyof typeof curves];
-  const px = unsigned(x.value), py = unsigned(y.value);
-  return px < p && py < p && mod(py * py - (px * px * px - 3n * px + b), p) === 0n;
 }
 /** The canonical SPKI bytes of a supported public key without the RSA-PSS restriction. */
 function canonicalSpki(bytes: Uint8Array): boolean {

@@ -10,4 +10,5 @@ export const encrypt = subtle.encrypt.bind(subtle);
 export const decrypt = subtle.decrypt.bind(subtle);
 export const wrapKey = subtle.wrapKey.bind(subtle);
 export const unwrapKey = subtle.unwrapKey.bind(subtle);
+export const deriveBits = subtle.deriveBits.bind(subtle);
 export const random = globalThis.crypto.getRandomValues.bind(globalThis.crypto);

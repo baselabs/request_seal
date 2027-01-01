@@ -21,17 +21,33 @@ export type JwsAlgorithm =
   | 'EdDSA';
 /** An HTTP algorithm token or an explicit JWS algorithm selector. */
 export type SigningAlgorithm = HttpAlgorithm | Readonly<{jws: JwsAlgorithm}>;
-/** An explicit RSA-OAEP JWE unwrapping selector. */
-export type UnwrapAlgorithm = Readonly<{jwe: 'RSA-OAEP' | 'RSA-OAEP-256'}>;
-/** A signing or key-unwrapping algorithm selector. */
+/** The JWE key-management algorithms of a custody handle. */
+type JweAlgorithm =
+  | 'RSA-OAEP'
+  | 'RSA-OAEP-256'
+  | 'A128KW'
+  | 'A256KW'
+  | 'A128GCMKW'
+  | 'A256GCMKW'
+  | 'dir'
+  | 'ECDH-ES'
+  | 'ECDH-ES+A128KW'
+  | 'ECDH-ES+A256KW';
+/** An explicit selector of a JWE key-management algorithm. */
+export type UnwrapAlgorithm = Readonly<{jwe: JweAlgorithm}>;
+/** A signing or key-management algorithm selector. */
 export type CustodyAlgorithm = SigningAlgorithm | UnwrapAlgorithm;
 export type Spec = Readonly<{
   id: string;
   jose: string;
-  family: 'rsa' | 'ec' | 'ed25519' | 'hmac';
+  family: 'rsa' | 'ec' | 'ed25519' | 'hmac' | 'ecdh' | 'kw' | 'gcmkw' | 'dir';
   name: string;
   hash?: string;
   curve?: string;
+  /**
+   * Signature bytes for a signing algorithm. For a JWE algorithm, the bytes of its AES key-wrapping
+   * key, or zero when it wraps no key with AES.
+   */
   width: number;
   salt?: number;
   unwrap: boolean;
@@ -114,6 +130,26 @@ const jws: Readonly<Record<JwsAlgorithm, Spec>> = Object.freeze({
     unwrap: false,
   }),
 });
+const management = (jose: JweAlgorithm, family: Spec['family'], name: string, width = 0, hash?: string): Spec =>
+  Object.freeze({id: 'jwe:' + jose, jose, family, name, width, unwrap: true, ...(hash === undefined ? {} : {hash})});
+const jwe: Readonly<Record<JweAlgorithm, Spec>> = Object.freeze({
+  'RSA-OAEP-256': management('RSA-OAEP-256', 'rsa', 'RSA-OAEP', 0, 'SHA-256'),
+  'RSA-OAEP': management('RSA-OAEP', 'rsa', 'RSA-OAEP', 0, 'SHA-1'),
+  A128KW: management('A128KW', 'kw', 'AES-KW', 16),
+  A256KW: management('A256KW', 'kw', 'AES-KW', 32),
+  'ECDH-ES': management('ECDH-ES', 'ecdh', 'ECDH'),
+  'ECDH-ES+A128KW': management('ECDH-ES+A128KW', 'ecdh', 'ECDH', 16),
+  'ECDH-ES+A256KW': management('ECDH-ES+A256KW', 'ecdh', 'ECDH', 32),
+  A128GCMKW: management('A128GCMKW', 'gcmkw', 'AES-GCM', 16),
+  A256GCMKW: management('A256GCMKW', 'gcmkw', 'AES-GCM', 32),
+  dir: management('dir', 'dir', 'AES-GCM'),
+});
+/** Every JWE algorithm that decryption accepts. */
+export const JWE_ALGORITHMS: readonly string[] = Object.freeze(Object.keys(jwe));
+/** The algorithms that encryption offers. AES-GCM key wrapping and `dir` only decrypt. */
+export const JWE_ENCRYPTION_ALGORITHMS: readonly string[] = Object.freeze(
+  Object.values(jwe).filter(({family}) => family !== 'gcmkw' && family !== 'dir').map(({jose}) => jose),
+);
 const http: Readonly<Record<HttpAlgorithm, JwsAlgorithm>> = Object.freeze({
   'rsa-pss-sha512': 'PS512',
   'rsa-v1_5-sha256': 'RS256',
@@ -149,21 +185,11 @@ export function resolveAlgorithm(
         : invalid();
     const r = snapshotOptions(value, allowUnwrap ? ['jws', 'jwe'] : ['jws']);
     if (!r.ok || Object.keys(r.value).length !== 1) return invalid();
-    const {jws: name, jwe: unwrap} = r.value as {jws?: unknown; jwe?: unknown};
+    const {jws: name, jwe: recipient} = r.value as {jws?: unknown; jwe?: unknown};
     if (typeof name === 'string' && Object.hasOwn(jws, name))
       return ok(jws[name as JwsAlgorithm]);
-    if (allowUnwrap && (unwrap === 'RSA-OAEP' || unwrap === 'RSA-OAEP-256'))
-      return ok(
-        Object.freeze({
-          id: 'jwe:' + unwrap,
-          jose: unwrap,
-          family: 'rsa',
-          name: 'RSA-OAEP',
-          hash: unwrap === 'RSA-OAEP' ? 'SHA-1' : 'SHA-256',
-          width: 0,
-          unwrap: true,
-        }),
-      );
+    if (allowUnwrap && typeof recipient === 'string' && Object.hasOwn(jwe, recipient))
+      return ok(jwe[recipient as JweAlgorithm]);
     return invalid();
   } catch {
     return invalid();
@@ -176,15 +202,18 @@ export function selection(spec: Spec): CustodyAlgorithm {
     return Object.freeze({jwe: spec.jose as UnwrapAlgorithm['jwe']});
   return spec.id as HttpAlgorithm;
 }
-export function importParameters(spec: Spec): {
+/** Web Crypto's name for a key. ECDH algorithms accept three curves, so their key names its own. */
+export function importParameters(spec: Spec, curve = spec.curve): {
   name: string;
   hash?: string;
   namedCurve?: string;
 } {
   if (spec.family === 'rsa' || spec.family === 'hmac')
     return {name: spec.name, hash: spec.hash!};
+  if (spec.family === 'ecdh')
+    return curve === 'X25519' ? {name: 'X25519'} : {name: 'ECDH', namedCurve: curve!};
   if (spec.family === 'ec') return {name: 'ECDSA', namedCurve: spec.curve!};
-  return {name: 'Ed25519'};
+  return {name: spec.name};
 }
 export function operationParameters(spec: Spec): {
   name: string;

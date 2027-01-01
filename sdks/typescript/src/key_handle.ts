@@ -16,6 +16,7 @@ import {
   selection,
   type CustodyAlgorithm,
   type Spec,
+  type UnwrapAlgorithm,
 } from './crypto/algorithm.ts';
 import {dataBytes, boundedBinary, binaryByteLength} from './crypto/primitive.ts';
 import {
@@ -33,12 +34,27 @@ import {denyOption, screened, type DenySet} from './deny_set.ts';
 import {copyFields, macLabel} from './fingerprint.ts';
 import {isPublicKey, verifyPublicKey, type PublicKey} from './public_key.ts';
 import {copySalt, identitySalt, isKeyIdentity, KeyIdentity, saltedBy} from './key_identity.ts';
-import {isUnwrappedKey, type UnwrappedKey} from './custody/content_key.ts';
+import {confineBytes, isUnwrappedKey, type UnwrappedKey} from './custody/content_key.ts';
+import {unwrapParams, type UnwrapParams} from './crypto/key-management.ts';
 import {validPurpose} from './replay/frame.ts';
 import {decodeUtf8} from './runtime.ts';
-import { emit, emitUnwrap, monotonicMs, span } from "./telemetry.ts";
+import { emit, emitUnwrap, emitWrap, monotonicMs, span } from "./telemetry.ts";
 /** One operation that a key handle grants. */
-export type KeyCapability = 'sign' | 'verify' | 'unwrap' | 'mac';
+export type KeyCapability = 'sign' | 'verify' | 'wrap' | 'unwrap' | 'mac';
+/** A content key wrapped by custody. */
+export type WrappedKey = Readonly<{
+  /** The wrapped bytes: eight more than the content key. */
+  encrypted_key: Uint8Array<ArrayBuffer>;
+  /** AES key wrap states nothing beside the wrapped bytes, so this object is empty. */
+  params: Readonly<Record<string, never>>;
+}>;
+/** What a custodian receives beside an encrypted key. */
+export type UnwrapRequest = Readonly<{
+  /** The width of the content key in bits. */
+  length: 128 | 256;
+  /** The checked header values of an AES-GCM key unwrap or an ECDH-ES agreement. Other algorithms have none. */
+  params?: UnwrapParams;
+}>;
 /** What custody retains about a handle's key. */
 export type KeyBinding = SigningAssignment & Readonly<{
   /** The protocol of the algorithm. */
@@ -103,7 +119,16 @@ export type KeyHandle = Readonly<{
    * custodian without this operation gives an unknown identity.
    */
   saltedIdentity: (salt: unknown, context?: Context) => Promise<Result<KeyIdentity>>;
-  /** Unwrap an encrypted key into a confined decryption capability. */
+  /**
+   * Wrap a content key of exactly 16 or 32 bytes. Only an A128KW or A256KW handle that grants `wrap`
+   * can do it.
+   */
+  wrap: (algorithm: unknown, contentKey: unknown, context: Context) => Promise<Result<WrappedKey>>;
+  /**
+   * Unwrap an encrypted key into a confined decryption capability. Options are `length`, the content
+   * key's width in bits (256 when omitted), and `params`: `{iv, tag}` for AES-GCM key wrap,
+   * `{epk, apu, apv, algorithm_id, key_bits}` for ECDH-ES, and nothing for the other algorithms.
+   */
   unwrap: (
     algorithm: unknown,
     wrappedKey: unknown,
@@ -115,7 +140,7 @@ export type KeyHandle = Readonly<{
 }>;
 /**
  * The caller-provided operation port wrapped by a branded key handle. `binding`,
- * `signingAssignment`, `mac`, and `saltedIdentity` are optional.
+ * `signingAssignment`, `mac`, `saltedIdentity`, and `wrap` are optional.
  *
  * A handle checks the request before it calls the custodian. The assignment can change between
  * that check and the use of the key, so `sign`, `verify`, and `mac` must compare the request with
@@ -123,12 +148,19 @@ export type KeyHandle = Readonly<{
  */
 export type Custodian = Pick<
   KeyHandle,
-  'publicKey' | 'identity' | 'unwrap' | 'release'
+  'publicKey' | 'identity' | 'release'
 > & Partial<Pick<KeyHandle, 'saltedIdentity'>> & Readonly<{
   /** Sign the bytes for exactly the requested purpose, operation, and declared digest. */
   sign: (algorithm: CustodyAlgorithm, data: Uint8Array<ArrayBuffer>, context: Context, request: CustodyRequest) => Promise<Result<Uint8Array<ArrayBuffer>>>;
   /** Check a signature. `ok(false)` reports a wrong signature, which the handle returns as `invalid_signature`. */
   verify: (algorithm: CustodyAlgorithm, signature: Uint8Array<ArrayBuffer>, data: Uint8Array<ArrayBuffer>, context: Context, request: CustodyRequest) => Promise<Result<boolean>>;
+  /** Wrap a content key with AES key wrap. The answer holds its 24 or 40 bytes and an empty `params`. */
+  wrap?: (algorithm: CustodyAlgorithm, contentKey: Uint8Array<ArrayBuffer>, context: Context) => Promise<Result<Readonly<{encrypted_key: Uint8Array; params: Readonly<Record<string, never>>}>>>;
+  /**
+   * Recover a content key of `request.length` bits. Answer a confined key or the raw 16 or 32 bytes. The
+   * handle copies raw bytes, confines the copy, and overwrites it.
+   */
+  unwrap: (algorithm: CustodyAlgorithm, encryptedKey: Uint8Array<ArrayBuffer>, context: Context, request: UnwrapRequest) => Promise<Result<UnwrappedKey | Uint8Array>>;
   /** Compute HMAC-SHA256 over the label and each field behind its four-byte big-endian length. */
   mac?: (label: string, fields: readonly Uint8Array<ArrayBuffer>[], context: Context, request: CustodyRequest) => Promise<Result<Uint8Array<ArrayBuffer>>>;
   /** Read the algorithm, purpose, and public key together. It is used before `signingAssignment`. */
@@ -136,6 +168,12 @@ export type Custodian = Pick<
   /** Read the algorithm and purpose when the custodian cannot read its public key in the same answer. */
   signingAssignment?: (context: Context) => Promise<Result<SigningAssignment>>;
 }>;
+/**
+ * The custodian of a JWE key. It needs `wrap` or `unwrap` only when its handle grants that operation,
+ * and it never signs.
+ */
+export type KeyManagementCustodian = Pick<Custodian, 'publicKey' | 'identity' | 'release'> &
+  Partial<Pick<Custodian, 'wrap' | 'unwrap' | 'binding' | 'signingAssignment'>>;
 const handles = new WeakSet<object>();
 const token = Object.freeze({});
 const MAC_MAX_BYTES = 1_048_576;
@@ -171,6 +209,17 @@ function answer(result: unknown): Result<unknown> {
   if (succeeded === true) return ok(value);
   return err(custodyError(isRequestSealError(error) && (error.kind === 'custody' || error.kind === 'crypto') ? error.reason : 'custodian_failure'));
 }
+const NO_PARAMS: Record<string, never> = {};
+Object.freeze(NO_PARAMS);
+const WRAPPED_BYTES: readonly number[] = [24, 40];
+/** Copy a custodian's wrap answer. Any other shape or size is undefined. */
+function wrappedKey(value: unknown): WrappedKey | undefined {
+  const read = snapshotData(value, ['encrypted_key', 'params']);
+  if (!read.ok || !snapshotData(read.value.params, []).ok) return undefined;
+  const bytes = read.value.encrypted_key;
+  return boundedBinary(bytes, 40) && WRAPPED_BYTES.includes(binaryByteLength(bytes))
+    ? Object.freeze({encrypted_key: new Uint8Array(bytes), params: NO_PARAMS}) : undefined;
+}
 const validSignature = (v: unknown): v is Uint8Array<ArrayBuffer> =>
   boundedBinary(v, CUSTODY_SIGNATURE_MAX_BYTES) && binaryByteLength(v) > 0;
 /** What a custodian stated about its key. `stated` is false when it offers neither query. */
@@ -183,6 +232,7 @@ let heldAssignment!: (handle: KeyHandle, context: Context) => Promise<Result<Hel
 let heldSign!: (handle: KeyHandle, bytes: Uint8Array<ArrayBuffer>, context: Context, request: CustodyRequest) => Promise<Result<Uint8Array<ArrayBuffer>>>;
 let heldVerify!: (handle: KeyHandle, algorithm: unknown, signature: unknown, data: unknown, context: Context, options: unknown, capture?: boolean) => Promise<Result<PublicKey>>;
 let heldScreenedSign!: (handle: KeyHandle, algorithm: unknown, data: unknown, context: Context, options: unknown, deny: DenySet) => Promise<Result<Uint8Array<ArrayBuffer>>>;
+let heldWrap!: (handle: KeyHandle, algorithm: unknown, contentKey: unknown, context: Context) => Promise<Result<WrappedKey>>;
 let heldUnwrap!: (handle: KeyHandle, algorithm: unknown, wrappedKey: unknown, context: Context, options: unknown) => Promise<Result<UnwrappedKey>>;
 let bindingOffered!: (handle: KeyHandle) => boolean;
 class ManagedHandle implements KeyHandle {
@@ -210,6 +260,8 @@ class ManagedHandle implements KeyHandle {
     };
     heldScreenedSign = (handle, algorithm, data, context, options, deny) =>
       ManagedHandle.#signObserved(handle as ManagedHandle, algorithm, data, context, options, deny);
+    heldWrap = (handle, algorithm, contentKey, context) =>
+      ManagedHandle.#wrapHeld(handle as ManagedHandle, algorithm, contentKey, context);
     heldUnwrap = (handle, algorithm, wrappedKey, context, options) =>
       ManagedHandle.#unwrapHeld(handle as ManagedHandle, algorithm, wrappedKey, context, options);
     bindingOffered = handle => (handle as ManagedHandle).#port?.binding !== undefined;
@@ -621,6 +673,35 @@ class ManagedHandle implements KeyHandle {
       'custodian_failure',
     );
   }
+  async wrap(algorithm: unknown, contentKey: unknown, context: Context): Promise<Result<WrappedKey>> {
+    const start = monotonicMs();
+    const result = await ManagedHandle.#wrapHeld(this, algorithm, contentKey, context);
+    emitWrap(monotonicMs() - start, result.ok);
+    return result;
+  }
+  /** Wrap without a telemetry event. A JWE and an outer handle report the one wrap themselves. */
+  static async #wrapHeld(handle: ManagedHandle, algorithm: unknown, contentKey: unknown, context: Context): Promise<Result<WrappedKey>> {
+    try {
+      const port = handle.#port;
+      if (!port) return err(custodyError('key_not_found'));
+      if (!isContext(context)) return err(custodyError('invalid_options'));
+      if (!handle.#matches(algorithm)) return err(custodyError('key_mismatch'));
+      const wrap = port.wrap;
+      if (!wrap || !handle.capabilities.includes('wrap')) return err(custodyError('unsupported_operation'));
+      if (!boundedBinary(contentKey, 32) || ![16, 32].includes(binaryByteLength(contentKey))) return err(custodyError('invalid_data'));
+      const copied = new Uint8Array(contentKey);
+      return await handle.#invoke(context, async (_p, c) => {
+        try {
+          const given = answer(await wrap(handle.algorithm, copied, c));
+          return given.ok ? ok(wrappedKey(given.value)) : given;
+        } finally {
+          copied.fill(0);
+        }
+      }, (v): v is WrappedKey => v !== undefined, 'custodian_failure');
+    } catch {
+      return err(custodyError('invalid_data'));
+    }
+  }
   async unwrap(
     algorithm: unknown,
     wrappedKey: unknown,
@@ -640,33 +721,35 @@ class ManagedHandle implements KeyHandle {
     context: Context,
     options: unknown,
   ): Promise<Result<UnwrappedKey>> {
-    const opts = snapshotOptions(options, ['length']);
-    if (
-      !opts.ok ||
-      (Object.hasOwn(opts.value, 'length') &&
-        opts.value.length !== 128 &&
-        opts.value.length !== 256)
-    )
-      return err(custodyError('invalid_options'));
+    const opts = snapshotOptions(options, ['length', 'params']);
+    if (!opts.ok) return err(custodyError('invalid_options'));
+    const length: unknown = Object.hasOwn(opts.value, 'length') ? opts.value.length : 256;
+    if (length !== 128 && length !== 256) return err(custodyError('invalid_options'));
     try {
       if (!handle.#port) return err(custodyError('key_not_found'));
       if (!isContext(context)) return err(custodyError('invalid_options'));
       if (!handle.#matches(algorithm)) return err(custodyError('key_mismatch'));
       if (!handle.capabilities.includes('unwrap')) return err(custodyError('unsupported_operation'));
-      if (
-        !boundedBinary(wrappedKey, SIGNATURE_MAX_BYTES) ||
-        binaryByteLength(wrappedKey) === 0
-      )
-        return err(custodyError('invalid_data'));
+      if (!boundedBinary(wrappedKey, SIGNATURE_MAX_BYTES)) return err(custodyError('invalid_data'));
+      const params = unwrapParams(handle.#spec, opts.value.params, length);
+      if (params === undefined) return err(custodyError('invalid_data'));
+      const request: UnwrapRequest = Object.freeze(params ? {length, params} : {length});
       const copied = new Uint8Array(wrappedKey);
       let produced: UnwrappedKey | undefined;
       const result = await handle.#invoke(
         context,
         async (p, c) => {
           try {
-            const given = await p.unwrap(handle.algorithm, copied, c, opts.value);
-            if (given.ok && isUnwrappedKey(given.value)) produced = given.value;
-            return given;
+            const given = answer(await p.unwrap(handle.algorithm, copied, c, request));
+            if (!given.ok) return given;
+            const raw = given.value;
+            if (isUnwrappedKey(raw)) produced = raw;
+            if (!(raw instanceof Uint8Array)) return given;
+            const ended = handle.#ended(c);
+            if (ended) return err(custodyError(ended));
+            const confined = await confineBytes(raw, length);
+            if (confined.ok) produced = confined.value;
+            return confined;
           } finally {
             copied.fill(0);
           }
@@ -729,17 +812,19 @@ function handleCustodian(inner: KeyHandle): Custodian {
     publicKey: c => inner.publicKey(c),
     identity: c => inner.identity(c),
     saltedIdentity: (salt, c) => inner.saltedIdentity(salt, c),
+    wrap: (algorithm, contentKey, c) => heldWrap(inner, algorithm, contentKey, c),
     unwrap: (algorithm, wrapped, c, options) => heldUnwrap(inner, algorithm, wrapped, c, options),
     release: () => inner.release(),
     signingAssignment: c => query(c, () => assignment),
     ...(bindingOffered(inner) ? {binding: (c: Context) => query(c, ({publicKey}) => ({...assignment, publicKey}))} : {}),
   };
 }
-const REQUIRED_METHODS = ['sign', 'verify', 'publicKey', 'identity', 'unwrap', 'release'] as const;
-const OPTIONAL_METHODS = ['saltedIdentity', 'mac', 'binding', 'signingAssignment'] as const;
+const COMMON_METHODS = ['publicKey', 'identity', 'release'] as const;
+const SIGNING_METHODS = [...COMMON_METHODS, 'sign', 'verify', 'unwrap'] as const;
+const METHODS = [...SIGNING_METHODS, 'wrap', 'saltedIdentity', 'mac', 'binding', 'signingAssignment'] as const;
 function construct(
   algorithm: unknown,
-  port: Custodian,
+  port: Custodian | KeyManagementCustodian,
   capabilities: unknown,
   construction: Construction,
 ): Result<KeyHandle> {
@@ -747,9 +832,9 @@ function construct(
   if (!resolved.ok) return err(custodyError('unsupported_algorithm'));
   const spec = resolved.value,
     allowed: KeyHandle['capabilities'] = spec.unwrap
-      ? ['unwrap']
+      ? spec.family === 'kw' ? ['wrap', 'unwrap'] : ['unwrap']
       : spec.family === 'hmac' ? ['sign', 'verify', 'mac'] : ['sign', 'verify'];
-  const input = capabilities ?? (spec.unwrap ? ['unwrap'] : ['sign', 'verify']);
+  const input = capabilities ?? (spec.unwrap ? allowed : ['sign', 'verify']);
   if (!Array.isArray(input)) return err(custodyError('invalid_handle'));
   const length = input.length;
   if (!Number.isInteger(length) || length < 1 || length > allowed.length)
@@ -761,16 +846,12 @@ function construct(
     if (!known || selected.includes(known)) return err(custodyError('invalid_handle'));
     selected.push(known);
   }
-  const captured = Object.create(null) as Custodian;
-  for (const name of REQUIRED_METHODS) {
-    const method: unknown = port[name];
-    if (typeof method !== 'function')
-      return err(custodyError('invalid_handle'));
-    Object.defineProperty(captured, name, {value: method.bind(port)});
-  }
-  for (const name of OPTIONAL_METHODS) {
-    const method: unknown = port[name];
-    if (method === undefined) continue;
+  // A capability that is not granted is refused before its method is used, so a JWE key needs no other method.
+  const captured = Object.create(null) as Custodian, methods: Partial<Custodian> = port;
+  const required: readonly string[] = spec.unwrap ? [...COMMON_METHODS, ...selected] : SIGNING_METHODS;
+  for (const name of METHODS) {
+    const method: unknown = methods[name];
+    if (method === undefined && !required.includes(name)) continue;
     if (typeof method !== 'function') return err(custodyError('invalid_handle'));
     Object.defineProperty(captured, name, {value: method.bind(port)});
   }
@@ -785,13 +866,21 @@ function construct(
  *
  * @param algorithm - The key's exact algorithm.
  * @param port - The custodian.
- * @param capabilities - The operations to grant. Omitted, a signing key grants `sign` and `verify`.
- *   An HMAC custodian with a `mac` method can grant exactly `['mac']`.
+ * @param capabilities - The operations to grant. Omitted, a signing key grants `sign` and `verify`, an
+ *   A128KW or A256KW key `wrap` and `unwrap`, and any other JWE key `unwrap`. An HMAC custodian with a
+ *   `mac` method can grant exactly `['mac']`.
  * @param options - `{issuedFor}` assigns the key's purpose. It needs a custodian with `binding` or `signingAssignment`.
  */
 export function createKeyHandle(
   algorithm: unknown,
   port: Custodian,
+  capabilities?: KeyHandle['capabilities'],
+  options?: unknown,
+): Result<KeyHandle>;
+/** Wrap the custodian of a JWE key. It needs only the methods that its capabilities use. */
+export function createKeyHandle(
+  algorithm: UnwrapAlgorithm,
+  port: KeyManagementCustodian,
   capabilities?: KeyHandle['capabilities'],
   options?: unknown,
 ): Result<KeyHandle>;
@@ -804,7 +893,7 @@ export function createKeyHandle(
 ): Result<KeyHandle>;
 export function createKeyHandle(
   algorithm: unknown,
-  port: Custodian | KeyHandle,
+  port: Custodian | KeyManagementCustodian | KeyHandle,
   capabilities?: KeyHandle['capabilities'],
   options: unknown = {},
 ): Result<KeyHandle> {
@@ -844,6 +933,8 @@ export function verifyHandle(
 }
 /** Sign under a deny set. The key is refused before the custodian signs or an approval is spent. */
 export const signScreened = (...args: Parameters<typeof heldScreenedSign>): Promise<Result<Uint8Array<ArrayBuffer>>> => heldScreenedSign(...args);
+/** Wrap a content key without a telemetry event. The caller reports the wrap. */
+export const wrapHeld = (...args: Parameters<typeof heldWrap>): Promise<Result<WrappedKey>> => heldWrap(...args);
 /** Unwrap a content key without a telemetry event. The caller reports the unwrap. */
 export const unwrapHeld = (...args: Parameters<typeof heldUnwrap>): Promise<Result<UnwrappedKey>> => heldUnwrap(...args);
 /**

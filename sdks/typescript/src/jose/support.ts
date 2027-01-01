@@ -6,6 +6,8 @@ import {
   run,
   type Context,
 } from "../context.ts";
+import { JWE_ALGORITHMS } from "../crypto/algorithm.ts";
+import { random as randomBytes } from "../crypto/jose.ts";
 import { denyOption, type DenySet } from "../deny_set.ts";
 import { JOSE_MAX_PLAINTEXT_BYTES } from "../constants.ts";
 import { joseError, isRequestSealError } from "../errors/types.ts";
@@ -23,13 +25,6 @@ export const JWS_ALGORITHMS = Object.freeze([
   "ES256",
   "ES384",
   "EdDSA",
-]);
-export const JWE_ALGORITHMS = Object.freeze([
-  "RSA-OAEP-256",
-  "RSA-OAEP",
-  "A128GCMKW",
-  "A256GCMKW",
-  "dir",
 ]);
 export const ENCRYPTION = Object.freeze(["A128GCM", "A256GCM"]);
 export type Resolution = Readonly<Record<string, unknown>>;
@@ -60,7 +55,7 @@ export type JwePolicy = Common & Readonly<{
 }>;
 function list(input: unknown, allowed: readonly string[]): readonly string[] {
   need(
-    Array.isArray(input) && input.length > 0 && input.length <= 8,
+    Array.isArray(input) && input.length > 0 && input.length <= 16,
     "invalid_policy",
   );
   const copied = Array.from(input);
@@ -188,7 +183,10 @@ export async function bounded<T>(
 export function alive(c: Context): void {
   need(remainingMs(c) > 0, "deadline_exceeded", "crypto");
 }
-/** Read a resolver's answer once. Its algorithm must be the token's. */
+/**
+ * Read a resolver's answer once. Its algorithm must be the token's. The caller checks the other members, so an
+ * `unwrap` member of another shape is refused after a different algorithm.
+ */
 export function resolution(result: unknown, algorithm: string): Resolution {
   const r = snapshotOptions(result, ["ok", "value", "error"]);
   need(r.ok, "key_resolver_failed", "key");
@@ -213,6 +211,16 @@ export async function resolve(
   }
   alive(c);
   return resolution(result, request.algorithm);
+}
+/** Draw fresh bytes. Any failure of the generator is `entropy_failure`. */
+export function random(length: number): Uint8Array<ArrayBuffer> {
+  try {
+    // Enforce the WebCrypto quota even when a runtime accepts larger requests.
+    need(Number.isInteger(length) && length >= 0 && length <= 65536, "entropy_failure", "crypto");
+    return randomBytes(new Uint8Array(length));
+  } catch {
+    fail("entropy_failure", "crypto");
+  }
 }
 export async function publicSafe<T>(
   work: () => Promise<Result<T>>,

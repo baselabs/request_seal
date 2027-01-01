@@ -35,10 +35,10 @@ export function isPublicKey(value: unknown): value is PublicKey {
 export class PublicKey {
   #jwk: Jwk;
   #pssOnly: boolean;
-  #spki: Uint8Array<ArrayBuffer>;
+  #spki: Uint8Array<ArrayBuffer> | undefined;
   static {
     recordForm = (key) => {
-      if (!key.#pssOnly) return publicMetadata(key.#jwk);
+      if (!key.#pssOnly || !key.#spki) return publicMetadata(key.#jwk);
       const out = Object.create(null) as Record<string, unknown>;
       out.spki = encodeBase64Url(key.#spki);
       for (const k of RESTRICTIONS) if (Object.hasOwn(key.#jwk, k)) out[k] = key.#jwk[k];
@@ -59,12 +59,12 @@ export class PublicKey {
     t: object,
     jwk: Jwk,
     pssOnly: boolean,
-    spki: Uint8Array<ArrayBuffer>,
+    spki: Uint8Array<ArrayBuffer> | undefined,
   ) {
     if (t !== token) throw new TypeError('Invalid public key construction');
     this.#jwk = jwk;
     this.#pssOnly = pssOnly;
-    this.#spki = new Uint8Array(spki);
+    this.#spki = spki && new Uint8Array(spki);
     verifiers.set(this, this.#verify.bind(this));
     branded.add(this);
     Object.freeze(this);
@@ -72,7 +72,8 @@ export class PublicKey {
   /**
    * Import public JWK, PEM, or SPKI material without discarding metadata restrictions.
    * Ed25519 encodings must decompress under RFC 8032 Section 5.1.3 as well as
-   * being canonical and outside the small-order blocklist, in every format.
+   * being canonical and outside the small-order blocklist, in every format. An X25519 key has only
+   * the JWK form of RFC 8037.
    */
   static async import(
     material: unknown,
@@ -99,6 +100,8 @@ export class PublicKey {
         if (!checked.ok) return err(cryptoError('invalid_key'));
         jwk = checked.value;
       } else return err(cryptoError('unsupported_format'));
+      // Each 32-byte string is an X25519 key (RFC 7748 Section 5), so there is no point to check.
+      if (jwk.crv === 'X25519') return ok(new PublicKey(token, jwk, false, undefined));
       const der = publicSpki(jwk, pssOnly);
       if (!der.ok) return err(cryptoError('invalid_key'));
       // Runtime point validation supplements the owned structural checks.
@@ -130,9 +133,9 @@ export class PublicKey {
       ? err(cryptoError('unsupported_format'))
       : ok(this.#jwk);
   }
-  /** Export public SPKI bytes when metadata restrictions permit a lossless export. */
+  /** Export public SPKI bytes when metadata restrictions permit a lossless export. An X25519 key has only a JWK form. */
   spki(): Result<Uint8Array<ArrayBuffer>> {
-    return RESTRICTIONS.some((k) => Object.hasOwn(this.#jwk, k))
+    return !this.#spki || RESTRICTIONS.some((k) => Object.hasOwn(this.#jwk, k))
       ? err(cryptoError('unsupported_format'))
       : ok(new Uint8Array(this.#spki));
   }
@@ -168,16 +171,16 @@ export class PublicKey {
       encodeUtf8(JSON.stringify(publicMembers(this.#jwk))),
     );
   }
-  /** Check compatibility and metadata permission for the selected algorithm. */
+  /**
+   * Check compatibility and metadata permission for the selected algorithm. P-256, P-384 and X25519 keys bind to
+   * the ECDH-ES algorithms. An X25519 key binds to no signature algorithm.
+   */
   bind(algorithm: unknown): Result<true> {
     const resolved = resolveAlgorithm(algorithm, true);
     if (!resolved.ok) return resolved;
     const spec = resolved.value;
-    const allowed = spec.unwrap
-      ? permitted(this.#jwk, spec, 'encrypt') ||
-        permitted(this.#jwk, spec, 'wrapKey')
-      : permitted(this.#jwk, spec, 'verify');
-    return compatible(this.#jwk, spec, this.#pssOnly) && allowed
+    const operations = !spec.unwrap ? ['verify'] : spec.family === 'ecdh' ? ['deriveKey', 'deriveBits'] : ['encrypt', 'wrapKey'];
+    return compatible(this.#jwk, spec, this.#pssOnly) && operations.some(name => permitted(this.#jwk, spec, name))
       ? ok(true)
       : err(cryptoError('key_mismatch'));
   }

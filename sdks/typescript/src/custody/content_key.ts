@@ -7,6 +7,7 @@ import {
 } from '../constants.ts';
 import {custodyError} from '../errors/types.ts';
 import {err, ok, type Result} from '../result.ts';
+import {binaryByteLength} from '../crypto/primitive.ts';
 import * as subtle from '../crypto/subtle.ts';
 const keys = new WeakSet<object>();
 const token = Object.freeze({});
@@ -120,6 +121,16 @@ class ContentKey implements UnwrappedKey {
 }
 export function confineContentKey(key: CryptoKey): UnwrappedKey {
   return new ContentKey(token, key);
+}
+/** Confine the raw content key of a custodian. The custodian keeps its own array. */
+export async function confineBytes(bytes: Uint8Array, length: 128 | 256): Promise<Result<UnwrappedKey>> {
+  if (binaryByteLength(bytes) * 8 !== length) return err(custodyError('decryption_failed'));
+  const copy = new Uint8Array(bytes);
+  try {
+    return ok(confineContentKey(await subtle.importKey('raw', copy, {name: 'AES-GCM'}, false, ['decrypt'])));
+  } finally {
+    copy.fill(0);
+  }
 }
 
 Object.freeze(ContentKey.prototype);

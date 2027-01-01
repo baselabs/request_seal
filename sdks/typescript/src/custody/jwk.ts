@@ -33,6 +33,19 @@ function ed25519Point(y: bigint, sign: number): void {
   if (vx2 !== u) x = x * sqrtM1 % p;
   ensure(x !== 0n || sign === 0);
 }
+/** The JWK operations that a private key of each JWE family can list, and those that make it usable. */
+function jweOperations(spec: Spec): Readonly<{allowed: readonly string[]; required: readonly string[]}> {
+  const wrapping = ['encrypt', 'decrypt', 'wrapKey', 'unwrapKey'];
+  if (spec.family === 'kw') return {allowed: wrapping, required: wrapping};
+  return spec.family === 'ecdh'
+    ? {allowed: [...wrapping, 'deriveKey', 'deriveBits'], required: ['decrypt', 'unwrapKey', 'deriveKey', 'deriveBits']}
+    : {allowed: wrapping, required: ['decrypt', 'unwrapKey']};
+}
+/** Whether a symmetric key of this size fits the algorithm. */
+export function symmetricWidth(spec: Spec | undefined, length: number): boolean {
+  if (spec?.family === 'kw' || spec?.family === 'gcmkw') return length === spec.width;
+  return spec?.family === 'dir' ? length === 16 || length === 32 : length >= HMAC_MIN_BYTES && length <= HMAC_MAX_BYTES;
+}
 function ensure(value: unknown, reason = 'invalid_key'): asserts value {
   if (!value) throw reason;
 }
@@ -126,8 +139,7 @@ export function snapshotJwk(input: unknown, privateKey: boolean, spec?: Spec): R
     }
     if (privateKey && spec && Object.hasOwn(j, 'key_ops')) {
       const ops = j.key_ops as readonly string[];
-      const allowed = spec.unwrap ? ['encrypt', 'decrypt', 'wrapKey', 'unwrapKey'] : ['sign', 'verify'];
-      const required = spec.unwrap ? ['decrypt', 'unwrapKey'] : ['sign'];
+      const {allowed, required} = spec.unwrap ? jweOperations(spec) : {allowed: ['sign', 'verify'], required: ['sign']};
       ensure(ops.length <= allowed.length && ops.every(op => allowed.includes(op)));
       ensure(ops.some(op => required.includes(op)), 'key_mismatch');
     }
@@ -153,13 +165,15 @@ export function snapshotJwk(input: unknown, privateKey: boolean, spec?: Spec): R
       if (Object.hasOwn(j, k))
         out[k] =
           k === 'key_ops' ? Object.freeze([...(j.key_ops as string[])]) : j[k];
-    validateComponents(out, privateKey);
+    // A symmetric key of the wrong kind has no width of its own to check.
+    ensure(out.kty !== 'oct' || !spec || compatible(out, spec), 'key_mismatch');
+    validateComponents(out, privateKey, spec);
     return ok(Object.freeze(out));
   } catch (reason) {
     return err(custodyError(reason === 'key_mismatch' ? 'key_mismatch' : 'invalid_key'));
   }
 }
-export function validateComponents(j: Jwk, privateKey: boolean): void {
+export function validateComponents(j: Jwk, privateKey: boolean, spec?: Spec): void {
   if (j.kty === 'RSA') {
     for (const k of [
       'n',
@@ -185,9 +199,19 @@ export function validateComponents(j: Jwk, privateKey: boolean): void {
       }
     }
   } else if (j.kty === 'OKP') {
-    ensure(j.crv === 'Ed25519');
+    ensure(j.crv === 'Ed25519' || j.crv === 'X25519');
     const x = component(j.x);
     ensure(x.length === 32);
+    if (privateKey) {
+      const d = component(j.d);
+      try {
+        ensure(d.length === 32);
+      } finally {
+        d.fill(0);
+      }
+    }
+    // RFC 7748 Section 5 accepts every 32-byte u-coordinate. Agreement refuses a zero secret.
+    if (j.crv === 'X25519') return;
     const y = unsigned(x, true) & ((1n << 255n) - 1n);
     const small = [
       0n,
@@ -198,18 +222,10 @@ export function validateComponents(j: Jwk, privateKey: boolean): void {
     ];
     ensure(y < (1n << 255n) - 19n && !small.includes(y));
     ed25519Point(y, x[31]! >> 7);
-    if (privateKey) {
-      const d = component(j.d);
-      try {
-        ensure(d.length === 32);
-      } finally {
-        d.fill(0);
-      }
-    }
   } else if (privateKey && j.kty === 'oct') {
     const key = component(j.k);
     try {
-      ensure(key.length >= HMAC_MIN_BYTES && key.length <= HMAC_MAX_BYTES);
+      ensure(symmetricWidth(spec, key.length));
     } finally {
       key.fill(0);
     }
@@ -244,7 +260,9 @@ export function compatible(j: Jwk, spec: Spec, pssOnly = false): boolean {
         ? j.kty === 'EC' && j.crv === spec.curve
         : spec.family === 'ed25519'
           ? j.kty === 'OKP' && j.crv === 'Ed25519'
-          : j.kty === 'oct')
+          : spec.family === 'ecdh'
+            ? j.kty === 'EC' || (j.kty === 'OKP' && j.crv === 'X25519')
+            : j.kty === 'oct')
   );
 }
 export function permitted(j: Jwk, spec: Spec, op: string): boolean {
