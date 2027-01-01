@@ -42,6 +42,8 @@ import {
 } from "../../constants.ts";
 import * as S from "../support.ts";
 import { deepFreeze, snapshotOptions } from "../../brand.ts";
+import { bindPathScope, type PathBinding } from "./scope.ts";
+export { PathScope, requestScope, type PathBinding, type PathScopeOptions } from "./scope.ts";
 type Request = IncomingMessage | Http2ServerRequest;
 /** Lossless incoming Node HTTP method, target, field, and transport facts. */
 export type Ingress = Readonly<{
@@ -968,6 +970,15 @@ export function verification(
     : s?.verified && !s.verified.ok
     ? s.verified
     : err(S.failure("node-http", "verify", "not_captured"));
+}
+/** Bind a captured and verified request to the tenant named in its signed path. */
+export function scopeRequest(req: unknown, scope: unknown, options: unknown = {}): Promise<Result<PathBinding>> {
+  if (!(req instanceof IncomingMessage || req instanceof Http2ServerRequest)) {
+    return Promise.resolve(err(S.failure("node-http", "scope", "unverified")));
+  }
+  const stored = states.get(req)?.verified;
+  const verified = stored?.ok && "message" in stored.value ? stored.value : undefined;
+  return bindPathScope(req, verified, scope, options);
 }
 /** Sign and write a Node HTTP response using retained body bytes. */
 export async function signResponse(

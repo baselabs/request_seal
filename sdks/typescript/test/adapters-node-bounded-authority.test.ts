@@ -10,14 +10,14 @@ import {
   signAuthorityRequest, signAuthorityResponse, signServiceRequest, verifyAuthorityRequest, verifyAuthorityResponse,
   type Result,
 } from "../src/index.ts";
-import { captureRequest, verification, verifyRequest } from "../src/adapters/node-http/index.ts";
+import { captureRequest, PathScope, requestScope, scopeRequest, verification, verifyRequest } from "../src/adapters/node-http/index.ts";
 import { peer } from "./support/discovery-peer.ts";
 import { nodeAdapterTest } from "./support/node-adapter-test.ts";
 
 const test = nodeAdapterTest(import.meta.url);
 
 const origin = "https://authority.example.test";
-const path = "/decisions?";
+const path = "/tenants/acme/decisions?";
 const version = "2026-11-26";
 const uuid = "00000000-0000-4000-8000-000000000001";
 const reply = {
@@ -32,6 +32,17 @@ function value<T>(result: Result<T>): T {
   assert.ok(result.ok, JSON.stringify(result));
   return result.value;
 }
+const pathScope = value(PathScope.create({
+  template: "/tenants/:tenant/decisions",
+  tenant: "tenant",
+  principalTenant(principal) {
+    assert.ok(principal !== "unattributed" && "value" in principal);
+    assert.equal(principal.value, "sender");
+    assert.equal(principal.kind[0], "baselabs");
+    assert.ok(principal.kind[1] === "service_principal" || principal.kind[1] === "authority_principal");
+    return ok("acme");
+  },
+}));
 function failure(result: Result<unknown>, reason: string, source?: string): void {
   assert.ok(!result.ok);
   assert.equal(result.error.kind, "adapter");
@@ -110,6 +121,10 @@ test("authority exchange over TLS uses the verified canonical origin and exact r
     if (req.headers["x-test"] === "management") {
       const verified = value(await verifyRequest(req, service, { label: "ba-management" }));
       assert.equal(verified.message.authority, "authority.example.test");
+      assert.deepEqual(verified.verification.principal, { kind: ["baselabs", "service_principal"], value: "sender" });
+      const scoped = await scopeRequest(req, pathScope);
+      assert.equal(value(scoped).tenant, "acme");
+      assert.equal(requestScope(req), scoped);
       res.statusCode = 204;
       res.end();
       return;
@@ -124,6 +139,8 @@ test("authority exchange over TLS uses the verified canonical origin and exact r
     assert.equal(verified.message.rawTarget, path);
     assert.equal(value(verification(req)), verified.verification);
     assert.equal(Buffer.from(verified.bytes).toString(), '{"decision":"check"}');
+    assert.deepEqual(verified.verification.principal, { kind: ["baselabs", "authority_principal"], value: "sender" });
+    assert.equal(value(await scopeRequest(req, pathScope)).tenant, "acme");
     failure(await verifyRequest(req, policy, { label: "ba-authority" }), "already_verified");
     const message = value(await Message.response(202, [["content-type", "application/vnd.api+json"]], '{"data":[]}',
       { request: verified.message }));
@@ -189,6 +206,7 @@ test("HTTP/2 authority capture retains the exact target and authenticates the se
     assert.equal(verified.message.rawTarget, path);
     assert.equal(verified.message.transport.httpVersion, "http2");
     assert.equal(verified.message.authority, "authority.example.test");
+    assert.equal(value(await scopeRequest(req, pathScope)).tenant, "acme");
     res.statusCode = 204;
     res.end();
   }

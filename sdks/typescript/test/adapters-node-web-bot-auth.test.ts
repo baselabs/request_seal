@@ -312,5 +312,15 @@ transportTest("Node Web Bot Auth captures first, then verifies against captured 
     assert.equal(accepted.verification.profile.name, "web_bot_auth");
     assert.equal(Buffer.from(accepted.bytes).toString(), '{"a":1}');
     assert.equal(directory.requests, 1);
+    let lookedUp = false;
+    const scope = value(N.PathScope.create({
+      template: "/:tenant", tenant: "tenant", principalTenant: () => { lookedUp = true; return Seal.ok("acme"); },
+    }));
+    const scoped = await N.scopeRequest(req, scope);
+    assert.ok(!scoped.ok && scoped.error.kind === "adapter");
+    assert.equal(scoped.error.stage, "scope");
+    assert.equal(scoped.error.reason, "unverified");
+    assert.equal(N.requestScope(req), scoped);
+    assert.equal(lookedUp, false);
   });
 });
