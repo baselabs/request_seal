@@ -1,4 +1,4 @@
-import { classifyDelivery, recordDelivery, responseOutcome, transportOutcome, type DeliveryState } from '../delivery.ts';
+import { classifyDelivery, recordDelivery, recordStatus, type DeliveryState } from '../delivery.ts';
 import {
   isMessage,
   Message,
@@ -9,7 +9,8 @@ import { verify } from "../../verify.ts";
 import { isPolicy, type Policy } from "../../policy.ts";
 import { snapshotOptions } from "../../brand.ts";
 import type { Verification } from "../../verification.ts";
-import { type Context, run, withDeadline } from "../../context.ts";
+import { type Context, remainingMs, run, withDeadline } from "../../context.ts";
+import { custodyError } from "../../errors/types.ts";
 import { BODY_MAX_CHUNKS, TIMEOUT_MAX_MS } from "../../constants.ts";
 import { dictionaries, inner } from "../../signature-fields.ts";
 import { err, ok, type Result } from "../../result.ts";
@@ -582,7 +583,18 @@ export async function verifyResponse(
     return S.caught(e, "fetch", "verify", "response_rejected");
   }
 }
+/** Send a signed Fetch request. With redirects and retries disabled, onSigned must approve the signed message before delivery. */
+export function signedFetch(
+  input: unknown,
+  init: unknown,
+  signing: unknown,
+  options?: {
+    readonly onSigned?: (message: HttpMessage, context: Context) => Result<true> | Promise<Result<true>>;
+    readonly [name: string]: unknown;
+  },
+): Promise<Result<SignedExchange>>;
 /** Send a signed Fetch request with explicit redirect and response policies. */
+export function signedFetch(input: unknown, init: unknown, signing: unknown, options?: unknown): Promise<Result<SignedExchange>>;
 export async function signedFetch(
   input: unknown,
   init: unknown,
@@ -593,9 +605,9 @@ export async function signedFetch(
   const result = await signedFetchOperation(input, init, signing, options, delivery);
   return recordDelivery('fetch', result, delivery);
 }
-/** Classify an actual signedFetch result; this never schedules or authorizes a retry. */
-export function classify(result: unknown): 'answered' | 'refused' | 'unknown' {
-  return classifyDelivery('fetch', result);
+/** Classify an actual signedFetch result, optionally treating additional response statuses as unknown. */
+export function classify(result: unknown, options: unknown = {}): 'answered' | 'refused' | 'unknown' {
+  return classifyDelivery('fetch', result, options);
 }
 async function signedFetchOperation(
   input: unknown, init: unknown, signing: unknown, options: unknown, delivery: DeliveryState,
@@ -616,12 +628,16 @@ async function signedFetchOperation(
           "clock",
           "nonce",
           "signingTimeout",
+          "onSigned",
         ],
         "fetch",
         "attach",
       ),
       "fetch",
     );
+    const onSigned = S.signedCallback(a, "fetch");
+    const maxRedirects = S.limitNumber(a.maxRedirects ?? 0, 10, "fetch"),
+      maxRetries = S.limitNumber(a.maxRetries ?? 0, 10, "fetch");
     const config = S.take(signing, ["spec", "signer"], "fetch", "attach");
     const s = S.spec(config.spec, "fetch");
     signSupported(s);
@@ -643,6 +659,16 @@ async function signedFetchOperation(
       "fetch",
       "attach",
     );
+    // A browser Request silently drops a caller's Host. Check the standalone
+    // Headers first and pass that same snapshot to Request.
+    const initHeaders = i.headers === undefined ? undefined : new Headers(i.headers as HeadersInit);
+    S.need(
+      !initHeaders?.has("host") && !(input instanceof Request && input.headers.has("host")),
+      "fetch",
+      "attach",
+      "invalid_options",
+    );
+    const requestInit = initHeaders === undefined ? i : {...i, headers: initHeaders};
     const parent = S.context(a, "fetch", "attach");
     S.need(
       typeof input === "string" ||
@@ -666,10 +692,10 @@ async function signedFetchOperation(
     // Constructing from another Request resets referrerPolicy unless explicit.
     const initialOptions = input instanceof Request &&
         !Object.hasOwn(i, "referrerPolicy")
-      ? Object.assign(Object.create(null), i, {
+      ? Object.assign(Object.create(null), requestInit, {
         referrerPolicy: input.referrerPolicy,
       })
-      : i;
+      : requestInit;
     let current = input instanceof Request && Object.keys(i).length === 0
       ? input
       : new Request(input, initialOptions as RequestInit);
@@ -704,8 +730,6 @@ async function signedFetchOperation(
       "attach",
       "body_unavailable",
     );
-    const maxRedirects = S.limitNumber(a.maxRedirects ?? 0, 10, "fetch"),
-      maxRetries = S.limitNumber(a.maxRetries ?? 0, 10, "fetch");
     let redirects = 0, retries = 0;
     for (;;) {
       attempt++;
@@ -730,16 +754,18 @@ async function signedFetchOperation(
         "signing_failed",
         attempt,
       );
-      delivery.outcome = 'unknown';
+      if (onSigned) await S.notifySigned(onSigned, signed.message, c, "fetch", attempt);
       const received = await run(c, async () => {
+        if (remainingMs(c) <= 0) return err(custodyError("deadline_exceeded"));
+        delivery.outcome = 'unknown';
+        delivery.transports++;
         try {
-          delivery.transports++;
           const response = await fetchCall(signed.request, { redirect: "manual", signal: c.signal });
-          delivery.outcome = responseOutcome(response.status);
+          recordStatus(delivery, response.status);
           return ok(response);
-        } catch (error) {
-          delivery.outcome = c.signal.aborted ? 'unknown' :
-            transportOutcome(error, runtime !== 'node:unknown' && runtime.startsWith('node:'));
+        } catch {
+          // A runtime can send again internally (for example, after a 421).
+          // Its final transport error cannot prove that no request was sent.
           return err(
             S.failure("fetch", "sign", "invalid_request", null, attempt),
           );
@@ -767,7 +793,7 @@ async function signedFetchOperation(
           );
         }
         response = r.value.response;
-        delivery.outcome = responseOutcome(response.status);
+        recordStatus(delivery, response.status);
       }
       if (
         [301, 302, 303, 307, 308].includes(response.status) &&

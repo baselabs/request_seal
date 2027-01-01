@@ -1,4 +1,4 @@
-import { classifyDelivery, recordDelivery, responseOutcome, transportOutcome, type DeliveryState } from '../delivery.ts';
+import { classifyDelivery, recordDelivery, recordStatus, transportOutcome, type DeliveryState } from '../delivery.ts';
 import {
   IncomingMessage,
   request as httpRequest,
@@ -7,7 +7,8 @@ import {
 } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { Http2ServerRequest, Http2ServerResponse } from "node:http2";
-import { TLSSocket } from "node:tls";
+import { TLSSocket, type PeerCertificate } from "node:tls";
+import { checkHostIdentity } from "../../node-tls-identity.ts";
 import { Readable } from "node:stream";
 import { createHash } from "node:crypto";
 import {
@@ -25,7 +26,8 @@ export type { WebBotAuthVerification } from "../../web-bot-auth/verification.ts"
 import { parseAddress } from "../../discovery/address.ts";
 import type { Verification } from "../../verification.ts";
 import { isPolicy } from "../../policy.ts";
-import { type Context, run, withDeadline } from "../../context.ts";
+import { type Context, remainingMs, run, withDeadline } from "../../context.ts";
+import { custodyError } from "../../errors/types.ts";
 import { timeoutMs as validTimeout } from "../../numbers.ts";
 import { err, ok, type Result } from "../../result.ts";
 import {
@@ -1153,7 +1155,6 @@ async function send(
   attempt: number,
   delivery: DeliveryState,
 ): Promise<Result<ClientResponse>> {
-  delivery.outcome = 'unknown';
   return run(
     c,
     () =>
@@ -1175,19 +1176,37 @@ async function send(
         ) {
           headers.push("Content-Length", String(body.length));
         }
+        const literal = url.protocol === "https:" && url.hostname.startsWith("[")
+          ? url.hostname.slice(1, -1)
+          : null;
+        let ipIdentityError: Error | undefined;
         const opts = {
           path: m.rawTarget!,
           method: m.method!,
           headers,
           agent: false as const,
           ...(a.ca instanceof Uint8Array ? { ca: Buffer.from(a.ca) } : {}),
+          ...(literal === null ? {} : {
+            rejectUnauthorized: true,
+            servername: "",
+            checkServerIdentity: (_host: string, certificate: PeerCertificate) => {
+              ipIdentityError = checkHostIdentity(literal, certificate);
+              return ipIdentityError;
+            },
+          }),
         };
+        if (remainingMs(c) <= 0) {
+          resolve(err(custodyError("deadline_exceeded")));
+          return;
+        }
+        delete delivery.status;
+        delivery.outcome = 'unknown';
         delivery.transports++;
         const req = (url.protocol === "https:" ? httpsRequest : httpRequest)(
           url,
           opts,
           async (res) => {
-            delivery.outcome = responseOutcome(res.statusCode ?? 0);
+            recordStatus(delivery, res.statusCode ?? 0);
             try {
               const bytes = S.unwrap(
                 await read(res, S.maximum(a, "node-http", "verify"), c),
@@ -1249,18 +1268,39 @@ async function send(
         req.once(
           "error",
           (error) => {
-            // Do not override an already received status if reading its body fails.
-            if (!settled && delivery.outcome !== 'answered') {
-              delivery.outcome = transportOutcome(error, true);
+            if (settled) return;
+            // Only a failed connection with no response can prove refusal.
+            if (delivery.status === undefined) {
+              delivery.outcome = transportOutcome(error, delivery.transports, ipIdentityError);
             }
-            done(err(S.failure("node-http", "sign", "invalid_request", null, attempt)));
+            const refused = delivery.outcome === 'refused';
+            done(err(S.failure("node-http", refused ? "transport" : "sign",
+              refused ? "request_not_sent" : "invalid_request", null, attempt)));
           },
         );
-        req.end(body);
+        if (literal !== null) {
+          // Keep HTTP bytes out of the TLS write queue until IP identity passes.
+          req.once("socket", (socket) => {
+            socket.once("secureConnect", () => {
+              if (!settled) req.end(body);
+            });
+          });
+        } else req.end(body);
       }),
   );
 }
+/** Send a signed Node HTTP request. With redirects and retries disabled, onSigned must approve the signed message before delivery. */
+export function signedRequest(
+  options: {
+    readonly onSigned?: (message: HttpMessage, context: Context) => Result<true> | Promise<Result<true>>;
+    readonly [name: string]: unknown;
+  },
+  input: unknown,
+  signer: unknown,
+  ctx?: Context,
+): Promise<Result<ClientResponse>>;
 /** Send a signed Node HTTP request with explicit redirect and response policies. */
+export function signedRequest(options: unknown, input: unknown, signer: unknown, ctx?: Context): Promise<Result<ClientResponse>>;
 export async function signedRequest(
   options: unknown,
   input: unknown,
@@ -1271,9 +1311,9 @@ export async function signedRequest(
   const result = await signedRequestOperation(options, input, signer, ctx, delivery);
   return recordDelivery('node-http', result, delivery);
 }
-/** Classify an actual signedRequest result; this never schedules or authorizes a retry. */
-export function classify(result: unknown): 'answered' | 'refused' | 'unknown' {
-  return classifyDelivery('node-http', result);
+/** Classify an actual signedRequest result, optionally treating additional response statuses as unknown. */
+export function classify(result: unknown, options: unknown = {}): 'answered' | 'refused' | 'unknown' {
+  return classifyDelivery('node-http', result, options);
 }
 async function signedRequestOperation(
   options: unknown, input: unknown, signer: unknown, ctx: Context | undefined, delivery: DeliveryState,
@@ -1298,12 +1338,16 @@ async function signedRequestOperation(
           "allowedOrigins",
           "credentialHeaders",
           "verify",
+          "onSigned",
         ],
         "node-http",
         "attach",
       ),
       "node-http",
     );
+    const onSigned = S.signedCallback(a, "node-http");
+    const redirects = S.limitNumber(a.maxRedirects ?? 0, 10, "node-http"),
+      retries = S.limitNumber(a.maxRetries ?? 0, 10, "node-http");
     S.need(
       !Object.hasOwn(a, "ca") || a.ca instanceof Uint8Array,
       "node-http",
@@ -1375,17 +1419,14 @@ async function signedRequestOperation(
       "attach",
       "invalid_options",
     );
+    fields = (fields as [string, string][]).map(([name, value]) => [name, value]);
+    const hosts = (fields as [string, string][]).filter(([name]) => name.toLowerCase() === "host");
     S.need(
-      !(fields as [string, string][]).some(([name]) =>
-        name.toLowerCase() === "host"
-      ),
+      hosts.length === 0 || (hosts.length === 1 && hosts[0]![1] === url.host),
       "node-http",
       "attach",
       "invalid_options",
     );
-    fields = (fields as [string, string][]).map((p) => [...p]);
-    const redirects = S.limitNumber(a.maxRedirects ?? 0, 10, "node-http"),
-      retries = S.limitNumber(a.maxRetries ?? 0, 10, "node-http");
     const responseVerification = a.verify === undefined
       ? undefined
       : snapshotOptions(a.verify, ["policy", "label"]);
@@ -1399,6 +1440,10 @@ async function signedRequestOperation(
     let hops = 0, retry = 0;
     for (;;) {
       attempt++;
+      S.need(
+        hosts.length === 0 || !S.components(s, "node-http").value.some(part => part.value.value === "host"),
+        "node-http", "sign", "unsupported_component", attempt,
+      );
       const m = S.unwrap(
         await Message.request(method, url.href, fields, body),
         "node-http",
@@ -1423,6 +1468,7 @@ async function signedRequestOperation(
         "signing_failed",
         attempt,
       );
+      if (onSigned) await S.notifySigned(onSigned, signed, c, "node-http", attempt);
       const response = await send(
         url,
         signed,
@@ -1453,7 +1499,7 @@ async function signedRequestOperation(
             attempt,
           );
         }
-        delivery.outcome = responseOutcome(response.value.status);
+        recordStatus(delivery, response.value.status);
       }
       const status = response.value.status;
       if ([301, 302, 303, 307, 308].includes(status) && hops < redirects) {
@@ -1469,6 +1515,9 @@ async function signedRequestOperation(
           attempt,
         );
         S.allowedOrigin(next, source, a.allowedOrigins, "node-http", attempt);
+        if (next.host !== url.host) {
+          fields = (fields as [string, string][]).filter(([name]) => name.toLowerCase() !== "host");
+        }
         if (next.origin !== url.origin) {
           const extra = a.credentialHeaders ?? [];
           S.need(

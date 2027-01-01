@@ -27,6 +27,7 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
   const denials = ['key_denied', 'key_fingerprint_unknown'], recordReasons = ['not_accepted', 'invalid_record'];
   const joseRules = ['input.deadline_exceeded', 'input.unexpected_member', 'input.protected_mismatch', 'input.unexpected_payload', 'input.payload_mismatch', 'crypto.quorum_not_met'];
   const discoveryReasons = ['key_not_valid_at', 'embedded_key_mismatch', 'not_cached'] as const;
+  const adapterReasons = ['single_attempt_required', 'request_not_sent'] as const;
   const supplement = [
     {kind: 'core', layer: 'replay', reason: 'store_indeterminate', rule_id: 'core/replay.store_indeterminate'},
     {kind: 'replay', reason: 'store_indeterminate', rule_id: 'replay/store_indeterminate'},
@@ -44,6 +45,7 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
     ...recordReasons.map(reason => ({kind: 'verification_record', reason, rule_id: `verification_record/${reason}`})),
     ...joseRules.map(rule => ({kind: 'jose', layer: rule.split('.')[0], reason: rule.split('.')[1], rule_id: `jose/${rule}`})),
     ...discoveryReasons.map(reason => ({kind: 'discovery', reason, rule_id: `discovery/${reason}`})),
+    ...adapterReasons.map(reason => ({kind: 'adapter', reason, rule_id: `adapter/${reason}`})),
   ];
   // Elixir RequestSeal 2.0.0 is built from this commit. Read only the declarations
   // and adapter outcomes that supply the new vocabulary, independently of the generator.
@@ -92,6 +94,16 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
     retryable.discovery[reason] = {kind: 'constant', value: false};
     const error = discoveryError(reason);
     assert.equal(isRequestSealError(error), true);
+    assert.equal(error.retryable, false);
+  }
+  for (const reason of adapterReasons) {
+    assert.ok(source('lib/request_seal/adapter/error.ex').includes(`| :${reason}`));
+    retryable.adapter[reason] = {kind: 'constant', value: false};
+    const stage = reason === 'request_not_sent' ? 'transport' : 'attach';
+    const error = adapterError(reason, 'node-http', stage, stage === 'transport' ? 1 : 0);
+    assert.ok(isRequestSealError(error));
+    assert.equal(error.stage, stage);
+    assert.equal(error.source, null);
     assert.equal(error.retryable, false);
   }
   for (const [kind, reasons] of Object.entries({...kinds, verification_record: recordReasons}))

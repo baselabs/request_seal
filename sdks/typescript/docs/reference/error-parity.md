@@ -344,3 +344,5 @@ Results are frozen on construction. `deepFreeze` returns a Result containing a s
 | discovery |  | key_not_valid_at | discovery/key_not_valid_at |
 | discovery |  | embedded_key_mismatch | discovery/embedded_key_mismatch |
 | discovery |  | not_cached | discovery/not_cached |
+| adapter |  | single_attempt_required | adapter/single_attempt_required |
+| adapter |  | request_not_sent | adapter/request_not_sent |

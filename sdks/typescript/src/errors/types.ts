@@ -22,7 +22,7 @@ export type JournalError = Readonly<{kind: 'journal'; reason: Reason<'journal'>;
 /** A refused verification or an invalid verification record. It gives no further detail. */
 export type VerificationRecordError = Readonly<{kind: 'verification_record'; reason: Reason<'verification_record'>; retryable: false}>;
 /** A bounded adapter failure with stage, attempt, and optional source. */
-export type AdapterError = Readonly<{kind: 'adapter'; reason: Reason<'adapter'>; adapter: 'req' | 'finch' | 'plug' | 'node-http' | 'fetch'; stage: 'attach' | 'capture' | 'sign' | 'verify'; attempt: number; source: CoreError | CustodyError | SimpleError<'message'> | null; correlation: string; retryable: false}>;
+export type AdapterError = Readonly<{kind: 'adapter'; reason: Reason<'adapter'>; adapter: 'req' | 'finch' | 'plug' | 'node-http' | 'fetch'; stage: 'attach' | 'capture' | 'sign' | 'transport' | 'verify'; attempt: number; source: CoreError | CustodyError | SimpleError<'message'> | null; correlation: string; retryable: false}>;
 /** The union of all branded, bounded public error families. */
 export type RequestSealError = CoreError | { [K in SimpleKind]: SimpleError<K> }[SimpleKind] | CustodyError | DiscoveryError | JoseError | ReplayError | IdempotencyError | JournalError | VerificationRecordError | AdapterError;
 const errors = new WeakSet<object>();
@@ -97,7 +97,7 @@ export function verificationRecordError(reason: Reason<'verification_record'>): 
 export function adapterError(reason: Reason<'adapter'>, adapter: AdapterError['adapter'], stage: AdapterError['stage'], attempt: number, source: AdapterError['source'] = null): AdapterError {
   reason = reasonFor('adapter', reason);
   if (!['req', 'finch', 'plug', 'node-http', 'fetch'].includes(adapter)) throw new TypeError('Unknown adapter');
-  if (!['attach', 'capture', 'sign', 'verify'].includes(stage)) throw new TypeError('Unknown adapter stage');
+  if (!['attach', 'capture', 'sign', 'transport', 'verify'].includes(stage)) throw new TypeError('Unknown adapter stage');
   if (!Number.isSafeInteger(attempt) || attempt < 0) throw new TypeError('Invalid adapter attempt');
   if (source !== null && (!isRequestSealError(source) || !['core', 'custody', 'message'].includes(source.kind))) throw new TypeError('Invalid adapter source');
   return freeze({kind: 'adapter', reason, adapter, stage, attempt, source, correlation: correlation(), retryable: false});

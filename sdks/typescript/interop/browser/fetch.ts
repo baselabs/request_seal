@@ -95,6 +95,7 @@ test('browser delivery classification uses real statuses and transport peers', a
       const result = await send(origin + '/__delivery/status/' + status);
       assert.ok(result.ok);
       assert.equal(classify(result), status === 502 || status === 504 ? 'unknown' : 'answered');
+      assert.equal(classify(result, {unknownStatuses: [status]}), 'unknown');
       if (result.ok) await result.value.response.body?.cancel();
       assert.equal(classify({...result}), 'unknown');
     }
@@ -110,6 +111,45 @@ test('browser delivery classification uses real statuses and transport peers', a
       assert.doesNotMatch(JSON.stringify(result), /delivery-canary|ECONN|stack/);
     }
     assert.equal(classify({ok: true, value: {response: {status: 200}}}), 'unknown');
+  } finally {await owner.release();}
+});
+
+test('browser rejects a caller Host before Request can discard it', async () => {
+  const owner = value(await Seal.Custody.local('hmac-sha256', {hmac: crypto.getRandomValues(new Uint8Array(32))}));
+  try {
+    const init = {headers: new Headers([['Host', new URL(origin).host]])};
+    assert.ok(init.headers.has('host'));
+    const result = await signedFetch(origin, init,
+      {spec: {label: 'sig', components: '("@authority")', algorithm: 'hmac-sha256', expiresIn: 60}, signer: owner});
+    assert.equal(result.ok, false);
+    if (!result.ok) {
+      assert.equal(result.error.kind, 'adapter');
+      assert.equal(result.error.reason, 'invalid_options');
+      if (result.error.kind === 'adapter') assert.equal(result.error.stage, 'attach');
+    }
+    assert.equal(classify(result), 'refused');
+  } finally {await owner.release();}
+});
+
+test('browser signedFetch sends the signed IPv6 authority over HTTP', async () => {
+  const info = await (await fetch(origin + '/__delivery/ipv6')).json() as {origin: string | null};
+  if (info.origin === null) return; // The server reports the unavailable loopback.
+  const owner = value(await Seal.Custody.local('hmac-sha256', {hmac: crypto.getRandomValues(new Uint8Array(32))}));
+  try {
+    const signing = {spec: {label: 'sig', components: '("@authority")', algorithm: 'hmac-sha256', expiresIn: 60}, signer: owner};
+    let approved: Seal.Message | undefined;
+    const exchange = value(await signedFetch(info.origin, undefined, signing, {
+      onSigned: (message, context) => {
+        approved = message;
+        assert.equal(context.signal.aborted, false);
+        return Seal.ok(true);
+      },
+    }));
+    const seen = await exchange.response.json() as {host: string; signature: string};
+    assert.equal(approved, exchange.request.message);
+    assert.equal(seen.host, new URL(info.origin).host);
+    assert.equal(exchange.request.message.authority, seen.host);
+    assert.equal(seen.signature, exchange.request.request.headers.get('signature'));
   } finally {await owner.release();}
 });
 

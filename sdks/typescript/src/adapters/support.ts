@@ -1,5 +1,5 @@
-import { deepFreeze, snapshotOptions } from "../brand.ts";
-import { type Context, isContext, withDeadline } from "../context.ts";
+import { deepFreeze, snapshotData, snapshotOptions } from "../brand.ts";
+import { type Context, isContext, run, withDeadline } from "../context.ts";
 import {
   type AdapterError,
   adapterError,
@@ -11,6 +11,7 @@ import { err, ok, type Result } from "../result.ts";
 import { BODY_MAX_BYTES } from "../constants.ts";
 import { inner } from "../signature-fields.ts";
 import type { InnerList } from "../structured-fields/index.ts";
+import type { Message } from "../message/index.ts";
 export type Adapter = "node-http" | "fetch";
 export function failure(
   adapter: Adapter,
@@ -340,6 +341,40 @@ export function limitNumber(
     "invalid_options",
   );
   return value;
+}
+export function signedCallback(
+  options: Readonly<Record<string, unknown>>,
+  adapter: Adapter,
+): ((message: Message, context: Context) => unknown) | undefined {
+  if (!Object.hasOwn(options, "onSigned")) return undefined;
+  const callback = options.onSigned;
+  need(typeof callback === "function", adapter, "attach", "invalid_options");
+  need(
+    (!Object.hasOwn(options, "maxRedirects") || options.maxRedirects === 0) &&
+      (!Object.hasOwn(options, "maxRetries") || options.maxRetries === 0),
+    adapter, "attach", "single_attempt_required",
+  );
+  return callback as (message: Message, context: Context) => unknown;
+}
+export async function notifySigned(
+  callback: (message: Message, context: Context) => unknown,
+  message: Message,
+  context: Context,
+  adapter: Adapter,
+  attempt: number,
+): Promise<void> {
+  const refused = () => err(failure(adapter, "sign", "signing_failed", null, attempt));
+  const result = await run(context, async (active) => {
+    try {
+      const reply = snapshotData(await callback(message, active), ["ok", "value"]);
+      return reply.ok && reply.value.ok === true && reply.value.value === true
+        ? ok(true)
+        : refused();
+    } catch {
+      return refused();
+    }
+  });
+  unwrap(result, adapter, "sign", "signing_failed", attempt);
 }
 export function result<T>(v: T): Result<T> {
   return ok(v);

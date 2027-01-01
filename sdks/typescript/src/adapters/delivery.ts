@@ -1,12 +1,13 @@
 import type { Result } from '../result.ts';
+import { snapshotData, snapshotList } from '../brand.ts';
 import type { Adapter } from './support.ts';
 export type DeliveryOutcome = 'answered' | 'refused' | 'unknown';
-export type DeliveryState = { outcome: DeliveryOutcome; transports: number };
-// Keep only the conclusion, keyed by the actual returned Result. No runtime error,
+export type DeliveryState = { outcome: DeliveryOutcome; transports: number; status?: number };
+// Keep only the conclusion and status, keyed by the actual returned Result. No runtime error,
 // caller bytes, address, message or stack survives this boundary.
 const deliveries = {
-  fetch: {answered: new WeakSet<object>(), refused: new WeakSet<object>()},
-  'node-http': {answered: new WeakSet<object>(), refused: new WeakSet<object>()},
+  fetch: new WeakMap<object, number | 'refused'>(),
+  'node-http': new WeakMap<object, number | 'refused'>(),
 };
 export function recordDelivery<T>(adapter: Adapter, result: Result<T>, state: DeliveryState): Result<T> {
   let outcome = state.outcome;
@@ -14,19 +15,27 @@ export function recordDelivery<T>(adapter: Adapter, result: Result<T>, state: De
     if (result.error.kind === 'adapter' && result.error.stage === 'verify') outcome = 'unknown';
     else if (outcome !== 'refused' || state.transports > 1) outcome = 'unknown';
   }
-  const evidence = deliveries[adapter];
-  evidence.answered.delete(result);
-  evidence.refused.delete(result);
-  if (outcome !== 'unknown') evidence[outcome].add(result);
+  if (outcome === 'refused') deliveries[adapter].set(result, outcome);
+  if (outcome === 'answered' && state.status !== undefined) deliveries[adapter].set(result, state.status);
   return result;
 }
-export function classifyDelivery(adapter: Adapter, result: unknown): DeliveryOutcome {
+export function classifyDelivery(adapter: Adapter, result: unknown, options: unknown): DeliveryOutcome {
   if (result === null || typeof result !== 'object') return 'unknown';
-  const evidence = deliveries[adapter];
-  return evidence.answered.has(result) ? 'answered' : evidence.refused.has(result) ? 'refused' : 'unknown';
+  const parsed = snapshotData(options, ['unknownStatuses']);
+  if (!parsed.ok) return 'unknown';
+  const statuses = Object.hasOwn(parsed.value, 'unknownStatuses')
+    ? snapshotList(parsed.value.unknownStatuses, 500)
+    : [];
+  if (!statuses || statuses.some(status =>
+    typeof status !== 'number' || !Number.isInteger(status) || status < 100 || status > 599
+  ) || new Set(statuses).size !== statuses.length) return 'unknown';
+  const evidence = deliveries[adapter].get(result);
+  if (evidence === undefined || statuses.includes(evidence)) return 'unknown';
+  return evidence === 'refused' ? 'refused' : 'answered';
 }
-export function responseOutcome(status: number): DeliveryOutcome {
-  return Number.isInteger(status) && status > 0 && status !== 502 && status !== 504
+export function recordStatus(state: DeliveryState, status: number): void {
+  state.status = status;
+  state.outcome = Number.isInteger(status) && status >= 100 && status <= 599 && status !== 502 && status !== 504
     ? 'answered' : 'unknown';
 }
 function own(value: object, key: string): unknown {
@@ -40,10 +49,6 @@ function unsent(error: unknown, depth: number): boolean {
   // ETIMEDOUT, TLS alerts) prove no phase: https://nodejs.org/api/errors.html#errorsystemcall
   const syscall = own(error, 'syscall');
   if (syscall === 'getaddrinfo' || syscall === 'connect') return true;
-  // Undici v6.21.0 lib/core/connect.js onConnectTimeout runs only before the
-  // connector callback succeeds; lib/web/fetch/index.js preserves it as cause.
-  // https://github.com/nodejs/undici/blob/v6.21.0/lib/core/connect.js
-  if (own(error, 'code') === 'UND_ERR_CONNECT_TIMEOUT') return true;
   const errors = own(error, 'errors');
   if (Array.isArray(errors)) {
     return errors.length > 0 && errors.length <= 16 &&
@@ -51,8 +56,11 @@ function unsent(error: unknown, depth: number): boolean {
   }
   return unsent(own(error, 'cause'), depth - 1);
 }
-export function transportOutcome(error: unknown, node: boolean): DeliveryOutcome {
-  if (!node) return 'unknown';
+export function transportOutcome(error: unknown, transports: number, ipIdentityError: Error | undefined): DeliveryOutcome {
+  if (transports !== 1) return 'unknown';
+  // The exact error we returned to the Node TLS handshake proves that its IP
+  // check failed before the socket could write the HTTP request.
+  if (ipIdentityError !== undefined && error === ipIdentityError) return 'refused';
   try { return unsent(error, 4) ? 'refused' : 'unknown'; }
   catch { return 'unknown'; }
 }

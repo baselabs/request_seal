@@ -4,8 +4,8 @@ import type { IncomingMessage } from "node:http";
 import { promises as dns } from "node:dns";
 import { isIP } from "node:net";
 import * as tls from "node:tls";
-import { connect, checkServerIdentity, type PeerCertificate, type TLSSocket } from "node:tls";
-import { X509Certificate } from "node:crypto";
+import { connect, type PeerCertificate, type TLSSocket } from "node:tls";
+import { checkHostIdentity } from "../node-tls-identity.ts";
 import { err, ok, type Result } from "../result.ts";
 import {
   withDeadline,
@@ -148,24 +148,6 @@ function systemCertificates(): string[] | undefined {
   } catch (error) {
     systemCertificateError(error);
   }
-}
-/**
- * Check that the peer certificate names the host. An IP literal is matched against the
- * certificate's iPAddress names by OpenSSL (`X509Certificate.checkIP`), never against DNS
- * names or the subject. Node 22.23.1's `tls.checkServerIdentity` IDNA-normalizes the host
- * before testing for an IP, and `domainToASCII("::1")` is "", so every IPv6 literal fails
- * there with ERR_TLS_CERT_ALTNAME_INVALID; DNS hosts keep `tls.checkServerIdentity`.
- */
-function checkHostIdentity(host: string, cert: PeerCertificate): Error | undefined {
-  if (!isIP(host)) return checkServerIdentity(host, cert);
-  try {
-    if (new X509Certificate(cert.raw).checkIP(host) !== undefined) return undefined;
-  } catch {
-    // A certificate OpenSSL cannot parse names no address.
-  }
-  return Object.assign(new Error("certificate does not name the IP address"), {
-    code: "ERR_TLS_CERT_ALTNAME_INVALID",
-  });
 }
 function tlsSocket(
   ip: string,

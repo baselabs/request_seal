@@ -54,6 +54,8 @@ const supplement: Entry[] = [
     }),
   ...['key_not_valid_at', 'embedded_key_mismatch', 'not_cached']
     .map(reason => ({kind: 'discovery', reason, rule_id: `discovery/${reason}`})),
+  ...['single_attempt_required', 'request_not_sent']
+    .map(reason => ({kind: 'adapter', reason, rule_id: `adapter/${reason}`})),
 ];
 const retryableSupplement: ReadonlySet<string> = new Set(['custody/gate_unavailable', 'jose/input.deadline_exceeded']);
 
@@ -70,7 +72,7 @@ export function parityData(fixture: Fixture) {
   const retryable = Object.fromEntries(fixture.modules.map(({kind, retryable: {rules}}) => [
     kind,
     kind === 'core' || kind === 'replay' ? {...rules, store_indeterminate: nonretryable, ...supplementRules(kind)}
-      : kind === 'custody' || kind === 'jose' || kind === 'discovery' ? {...rules, ...supplementRules(kind)}
+      : kind === 'custody' || kind === 'jose' || kind === 'discovery' || kind === 'adapter' ? {...rules, ...supplementRules(kind)}
       : rules,
   ]));
   for (const kind of [...Object.keys(added), 'verification_record']) retryable[kind] = supplementRules(kind);

@@ -11,6 +11,7 @@ async function stop(server: Server): Promise<void> {
 export async function serve(): Promise<{url: string; closedOrigin: string; deliveryOrigins: ReadonlySet<string>; close: () => Promise<void>}> {
   const workspace = dirname(fileURLToPath(import.meta.url)), root = resolve(workspace, '../..');
   let closedPort = 0;
+  let ipv6Origin: string | null = null;
   let redirectRequests = 0, redirectMethod: string | undefined;
   const peers = new Set<Server>(), deliveryOrigins = new Set<string>(), retryRequests = new Map<string, number>();
   async function retryPeer(): Promise<string> {
@@ -39,6 +40,7 @@ export async function serve(): Promise<{url: string; closedOrigin: string; deliv
     async function respond(): Promise<void> {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
       const path = decodeURIComponent(url.pathname);
+      if (path === '/__delivery/ipv6') {res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({origin: ipv6Origin})); return;}
       if (path === '/__delivery/closed-port') {res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({port: closedPort})); return;}
       if (path === '/__delivery/reset') {req.socket.destroy(); return;}
       if (path === '/__delivery/redirect') {
@@ -71,6 +73,25 @@ export async function serve(): Promise<{url: string; closedOrigin: string; deliv
   };
   const unused = createServer();
   try {
+    const ipv6 = createServer((req, res) => {
+      const cors = {'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET',
+        'access-control-allow-headers': 'signature, signature-input'};
+      if (req.method === 'OPTIONS') {res.writeHead(204, cors).end(); return;}
+      res.writeHead(200, {...cors, 'content-type': 'application/json'})
+        .end(JSON.stringify({host: req.headers.host, signature: req.headers.signature}));
+    });
+    peers.add(ipv6);
+    try {
+      await new Promise<void>((done, fail) => {ipv6.once('error', fail); ipv6.listen(0, '::1', done);});
+      const bound = ipv6.address();
+      if (!bound || typeof bound !== 'object') throw new Error('IPv6 delivery peer did not bind');
+      ipv6Origin = `http://[::1]:${bound.port}`;
+      deliveryOrigins.add(ipv6Origin);
+    } catch (error) {
+      if (!(error instanceof Error) || !['EAFNOSUPPORT', 'EADDRNOTAVAIL', 'ENODEV'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      peers.delete(ipv6);
+      console.log('Skipping browser IPv6 delivery: loopback ::1 is unavailable');
+    }
     await new Promise<void>((done, fail) => {unused.once('error', fail); unused.listen(0, '127.0.0.1', done);});
     const unusedAddress = unused.address();
     if (!unusedAddress || typeof unusedAddress !== 'object') throw new Error('Closed-port probe did not bind');

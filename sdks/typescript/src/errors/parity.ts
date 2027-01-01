@@ -1730,6 +1730,16 @@ const entries = [
     "kind": "discovery",
     "reason": "not_cached",
     "rule_id": "discovery/not_cached"
+  },
+  {
+    "kind": "adapter",
+    "reason": "single_attempt_required",
+    "rule_id": "adapter/single_attempt_required"
+  },
+  {
+    "kind": "adapter",
+    "reason": "request_not_sent",
+    "rule_id": "adapter/request_not_sent"
   }
 ] as const;
 
@@ -2827,6 +2837,14 @@ const retryableRules = {
       "value": false
     },
     "untrusted_proxy": {
+      "kind": "constant",
+      "value": false
+    },
+    "single_attempt_required": {
+      "kind": "constant",
+      "value": false
+    },
+    "request_not_sent": {
       "kind": "constant",
       "value": false
     }
