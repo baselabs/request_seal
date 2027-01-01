@@ -229,8 +229,12 @@ become PKCS #1 or OAEP keys. PSS-only public keys cannot export to JWK, which ha
 equivalent type restriction. Metadata-restricted public keys cannot export to SPKI or
 PEM, which would discard their restrictions.
 
-HMAC equivalence is an optional nonsecret caller-supplied identity, never a digest
-of the secret. Unknown identities never establish equality. Asymmetric equivalence
+HMAC equivalence is an optional nonsecret caller-supplied identity or a salted tag
+that custody computes with the secret as the HMAC key. The library never derives an
+unsalted digest of the secret. A holder of a tag and its salt can test guesses of a
+weak secret, so salts and tags stay out of JSON, inspection, errors and telemetry.
+
+Unknown identities never establish equality. Asymmetric equivalence
 uses canonical public members; RSA and PSS-only RSA normalize to the same public
 identity. Identity inspection omits the equivalence value.
 

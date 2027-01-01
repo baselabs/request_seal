@@ -14,7 +14,7 @@ const source = DiscoverySource.create({
   location: "https://agent.example/keys",
 });
 // bodyBytes: Uint8Array containing the complete HTTP response body.
-// fetchedAt: Unix seconds; headers: ordered [name, value] pairs.
+// fetchedAt: a Unix second or [lower, upper]; headers: ordered [name, value] pairs.
 if (source.ok) {
   const snapshot = await Discovery.resolver.fromSnapshot(
     source.value, bodyBytes, fetchedAt, headers,
@@ -66,8 +66,24 @@ asserting unsupported algorithms, or well-formed keys of unsupported types or
 curves, are skipped; every listed key still counts toward `maxKeys`. An empty
 eligible set remains valid but resolves no keys. Private members, malformed
 keys, non-string `alg` assertions other than null, and duplicate eligible IDs
-reject the set. Expired, future, revoked, and verification-incompatible keys
+reject the set. Expired, revoked, and verification-incompatible keys
 are excluded before ID uniqueness is checked.
+
+A key whose `nbf` is later than the fetch stays in the set. `keys` shows the keys that were valid
+at the fetch, and `lookup()` also finds a key that started since. Two keys with one ID reject the
+set only when both are valid at the fetch. Later, `lookup()` returns `unknown_key` while more than
+one of them may be valid.
+
+### Clock intervals
+
+Every discovery time accepts a Unix second or `[lower, upper]`: `fetchedAt`, the `lookup()` time,
+and each `clock`. A key or directory signature must have started at `lower` and must end after
+`upper`. A set is fresh while `upper` is before its `expiresAt`. HTTP freshness counts from `lower`,
+so an uncertain clock never extends a cached set. An invalid time returns `invalid_options`.
+
+A Resolution records `upper` as `fetchedAt`, the first valid second as `notBefore`, and the first
+second after validity as `expiresAt`. In a signed directory, both ends include the signing keys and
+their signatures.
 
 Directory snapshots verify possession before exposing keys: required coverage
 includes `@authority;req` and `content-digest`, with created/expires, thumbprint
@@ -85,8 +101,8 @@ An unstamped key may bind any compatible allowlisted choice. HMAC public keys
 remain forbidden.
 `Discovery.resolver(snapshot, {algorithms, clock?})` returns a Result containing an async
 bridge that accepts `keyid` and returns only the algorithm and public key. `clock`
-returns integer Unix seconds; pass the policy's freshness clock so both checks use one
-time. Without it, a key set is checked against system time and a cache against its own
+returns a Unix second or `[lower, upper]`; pass the policy's freshness clock so both checks use one
+time source. Without it, a key set is checked against system time and a cache against its own
 clock. With a cache, `clock` decides only whether the returned key is fresh: the cache
 still fetches, stores, and judges its entries on its own clock, so one caller's clock
 never changes what other callers of a shared cache see. A clock that throws or returns
@@ -201,7 +217,8 @@ Failures never extend the last observed snapshot; stale keys are never served.
 CIMD failures are never negatively cached. Concurrent callers share one fetch;
 last-waiter cancellation, invalidation, and `close()` cancel owned work.
 `remove(source, thumbprint)` persists a denial through refresh and invalidation,
-at most 256 per source.
+at most 256 per source. Removing a key that signed a directory also withdraws the keys that its
+signature proved.
 `invalidate(source)` discards freshness while retaining removals.
 
 ## Compatibility
@@ -231,7 +248,7 @@ peer mismatch fails closed without trying another DNS answer. Wire plaintext is
 bounded to `maxBytes * 16 + 32768`; chunk-size lines are limited to 1,024 bytes.
 
 Snapshots require the source's fetch media type. Cache snapshot refresh rejects
-future `fetchedAt` values against the cache clock and values below the per-source high-water mark.
+a `fetchedAt` whose lower bound is later than the cache clock's upper bound and values below the per-source high-water mark.
 Fetched sets are checked and stored against the clock passed to that fetch:
 direct `cache.resolve(source, keyId, {clock})` uses the caller clock, while
 `refresh(source)` uses the cache clock. A shared direct fetch uses its initiating

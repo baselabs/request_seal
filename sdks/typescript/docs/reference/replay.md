@@ -32,8 +32,14 @@ digest field in the operation and a required content check.
 
 `"key"` identifies a public key by its RFC 7638 members and a symmetric handle by the identity its
 custodian states. A handle with an asymmetric key must export its public key, and that key must
-verify the same signature. A verifier function and a handle with an unknown identity have no key
-scope, so they return `ambiguous_replay_scope`.
+verify the same signature. A symmetric handle with an unknown identity has no key scope, so it
+returns `ambiguous_replay_scope`.
+
+When the policy has a [`keyIdentitySalt`](sign-and-verify.md#key-identity-salt), a symmetric handle is
+identified by the 32-byte tag `HMAC-SHA256(secret, "request-seal key-identity v1" || LP(salt))`. Two
+salts never give the same key scope, and neither do a salted and an unsalted identity. Before you add
+or change a salt, follow the steps to [change the key form](#change-the-key-form). A custodian without
+the salted operation has an unknown identity.
 
 `"principal"` and `"credential"` come from the [resolver answer](sign-and-verify.md#trusted-key-facts).
 Strings are encoded as UTF-8, the encoding of Elixir string literals. Web Bot Auth takes the
@@ -56,6 +62,7 @@ framed = "request-seal replay framed v1" || LP(namespace) || LP(profile) || LP(s
 | Extension profile | `package/name`, then `/` and `revision` when it is a string | `extension`, `LP(package)`, `LP(name)`, `LP(member kind)`, `LP(member revision)` |
 | Public key scope | `key`, `LP("public")`, `LP(RFC 7638 thumbprint)` | `key`, `LP("public")`, `LP(SPKI DER)` |
 | Symmetric key scope | `key`, `LP("symmetric")`, `LP(identity)` | The same |
+| Symmetric key scope with a salt | `key`, `LP("symmetric")`, `LP(salt)`, `LP(tag)` | The same |
 | Principal scope | `principal`, `LP(principal)` | The same |
 | Credential scope | `credential`, `LP(purpose)`, `LP(credential)` | The same |
 | Nonce identity | `nonce`, `LP(nonce)` | The same |
@@ -123,8 +130,9 @@ Set `spend: "caller"` in the replay policy to derive a `ReplayPending` in
 `WebBotAuth.verify`. Use `isReplayPending` to recognize the result. After your
 request checks pass, await `Replay.spend(verification.replay)`.
 
-Spending rechecks signed freshness using one sample of the configured clock
-and returns the same receipt as verification-time spending. Concurrent spends
+Spending reads the configured clock once more and rechecks every signed time at
+the upper bound of that reading. It returns the same receipt as verification-time
+spending, and the retention end does not depend on the clock. Concurrent spends
 use the same atomic store claim and the duplicate receives `replayed`. The
 pending value is local to the verifier and its claim bytes are omitted from
 serialized verification facts. The Fetch and Node HTTP verification adapters

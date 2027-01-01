@@ -53,7 +53,7 @@ Practical notes:
 
 - Give each key its own `keyid`. Reusing a `keyid` for a different key makes signatures from the overlap period fail until both sides agree.
 - Keep the old key trusted for at least your freshness window (`maxAge` plus `skew`) after the last sender switches, so signatures already in flight still verify.
-- HMAC keys rotate the same way, with a KeyHandle or a verification function in place of the public key. See [key custody](key-custody.md).
+- HMAC keys rotate the same way, with a KeyHandle in place of the public key. See [key custody](key-custody.md).
 
 ## Rotate published keys
 

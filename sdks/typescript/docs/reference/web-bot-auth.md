@@ -129,11 +129,14 @@ stripped or recombined captures from producing new set commitments. Hash the
 encoded facts and return a Result containing 1 to 256 commitment bytes. Retention
 is the signature's acceptance end, bounded by the clock ceiling. See [replay](replay.md).
 
-Matching the reference, verification reads the freshness clock separately for
-the profile check, associated-key lookup, and generic signature check. Each
-stage uses its own sample; final freshness facts record the generic sample.
-Use a consistent caller clock. An advancing clock can expire a key or signature
-between those checks and cause rejection.
+Verification reads the freshness clock once for each selected signature. The
+profile check, the associated-key lookup, and the signature check share that
+reading, which can be a [second or an interval](sign-and-verify.md#policy-and-verification-bounds).
+A signature that expires during the key lookup is therefore judged at the time
+of the reading; the verification deadline bounds that delay. A replay claim with
+`spend: "caller"` reads the clock again when you spend it.
+
+`WebBotAuth.Policy` does not accept `keyIdentitySalt`, because its keys are public.
 
 `WebBotAuth.sign(message, spec, signer, {fieldSchemas?, context?})` requires a
 request, `label`, `agent: {location, type}`, branded public `key`, `algorithm`,

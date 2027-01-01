@@ -11,9 +11,23 @@
 - Resolver answers accept the trusted facts `issuedFor`, `credentialId`, `identity`, and `replayScope`, and policies accept `requireIssuedFor`. [Trusted key facts](docs/reference/sign-and-verify.md#trusted-key-facts)
 - Web Bot Auth accepts several selected signatures with a library replay key when they share one signer and one use. They spend one claim.
 - Add `Replay.pair` to migrate a replay policy between two stores under one deadline. A `replayPair` event reports each consulted store by position. Sweep callbacks can report `externally_managed`.
+- A verification clock can return `[lower, upper]` instead of one Unix second when the time source has a known error. Generic verification, Web Bot Auth, the HTTP adapters, `Replay.spend`, and discovery accept it. Freshness rules use the upper bound. [Clock readings](docs/reference/sign-and-verify.md#policy-and-verification-bounds)
+- `verification.freshness` has `checked`, which is false when the signature has neither `created` nor `expires`.
+- Services that share an HMAC secret can share one `"key"` replay scope without a label. Set the same 32-byte `keyIdentitySalt` in each policy; custody computes the tag. `KeyIdentity.symmetric(tag, {salt})`, `KeyHandle.saltedIdentity`, and an optional `Custodian.saltedIdentity` support your own custody. [Key identity salt](docs/reference/sign-and-verify.md#key-identity-salt)
+- A custodian's `verify` can return `ok(false)` for a wrong signature. Verification reports `invalid_signature`.
+- A discovery `Resolution` has `notBefore`. A key that starts after the fetch resolves once its time comes, without another fetch.
 
 ### Changed
 
+- **Breaking:** a key resolver returns a PublicKey or a KeyHandle. A function as `key` returns `core/key.key_resolver_failed`, and the `Verifier` type is removed. Wrap your verification code in a custodian and pass it to `createKeyHandle`; the [migration guide](docs/guides/migrating-from-http-message-signatures.md) has a complete program. JOSE `{algorithm, verify}` answers are unchanged.
+- **Breaking type change:** `Freshness.clock` and the `clock` that a `DiscoveryFetch` callback receives have the type `() => ClockReading`, a number or `readonly [lower, upper]`. A clock that returns a number needs no change. If your code calls one of these clocks, handle the pair.
+- **Breaking type change:** `FreshnessFacts` requires `checked`, `Policy` requires `keyIdentitySalt`, and `Resolution` requires `notBefore`. Add the members if you build or compare these types. `serializeVerification()` omits `checked`, so its bytes do not change.
+- The error vocabulary adds `core/key.key_identity_changed`. Update exhaustive matches; the status mapping recommends 500.
+- JSON and inspection of a `Policy` show only `algorithms`, `extraComponents`, and `maxSignatures`. Read the other members from the policy itself.
+- Web Bot Auth reads the freshness clock once for each selected signature. The times, the agent's key, and the signature are judged at that reading, so an advancing clock no longer rejects a signature during verification.
+- A key set's `keys` shows the keys valid at the fetch, and `lookup` can also find a key that has started since. Use `lookup` to select a key.
+- After a 304 response, the lifetime of a cached key set counts from the request, so the set can expire a few seconds earlier. A CIMD key set records the time of its nested JWKS response as `fetchedAt`.
+- Removing a key that signed a cached directory also withdraws the keys that its signature proved.
 - PostgreSQL replay stores use a permanent cutoff row shared with RequestSeal for Elixir 2.0.0. Stop legacy writers and sweepers, migrate existing tables with `cutoffDdl`, and return the number of rows selected by follow-up reads from your autocommit `Query` function. [Migration steps](docs/guides/replay-protection.md#migrate-an-existing-postgresql-table)
 - Memory stores refuse retention ends at or below any successful sweep, including a sweep that removed zero claims. Use a fresh authenticated request with a retention end later than the cutoff.
 - `parseSignatureBase` checks covered values and their compatibility and reports `signature_base/malformed` for invalid wire input. Update matches for the previous parse reason. Oversized inputs still return `signature_base/limit`.

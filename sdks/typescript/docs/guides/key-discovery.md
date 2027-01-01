@@ -37,7 +37,7 @@ A key set is the validated result. Look a key up with `keySet.lookup(thumbprint,
 
 `Discovery.resolver.fromSnapshot(source, bodyBytes, fetchedAt, headers)` validates a response that you fetched yourself and returns a key set. It starts no connection, imports no Node module, and runs on Node, Deno, and Bun. Use it when you already have a trusted fetch path (your own HTTP client, a proxy, a build-time download) or when you run outside Node.
 
-You own the network when you take this path: DNS, address filtering, redirects, TLS, and timeouts. Pass the response body bytes unchanged, the Unix time you received them, and the response headers as ordered pairs, including a `content-type` that matches the source type (otherwise the snapshot fails with `unexpected_media_type`), so cache headers are honored. `Discovery.resolver(keySet, { algorithms, clock })` then gives you a resolver that you can use inside a policy's `keyResolver`. Pass the policy's freshness clock as `clock` so key freshness and signature freshness use the same time; without it, the key set is checked against system time.
+You own the network when you take this path: DNS, address filtering, redirects, TLS, and timeouts. Pass the response body bytes unchanged, the time you received them (a Unix second, or `[lower, upper]` from a clock with a known error), and the response headers as ordered pairs, including a `content-type` that matches the source type (otherwise the snapshot fails with `unexpected_media_type`), so cache headers are honored. `Discovery.resolver(keySet, { algorithms, clock })` then gives you a resolver that you can use inside a policy's `keyResolver`. Pass the policy's freshness clock as `clock` so key freshness and signature freshness use the same time; without it, the key set is checked against system time.
 
 The program runs under Deno. It turns a literal JWKS response into a key set, looks a key up, shows that unknown and stale keys are refused, and verifies a signature through the key set.
 
@@ -185,7 +185,7 @@ On Deno and Bun the HTTPS transport is not supported: the real HTTPS probe retur
 
 ## Revoking and removing keys
 
-`remove(source, thumbprint)` on a cache records a denial (at most 256 per source) that survives refresh and invalidation, so a key you pulled stays out even when the publisher still lists it. `invalidate(source)` discards freshness and keeps removals. A source's `revoked` option (at most 256 thumbprints) does the same at configuration time. The cache's `resolve` refuses a revoked or removed key with `revoked_key`; a key set's `lookup` reports it as `unknown_key`. For a planned change of keys, see [rotating keys](key-rotation.md).
+`remove(source, thumbprint)` on a cache records a denial (at most 256 per source) that survives refresh and invalidation, so a key you pulled stays out even when the publisher still lists it. Removing a key that signed a directory also withdraws every key its signature proved. `invalidate(source)` discards freshness and keeps removals. A source's `revoked` option (at most 256 thumbprints) does the same at configuration time. The cache's `resolve` refuses a revoked or removed key with `revoked_key`; a key set's `lookup` reports it as `unknown_key`. For a planned change of keys, see [rotating keys](key-rotation.md).
 
 ## Where to go next
 

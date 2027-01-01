@@ -29,7 +29,7 @@ Returned by `sign`, `verify`, Web Bot Auth, Accept-Signature, and policy constru
 | `core/crypto.signature_base_failed` | An exact-input spec could not build its signature base; `detail` names the base reason. | Fix the `signatureInput` or the message. |
 | `core/crypto.signer_failed` | A signer function threw, returned an error, or returned something other than 1 to 1,024 signature bytes. | Fix the signer function. |
 | `core/crypto.signing_failed` | A KeyHandle failed to sign; `source` holds the custody error. | Read `source`; retry only if `source.retryable`. |
-| `core/crypto.verifier_failed` | A verification callback threw or returned a malformed result. | Fix the callback to return `ok(true)`, `ok(false)`, or an error. |
+| `core/crypto.verifier_failed` | A KeyHandle could not check the signature: its custodian threw, failed, or returned a malformed result. | Fix the custodian, or check the key service. |
 | `core/fields.duplicate_label` | `Signature-Input` or `Signature` repeats a label. | Reject the request. |
 | `core/fields.duplicate_parameter` | A signature or Accept-Signature entry repeats a parameter. | Reject the request. |
 | `core/fields.invalid_signature_agent` | The `Signature-Agent` field breaks the Web Bot Auth rules; `detail` says how. | Reject the request. |
@@ -43,7 +43,7 @@ Returned by `sign`, `verify`, Web Bot Auth, Accept-Signature, and policy constru
 | `core/fields.unknown_label` | The label you asked for is not on the message. | Require the configured label; correct a sender or receiver configuration mismatch out of band. |
 | `core/freshness.created_in_future` | `created` is later than your clock plus `skew`. | Reject; check the sender's clock. |
 | `core/freshness.expired` | `expires` has passed. | The sender signs again. |
-| `core/freshness.invalid_clock` | Your clock callback returned something other than integer Unix seconds in range. | Fix the clock. |
+| `core/freshness.invalid_clock` | Your clock threw, or returned something other than a Unix second or an ordered `[lower, upper]` pair in range. | Fix the clock. |
 | `core/freshness.lifetime_exceeded` | `expires` minus `created` exceeds the Web Bot Auth `maxLifetime`. | Reject; have the sender use the agreed lifetime bound. |
 | `core/freshness.missing_created` | The signature has no `created`, which a policy with `maxAge` needs. | The sender adds `created`. |
 | `core/freshness.missing_expires` | The signature has no `expires`, and your policy requires it. | The sender adds `expires`. |
@@ -60,8 +60,9 @@ Returned by `sign`, `verify`, Web Bot Auth, Accept-Signature, and policy constru
 | `core/input.unsupported_component` | Signing would cover a component it refuses (`host`, `;tr`, or `;req` on a request), or a generated base cannot be built. | Cover `@authority` instead of `host`, or fix the components. |
 | `core/key.agent_unresolved` | Web Bot Auth trust could not connect the signature to a key; `detail` says why. | See [Web Bot Auth errors](../guides/web-bot-auth.md#errors-you-will-see). |
 | `core/key.algorithm_mismatch` | The resolver answer states trusted facts, and its algorithm differs from the handle's algorithm or names a purpose for a JOSE selection. | Return the algorithm of the key you resolved. |
+| `core/key.key_identity_changed` | Under the policy's `keyIdentitySalt`, the resolver's `identity` is a tag for that salt, and the custodian computes another tag or none. | Correct the recorded identity, or the handle that the resolver returns. |
 | `core/key.key_issued_for_mismatch` | The resolved key's `issuedFor` differs from the policy's `requireIssuedFor`, or the answer states a purpose without a public key. | Reject the request, or correct the purpose in your key records. |
-| `core/key.key_resolver_failed` | Your key resolver threw, returned an error, or returned a malformed entry; or its `identity` or `replayScope` contradicts the key or the `credentialId`. | Fix the resolver; return `ok(null)` for unknown keys. |
+| `core/key.key_resolver_failed` | Your key resolver threw, returned an error, or returned a malformed entry, such as a function as the key; or its `identity` or `replayScope` contradicts the key or the `credentialId`. | Fix the resolver; return `ok(null)` for unknown keys. |
 | `core/key.unknown_key` | The resolver returned `ok(null)`. | Reject the request. |
 | `core/negotiation.inapplicable_component` | An Accept-Signature request names a component that cannot apply to its target. | Reject the Accept-Signature field. |
 | `core/negotiation.invalid_accept_signature` | An Accept-Signature value is malformed. | Reject the field or fix the option. |
@@ -218,7 +219,7 @@ Returned by `Custody.local`, KeyHandle methods, `createKeyHandle`, `createSshAge
 | `custody/no_public_key` | The handle has no public key, as for HMAC. | Do not ask an HMAC handle for a public key. |
 | `custody/unsupported_algorithm` | The algorithm is not supported by this custody. | Use a supported algorithm. |
 | `custody/unsupported_format` | The key format is not supported. | Import a supported format. |
-| `custody/unsupported_operation` | The handle lacks the capability, such as `sign`. | Use a handle with that capability. |
+| `custody/unsupported_operation` | The handle lacks the capability, such as `sign`, or the key has no salted identity because it is asymmetric. | Use a handle with that capability. |
 
 ## discovery
 

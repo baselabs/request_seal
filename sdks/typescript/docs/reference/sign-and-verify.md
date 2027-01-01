@@ -56,15 +56,17 @@ are exact tokens from `Crypto.algorithms()`. JWS selections use `{jws: name}`
 for RS256, PS256, PS384, PS512, HS256, ES256, ES384, or EdDSA; sender `alg`
 must be absent for these selections. A resolver receives `{keyid, label,
 tag}` and Context, and returns a Result containing `{algorithm, key}` and optional
-[trusted key facts](#trusted-key-facts); `null` means unknown key. `key` is a PublicKey, KeyHandle, or verification callback. A verification callback receives
-`(algorithm, base, signature, context)` and returns `Result<boolean>`; true succeeds, false or an error rejects the signature.
-Malformed callback results map to `verifier_failed`. Every non-ok resolver
-result, malformed binding, or resolver exception maps to `key_resolver_failed`
-at the key layer; `ok(null)` maps to `unknown_key`. Callback errors never pass
-through as resolver reasons. HMAC keys must be verification functions or
-KeyHandles; public keys reject at resolution.
-The resolver's algorithm is authoritative. An unknown result member, including `verify`,
-rejects as `key_resolver_failed` at `key`.
+[trusted key facts](#trusted-key-facts); `null` means unknown key.
+
+`key` is a PublicKey or a KeyHandle. An HMAC key is always a KeyHandle. To verify through your own
+code, wrap it with [`createKeyHandle`](../guides/key-custody.md#hardware-vaults-and-key-services).
+A handle that reports a wrong signature gives `invalid_signature` at `crypto`. Any other handle
+failure gives `verifier_failed`, except an expired Context, which gives `custody/deadline_exceeded`.
+
+The resolver's algorithm is authoritative. `ok(null)` maps to `unknown_key`. A resolver that throws
+or returns an error, a function as `key`, a malformed binding, and an unknown result member,
+including `verify`, return `key_resolver_failed` at `key`. Resolver errors never pass through as
+reasons.
 
 ### Trusted key facts
 
@@ -76,7 +78,7 @@ properties.
 | --- | --- |
 | `issuedFor` | The purpose the key was issued for, or null. Only a public key can carry it, with an HTTP algorithm. It must equal the policy's `requireIssuedFor`, which defaults to null. |
 | `credentialId` | The credential that holds the key: 1 to 256 bytes, or text of that size in UTF-8. With `issuedFor`, it forms the credential scope. |
-| `identity` | The KeyIdentity you expect. It must equal the identity of the returned key. For a symmetric handle with an unknown identity, it supplies the identity. |
+| `identity` | The KeyIdentity you expect. It must equal the identity of the returned key. For a symmetric handle with an unknown identity, it supplies the identity. Under a [`keyIdentitySalt`](#key-identity-salt), it must be the tag for that salt. |
 | `replayScope` | `{principal}` or `{credential, purpose?}`, or null. It must agree with `credentialId` when both are present. |
 
 A purpose is a name of at most 255 characters other than `nil`, `true`, and `false`, which Elixir
@@ -84,12 +86,41 @@ reserves. A different purpose returns `key_issued_for_mismatch` at `key`. A hand
 differs from the answer returns `algorithm_mismatch` at `key` when the answer has a trusted member.
 A malformed or contradictory member returns `key_resolver_failed`.
 
+### Key identity salt
+
+`keyIdentitySalt` is 32 bytes or null, the default. With it, the identity of an HMAC handle is the
+tag that the custodian computes from the secret and the salt. Services that hold the same secret and
+salt therefore claim the same [`"key"` replay scope](replay.md#signer-scope) without a shared label.
+Public keys ignore the salt, and `WebBotAuth.Policy` does not accept it.
+
+The identity is computed when a library replay key uses the `"key"` scope or when the resolver answer
+has an `identity`. These rules apply to an HMAC handle under a salt:
+
+| Resolver answer | Result |
+| --- | --- |
+| No `identity`, or an unknown one | The computed tag is the identity. |
+| A tag for the same salt that equals the computed tag | The computed tag is the identity. |
+| A tag for the same salt that differs, or that the custodian cannot compute | `key_identity_changed` at `key` |
+| An unsalted identity, or a tag for another salt | `key_resolver_failed` at `key` |
+
+`Policy.create()` copies the salt, and each read of `policy.keyIdentitySalt` returns a copy. Keep the
+salt out of logs: with it, anyone who guesses a weak secret can confirm the guess against a tag. JSON
+and inspection of a Policy show only `algorithms`, `extraComponents`, and `maxSignatures`.
+
 ### Policy and verification bounds
 
 Freshness is `"not_evaluated"` or `{clock, maxAge, skew, requireExpires}`.
 `maxAge` is null or a positive integer through 253,402,300,799 seconds; skew is
-0 through 86,400 seconds. Expiration is exclusive, max age inclusive. Clocks
-return integer Unix seconds from 0 through 253,402,300,799.
+0 through 86,400 seconds. Expiration is exclusive, max age inclusive.
+
+`clock` returns a `ClockReading`: one integer Unix second, or `[lower, upper]` when the time source
+has a known error. Both bounds are integers from 0 through 253,402,300,799, and `lower` is at most
+`upper`. Creation, expiration, and maximum age all use `upper`, so a wider interval never extends
+acceptance. Any other value, or a clock that throws, returns `invalid_clock` at `freshness`.
+
+`verification.freshness` records `upper` as `now`. Its `checked` member is true when the signature
+has `created` or `expires`, and false when no time was compared.
+
 Content is `"not_required"` or `{kind, algorithms, section}`, where kind is
 `"content"` or `"representation"`, algorithms select SHA-256/SHA-512, and section
 is `"headers"` or `"trailers"`. Optional `extraComponents` is `"allow"` (the default)
@@ -109,7 +140,7 @@ carries must be one of the policy's algorithms (otherwise `digest_unsupported`),
 least one must be present, and each is recomputed.
 Unknown algorithms are recorded but cannot establish integrity.
 `serializeVerification()` emits the ordered language-neutral facts documented in
-[corpus format](corpus-format.md#canonical-verification).
+[corpus format](corpus-format.md#canonical-verification). The freshness facts omit `checked`.
 Every Verification prints and serializes to JSON as `label`, `profile`, `replay`, and `authorization` only.
 Callers who need the full facts call `serializeVerification()`.
 Generic success records `principal: "unattributed"` and
@@ -152,7 +183,7 @@ checks. The receipt carries only `store` (the public adapter identity) and
 cannot undo an already committed claim. Replay deadlines map to nonretryable
 `store_timeout`. A Context deadline during required content returns retryable
 `custody/deadline_exceeded` with no commitment or store call. Hasher failures remain `digest_unsupported` at content.
-Caller cancellation before a clock, resolver, or verifier call returns
+Caller cancellation before a clock, resolver, or custody call returns
 `custody/deadline_exceeded`. Handle signing failures, including deadlines, return `signing_failed` at the
 crypto layer with a bounded custody source. Callable signing failures return
 `signer_failed` with null source. Unrequired content skips digest work;

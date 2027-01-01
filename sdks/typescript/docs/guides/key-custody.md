@@ -71,7 +71,13 @@ When `sign` takes a handle, the signing deadline begins just before the custody 
 
 ## Hardware, vaults, and key services
 
-Anything that can sign can be a custodian: a cloud key service, a hardware module, a vault. Implement the `Custodian` interface (`sign`, `verify`, `publicKey`, `identity`, `unwrap`, `release`) and wrap it with `createKeyHandle(algorithm, custodian, capabilities)`, which returns a `Result` holding the handle (`invalid_handle` for a malformed custodian or capability list). The wrapper puts every call under the deadline, contains exceptions, and checks that results have the right type, so a faulty custodian cannot return garbage as a signature. Custodian code is trusted code: it must pass the `Context` along to its own network calls, and it must not log secrets. For a function-sized integration you do not need a custodian at all: `sign` accepts a function `(algorithm, base, context) => Result<Uint8Array>`, synchronous or asynchronous.
+Anything that can sign can be a custodian: a cloud key service, a hardware module, a vault. Implement the `Custodian` interface (`sign`, `verify`, `publicKey`, `identity`, `unwrap`, `release`, and optionally `saltedIdentity`) and wrap it with `createKeyHandle(algorithm, custodian, capabilities)`, which returns a `Result` holding the handle (`invalid_handle` for a malformed custodian or capability list). The wrapper puts every call under the deadline, contains exceptions, and checks that results have the right type, so a faulty custodian cannot return garbage as a signature. `verify` returns `ok(true)` for a valid signature and `ok(false)` for a wrong one; an error means that the check could not run. Custodian code is trusted code: it must pass the `Context` along to its own network calls, and it must not log secrets. For a function-sized integration you do not need a custodian at all: `sign` accepts a function `(algorithm, base, context) => Result<Uint8Array>`, synchronous or asynchronous.
+
+### Identify a shared HMAC secret
+
+Services that share an HMAC secret can recognize each other's key without exposing it. Give each service the same random 32-byte salt. `handle.saltedIdentity(salt)` then returns an identity whose tag is `HMAC-SHA256(secret, "request-seal key-identity v1" || LP(salt))`, where `LP(salt)` is the four-byte big-endian length followed by the salt. `KeyIdentity.same` matches two tags only under the same salt.
+
+Local custody computes the tag for HMAC keys and returns `unsupported_operation` for asymmetric keys. In your own custodian, compute the tag where the secret lives and return `KeyIdentity.symmetric(tag, { salt })`. A custodian without the operation gives an unknown identity. To use the tag for replay protection, set the policy's [`keyIdentitySalt`](../reference/sign-and-verify.md#key-identity-salt).
 
 ## OpenSSH agent custody
 

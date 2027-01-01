@@ -16,7 +16,7 @@ The claim is kept as long as your policy could still accept the same use: `creat
 
 Four design choices are yours, and they matter.
 
-- **Who the signer is.** `"key"` follows the key that verified. `"principal"` and `"credential"` follow identities your resolver returns, so a rotated key can share one history. See [trusted key facts](../reference/sign-and-verify.md#trusted-key-facts).
+- **Who the signer is.** `"key"` follows the key that verified. `"principal"` and `"credential"` follow identities your resolver returns, so a rotated key can share one history. Services that share an HMAC secret set the same [`keyIdentitySalt`](../reference/sign-and-verify.md#key-identity-salt) to share one `"key"` scope. See [trusted key facts](../reference/sign-and-verify.md#trusted-key-facts).
 - **What one use is.** `"nonce"` admits each signed attempt once. `{ operation: [...] }` admits each combination of covered values once, even when the sender signs it again with a new nonce. Include the content digest when the body defines the operation.
 - **One namespace, one freshness bound.** Repeated claims never extend a claim's retention, so mixing policies with different lifetimes in one namespace lets an old claim expire early. Use a namespace per freshness bound.
 - **One namespace, one key form.** The digest encoding, the framed encoding, and your own keys never match each other. Before you change the form, stop the old verifiers and [wait for their claims to end](../reference/replay.md#change-the-key-form).
