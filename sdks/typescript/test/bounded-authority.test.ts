@@ -454,3 +454,61 @@ test("credential scope crosses key rotation while key scope distinguishes the tw
     }
   }));
 });
+
+test("operation replay binds mandatory read components after authentication", async () => {
+  await withKey(async (handle, key) => {
+    const store = value(createMemoryStore({ maxEntries: 16 }));
+    const namespace = new TextEncoder().encode("operations");
+    const identifier = { operation: ['"@method"', '"@target-uri"'] };
+    const policy = value(AuthorityPolicy.create({
+      ...policyOptions(key),
+      replay: { scope: "principal", identifier, namespace, store, timeoutMs: 1000, encoding: "framed" },
+    }));
+    const sealed = async (path: string, nonce: string) =>
+      value(await signAuthorityRequest(value(await Message.request("GET", origin + path, [], "")), authority, handle,
+        { ...signing, nonce }));
+    const original = await sealed("/decisions?target=one", "one-use");
+    const alternate = await sealed("/decisions?target=two", "one-use");
+    const reissued = await sealed("/decisions?target=one", "new-nonce");
+    const changed = value(Message.create({ ...original, rawTarget: "/decisions?target=changed" }));
+    refusal(await verifyAuthorityRequest(changed, policy), "core/crypto.invalid_signature");
+    const first = value(await verifyAuthorityRequest(original, policy));
+    const second = value(await verifyAuthorityRequest(alternate, policy));
+    const a = value(await Replay.key(original, first, { principal: "operator" }, identifier, { namespace, encoding: "framed" }));
+    const b = value(await Replay.key(alternate, second, { principal: "operator" }, identifier, { namespace, encoding: "framed" }));
+    assert.ok(a.some((byte, index) => byte !== b[index]));
+    refusal(await verifyAuthorityRequest(reissued, policy), "core/replay.replayed");
+  });
+});
+
+test("request commitments see verified credential facts and ignore a changed body", async () => {
+  await withKey(async (handle, key) => {
+    const mutation = value(await signAuthorityRequest(
+      await request("POST", "{}", [["content-type", "application/json"]]),
+      { ...authority, idempotencyKey: "operation" }, handle, signing,
+    ));
+    const commitments: { principal: string; credentialId: string | undefined; purpose: string | null | undefined }[] = [];
+    const replay: BoundedAuthorityReplayPolicy = {
+      identifier: "nonce", namespace: new TextEncoder().encode("authority"),
+      store: value(createMemoryStore({ maxEntries: 16 })), timeoutMs: 1000,
+      commitment: facts => {
+        commitments.push({ principal: facts.principal, credentialId: facts.credentialId, purpose: facts.issuedFor });
+        assert.equal(facts.created, 100);
+        assert.equal(facts.expires, 160);
+        assert.equal(facts.keyid, "deployment");
+        assert.equal(facts.profile.kind, "mutation");
+        return ok(new TextEncoder().encode(facts.identifier));
+      },
+    };
+    const policy = value(AuthorityPolicy.create({
+      ...policyOptions(key), keyResolver: () => ok({ key, principal: "operator", credentialId: "holder" }), replay,
+    }));
+    const changed = value(Message.create({ ...mutation, body: { state: "retained", bytes: "{} " } }));
+    refusal(await verifyAuthorityRequest(changed, policy), "core/content.digest_mismatch");
+    assert.equal(commitments.length, 0);
+    const verified = value(await verifyAuthorityRequest(mutation, policy));
+    assert.ok(verified.replay !== "not_required");
+    assert.equal(verified.replay.retainUntil, 160);
+    assert.deepEqual(commitments, [{ principal: "operator", credentialId: "holder", purpose: null }]);
+  });
+});
