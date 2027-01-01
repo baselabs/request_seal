@@ -468,3 +468,10 @@ regexTarget = "match"
 regexes = [
   '''(?s)^-----BEGIN RSA PRIVATE KEY-----.{0,200}-----END RSA PRIVATE KEY-----$''',
 ]
+
+[[allowlists]]
+description = "File name of the RFC 9421 Appendix B.1.4 test key in the replay exchange program"
+condition = "AND"
+paths = ['''^sdks/typescript/interop/replay-v2/exchange\.exs$''']
+regexTarget = "match"
+regexes = ['''^keys, "ed25519_private\.pem"\)*$''']
