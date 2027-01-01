@@ -130,17 +130,17 @@ export function signAuthorityResponse(message: unknown, input: unknown, signer: 
       (at === null || typeof at === "string") &&
       (delay === null || typeof delay === "number" && Number.isInteger(delay) && delay >= 0), "invalid_options", "input");
     const times = signingOptions(options, false);
-    const keyid = signingKeyId(spec.keyid, authorityKeyId);
-    const response = responseMessage(message);
-    unsigned(response, responseLabel);
-    absent(response, owned);
-    version(revision);
-    requestId(id);
-    const provenanceWire = encodeProvenance(spec.provenance);
-    location(at);
-    const after = delay === null ? null : String(delay);
-    retryAfter(after);
     return inContext(times.context, async context => {
+      const keyid = signingKeyId(spec.keyid, authorityKeyId);
+      const response = responseMessage(message);
+      unsigned(response, responseLabel);
+      absent(response, owned);
+      version(revision);
+      requestId(id);
+      const provenanceWire = encodeProvenance(spec.provenance);
+      location(at);
+      const after = delay === null ? null : String(delay);
+      retryAfter(after);
       await relatedRequest(response.relatedRequest, context);
       const [created, expires] = signTimes(times);
       let signed = append(response, "bounded-authority-version", revision);
@@ -162,8 +162,8 @@ export function verifyAuthorityResponse(message: unknown, policy: unknown, optio
   return protect(async () => {
     ensure(isAuthorityResponsePolicy(policy), "invalid_policy", "input");
     const context = optionContext(own(options, ["context"]));
-    const response = responseMessage(message);
     return inContext(context, async c => {
+      const response = responseMessage(message);
       await relatedRequest(response.relatedRequest, c);
       version(one(response, "bounded-authority-version", 65_536));
       requestId(one(response, "request-id"));

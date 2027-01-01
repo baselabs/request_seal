@@ -130,16 +130,16 @@ export function signServiceRequest(message: unknown, input: unknown, signer: unk
     const { origin, keyid: candidate, idempotencyKey } = spec;
     requestSpec(origin, candidate, idempotencyKey);
     const times = signingOptions(options, true);
-    const nonce = requestNonce(times.nonce);
-    const keyid = signingKeyId(candidate, serviceKeyId);
-    const request = requestMessage(message, false);
-    const kind = requestKind(request, origin, false);
-    noTrailers(request, serviceFields);
-    unsigned(request, serviceLabel);
-    const key = checkIdempotency(kind, idempotencyKey, token);
-    if (kind === "read") emptyBody(request);
-    absent(request, ["idempotency-key"]);
     return inContext(times.context, async context => {
+      const nonce = requestNonce(times.nonce);
+      const keyid = signingKeyId(candidate, serviceKeyId);
+      const request = requestMessage(message, false);
+      const kind = requestKind(request, origin, false);
+      noTrailers(request, serviceFields);
+      unsigned(request, serviceLabel);
+      const key = checkIdempotency(kind, idempotencyKey, token);
+      if (kind === "read") emptyBody(request);
+      absent(request, ["idempotency-key"]);
       const [created, expires] = signTimes(times);
       let signed = request;
       if (occurrences(request, "content-digest").length === 0)
@@ -160,20 +160,22 @@ export function verifyServiceRequest(message: unknown, policy: unknown, options:
   return protect(async () => {
     ensure(isServicePolicy(policy), "invalid_policy", "input");
     const context = optionContext(own(options, ["context"]));
-    const request = requestMessage(message, false);
-    const kind = requestKind(request, policy.origin, false);
-    noTrailers(request, serviceFields);
-    digestHeader(request);
-    const raw = one(request, "signature-input");
-    const signature = one(request, "signature");
-    checkIdempotency(kind, readIdempotency(request, kind), token);
-    if (kind === "read") emptyBody(request);
-    const parsed = signatureAt(request, serviceLabel, signature);
-    const components = kind === "read" ? serviceRead : serviceMutation;
-    const [created, expires, identifier, keyid] = rawParameters(raw, serviceLabel, components, serviceParameters);
-    const profile = Object.freeze({ name: Object.freeze(["baselabs", "service"] as const), kind });
-    return inContext(context, c => verifyWire(request, serviceLabel, parsed, components, keyid!,
-      checkWindow(policy, created!, expires!), policy, profile, "service_principal", c, { profile, identifier: identifier! }));
+    return inContext(context, c => {
+      const request = requestMessage(message, false);
+      const kind = requestKind(request, policy.origin, false);
+      noTrailers(request, serviceFields);
+      digestHeader(request);
+      const raw = one(request, "signature-input");
+      const signature = one(request, "signature");
+      checkIdempotency(kind, readIdempotency(request, kind), token);
+      if (kind === "read") emptyBody(request);
+      const parsed = signatureAt(request, serviceLabel, signature);
+      const components = kind === "read" ? serviceRead : serviceMutation;
+      const [created, expires, identifier, keyid] = rawParameters(raw, serviceLabel, components, serviceParameters);
+      const profile = Object.freeze({ name: Object.freeze(["baselabs", "service"] as const), kind });
+      return verifyWire(request, serviceLabel, parsed, components, keyid!,
+      checkWindow(policy, created!, expires!), policy, profile, "service_principal", c, { profile, identifier: identifier! });
+    });
   });
 }
 
@@ -197,19 +199,19 @@ export function signAuthorityRequest(message: unknown, input: unknown, signer: u
       proof = pair.proof;
     }
     const times = signingOptions(options, true);
-    const nonce = requestNonce(times.nonce);
-    const keyid = signingKeyId(candidate, authorityKeyId);
-    const request = requestMessage(message, true);
-    const kind = requestKind(request, origin, true);
-    unsigned(request, authorityLabel);
-    absent(request, authorityFields);
-    noTrailers(request, kind === "read" ? authorityFields : ["content-type", ...authorityFields]);
-    version(revision);
-    installation(installed);
-    const key = checkIdempotency(kind, idempotencyKey, idempotencyGrammar);
-    authorityContent(request, kind);
-    const components = authorityComponents(kind, checkGrant(kind, grant, proof));
     return inContext(times.context, async context => {
+      const nonce = requestNonce(times.nonce);
+      const keyid = signingKeyId(candidate, authorityKeyId);
+      const request = requestMessage(message, true);
+      const kind = requestKind(request, origin, true);
+      unsigned(request, authorityLabel);
+      absent(request, authorityFields);
+      noTrailers(request, kind === "read" ? authorityFields : ["content-type", ...authorityFields]);
+      version(revision);
+      installation(installed);
+      const key = checkIdempotency(kind, idempotencyKey, idempotencyGrammar);
+      authorityContent(request, kind);
+      const components = authorityComponents(kind, checkGrant(kind, grant, proof));
       const [created, expires] = signTimes(times);
       let signed = append(request, "bounded-authority-version", revision);
       signed = append(signed, "bounded-authority-installation", installed);
@@ -232,21 +234,23 @@ export function verifyAuthorityRequest(message: unknown, policy: unknown, option
   return protect(async () => {
     ensure(isAuthorityPolicy(policy), "invalid_policy", "input");
     const context = optionContext(own(options, ["context"]));
-    const request = requestMessage(message, true);
-    const kind = requestKind(request, policy.origin, true);
-    noTrailers(request, kind === "read" ? authorityFields : ["content-type", ...authorityFields]);
-    version(one(request, "bounded-authority-version", 65_536));
-    const installed = installation(one(request, "bounded-authority-installation", 55));
-    checkIdempotency(kind, readIdempotency(request, kind), idempotencyGrammar);
-    const grant = readGrant(request, kind);
-    authorityContent(request, kind);
-    digestHeader(request);
-    const raw = one(request, "signature-input");
-    const parsed = signatureAt(request, authorityLabel, one(request, "signature"));
-    const components = authorityComponents(kind, grant);
-    const [created, expires, identifier, keyid] = rawParameters(raw, authorityLabel, components, authorityParameters);
-    const profile = Object.freeze({ name: Object.freeze(["baselabs", "authority"] as const), kind, grant, installation: installed });
-    return inContext(context, c => verifyWire(request, authorityLabel, parsed, components, keyid!,
-      checkWindow(policy, created!, expires!), policy, profile, "authority_principal", c, { profile, identifier: identifier! }));
+    return inContext(context, c => {
+      const request = requestMessage(message, true);
+      const kind = requestKind(request, policy.origin, true);
+      noTrailers(request, kind === "read" ? authorityFields : ["content-type", ...authorityFields]);
+      version(one(request, "bounded-authority-version", 65_536));
+      const installed = installation(one(request, "bounded-authority-installation", 55));
+      checkIdempotency(kind, readIdempotency(request, kind), idempotencyGrammar);
+      const grant = readGrant(request, kind);
+      authorityContent(request, kind);
+      digestHeader(request);
+      const raw = one(request, "signature-input");
+      const parsed = signatureAt(request, authorityLabel, one(request, "signature"));
+      const components = authorityComponents(kind, grant);
+      const [created, expires, identifier, keyid] = rawParameters(raw, authorityLabel, components, authorityParameters);
+      const profile = Object.freeze({ name: Object.freeze(["baselabs", "authority"] as const), kind, grant, installation: installed });
+      return verifyWire(request, authorityLabel, parsed, components, keyid!,
+      checkWindow(policy, created!, expires!), policy, profile, "authority_principal", c, { profile, identifier: identifier! });
+    });
   });
 }

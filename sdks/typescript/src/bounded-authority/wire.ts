@@ -1,4 +1,5 @@
 import { snapshotData } from "../brand.ts";
+import { TIMEOUT_MAX_MS } from "../constants.ts";
 import { decodeBase64, encodeBase64, encodeBase64Url } from "../bytes.ts";
 import { isContext, releaseContext, remainingMs, run, withDeadline, type Context } from "../context.ts";
 import { random } from "../crypto/subtle.ts";
@@ -313,7 +314,7 @@ export async function signWire(
 ): Promise<HttpMessage> {
   const signed = value(await sign(message, {
     label, signatureInput, algorithm: "ed25519", issuedFor: purpose, deny,
-  }, signer, { context, fieldSchemas: schemas }));
+  }, signer, { context, signingTimeout: TIMEOUT_MAX_MS, fieldSchemas: schemas }));
   const [, signatures] = value(Profile.dictionaries(signed, 1));
   ensure(canonicalSignature(signatures[label], one(signed, "signature"), label), "signer_failed", "crypto");
   return signed;
