@@ -19,6 +19,8 @@ Publish one package, `@request-seal/core`. The package root holds the portable c
 | `@request-seal/core/fetch` | Fetch signing, delivery, and measured-runtime verification |
 | `@request-seal/core/custody-ssh-agent` | OpenSSH agent custody |
 | `@request-seal/core/replay-postgres` | Replay store over a caller-owned query function |
+| `@request-seal/core/idempotency-postgres` | Stored responses over a caller-owned query function |
+| `@request-seal/core/journal-postgres` | Send journal over a caller-owned query function |
 
 The root import graph excludes the Node-only subpaths. The package declares
 `sideEffects: false` for bundlers.

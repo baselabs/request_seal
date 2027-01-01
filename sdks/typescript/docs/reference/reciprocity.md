@@ -150,4 +150,21 @@ for three slots, both libraries report the same count, filled slots, and selecte
 
 The published `replay.commitment/v1` corpus cases are not part of this package's conformance report.
 
+## Stored responses and journal entries
+
+The same Hex release shares two more PostgreSQL tables with this package. Each library creates
+them once. For [stored responses](stored-responses.md), one library reserves a signed request and
+the other reports `in_progress`, then `conflict` for another body, then the stored response with
+the same bytes. For the [send journal](send-journal.md), one library records and sends, and the
+other loads the same entry and attempts. Both give one signed request the same attempt digest, and
+both refuse a send after an answer.
+
+The exchange then holds a row lock in one library while the other waits for it:
+
+- Of two reservations at once, one wins.
+- A reservation that waits behind a sweep starts its lease after the wait.
+- A completion that waits past the end of its lease returns `not_reserved`.
+- A record that waits behind an uncommitted insert compares the committed digest.
+- Two sends at once get the numbers 1 and 2.
+
 [rfc-replay]: https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2.2

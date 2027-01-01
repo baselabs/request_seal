@@ -16,7 +16,7 @@ boundaries.
 
 ## Assets and trust boundaries
 
-Assets are private signing authority, private recipient keys, verified message bytes, content-integrity state, principal attribution, replay uniqueness, nested signature binding, and diagnostic confidentiality.
+Assets are private signing authority, private recipient keys, verified message bytes, content-integrity state, principal attribution, replay uniqueness, stored responses and journaled requests, nested signature binding, and diagnostic confidentiality.
 
 Trust boundaries exist between wire input and the lossless message model; the model and a profile; a profile and key discovery; verification and the replay store; RequestSeal and each framework adapter; independent corpus data and each implementation; and an authenticated principal and caller authorization.
 
@@ -43,6 +43,10 @@ The caller controls accepted profiles, trusted origins and proxies, trust anchor
 | Signature substitution | Verify each label you accept against its complete policy. Map its verified key to application identity or authority; coverage never pools. | `test/sign-verify.test.ts`, `test/target-uri-fidelity.test.ts`, and `test/accept-signature.test.ts`. |
 | One signer counted twice | A quorum groups signatures by proven key identity, and one group fills at most one slot. An HMAC key that custody cannot identify never counts as independent of another. The claim excludes labels, key IDs, and the selected set. | `test/quorum.test.ts`, `test/quorum-policy.test.ts`, and the two-signer exchange in `test/replay-v2-reciprocal.test.ts`. |
 | Replay race or poisoning | Validate the signature, profile, and linked objects before the caller commitment function or the atomic store runs. Bind the verified nonce to caller-defined scope. Reject ambiguous required input and required callback or store failures. | `test/replay-verify.test.ts`, `test/replay-memory.test.ts`, `test/replay-postgres.test.ts` against a real server, the twenty-way race in the [replay guide](../guides/replay-protection.md), `test/replay-reciprocal.test.ts`, and `test/replay-v2-reciprocal.test.ts`. |
+| Stored response given to another request or principal | The row key has the namespace, principal and key field. The fingerprint covers the method, target URI, digest and body, and another fingerprint is a `conflict`. Key and digest must be covered and occur once. A library-branded record is required. | `test/idempotency.test.ts` and `test/replay-v2-reciprocal.test.ts`. |
+| Late or repeated completion | A random token for each lease, one completion, and a clock read after the row is held. A late store result is discarded and its state reported as unknown. | `test/idempotency.test.ts`, and `test/stored-state-postgres.test.ts` against a real server. |
+| Secret kept in stored state | Credential, cookie, signature and connection fields are never stored in a response. A journal entry with a credential field is refused. | `test/idempotency.test.ts` and `test/journal.test.ts`. |
+| Journaled request changed before it is signed again | The digest of the stored request is computed again on each load. The signer's result must keep the request and match the signer pin. | `test/journal.test.ts` and `test/stored-state-postgres.test.ts`. |
 | Discovery SSRF | Caller-configured sources only; HTTPS; manual, bounded, re-checked redirects; DNS and IP revalidation; denial of private, loopback, link-local, and other special-purpose ranges; response, decompression, key-count, and time bounds. | `test/discovery-node.test.ts` and `test/discovery-fixes.test.ts` against real TLS peers, IPv4 and IPv6 literals, redirects, oversized bodies, and cancellation. |
 | Stale or removed key acceptance | Source-bound cache expiry and fetch-time metadata; explicit removal that survives refresh; no stale resurrection. | `test/discovery-cache.test.ts` and `test/web-bot-auth-discovery.test.ts`, which rotate and remove keys on a real signed TLS directory. |
 | Key exfiltration | Opaque handles; signing and unwrapping inside custody; public-only serialization; redaction; no secret fields in inspection. | `test/custody.test.ts`, `test/crypto-fixes.test.ts`, and the allocation tracker in `test/support/zeroing.ts`. |
@@ -79,6 +83,12 @@ Custody, discovery, JOSE callbacks, Web Bot Auth trust callbacks, and required r
 ## Residual boundaries
 
 RequestSeal cannot establish that a caller's trust anchors, proxy configuration, authorization policy, or external key-custody service are correct. It makes their inputs, provenance, and unevaluated state explicit so the caller cannot receive an accidental success signal. Assurance for a configured adapter comes from the real-substrate tests listed above, not from the existence of an interface.
+
+Stored responses do not make an effect happen once. It can commit before its response is stored, and a
+retry after the lease ends then gets a new reservation. The application enforces the operation key
+where the effect commits. Both tables hold request or response bodies as plain bytes, and the
+application protects them. A writer with access to the journal table can change attempts and retention
+without detection, because the entry's digest covers only the request, operation key and signer pin.
 
 ## TypeScript boundaries
 

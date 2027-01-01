@@ -438,4 +438,6 @@ only; its HTTP/2 server support supplies no client REFUSED_STREAM or GOAWAY evid
 | `@request-seal/core/node-hasher` | Incremental SHA-2 hashing using Node's crypto module |
 | `@request-seal/core/discovery-node` | Bounded HTTPS key retrieval on Node |
 | `@request-seal/core/replay-postgres` | Replay claims over your PostgreSQL query function |
+| `@request-seal/core/idempotency-postgres` | [Stored responses](stored-responses.md) over your PostgreSQL query function |
+| `@request-seal/core/journal-postgres` | [Journal entries](send-journal.md) over your PostgreSQL query function |
 | `@request-seal/core/custody-ssh-agent` | Signing through an agent you start and configure |

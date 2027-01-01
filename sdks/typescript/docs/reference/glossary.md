@@ -30,6 +30,10 @@ Look up the HTTP, custody, verification and replay terms used in the SDK.
 | Commitment | Your callback that turns authenticated facts into the 1 to 256 bytes that identify "the same request" for replay. It replaces the library key. | [Caller keys](replay.md#caller-keys) |
 | Replay scope | The verified signer that a library replay key belongs to: a key, a principal, or a credential. A quorum uses all its configured principals or the namespace. | [Signer scope](replay.md#signer-scope) |
 | Replay store | A caller-owned port with atomic `claim` and `sweep`; `createMemoryStore` and the PostgreSQL `createStore` provide two. | [Replay](replay.md) |
+| Idempotency key | The client's name for one operation, sent in `Idempotency-Key` and repeated with each retry. | [Stored responses](../guides/stored-responses.md) |
+| Stored response | The first response to an operation, kept so that a retry gets the same answer. | [Stored responses](../guides/stored-responses.md) |
+| Reservation, lease | The right to run one operation, and the time for which it lasts. A token lets only the current holder store the response. | [Reservations](stored-responses.md#reservations) |
+| Send journal | The client's record of a request before it is sent, and of each send attempt with its outcome. | [The send journal](../guides/send-journal.md) |
 | Discovery source | A described location of public keys: a key directory, a JWKS URI, or a client metadata document. | [Key discovery](../guides/key-discovery.md#sources-and-key-sets) |
 | Key set | The validated keys from one discovery response, looked up by RFC 7638 thumbprint for the algorithms you allow. | [Key discovery](../guides/key-discovery.md#sources-and-key-sets) |
 | Snapshot | Response bytes you fetched yourself, turned into a key set with `Discovery.resolver.fromSnapshot`. | [Key discovery](../guides/key-discovery.md#snapshots-the-path-for-any-runtime) |

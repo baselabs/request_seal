@@ -1,6 +1,6 @@
 # Telemetry
 
-Use `Telemetry.attach(subscriber)` to observe verification, replay, and
+Use `Telemetry.attach(subscriber)` to observe verification, replay, stored-response, and
 custody operations. Events carry bounded, low-cardinality data. Handlers
 own storage and aggregation. An operation still returns its result if
 a subscriber throws.
@@ -48,6 +48,8 @@ await h.value.release();
 | `replayClaim` | the required-replay commit every profile shares | `claimed`, `already_claimed`, `error` |
 | `custodySign` | the shared custody signing path of both `sign` forms | `ok`, `error` |
 | `replayPair` | each consulted store in `Replay.pair` | `ok`, `claimed`, `already_claimed`, `error` |
+| `idempotencyReserve` | `Idempotency.reserve` | `reserved`, `stored`, `in_progress`, `conflict`, `expired`, `error` |
+| `idempotencyStore` | `Idempotency.store` | `stored`, `not_reserved`, `error` |
 
 `Telemetry.events()` lists the names. Internal per-label work emits nothing; public verification entry points report their calls.
 
