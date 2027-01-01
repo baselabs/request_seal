@@ -4,7 +4,7 @@ import {CRYPTO_DEFAULT_MAX_BYTES} from './constants.ts';
 import {encodeUtf8} from './runtime.ts';
 import {ok, err, type Result} from './result.ts';
 import {cryptoError} from './errors/types.ts';
-import {encodeBase64Url} from './bytes.ts';
+import {decodeBase64Url, encodeBase64Url} from './bytes.ts';
 import {
   resolveAlgorithm,
   importParameters,
@@ -16,13 +16,17 @@ import {decodeKey, publicSpki, writePem} from './custody/der.ts';
 import {
   snapshotJwk,
   publicMembers,
+  publicMetadata,
   compatible,
   permitted,
   type Jwk,
 } from './custody/jwk.ts';
+const RESTRICTIONS = Object.freeze(['alg', 'use', 'key_ops'] as const);
 const verifiers = new WeakMap<object, (algorithm: unknown, signature: unknown, data: unknown, maximum: number) => Promise<Result<true>>>();
 const branded = new WeakSet<object>();
 const token = Object.freeze({});
+let recordForm!: (key: PublicKey) => Jwk;
+let restricted!: (key: PublicKey, restrictions: Jwk) => Result<PublicKey>;
 /** Check the private brand of a public key. */
 export function isPublicKey(value: unknown): value is PublicKey {
   return typeof value === 'object' && value !== null && branded.has(value);
@@ -32,6 +36,25 @@ export class PublicKey {
   #jwk: Jwk;
   #pssOnly: boolean;
   #spki: Uint8Array<ArrayBuffer>;
+  static {
+    recordForm = (key) => {
+      if (!key.#pssOnly) return publicMetadata(key.#jwk);
+      const out = Object.create(null) as Record<string, unknown>;
+      out.spki = encodeBase64Url(key.#spki);
+      for (const k of RESTRICTIONS) if (Object.hasOwn(key.#jwk, k)) out[k] = key.#jwk[k];
+      return Object.freeze(out);
+    };
+    restricted = (key, restrictions) => {
+      if (!key.#pssOnly) return err(cryptoError('invalid_key'));
+      const jwk = snapshotJwk(
+        Object.assign(Object.create(null), publicMembers(key.#jwk), restrictions),
+        false,
+      );
+      return jwk.ok
+        ? ok(new PublicKey(token, jwk.value, true, key.#spki))
+        : err(cryptoError('invalid_key'));
+    };
+  }
   private constructor(
     t: object,
     jwk: Jwk,
@@ -109,7 +132,7 @@ export class PublicKey {
   }
   /** Export public SPKI bytes when metadata restrictions permit a lossless export. */
   spki(): Result<Uint8Array<ArrayBuffer>> {
-    return ['alg', 'use', 'key_ops'].some((k) => Object.hasOwn(this.#jwk, k))
+    return RESTRICTIONS.some((k) => Object.hasOwn(this.#jwk, k))
       ? err(cryptoError('unsupported_format'))
       : ok(new Uint8Array(this.#spki));
   }
@@ -217,6 +240,22 @@ export function verifyPublicKey(
 ): Promise<Result<true>> {
   const verify = verifiers.get(key);
   return verify ? verify(algorithm, signature, data, maximum) : Promise.resolve(err(cryptoError('invalid_key')));
+}
+/**
+ * The lossless key of a verification record: the JWK with its restrictions, or for a PSS-only RSA
+ * key its SPKI beside them, because a JWK cannot state that the key is PSS-only.
+ */
+export function recordKey(key: PublicKey): Jwk {
+  return recordForm(key);
+}
+/** Import a {@link recordKey} form. Callers compare the re-export, which refuses every other spelling. */
+export async function importRecordKey(wire: Jwk): Promise<Result<PublicKey>> {
+  if (!Object.hasOwn(wire, 'spki')) return PublicKey.import(wire);
+  const {spki, ...restrictions} = wire;
+  const der = decodeBase64Url(spki);
+  if (!der.ok) return err(cryptoError('invalid_key'));
+  const key = await PublicKey.import(der.value, 'der');
+  return key.ok ? restricted(key.value, restrictions) : key;
 }
 export function bindPublicKey(
   key: PublicKey,

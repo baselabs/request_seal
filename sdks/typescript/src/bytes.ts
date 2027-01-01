@@ -32,10 +32,10 @@ function encode(bytes: Uint8Array, url: boolean): string {
 export const encodeBase64 = (bytes: Uint8Array): string => encode(bytes, false);
 /** Encode bytes using the unpadded URL-safe Base64 alphabet. */
 export const encodeBase64Url = (bytes: Uint8Array): string => encode(bytes, true);
-function decode(input: unknown, url: boolean): Result<Uint8Array<ArrayBuffer>> {
+function decode(input: unknown, url: boolean, maximum = JOSE_MAX_COMPACT_BYTES): Result<Uint8Array<ArrayBuffer>> {
   const invalid = () => err<Uint8Array<ArrayBuffer>>(joseError('invalid_base64', 'input'));
   if (typeof input !== 'string') return invalid();
-  if (input.length > JOSE_MAX_COMPACT_BYTES) return err(joseError('limit', 'input'));
+  if (input.length > maximum) return err(joseError('limit', 'input'));
   if (url ? !/^[A-Za-z0-9_-]*$/.test(input) || input.length % 4 === 1 : !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(input)) return invalid();
   const chars = url ? alphabet.slice(0, 62) + '-_' : alphabet;
   const end = input.indexOf('='); const length = end === -1 ? input.length : end;
@@ -52,3 +52,5 @@ function decode(input: unknown, url: boolean): Result<Uint8Array<ArrayBuffer>> {
 export const decodeBase64 = (input: unknown): Result<Uint8Array<ArrayBuffer>> => decode(input, false);
 /** Decode canonical unpadded Base64url into owned bytes. */
 export const decodeBase64Url = (input: unknown): Result<Uint8Array<ArrayBuffer>> => decode(input, true);
+/** Internal: decode canonical unpadded Base64url of at most `maximum` characters. */
+export const decodeBase64UrlWithin = (input: unknown, maximum: number): Result<Uint8Array<ArrayBuffer>> => decode(input, true, maximum);
