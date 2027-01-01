@@ -384,6 +384,66 @@ defmodule StoredExchange do
   defp answer(state), do: Atom.to_string(state)
 end
 
+defmodule ApprovalExchange do
+  alias RequestSeal.{Custody, Message, SignatureBase}
+  alias RequestSeal.Custody.Gate
+
+  @now 1_735_689_600
+  @covered ~s[("@method" "@path" "x-note")]
+  @identifiers [~s["@method"], ~s["@path"], ~s["x-note"]]
+  @parameters ~s[;created=#{@now};expires=#{@now + 60};nonce="one";tag="release"]
+
+  def commitment(input) do
+    {:ok, commitment} = Gate.commitment(message(input), @covered)
+    hex(commitment)
+  end
+
+  # Sign one request behind an approval for the commitment that the other library computed.
+  def sign(input, {handle, _}, store) do
+    admission = %Gate.Admission{
+      decision: input["decision"],
+      commitment: unhex(input["approved"]),
+      not_after: @now + 120,
+      nonce: "one"
+    }
+
+    {:ok, wrapper} =
+      Gate.wrap(handle, %{
+        port: fn _, _ -> {:allow, admission} end,
+        once: {:store, store, unhex(input["namespace"])},
+        required_components: @identifiers,
+        max_lifetime: 60,
+        clock: fn -> @now end,
+        skew: 5,
+        tag: "release"
+      })
+
+    {:ok, base} = SignatureBase.build(message(input), @covered <> @parameters)
+    result = Custody.sign(wrapper, base, operation: :http)
+    :ok = Custody.release(wrapper)
+
+    case result do
+      {:ok, signature} -> hex(signature)
+      {:error, %{reason: reason}} -> Atom.to_string(reason)
+    end
+  end
+
+  def mac(input) do
+    {:ok, handle} = Custody.Local.new("hmac-sha256", {:hmac, unhex(input["secret"])}, capabilities: [:mac])
+    {:ok, tag} = Custody.mac(handle, input["label"], Enum.map(input["fields"], &unhex/1))
+    :ok = Custody.release(handle)
+    hex(tag)
+  end
+
+  defp message(%{"note" => note}) do
+    {:ok, message} = Message.request("POST", "https://example.com/orders", [{"x-note", note}], "")
+    message
+  end
+
+  defp hex(bytes), do: Base.encode16(bytes, case: :lower)
+  defp unhex(text), do: Base.decode16!(text, case: :lower)
+end
+
 # Hold the shared lock around one operation so that both peers start together.
 with_barrier = fn input, operation ->
   barrier = Map.get(input, "barrier")
@@ -440,6 +500,15 @@ try do
             {:ok, count} -> count
             {:error, reason} -> Atom.to_string(reason)
           end
+
+        %{"operation" => "commitment"} = input ->
+          ApprovalExchange.commitment(input)
+
+        %{"operation" => "approve"} = input ->
+          ApprovalExchange.sign(input, signers["ed25519"], store)
+
+        %{"operation" => "mac"} = input ->
+          ApprovalExchange.mac(input)
 
         %{"operation" => "state_tables"} ->
           StoredExchange.create(conn, state_tables)

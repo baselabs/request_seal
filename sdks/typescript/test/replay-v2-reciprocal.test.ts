@@ -4,7 +4,7 @@ import {createHmac} from 'node:crypto';
 import {resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {readFile} from 'node:fs/promises';
-import {Claim, Custody, Idempotency, Journal, Message, Policy, Profile, PublicKey, Quorum, Replay, WebBotAuth, ok, sign, verify, verifyQuorum, withDeadline, type Message as HttpMessage, type ReplayClaim, type ReplayStore, type Result} from '../src/index.ts';
+import {Claim, Custody, Fingerprint, Gate, Idempotency, Journal, Message, Policy, Profile, PublicKey, Quorum, Replay, WebBotAuth, buildSignatureBase, ok, ruleId, sign, verify, verifyQuorum, withDeadline, type KeyHandle, type Message as HttpMessage, type ReplayClaim, type ReplayStore, type Result} from '../src/index.ts';
 import * as responses from '../src/idempotency/postgres.ts';
 import * as journals from '../src/journal/postgres.ts';
 import {createStore, ddl, ddlIndex} from '../src/replay/postgres.ts';
@@ -590,5 +590,70 @@ for (const holding of ['typescript', 'elixir'] as const) test(`stored responses 
   finally {
     await handle?.release();
     await cleanupReplay({...(peer ? {peer} : {}), control, claimant, db, table: Object.values(tables), bodyFailed});
+  }
+});
+
+test('approvals, commitments and MAC tags agree between TypeScript and Elixir 2.0.0', {timeout: 60000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
+  const url = process.env.REQUESTSEAL_REPLAY_PG_URL;
+  assert.ok(url, 'The reciprocal qualification job requires PostgreSQL');
+  const {pool, query} = await import('../interop/replay/pg.mjs');
+  const db = pool(url), table = 'gate_v2_' + crypto.randomUUID().replaceAll('-', '');
+  const control = await db.connect(), claimant = await db.connect(), owned: KeyHandle[] = [];
+  let peer: ReturnType<typeof spawnPeer> | undefined;
+  let bodyFailed = false;
+  try {
+    await requireHex({cwd, signal: t.signal});
+    const child = spawnPeer('mix', ['run', '--no-compile', '--no-deps-check', 'exchange.exs', table, 'elixir'], {cwd, signal: t.signal});
+    peer = child;
+    await child.waitLine(line => line === 'READY=2.0.0', 15000);
+    const send = async (request: Record<string, unknown>): Promise<unknown> => {
+      const answer = child.waitLine(line => line.startsWith('RESULT='), 10000);
+      child.write(JSON.stringify(request) + '\n');
+      return JSON.parse((await answer).slice('RESULT='.length));
+    };
+    const encode = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex');
+    const covered = '("@method" "@path" "x-note")', store = value(createStore({table, query: query(db)}));
+    const inner = value(await Custody.local('ed25519', await readFile('conformance/sources/rfc9421/keys/ed25519_private.pem', 'utf8')));
+    owned.push(inner);
+    const requestOf = async (note: string) => value(await Message.request('POST', 'https://example.com/orders', [['x-note', note]], ''));
+    /** Sign the peer's exact base behind an approval. The result is the signature or the refusal. */
+    const approve = async (note: string, decision: string, approved: Uint8Array): Promise<string> => {
+      const wrapper = value(await Gate.wrap(inner, {
+        port: () => ({ok: true, value: {decision, commitment: approved, notAfter: now + 120, nonce: 'one'}}), once: {store, namespace},
+        requiredComponents: ['"@method"', '"@path"', '"x-note"'], maxLifetime: 60, clock: () => now, skew: 5, tag: 'release',
+      }));
+      const base = value(buildSignatureBase(await requestOf(note), `${covered};created=${now};expires=${now + 60};nonce="one";tag="release"`));
+      const result = await wrapper.sign('ed25519', base, context(), {operation: 'http'});
+      value(await wrapper.release());
+      return result.ok ? encode(result.value) : ruleId(result.error);
+    };
+    const peerApproves = (note: string, decision: string, approved: string) => send({operation: 'approve', note, decision, approved, namespace: encode(namespace)});
+
+    for (const [first, note] of [['typescript', 'plain'], ['elixir', 'a, b']] as const) {
+      const local = value(await Gate.commitment(await requestOf(note), covered)), remote = await send({operation: 'commitment', note});
+      assert.equal(encode(local), remote, 'both libraries compute one commitment');
+      // Each library signs under the commitment that the other one computed.
+      const decision = `decision-${first}`, results = {typescript: '', elixir: ''};
+      for (const library of first === 'typescript' ? ['typescript', 'elixir'] as const : ['elixir', 'typescript'] as const)
+        results[library] = library === 'typescript' ? await approve(note, decision, new Uint8Array(Buffer.from(String(remote), 'hex'))) : String(await peerApproves(note, decision, encode(local)));
+      assert.match(results[first], /^[0-9a-f]{128}$/, `${first} signs first`);
+      assert.equal(results[first === 'typescript' ? 'elixir' : 'typescript'], first === 'typescript' ? 'gate_spent' : 'custody/gate_spent');
+      const key = value(await Fingerprint.digest('request-seal signing-gate', [new TextEncoder().encode(decision)]));
+      assert.deepEqual((await control.query(`SELECT encode(key,'hex') AS key, retain_until::text AS end FROM "${table}" WHERE namespace = decode($1,'hex') AND key = decode($2,'hex')`, [encode(namespace), encode(key)])).rows,
+        [{key: encode(key), end: String(now + 126)}], 'the claim is kept until the approval ends');
+    }
+    assert.equal((await control.query(`SELECT count(*) AS n FROM "${table}" WHERE namespace <> ''::bytea`)).rows[0]?.n, '2');
+
+    const secret = crypto.getRandomValues(new Uint8Array(32)), fields = [new Uint8Array(), new Uint8Array([0, 255, 128]), new TextEncoder().encode('ledger')];
+    const mac = value(await Custody.local('hmac-sha256', {hmac: secret}, {capabilities: ['mac']}));
+    owned.push(mac);
+    for (const label of ['ledger operation v1', 'a b'])
+      assert.equal(encode(value(await mac.mac(label, fields, context()))), await send({operation: 'mac', label, secret: encode(secret), fields: fields.map(encode)}));
+    child.end();
+    assert.equal(await child.waitExit(5000), 0);
+  } catch (error) {bodyFailed = true; throw error;}
+  finally {
+    for (const handle of owned) await handle.release();
+    await cleanupReplay({...(peer ? {peer} : {}), control, claimant, db, table, bodyFailed});
   }
 });
