@@ -12,9 +12,11 @@ import {custodyError, isRequestSealError} from './errors/types.ts';
 import type {Reason} from './errors/parity.ts';
 import {ok, err, type Result} from './result.ts';
 import {
-  resolveAlgorithm,
+  resolveCustodyAlgorithm,
   selection,
+  signs,
   type CustodyAlgorithm,
+  type DerivationAlgorithm,
   type Spec,
   type UnwrapAlgorithm,
 } from './crypto/algorithm.ts';
@@ -23,6 +25,7 @@ import {
   confirmationChallenge,
   digestMatches,
   familyOf,
+  lanes,
   unrestricted,
   type CustodyBinding,
   type CustodyRequest,
@@ -40,7 +43,7 @@ import {validPurpose} from './replay/frame.ts';
 import {decodeUtf8} from './runtime.ts';
 import { emit, emitUnwrap, emitWrap, monotonicMs, span } from "./telemetry.ts";
 /** One operation that a key handle grants. */
-export type KeyCapability = 'sign' | 'verify' | 'wrap' | 'unwrap' | 'mac';
+export type KeyCapability = 'sign' | 'verify' | 'wrap' | 'unwrap' | 'mac' | 'derive';
 /** A content key wrapped by custody. */
 export type WrappedKey = Readonly<{
   /** The wrapped bytes: eight more than the content key. */
@@ -54,6 +57,31 @@ export type UnwrapRequest = Readonly<{
   length: 128 | 256;
   /** The checked header values of an AES-GCM key unwrap or an ECDH-ES agreement. Other algorithms have none. */
   params?: UnwrapParams;
+}>;
+/** One encrypted key of a batch and what its unwrap needs. */
+export type UnwrapItem = Readonly<{
+  /** The encrypted key. It is empty for `dir` and for direct ECDH-ES. */
+  encryptedKey: Uint8Array<ArrayBuffer>;
+  /** The width of its content key and the checked header values. */
+  request: UnwrapRequest;
+}>;
+/** What a custodian receives to derive a key. */
+export type DeriveRequest = Readonly<{
+  /** The exact algorithm of the new key. */
+  algorithm: CustodyAlgorithm;
+  /** The curve of an ECDH-ES key, or null for every other algorithm. */
+  curve: 'P-256' | 'P-384' | 'X25519' | null;
+  /** The name that separates this key from the others of the root: 1 to 255 bytes. */
+  domain: Uint8Array<ArrayBuffer>;
+  /** The operations that the new key's handle will grant. */
+  capabilities: readonly KeyCapability[];
+}>;
+/** A derived key that is not in use yet. Only the library holds it until it commits. */
+export type DerivedCandidate = Readonly<{
+  /** The custodian of the new key. It refuses every operation before the commit. */
+  custodian: Custodian | KeyManagementCustodian;
+  /** Put the key into use. Any other answer than `ok(true)` or a refusal leaves the result unknown. */
+  commit: (context: Context) => Promise<Result<true>>;
 }>;
 /** What custody retains about a handle's key. */
 export type KeyBinding = SigningAssignment & Readonly<{
@@ -70,7 +98,7 @@ export type KeyHandle = Readonly<{
   capabilities: readonly KeyCapability[];
   /** The application's name for the key's one purpose, or null for an unassigned key. */
   issuedFor: string | null;
-  /** The protocol of the algorithm: `http`, `jws`, or `jwe`. */
+  /** The protocol of the algorithm: `http`, `jws`, or `jwe`, and `derive` for a root key. */
   operationFamily: OperationFamily;
   /**
    * Sign bounded bytes with the algorithm-bound custody capability. Options are `maxBytes`,
@@ -140,7 +168,7 @@ export type KeyHandle = Readonly<{
 }>;
 /**
  * The caller-provided operation port wrapped by a branded key handle. `binding`,
- * `signingAssignment`, `mac`, `saltedIdentity`, and `wrap` are optional.
+ * `signingAssignment`, `mac`, `saltedIdentity`, `wrap`, `unwrapMany`, and `derive` are optional.
  *
  * A handle checks the request before it calls the custodian. The assignment can change between
  * that check and the use of the key, so `sign`, `verify`, and `mac` must compare the request with
@@ -161,6 +189,28 @@ export type Custodian = Pick<
    * handle copies raw bytes, confines the copy, and overwrites it.
    */
   unwrap: (algorithm: CustodyAlgorithm, encryptedKey: Uint8Array<ArrayBuffer>, context: Context, request: UnwrapRequest) => Promise<Result<UnwrappedKey | Uint8Array>>;
+  /**
+   * Recover the content keys of one batch. Call `deliver` with an item's position and its confined key or raw
+   * bytes as soon as that key is ready, then answer `ok(true)`. The first delivery for an item settles it, and
+   * an item without one fails as a wrong key does. `deliver` copies raw bytes before it returns. A handle calls
+   * `unwrap` for each item when the custodian has no such method.
+   */
+  unwrapMany?: (
+    algorithm: CustodyAlgorithm,
+    items: readonly UnwrapItem[],
+    context: Context,
+    deliver: (index: number, key: UnwrappedKey | Uint8Array) => void,
+  ) => Promise<Result<true>>;
+  /**
+   * Derive a key from a root key and answer a candidate for it. The context carries the one deadline of this
+   * call and of the commit.
+   *
+   * The candidate refuses every operation before its commit. Without a commit it ends by itself at the
+   * context's deadline, also when this call never answers or the commit is refused. A commit after the
+   * deadline, after a release, or for a second time is refused and revives nothing. A committed key outlives
+   * the deadline and the root key.
+   */
+  derive?: (request: DeriveRequest, context: Context) => Promise<Result<DerivedCandidate>>;
   /** Compute HMAC-SHA256 over the label and each field behind its four-byte big-endian length. */
   mac?: (label: string, fields: readonly Uint8Array<ArrayBuffer>[], context: Context, request: CustodyRequest) => Promise<Result<Uint8Array<ArrayBuffer>>>;
   /** Read the algorithm, purpose, and public key together. It is used before `signingAssignment`. */
@@ -173,7 +223,12 @@ export type Custodian = Pick<
  * and it never signs.
  */
 export type KeyManagementCustodian = Pick<Custodian, 'publicKey' | 'identity' | 'release'> &
-  Partial<Pick<Custodian, 'wrap' | 'unwrap' | 'binding' | 'signingAssignment'>>;
+  Partial<Pick<Custodian, 'wrap' | 'unwrap' | 'unwrapMany' | 'binding' | 'signingAssignment'>>;
+/** The custodian of a root key. It only derives other keys. */
+export type DerivationCustodian = Pick<Custodian, 'publicKey' | 'identity' | 'release'> & Readonly<{
+  /** Derive a key and answer a candidate for it, as {@link Custodian} describes. */
+  derive: (request: DeriveRequest, context: Context) => Promise<Result<DerivedCandidate>>;
+}>;
 const handles = new WeakSet<object>();
 const token = Object.freeze({});
 const MAC_MAX_BYTES = 1_048_576;
@@ -203,7 +258,7 @@ function custodianRequest({issuedFor, operation, declaredDigest}: CustodyRequest
   return Object.freeze({maxBytes, issuedFor, operation, ...(declaredDigest ? {declaredDigest} : {})});
 }
 /** Custodian code is not type checked here, so only the exact success discriminant passes. */
-function answer(result: unknown): Result<unknown> {
+export function answer(result: unknown): Result<unknown> {
   if (!result || typeof result !== 'object') return err(custodyError('custodian_failure'));
   const {ok: succeeded, value, error} = result as Readonly<Record<'ok' | 'value' | 'error', unknown>>;
   if (succeeded === true) return ok(value);
@@ -220,6 +275,43 @@ function wrappedKey(value: unknown): WrappedKey | undefined {
   return boundedBinary(bytes, 40) && WRAPPED_BYTES.includes(binaryByteLength(bytes))
     ? Object.freeze({encrypted_key: new Uint8Array(bytes), params: NO_PARAMS}) : undefined;
 }
+/** Take a key from a custodian. Custodian code is not type checked, so neither value is. */
+type Delivery = (index: unknown, key: unknown) => void;
+/** The confined keys that an item of a batch already uses. */
+const claimed = new WeakSet<UnwrappedKey>();
+/** Release a key that no item takes. A repeated delivery of a key in use leaves it alone. */
+function dropKey(key: unknown): void {
+  if (isUnwrappedKey(key) && !claimed.has(key)) void key.release();
+}
+/** The most unwraps that one batch runs at the same time. */
+const UNWRAP_LANES = 32;
+/** Unwrap the items of a batch one by one and deliver each key as it comes. */
+export async function unwrapEach(
+  port: Pick<Custodian, 'unwrap'>, algorithm: CustodyAlgorithm, items: readonly UnwrapItem[], context: Context, deliver: Delivery,
+): Promise<Result<true>> {
+  const lane = lanes(UNWRAP_LANES);
+  await Promise.all(items.map(({encryptedKey, request}, index) => lane(async () => {
+    if (remainingMs(context) <= 0) return;
+    try {
+      const given = answer(await port.unwrap(algorithm, encryptedKey, context, request));
+      if (given.ok) deliver(index, given.value);
+    } catch {/* An item without a delivery fails as a wrong key. */}
+  })));
+  return ok(true);
+}
+/** Read a custodian's derivation answer. The custodian inside is not checked yet. */
+function readCandidate(value: unknown): DerivedCandidate | undefined {
+  const read = snapshotData(value, ['custodian', 'commit']);
+  if (!read.ok) return undefined;
+  const {custodian, commit} = read.value;
+  // A handle forgets its custodian at the first release, so it could never confirm one that failed.
+  if (typeof commit !== 'function' || typeof custodian !== 'object' || custodian === null || isKeyHandle(custodian)) return undefined;
+  return Object.freeze({custodian: custodian as DerivedCandidate['custodian'], commit: commit.bind(value) as DerivedCandidate['commit']});
+}
+/** Ask for the end of a candidate that was not committed. It also ends by itself, so nothing waits for the answer. */
+export async function dropCandidate({custodian}: DerivedCandidate): Promise<void> {
+  try {await custodian.release();} catch {/* The candidate ends at its deadline. */}
+}
 const validSignature = (v: unknown): v is Uint8Array<ArrayBuffer> =>
   boundedBinary(v, CUSTODY_SIGNATURE_MAX_BYTES) && binaryByteLength(v) > 0;
 /** What a custodian stated about its key. `stated` is false when it offers neither query. */
@@ -234,6 +326,8 @@ let heldVerify!: (handle: KeyHandle, algorithm: unknown, signature: unknown, dat
 let heldScreenedSign!: (handle: KeyHandle, algorithm: unknown, data: unknown, context: Context, options: unknown, deny: DenySet) => Promise<Result<Uint8Array<ArrayBuffer>>>;
 let heldWrap!: (handle: KeyHandle, algorithm: unknown, contentKey: unknown, context: Context) => Promise<Result<WrappedKey>>;
 let heldUnwrap!: (handle: KeyHandle, algorithm: unknown, wrappedKey: unknown, context: Context, options: unknown) => Promise<Result<UnwrappedKey>>;
+let heldUnwrapMany!: (handle: KeyHandle, algorithm: unknown, items: readonly UnwrapItem[], context: Context, deliver: Delivery) => Promise<Result<true>>;
+let heldDerive!: (handle: KeyHandle, request: DeriveRequest, context: Context) => Promise<Result<DerivedCandidate>>;
 let bindingOffered!: (handle: KeyHandle) => boolean;
 class ManagedHandle implements KeyHandle {
   readonly algorithm: CustodyAlgorithm;
@@ -264,6 +358,9 @@ class ManagedHandle implements KeyHandle {
       ManagedHandle.#wrapHeld(handle as ManagedHandle, algorithm, contentKey, context);
     heldUnwrap = (handle, algorithm, wrappedKey, context, options) =>
       ManagedHandle.#unwrapHeld(handle as ManagedHandle, algorithm, wrappedKey, context, options);
+    heldUnwrapMany = (handle, algorithm, items, context, deliver) =>
+      ManagedHandle.#unwrapManyHeld(handle as ManagedHandle, algorithm, items, context, deliver);
+    heldDerive = (handle, request, context) => ManagedHandle.#deriveHeld(handle as ManagedHandle, request, context);
     bindingOffered = handle => (handle as ManagedHandle).#port?.binding !== undefined;
   }
   constructor(
@@ -336,7 +433,7 @@ class ManagedHandle implements KeyHandle {
     const members = binding ? ['algorithm', 'issuedFor', 'publicKey'] as const : ['algorithm', 'issuedFor'] as const;
     const r = snapshotData<'algorithm' | 'issuedFor' | 'publicKey'>(stated.value, members);
     if (!r.ok || Object.keys(r.value).length !== members.length) return err(custodyError('custodian_failure'));
-    const spec = resolveAlgorithm(r.value.algorithm, true), purpose = r.value.issuedFor;
+    const spec = resolveCustodyAlgorithm(r.value.algorithm), purpose = r.value.issuedFor;
     const publicKey = binding ? r.value.publicKey : null;
     if (!spec.ok || !validPurpose(purpose) || publicKey !== null && !isPublicKey(publicKey)) return err(custodyError('custodian_failure'));
     if (spec.value.id !== this.#spec.id || purpose !== this.issuedFor) return err(custodyError('key_mismatch'));
@@ -396,7 +493,7 @@ class ManagedHandle implements KeyHandle {
     return this.capabilities.includes(capability) ? undefined : 'unsupported_operation';
   }
   #matches(algorithm: unknown): boolean {
-    const resolved = resolveAlgorithm(algorithm, true);
+    const resolved = resolveCustodyAlgorithm(algorithm);
     return resolved.ok && resolved.value.id === this.#spec.id;
   }
   async sign(
@@ -764,6 +861,44 @@ class ManagedHandle implements KeyHandle {
       return err(custodyError('invalid_data'));
     }
   }
+  /** Unwrap one batch in a single custody call. The caller reports it. No key passes after the custodian's answer. */
+  static async #unwrapManyHeld(
+    handle: ManagedHandle, algorithm: unknown, items: readonly UnwrapItem[], context: Context, deliver: Delivery,
+  ): Promise<Result<true>> {
+    if (!handle.#port) return err(custodyError('key_not_found'));
+    if (!handle.#matches(algorithm)) return err(custodyError('key_mismatch'));
+    if (!handle.capabilities.includes('unwrap')) return err(custodyError('unsupported_operation'));
+    let open = true;
+    const pass: Delivery = (index, key) => {
+      if (open && !handle.#ended(context)) deliver(index, key);
+      else dropKey(key);
+    };
+    return handle.#invoke(context, async (p, c) => {
+      try {
+        return await (p.unwrapMany ? p.unwrapMany(handle.algorithm, items, c, pass) : unwrapEach(p, handle.algorithm, items, c, pass));
+      } finally {
+        open = false;
+      }
+    }, (v): v is true => v === true, 'custodian_failure');
+  }
+  /** Ask custody for an uncommitted key. One that arrives too late, or from a released root, is dropped once. */
+  static async #deriveHeld(handle: ManagedHandle, request: DeriveRequest, context: Context): Promise<Result<DerivedCandidate>> {
+    const derive = handle.#port?.derive;
+    if (!handle.#port) return err(custodyError('key_not_found'));
+    if (!derive || !handle.capabilities.includes('derive')) return err(custodyError('unsupported_operation'));
+    let waiting = true, produced: DerivedCandidate | undefined;
+    const result = await handle.#invoke(context, async (_p, c) => {
+      const given = answer(await derive(request, c));
+      if (!given.ok) return given;
+      const candidate = readCandidate(given.value);
+      if (candidate && !waiting) void dropCandidate(candidate);
+      else produced = candidate;
+      return ok(candidate);
+    }, (v): v is DerivedCandidate => v !== undefined, 'custodian_failure');
+    waiting = false;
+    if (!result.ok && produced) void dropCandidate(produced);
+    return result;
+  }
   async release(): Promise<Result<true>> {
     const port = this.#port;
     this.#port = undefined;
@@ -814,6 +949,8 @@ function handleCustodian(inner: KeyHandle): Custodian {
     saltedIdentity: (salt, c) => inner.saltedIdentity(salt, c),
     wrap: (algorithm, contentKey, c) => heldWrap(inner, algorithm, contentKey, c),
     unwrap: (algorithm, wrapped, c, options) => heldUnwrap(inner, algorithm, wrapped, c, options),
+    unwrapMany: (algorithm, items, c, deliver) => heldUnwrapMany(inner, algorithm, items, c, deliver as Delivery),
+    derive: (request, c) => heldDerive(inner, request, c),
     release: () => inner.release(),
     signingAssignment: c => query(c, () => assignment),
     ...(bindingOffered(inner) ? {binding: (c: Context) => query(c, ({publicKey}) => ({...assignment, publicKey}))} : {}),
@@ -821,20 +958,23 @@ function handleCustodian(inner: KeyHandle): Custodian {
 }
 const COMMON_METHODS = ['publicKey', 'identity', 'release'] as const;
 const SIGNING_METHODS = [...COMMON_METHODS, 'sign', 'verify', 'unwrap'] as const;
-const METHODS = [...SIGNING_METHODS, 'wrap', 'saltedIdentity', 'mac', 'binding', 'signingAssignment'] as const;
+const METHODS = [...SIGNING_METHODS, 'wrap', 'unwrapMany', 'derive', 'saltedIdentity', 'mac', 'binding', 'signingAssignment'] as const;
+/** Every capability that a handle of this algorithm can grant. */
+function grantable(spec: Spec): KeyHandle['capabilities'] {
+  if (spec.family === 'hkdf') return ['derive'];
+  if (spec.unwrap) return spec.family === 'kw' ? ['wrap', 'unwrap'] : ['unwrap'];
+  return spec.family === 'hmac' ? ['sign', 'verify', 'mac'] : ['sign', 'verify'];
+}
 function construct(
   algorithm: unknown,
-  port: Custodian | KeyManagementCustodian,
+  port: Custodian | KeyManagementCustodian | DerivationCustodian,
   capabilities: unknown,
   construction: Construction,
 ): Result<KeyHandle> {
-  const resolved = resolveAlgorithm(algorithm, true);
+  const resolved = resolveCustodyAlgorithm(algorithm);
   if (!resolved.ok) return err(custodyError('unsupported_algorithm'));
-  const spec = resolved.value,
-    allowed: KeyHandle['capabilities'] = spec.unwrap
-      ? spec.family === 'kw' ? ['wrap', 'unwrap'] : ['unwrap']
-      : spec.family === 'hmac' ? ['sign', 'verify', 'mac'] : ['sign', 'verify'];
-  const input = capabilities ?? (spec.unwrap ? allowed : ['sign', 'verify']);
+  const spec = resolved.value, signing = signs(spec), allowed = grantable(spec);
+  const input = capabilities ?? (signing ? ['sign', 'verify'] : allowed);
   if (!Array.isArray(input)) return err(custodyError('invalid_handle'));
   const length = input.length;
   if (!Number.isInteger(length) || length < 1 || length > allowed.length)
@@ -846,9 +986,9 @@ function construct(
     if (!known || selected.includes(known)) return err(custodyError('invalid_handle'));
     selected.push(known);
   }
-  // A capability that is not granted is refused before its method is used, so a JWE key needs no other method.
+  // A capability that is not granted is refused before its method is used, so a key that never signs needs no other method.
   const captured = Object.create(null) as Custodian, methods: Partial<Custodian> = port;
-  const required: readonly string[] = spec.unwrap ? [...COMMON_METHODS, ...selected] : SIGNING_METHODS;
+  const required: readonly string[] = signing ? SIGNING_METHODS : [...COMMON_METHODS, ...selected];
   for (const name of METHODS) {
     const method: unknown = methods[name];
     if (method === undefined && !required.includes(name)) continue;
@@ -857,7 +997,7 @@ function construct(
   }
   // A MAC-only key grants nothing else, so a tag can never pass as a signature.
   if (selected.includes('mac') && (selected.length !== 1 || !captured.mac)) return err(custodyError('invalid_handle'));
-  if (construction.issuedFor !== null && (spec.unwrap || !captured.binding && !captured.signingAssignment))
+  if (construction.issuedFor !== null && (!signing || !captured.binding && !captured.signingAssignment))
     return err(custodyError('invalid_handle'));
   return ok(new ManagedHandle(token, spec, Object.freeze(captured), selected, construction));
 }
@@ -867,8 +1007,8 @@ function construct(
  * @param algorithm - The key's exact algorithm.
  * @param port - The custodian.
  * @param capabilities - The operations to grant. Omitted, a signing key grants `sign` and `verify`, an
- *   A128KW or A256KW key `wrap` and `unwrap`, and any other JWE key `unwrap`. An HMAC custodian with a
- *   `mac` method can grant exactly `['mac']`.
+ *   A128KW or A256KW key `wrap` and `unwrap`, any other JWE key `unwrap`, and a root key `derive`. An HMAC
+ *   custodian with a `mac` method can grant exactly `['mac']`.
  * @param options - `{issuedFor}` assigns the key's purpose. It needs a custodian with `binding` or `signingAssignment`.
  */
 export function createKeyHandle(
@@ -884,6 +1024,13 @@ export function createKeyHandle(
   capabilities?: KeyHandle['capabilities'],
   options?: unknown,
 ): Result<KeyHandle>;
+/** Wrap the custodian of a root key. It derives keys and has no other operation. */
+export function createKeyHandle(
+  algorithm: DerivationAlgorithm,
+  port: DerivationCustodian,
+  capabilities?: KeyHandle['capabilities'],
+  options?: unknown,
+): Result<KeyHandle>;
 /** Put a new handle, which can grant fewer operations, in front of an existing handle. */
 export function createKeyHandle(
   algorithm: unknown,
@@ -893,7 +1040,7 @@ export function createKeyHandle(
 ): Result<KeyHandle>;
 export function createKeyHandle(
   algorithm: unknown,
-  port: Custodian | KeyManagementCustodian | KeyHandle,
+  port: Custodian | KeyManagementCustodian | DerivationCustodian | KeyHandle,
   capabilities?: KeyHandle['capabilities'],
   options: unknown = {},
 ): Result<KeyHandle> {
@@ -937,6 +1084,44 @@ export const signScreened = (...args: Parameters<typeof heldScreenedSign>): Prom
 export const wrapHeld = (...args: Parameters<typeof heldWrap>): Promise<Result<WrappedKey>> => heldWrap(...args);
 /** Unwrap a content key without a telemetry event. The caller reports the unwrap. */
 export const unwrapHeld = (...args: Parameters<typeof heldUnwrap>): Promise<Result<UnwrappedKey>> => heldUnwrap(...args);
+/**
+ * Unwrap one batch in a single custody call, without a telemetry event. `accept` gets each confined key of the
+ * right width once, and the group ends when the custodian answers and every accepted key is ready.
+ */
+export async function unwrapGroup(
+  handle: KeyHandle, algorithm: unknown, items: readonly UnwrapItem[], context: Context, accept: (index: number, key: UnwrappedKey) => void,
+): Promise<void> {
+  const settled = new Set<number>(), imports: Promise<void>[] = [];
+  const confine = async (index: number, bytes: Uint8Array, length: 128 | 256): Promise<void> => {
+    try {
+      const confined = await confineBytes(bytes, length);
+      if (confined.ok) accept(index, confined.value);
+    } catch {/* The item fails as a wrong key. */}
+  };
+  await heldUnwrapMany(handle, algorithm, items, context, (index, key) => {
+    const item = typeof index === 'number' && !settled.has(index) ? items[index] : undefined;
+    if (typeof index !== 'number' || !item) return dropKey(key);
+    settled.add(index);
+    const {length} = item.request;
+    if (key instanceof Uint8Array) imports.push(confine(index, key, length));
+    else if (!isUnwrappedKey(key) || claimed.has(key) || key.length !== length) dropKey(key);
+    else {
+      claimed.add(key);
+      accept(index, key);
+    }
+  });
+  await Promise.all(imports);
+}
+/** Ask a root key's custody for an uncommitted key. */
+export const deriveHeld = (...args: Parameters<typeof heldDerive>): Promise<Result<DerivedCandidate>> => heldDerive(...args);
+/** Make the handle of a derived key. It checks the custodian's methods as `createKeyHandle` does. */
+export function derivedHandle({custodian}: DerivedCandidate, {algorithm, capabilities}: DeriveRequest): Result<KeyHandle> {
+  try {
+    return construct(algorithm, custodian, capabilities, {issuedFor: null, holder: false, gated: false});
+  } catch {
+    return err(custodyError('invalid_handle'));
+  }
+}
 /**
  * Verify in custody and with the key's exact public half, and return that public key. `deny` screens
  * it first. `capture` asks the innermost custodian for the key, as a deny set does.

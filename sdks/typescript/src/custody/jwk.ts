@@ -41,9 +41,11 @@ function jweOperations(spec: Spec): Readonly<{allowed: readonly string[]; requir
     ? {allowed: [...wrapping, 'deriveKey', 'deriveBits'], required: ['decrypt', 'unwrapKey', 'deriveKey', 'deriveBits']}
     : {allowed: wrapping, required: ['decrypt', 'unwrapKey']};
 }
+const ROOT_MIN_BYTES = 32, ROOT_MAX_BYTES = 64;
 /** Whether a symmetric key of this size fits the algorithm. */
 export function symmetricWidth(spec: Spec | undefined, length: number): boolean {
   if (spec?.family === 'kw' || spec?.family === 'gcmkw') return length === spec.width;
+  if (spec?.family === 'hkdf') return length >= ROOT_MIN_BYTES && length <= ROOT_MAX_BYTES;
   return spec?.family === 'dir' ? length === 16 || length === 32 : length >= HMAC_MIN_BYTES && length <= HMAC_MAX_BYTES;
 }
 function ensure(value: unknown, reason = 'invalid_key'): asserts value {

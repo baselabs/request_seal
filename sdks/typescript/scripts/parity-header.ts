@@ -7,7 +7,7 @@ type Fixture = {entries: Entry[]; modules: {kind: string; retryable: {rules: Rec
 // Elixir 2.0.0 (77ba2b1): signature_base/error.ex, conformance/surfaces.ex
 // (framed_fingerprint), replay/error.ex, the replay sweep port in replay.ex, and
 // error.ex for the core reasons of library replay keys, trusted key purposes, salted key identities and quorums.
-// custody/error.ex and jose/error.ex supply the reasons for assigned keys, and custody/error.ex those of signing approval.
+// custody/error.ex and jose/error.ex supply the reasons for assigned keys, and custody/error.ex those of signing approval and of an uncommitted derived key.
 // idempotency/error.ex and journal/error.ex supply two kinds that the baseline release does not have.
 // deny_set.ex and its callers supply the refusals of a listed or unknown key. verification_record.ex supplies the last kind.
 // jose/support.ex, jose/jws.ex and jose/jwe supply the reasons for protected members, separate payloads, several signers and late admission.
@@ -37,7 +37,7 @@ const supplement: Entry[] = [
   {kind: 'core', layer: 'input', reason: 'issued_for_mismatch', rule_id: 'core/input.issued_for_mismatch'},
   {kind: 'jose', layer: 'key', reason: 'issued_for_mismatch', rule_id: 'jose/key.issued_for_mismatch'},
   ...['issued_for_mismatch', 'digest_mismatch', 'key_fingerprint_unknown', 'gate_malformed_base', 'gate_coverage', 'gate_window', 'gate_denied',
-    'gate_unavailable', 'gate_mismatch', 'gate_spent', 'gate_store_failed', 'gate_unrecorded']
+    'gate_unavailable', 'gate_mismatch', 'gate_spent', 'gate_store_failed', 'gate_unrecorded', 'unavailable']
     .map(reason => ({kind: 'custody', reason, rule_id: `custody/${reason}`})),
   ...['core', 'jose'].flatMap(kind => ['input', 'key'].flatMap(layer => ['key_denied', 'key_fingerprint_unknown']
     .map(reason => ({kind, layer, reason, rule_id: `${kind}/${layer}.${reason}`})))),

@@ -33,13 +33,15 @@ export type UnwrapAlgorithm = Readonly<{jwe:
   | 'ECDH-ES'
   | 'ECDH-ES+A128KW'
   | 'ECDH-ES+A256KW'}>;
+/** The selector of a root key, which only derives other keys. */
+export type DerivationAlgorithm = Readonly<{derive: 'hkdf-sha256'}>;
 type JweAlgorithm = UnwrapAlgorithm['jwe'];
-/** A signing or key-management algorithm selector. */
-export type CustodyAlgorithm = SigningAlgorithm | UnwrapAlgorithm;
+/** The algorithm selector of a key in custody: signing, JWE key management, or key derivation. */
+export type CustodyAlgorithm = SigningAlgorithm | UnwrapAlgorithm | DerivationAlgorithm;
 export type Spec = Readonly<{
   id: string;
   jose: string;
-  family: 'rsa' | 'ec' | 'ed25519' | 'hmac' | 'ecdh' | 'kw' | 'gcmkw' | 'dir';
+  family: 'rsa' | 'ec' | 'ed25519' | 'hmac' | 'ecdh' | 'kw' | 'gcmkw' | 'dir' | 'hkdf';
   name: string;
   hash?: string;
   curve?: string;
@@ -143,6 +145,13 @@ const jwe: Readonly<Record<JweAlgorithm, Spec>> = Object.freeze({
   A256GCMKW: management('A256GCMKW', 'gcmkw', 'AES-GCM', 32),
   dir: management('dir', 'dir', 'AES-GCM'),
 });
+const derivation: Spec = Object.freeze({
+  id: 'derive:hkdf-sha256', jose: 'hkdf-sha256', family: 'hkdf', name: 'HKDF', hash: 'SHA-256', width: 0, unwrap: false,
+});
+/** Whether a key of this algorithm signs. Any other key manages content keys or derives keys. */
+export function signs({family, unwrap}: Spec): boolean {
+  return !unwrap && family !== 'hkdf';
+}
 /** Every JWE algorithm that decryption accepts. */
 export const JWE_ALGORITHMS: readonly string[] = Object.freeze(Object.keys(jwe));
 /** The algorithms that encryption offers. AES-GCM key wrapping and `dir` only decrypt. */
@@ -194,7 +203,17 @@ export function resolveAlgorithm(
     return invalid();
   }
 }
+/**
+ * Resolve the algorithm of a key in custody. Only here is a derivation selector valid, because no signature,
+ * token or public key has one.
+ */
+export function resolveCustodyAlgorithm(value: unknown): Result<Spec> {
+  const r = snapshotOptions(value, ['derive']);
+  if (!r.ok || !Object.hasOwn(r.value, 'derive')) return resolveAlgorithm(value, true);
+  return r.value.derive === derivation.jose ? ok(derivation) : err(cryptoError('unsupported_algorithm'));
+}
 export function selection(spec: Spec): CustodyAlgorithm {
+  if (spec.family === 'hkdf') return Object.freeze({derive: 'hkdf-sha256'});
   if (spec.id.startsWith('jws:'))
     return Object.freeze({jws: spec.jose as JwsAlgorithm});
   if (spec.unwrap)

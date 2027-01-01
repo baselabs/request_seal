@@ -1,4 +1,4 @@
-import type {CustodyAlgorithm, Spec} from '../crypto/algorithm.ts';
+import {signs, type CustodyAlgorithm, type Spec} from '../crypto/algorithm.ts';
 import * as subtle from '../crypto/subtle.ts';
 import {decodeBase64Url} from '../bytes.ts';
 import {denyOption, screened, thumbprintId, type DenySet} from '../deny_set.ts';
@@ -12,7 +12,7 @@ import {parseSignatureBase} from '../signature-base/index.ts';
 import {parameters} from '../signature-fields.ts';
 
 /** The protocol a key's algorithm belongs to. */
-export type OperationFamily = 'http' | 'jws' | 'jwe';
+export type OperationFamily = 'http' | 'jws' | 'jwe' | 'derive';
 /** What a caller signs: raw bytes, an HTTP signature base, or a compact JWS signing input. */
 export type SigningOperation = 'raw' | 'http' | 'jws';
 /** The bounds and the exact use that a handle passes with each key operation. */
@@ -60,6 +60,23 @@ export class Lifetime {
   }
 }
 
+/** Run at most `size` tasks at once, in the order in which they come. */
+export function lanes(size: number): <T>(work: () => Promise<T>) => Promise<T> {
+  const waiting: (() => void)[] = [];
+  let active = 0, next = 0;
+  return async work => {
+    if (active < size) active++;
+    else await new Promise<void>(resolve => {waiting.push(resolve);});
+    try {
+      return await work();
+    } finally {
+      // A finished task gives its place to the next one. The index keeps a long queue linear.
+      const start = waiting[next];
+      if (start) {next++; start();} else active--;
+    }
+  };
+}
+
 const CONFIRMATION = encodeUtf8('request-seal custody confirmation v1\0');
 const CHALLENGE_BYTES = 32;
 /** A fresh confirmation input. Two calls never return the same bytes. */
@@ -95,7 +112,8 @@ export async function refusedKey(key: PublicKey | null, {deny, expected}: Admiss
   return actual.ok && actual.value === expected ? undefined : 'key_mismatch';
 }
 export function familyOf(spec: Spec): OperationFamily {
-  return spec.unwrap ? 'jwe' : spec.id.startsWith('jws:') ? 'jws' : 'http';
+  if (!signs(spec)) return spec.unwrap ? 'jwe' : 'derive';
+  return spec.id.startsWith('jws:') ? 'jws' : 'http';
 }
 /** Compare a request with the retained assignment. Undefined permits the use. */
 export function refusedUse(spec: Spec, assigned: string | null, request: CustodyRequest, gated: boolean): Reason<'custody'> | undefined {

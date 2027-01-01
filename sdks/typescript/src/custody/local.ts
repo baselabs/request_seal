@@ -10,27 +10,33 @@ import {err, ok, type Result} from '../result.ts';
 import {withDeadline, remainingMs, run, type Context} from '../context.ts';
 import {
   createHolderHandle,
+  unwrapEach,
+  type DerivedCandidate,
+  type DeriveRequest,
   type KeyCapability,
   type KeyHandle,
   type Custodian,
+  type UnwrapItem,
   type UnwrapRequest,
   type WrappedKey,
 } from '../key_handle.ts';
 import {copySalt, KeyIdentity} from '../key_identity.ts';
 import {PublicKey} from '../public_key.ts';
 import {
-  resolveAlgorithm,
+  resolveCustodyAlgorithm,
   selection,
+  signs,
   importParameters,
   type CustodyAlgorithm,
   type Spec,
 } from '../crypto/algorithm.ts';
-import {isAgreementCurve} from '../crypto/curve.ts';
+import {isAgreementCurve, type AgreementCurve} from '../crypto/curve.ts';
+import {deriveMaterial, privateContainer} from '../crypto/derivation.ts';
 import {aesEncrypt, encryptionKey} from '../crypto/jose.ts';
 import {ephemeralKey, recover, rsaEncrypt, sharedSecret, wrapBytes, type KeyUse} from '../crypto/key-management.ts';
 import {boundedBinary, signKey, verifyKey} from '../crypto/primitive.ts';
 import * as subtle from '../crypto/subtle.ts';
-import {encodeUtf8} from '../runtime.ts';
+import {encodeUtf8, unrefTimer} from '../runtime.ts';
 import {concat, decodeKey, publicSpki, type DecodedKey} from './der.ts';
 import {
   component,
@@ -47,11 +53,14 @@ import {gateRules, signAdmitted, type GateRules} from './gate.ts';
 import {admissionOptions, digestMatches, Lifetime, permittedInput, protocolInput, refusedKey, refusedUse, type CustodyBinding, type CustodyRequest} from './support.ts';
 import {sameBytes, validPurpose} from '../replay/frame.ts';
 const IDENTITY_DOMAIN = 'request-seal key-identity v1';
-/** What a local holder keeps about its key. */
-type Retained = Readonly<{
+/** The key itself, which a release forgets. */
+type Keys = Readonly<{
   key: CryptoKey;
   verification: CryptoKey | undefined;
   publicKey: PublicKey | undefined;
+}>;
+/** What a local holder keeps about its key. */
+type Retained = Keys & Readonly<{
   identity: KeyIdentity;
   spec: Spec;
   capabilities: KeyHandle['capabilities'];
@@ -63,8 +72,10 @@ export class LocalPort implements Custodian {
   #key: CryptoKey | undefined;
   #verify: CryptoKey | undefined;
   #public: PublicKey | undefined;
+  /** The keys of a derived key until its commit. No operation reads them here. */
+  #withheld: Keys | undefined;
   readonly #lifetime = new Lifetime();
-  readonly #retained: Omit<Retained, 'key' | 'verification' | 'publicKey'>;
+  readonly #retained: Omit<Retained, keyof Keys>;
   constructor({key, verification, publicKey, ...retained}: Retained) {
     this.#key = key;
     this.#verify = verification;
@@ -72,10 +83,55 @@ export class LocalPort implements Custodian {
     this.#retained = retained;
     Object.freeze(this);
   }
+  /**
+   * Put a derived key behind its commit. Without one it ends at the deadline. The timer does that also when
+   * the library no longer waits for this candidate.
+   */
+  static candidate(retained: Retained, context: Context): DerivedCandidate {
+    const port = new LocalPort(retained);
+    port.#withhold();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expire = (): void => {
+      const left = remainingMs(context);
+      if (left <= 0) {
+        void port.release();
+        return;
+      }
+      timer = setTimeout(expire, left);
+      unrefTimer(timer);
+    };
+    expire();
+    return Object.freeze({
+      custodian: port,
+      commit: async (): Promise<Result<true>> => {
+        clearTimeout(timer);
+        return port.#commit(remainingMs(context) > 0);
+      },
+    });
+  }
+  #withhold(): void {
+    this.#withheld = Object.freeze({key: this.#key!, verification: this.#verify, publicKey: this.#public});
+    this.#key = this.#verify = this.#public = undefined;
+  }
+  /** Put the withheld key into use once. A release or an earlier commit leaves nothing, and a late one ends the key. */
+  #commit(inTime: boolean): Result<true> {
+    const keys = this.#withheld;
+    this.#withheld = undefined;
+    if (!inTime) return err(custodyError('deadline_exceeded'));
+    if (!keys) return err(custodyError('unavailable'));
+    this.#key = keys.key;
+    this.#verify = keys.verification;
+    this.#public = keys.publicKey;
+    return ok(true);
+  }
+  /** Why there is no key to use. */
+  #absent(): Result<never> {
+    return err(custodyError(this.#withheld ? 'unavailable' : 'key_not_found'));
+  }
   /** Compare the request with the retained state in the call that uses the key. */
   #refusal(algorithm: unknown, capability: 'sign' | 'verify', request: CustodyRequest): Reason<'custody'> | undefined {
     const {spec, capabilities, issuedFor, admission} = this.#retained;
-    const requested = resolveAlgorithm(algorithm, true);
+    const requested = resolveCustodyAlgorithm(algorithm);
     if (!requested.ok || requested.value.id !== spec.id) return 'key_mismatch';
     if (!capabilities.includes(capability)) return 'unsupported_operation';
     return refusedUse(spec, issuedFor, request, admission !== undefined);
@@ -93,7 +149,7 @@ export class LocalPort implements Custodian {
     if (!await digestMatches(data, request)) return err(custodyError('digest_mismatch'));
     const signature = async (): Promise<Result<Uint8Array<ArrayBuffer>>> => this.#key
       ? signKey(spec, this.#key, data, CRYPTO_MAX_BYTES_CEILING)
-      : err(custodyError('key_not_found'));
+      : this.#absent();
     if (admission) return signAdmitted(admission, data, context, this.#lifetime, signature);
     if (!permittedInput(data, spec, issuedFor, request, 'sign')) return err(custodyError('invalid_data'));
     return remainingMs(context) > 0 ? signature() : err(custodyError('deadline_exceeded'));
@@ -112,7 +168,7 @@ export class LocalPort implements Custodian {
     if ((issuedFor !== null || admission) && !protocolInput(data, spec, 'verify')) return err(custodyError('invalid_data'));
     return this.#verify
       ? verifyKey(spec, this.#verify, signature, data, CRYPTO_MAX_BYTES_CEILING)
-      : err(custodyError('key_not_found'));
+      : this.#absent();
   }
   async mac(label: unknown, fields: unknown, _context: Context, {issuedFor}: CustodyRequest): Promise<Result<Uint8Array<ArrayBuffer>>> {
     const {spec, capabilities} = this.#retained;
@@ -123,7 +179,7 @@ export class LocalPort implements Custodian {
     try {
       return this.#key
         ? await signKey(spec, this.#key, input, CRYPTO_MAX_BYTES_CEILING)
-        : err(custodyError('key_not_found'));
+        : this.#absent();
     } finally {
       input.fill(0);
     }
@@ -132,21 +188,21 @@ export class LocalPort implements Custodian {
     const {spec, issuedFor} = this.#retained;
     return this.#key
       ? ok(Object.freeze({algorithm: selection(spec), issuedFor, publicKey: this.#public ?? null}))
-      : err(custodyError('key_not_found'));
+      : this.#absent();
   }
   async publicKey(): Promise<Result<PublicKey>> {
     return !this.#key
-      ? err(custodyError('key_not_found'))
+      ? this.#absent()
       : this.#public
         ? ok(this.#public)
         : err(custodyError('no_public_key'));
   }
   async identity(): Promise<Result<KeyIdentity>> {
-    return this.#key ? ok(this.#retained.identity) : err(custodyError('key_not_found'));
+    return this.#key ? ok(this.#retained.identity) : this.#absent();
   }
   async saltedIdentity(salt: unknown): Promise<Result<KeyIdentity>> {
     const {spec, capabilities} = this.#retained;
-    if (!this.#key) return err(custodyError('key_not_found'));
+    if (!this.#key) return this.#absent();
     if (spec.family !== 'hmac' || capabilities.includes('mac')) return err(custodyError('unsupported_operation'));
     const owned = copySalt(salt);
     if (!owned) return err(custodyError('invalid_options'));
@@ -155,7 +211,7 @@ export class LocalPort implements Custodian {
     return tag.ok ? KeyIdentity.symmetric(tag.value, {salt: owned}) : err(custodyError('custodian_failure'));
   }
   async wrap(_algorithm: CustodyAlgorithm, contentKey: Uint8Array<ArrayBuffer>, _context: Context): Promise<Result<WrappedKey>> {
-    if (!this.#key) return err(custodyError('key_not_found'));
+    if (!this.#key) return this.#absent();
     try {
       return ok({encrypted_key: await wrapBytes(this.#key, contentKey), params: {}});
     } catch {
@@ -168,15 +224,33 @@ export class LocalPort implements Custodian {
     _context: Context,
     {length, params}: UnwrapRequest,
   ): Promise<Result<UnwrappedKey>> {
-    if (!this.#key) return err(custodyError('key_not_found'));
+    if (!this.#key) return this.#absent();
     try {
       return ok(confineContentKey(await recover(this.#retained.spec, this.#key, encryptedKey, length, params ?? null)));
     } catch {
       return err(custodyError('decryption_failed'));
     }
   }
+  async unwrapMany(
+    algorithm: CustodyAlgorithm,
+    items: readonly UnwrapItem[],
+    context: Context,
+    deliver: (index: number, key: UnwrappedKey | Uint8Array) => void,
+  ): Promise<Result<true>> {
+    if (!this.#key) return this.#absent();
+    return unwrapEach(this, algorithm, items, context, deliver as Parameters<typeof unwrapEach>[4]);
+  }
+  async derive({algorithm, curve, domain, capabilities}: DeriveRequest, context: Context): Promise<Result<DerivedCandidate>> {
+    if (!this.#key) return this.#absent();
+    const spec = resolveCustodyAlgorithm(algorithm);
+    if (!spec.ok) return err(custodyError('unsupported_algorithm'));
+    const keys = await derivedKeys(this.#key, spec.value, curve, domain);
+    if (!keys.ok) return keys;
+    return ok(LocalPort.candidate({...keys.value, spec: spec.value, capabilities, issuedFor: null, admission: undefined}, context));
+  }
   async release(): Promise<Result<true>> {
     this.#lifetime.end();
+    this.#withheld = undefined;
     this.#key = undefined;
     this.#verify = undefined;
     this.#public = undefined;
@@ -193,21 +267,27 @@ function sanitized(jwk: Jwk, privateKey: boolean): {kty?: string} {
       if (Object.hasOwn(jwk, name)) out[name] = jwk[name];
   return out as {kty?: string};
 }
-/** The operations that a JWE key of this algorithm can grant. */
-function jweCapabilities(spec: Spec): readonly KeyCapability[] {
+/** The operations that a key which does not sign can grant. */
+function keyCapabilities(spec: Spec): readonly KeyCapability[] {
+  if (spec.family === 'hkdf') return ['derive'];
   return spec.family === 'kw' ? ['wrap', 'unwrap'] : ['unwrap'];
+}
+/** The operations that a new key grants when the caller chooses none. */
+export function defaultCapabilities(spec: Spec): readonly KeyCapability[] {
+  return signs(spec) ? ['sign', 'verify'] : keyCapabilities(spec);
 }
 /** The ones that the JWK's own `key_ops` leaves. Only an AES key-wrapping key can lose one. */
 function listedCapabilities(spec: Spec, jwk: Jwk | undefined): readonly KeyCapability[] {
-  const all = jweCapabilities(spec);
+  const all = keyCapabilities(spec);
   if (!jwk || spec.family !== 'kw') return all;
   return all.filter(name => (name === 'wrap' ? ['encrypt', 'wrapKey'] : ['decrypt', 'unwrapKey']).some(op => permitted(jwk, spec, op)));
 }
-const SYMMETRIC_FORMS = ['hmac', 'aes', 'cek'] as const;
+const SYMMETRIC_FORMS = ['hmac', 'aes', 'cek', 'ikm'] as const;
 type SymmetricForm = typeof SYMMETRIC_FORMS[number];
 /** The raw form of the algorithm's secret, or undefined for a key pair. */
 function symmetricForm({family}: Spec): SymmetricForm | undefined {
   if (family === 'hmac') return 'hmac';
+  if (family === 'hkdf') return 'ikm';
   return family === 'kw' || family === 'gcmkw' ? 'aes' : family === 'dir' ? 'cek' : undefined;
 }
 /** The engine's usages for the private or shared key that custody keeps. */
@@ -216,7 +296,8 @@ function heldUses({family, unwrap}: Spec): KeyUse[] {
     case 'hmac': return ['sign', 'verify'];
     case 'kw': return ['wrapKey', 'unwrapKey'];
     case 'dir': return ['decrypt'];
-    case 'ecdh': return ['deriveBits'];
+    case 'ecdh':
+    case 'hkdf': return ['deriveBits'];
     default: return [unwrap ? 'unwrapKey' : 'sign'];
   }
 }
@@ -224,7 +305,7 @@ function heldUses({family, unwrap}: Spec): KeyUse[] {
 function assignment(algorithm: unknown, spec: Spec, attrs: Readonly<{issuedFor?: unknown; admission?: unknown}>):
   Result<Readonly<{issuedFor: string | null; admission: GateRules | undefined}>> {
   const issuedFor: unknown = Object.hasOwn(attrs, 'issuedFor') ? attrs.issuedFor : null;
-  if (!validPurpose(issuedFor) || issuedFor !== null && spec.unwrap) return err(custodyError('invalid_options'));
+  if (!validPurpose(issuedFor) || issuedFor !== null && !signs(spec)) return err(custodyError('invalid_options'));
   try {
     return ok({issuedFor, admission: Object.hasOwn(attrs, 'admission') ? gateRules(attrs.admission, algorithm) : undefined});
   } catch (e) {
@@ -237,22 +318,25 @@ function macOnly(capabilities: unknown): boolean {
   return names?.length === 1 && names[0] === 'mac';
 }
 /** Read a nonempty list of distinct capabilities from the allowed ones. */
-function selectedCapabilities(input: unknown, allowed: readonly KeyCapability[]): readonly KeyCapability[] | undefined {
+export function selectedCapabilities(input: unknown, allowed: readonly KeyCapability[]): readonly KeyCapability[] | undefined {
   const names = snapshotList(input, allowed.length);
   const selected = allowed.filter(name => names?.includes(name));
   return names && names.length > 0 && selected.length === names.length ? selected : undefined;
 }
 /** Prove that both halves of a new or imported key belong together and work on this engine. */
-async function signs(spec: Spec, key: CryptoKey, verification: CryptoKey): Promise<boolean> {
+async function signaturesMatch(spec: Spec, key: CryptoKey, verification: CryptoKey): Promise<boolean> {
   const signature = await signKey(spec, key, new Uint8Array());
   if (!signature.ok) return false;
   const valid = await verifyKey(spec, verification, signature.value, new Uint8Array());
   signature.value.fill(0);
   return valid.ok;
 }
-/** Prove a JWE key: a wrap and its unwrap, or one agreement from both sides. A GCM or direct key has one half and no wrap. */
+/**
+ * Prove a JWE key: a wrap and its unwrap, or one agreement from both sides. A GCM, direct or root key has one half
+ * and nothing to compare.
+ */
 async function unwraps(spec: Spec, key: CryptoKey, publicJwk: Jwk | undefined): Promise<boolean> {
-  if (spec.family === 'gcmkw' || spec.family === 'dir') return true;
+  if (spec.family === 'gcmkw' || spec.family === 'dir' || spec.family === 'hkdf') return true;
   if (spec.family === 'ecdh') {
     if (!publicJwk || !isAgreementCurve(publicJwk.crv)) return false;
     const {key: other, epk} = await ephemeralKey(publicJwk.crv);
@@ -279,6 +363,50 @@ async function unwraps(spec: Spec, key: CryptoKey, publicJwk: Jwk | undefined): 
   await recovered.release();
   return plain.ok && sameBytes(plain.value, message);
 }
+/** The public half of a PKCS8 key that does not state it. The engine computes it. */
+async function engineHalf(spec: Spec, der: Uint8Array<ArrayBuffer>, curve: string | undefined): Promise<Jwk> {
+  const temporary = await subtle.importKey('pkcs8', der, importParameters(spec, curve), true, heldUses(spec));
+  const exported = await subtle.exportKey('jwk', temporary);
+  const publicJwk = publicMembers(exported as Jwk);
+  // Private strings and bigints cannot be overwritten; retain no reference beyond this frame.
+  for (const name of ['d', 'p', 'q', 'dp', 'dq', 'qi'])
+    delete (exported as Record<string, unknown>)[name];
+  return publicJwk;
+}
+/** Derive a key, import it and prove it. Its bytes are overwritten before the answer. */
+async function derivedKeys(
+  root: CryptoKey, spec: Spec, curve: AgreementCurve | null, domain: Uint8Array<ArrayBuffer>,
+): Promise<Result<Keys & Readonly<{identity: KeyIdentity}>>> {
+  let material: Uint8Array<ArrayBuffer> | undefined, der: Uint8Array<ArrayBuffer> | undefined;
+  try {
+    material = await deriveMaterial(root, spec, curve, domain);
+    const params = importParameters(spec, curve ?? undefined);
+    let keys: Keys, publicJwk: Jwk | undefined, identity = KeyIdentity.unknown();
+    if (symmetricForm(spec)) {
+      const key = await subtle.importKey('raw', material, params, false, heldUses(spec));
+      keys = {key, verification: signs(spec) ? key : undefined, publicKey: undefined};
+    } else {
+      der = privateContainer(curve ?? 'Ed25519', material);
+      publicJwk = await engineHalf(spec, der, curve ?? undefined);
+      const publicKey = await PublicKey.import(publicJwk, 'jwk');
+      if (!publicKey.ok) return err(custodyError('invalid_key'));
+      const key = await subtle.importKey('pkcs8', der, params, false, heldUses(spec));
+      const verification = signs(spec) ? await subtle.importKey('jwk', sanitized(publicJwk, false), params, false, ['verify']) : undefined;
+      keys = {key, verification, publicKey: publicKey.value};
+      identity = KeyIdentity.fromPublic(publicKey.value);
+    }
+    if (!identity.ok) return identity;
+    const {key, verification} = keys;
+    const proven = await (verification ? signaturesMatch(spec, key, verification) : unwraps(spec, key, publicJwk));
+    return proven ? ok({...keys, identity: identity.value}) : err(custodyError('invalid_key'));
+  } catch (e) {
+    // The derived material always has the right form, so an engine that refuses it does not support the algorithm.
+    return err(isRequestSealError(e) && e.kind === 'custody' ? e : custodyError('unsupported_algorithm'));
+  } finally {
+    material?.fill(0);
+    der?.fill(0);
+  }
+}
 const engineRefusal = (e: unknown): Result<never> =>
   err(custodyError(e instanceof DOMException && e.name === 'NotSupportedError' ? 'unsupported_algorithm' : 'invalid_key'));
 
@@ -292,15 +420,15 @@ export async function local(
   material: unknown,
   options: unknown = {},
 ): Promise<Result<KeyHandle>> {
-  const resolved = resolveAlgorithm(algorithm, true);
+  const resolved = resolveCustodyAlgorithm(algorithm);
   if (!resolved.ok) return err(custodyError('unsupported_algorithm'));
-  const spec = resolved.value;
+  const spec = resolved.value, signing = signs(spec);
   const opts = snapshotOptions(options, ['format', 'equivalence', 'issuedFor', 'admission', 'expectedThumbprint', 'deny', 'capabilities']);
   if (!opts.ok) return err(custodyError('invalid_options'));
   const attrs = opts.value;
-  const narrowed = Object.hasOwn(attrs, 'capabilities'), mac = narrowed && !spec.unwrap;
-  const wanted = narrowed && spec.unwrap ? selectedCapabilities(attrs.capabilities, jweCapabilities(spec)) : undefined;
-  if (narrowed && spec.unwrap && !wanted) return err(custodyError('invalid_options'));
+  const narrowed = Object.hasOwn(attrs, 'capabilities'), mac = narrowed && signing;
+  const wanted = narrowed && !signing ? selectedCapabilities(attrs.capabilities, keyCapabilities(spec)) : undefined;
+  if (narrowed && !signing && !wanted) return err(custodyError('invalid_options'));
   // An imported signing key takes its capabilities from its JWK. Only the MAC restriction is a choice.
   if (mac && (spec.family !== 'hmac' || !macOnly(attrs.capabilities) || Object.hasOwn(attrs, 'admission')))
     return err(custodyError('invalid_options'));
@@ -340,6 +468,8 @@ export async function local(
           identity = id.value;
         }
       } else {
+        // A root key has no encoding of its own. Only its bytes name their purpose.
+        if (spec.family === 'hkdf') return err(custodyError('key_mismatch'));
         const format =
           attrs.format ??
           (typeof material === 'string'
@@ -367,7 +497,7 @@ export async function local(
         if (!compatible(jwk, spec) || (pssOnly && spec.name !== 'RSA-PSS'))
           return err(custodyError('key_mismatch'));
         // `snapshotJwk` checks the operations of a JWE key, which has more than one that is enough.
-        if (!spec.unwrap && !permitted(jwk, spec, 'sign')) return err(custodyError('key_mismatch'));
+        if (signing && !permitted(jwk, spec, 'sign')) return err(custodyError('key_mismatch'));
         if (jwk.kty === 'oct') secret = component(jwk.k);
       }
       if (Object.hasOwn(attrs, 'equivalence')) {
@@ -375,7 +505,7 @@ export async function local(
         if (!r.ok) return r;
         identity = r.value;
       }
-      const offered = spec.unwrap ? listedCapabilities(spec, jwk) : undefined;
+      const offered = !signing ? listedCapabilities(spec, jwk) : undefined;
       if (wanted?.some(name => !offered?.includes(name))) return err(custodyError('invalid_options'));
       const unscreened = secret && await refusedKey(null, checks);
       if (unscreened) return err(custodyError(unscreened));
@@ -385,8 +515,8 @@ export async function local(
         publicKey: PublicKey | undefined;
       if (secret) {
         key = await subtle.importKey('raw', secret, params, false, heldUses(spec));
-        if (!spec.unwrap) verification = key;
-        if (!await (verification ? signs(spec, key, verification) : unwraps(spec, key, undefined))) return err(custodyError('invalid_key'));
+        if (signing) verification = key;
+        if (!await (verification ? signaturesMatch(spec, key, verification) : unwraps(spec, key, undefined))) return err(custodyError('invalid_key'));
         identity ??= (KeyIdentity.unknown() as {ok: true; value: KeyIdentity})
           .value;
       } else {
@@ -399,18 +529,7 @@ export async function local(
           publicJwk = publicMetadata(jwk!);
         else {
           if (!decoded) return err(custodyError('invalid_key'));
-          const temporary = await subtle.importKey(
-            'pkcs8',
-            decoded.der,
-            params,
-            true,
-            heldUses(spec),
-          );
-          const exported = await subtle.exportKey('jwk', temporary);
-          publicJwk = publicMembers(exported as Jwk);
-          // Private strings and bigints cannot be overwritten; retain no reference beyond this frame.
-          for (const name of ['d', 'p', 'q', 'dp', 'dq', 'qi'])
-            delete (exported as Record<string, unknown>)[name];
+          publicJwk = await engineHalf(spec, decoded.der, spec.family === 'ecdh' ? jwk?.crv as string : undefined);
         }
         const pub = await PublicKey.import(publicJwk, 'jwk');
         if (!pub.ok) return err(custodyError('invalid_key'));
@@ -427,8 +546,8 @@ export async function local(
         key = decoded
           ? await subtle.importKey('pkcs8', decoded.der, params, false, heldUses(spec))
           : await subtle.importKey('jwk', sanitized(jwk!, true), params, false, heldUses(spec));
-        if (!spec.unwrap) verification = await subtle.importKey('jwk', sanitized(publicJwk, false), params, false, ['verify']);
-        if (!await (verification ? signs(spec, key, verification) : unwraps(spec, key, publicJwk))) return err(custodyError('invalid_key'));
+        if (signing) verification = await subtle.importKey('jwk', sanitized(publicJwk, false), params, false, ['verify']);
+        if (!await (verification ? signaturesMatch(spec, key, verification) : unwraps(spec, key, publicJwk))) return err(custodyError('invalid_key'));
         const id = KeyIdentity.fromPublic(publicKey);
         if (!id.ok) return id;
         identity = id.value;
@@ -470,14 +589,15 @@ function generation(spec: Spec, bits: unknown, curve: string | undefined): Param
  *   `timeoutMs` is 1 through 300,000 (default 5,000).
  */
 export async function generate(algorithm: unknown, options: unknown = {}): Promise<Result<KeyHandle>> {
-  const resolved = resolveAlgorithm(algorithm, true);
+  const resolved = resolveCustodyAlgorithm(algorithm);
   if (!resolved.ok) return err(custodyError('unsupported_algorithm'));
   const spec = resolved.value, rsa = spec.family === 'rsa', agrees = spec.family === 'ecdh';
-  // No new AES-GCM key-wrapping or direct key is made: the library only decrypts with them.
-  if (spec.family === 'gcmkw' || spec.family === 'dir') return err(custodyError('unsupported_algorithm'));
+  // No new AES-GCM key-wrapping or direct key is made: the library only decrypts with them. A root key comes from
+  // the caller, because a lost one cannot be made again.
+  if (spec.family === 'gcmkw' || spec.family === 'dir' || spec.family === 'hkdf') return err(custodyError('unsupported_algorithm'));
   const opts = snapshotOptions(options, ['bits', 'curve', 'capabilities', 'timeoutMs', 'issuedFor', 'admission']);
   if (!opts.ok) return err(custodyError('invalid_options'));
-  const attrs = opts.value, defaults: readonly KeyCapability[] = spec.unwrap ? jweCapabilities(spec) : ['sign', 'verify'];
+  const attrs = opts.value, defaults = defaultCapabilities(spec);
   const curve = isAgreementCurve(attrs.curve) ? attrs.curve : undefined;
   const context = withDeadline(Object.hasOwn(attrs, 'timeoutMs') ? {timeoutMs: attrs.timeoutMs} : {});
   if (!context.ok || rsa !== Object.hasOwn(attrs, 'bits') || rsa && !RSA_BITS.includes(attrs.bits) ||
@@ -505,7 +625,7 @@ export async function generate(algorithm: unknown, options: unknown = {}): Promi
       }
       if (!identity.ok) return identity;
       if (remainingMs(context.value) <= 0) return err(custodyError('deadline_exceeded'));
-      if (!await (spec.unwrap ? unwraps(spec, key, publicJwk) : signs(spec, key, other))) return err(custodyError('invalid_key'));
+      if (!await (spec.unwrap ? unwraps(spec, key, publicJwk) : signaturesMatch(spec, key, other))) return err(custodyError('invalid_key'));
       return held({key, verification: spec.unwrap ? undefined : other, publicKey, identity: identity.value, spec, capabilities, ...assigned.value});
     } catch (e) {
       return engineRefusal(e);

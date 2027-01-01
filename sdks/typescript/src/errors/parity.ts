@@ -1603,6 +1603,11 @@ const entries = [
     "rule_id": "custody/gate_unrecorded"
   },
   {
+    "kind": "custody",
+    "reason": "unavailable",
+    "rule_id": "custody/unavailable"
+  },
+  {
     "kind": "core",
     "layer": "input",
     "reason": "key_denied",
@@ -2428,6 +2433,10 @@ const retryableRules = {
       "value": false
     },
     "gate_unrecorded": {
+      "kind": "constant",
+      "value": false
+    },
+    "unavailable": {
       "kind": "constant",
       "value": false
     },
