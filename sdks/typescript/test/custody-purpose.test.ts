@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHmac, createPublicKey, verify as nodeVerify} from 'node:crypto';
+import {createHmac, createPublicKey, createVerify} from 'node:crypto';
 import {createServer, request as httpRequest} from 'node:http';
 import {once} from 'node:events';
 import type {AddressInfo} from 'node:net';
@@ -437,7 +437,9 @@ test('an imported key must have the expected thumbprint', async t => {
   refused(await api.Custody.local('hmac-sha256', {hmac: new Uint8Array(secret)}, {expectedThumbprint}), 'custody/key_fingerprint_unknown');
   for (const bad of ['short', 7, undefined]) refused(await api.Custody.local('ecdsa-p256-sha256', jwk, {expectedThumbprint: bad}), 'custody/invalid_options');
   const spki = createPublicKey({key: {kty, crv, x, y} as import('node:crypto').webcrypto.JsonWebKey, format: 'jwk'}), data = text('independent check');
-  assert.equal(nodeVerify('sha256', data, {key: spki, dsaEncoding: 'ieee-p1363'}, value(await handle.sign('ecdsa-p256-sha256', data, context()))), true);
+  // The one-shot verify of Deno 2.5 ignores dsaEncoding.
+  const signature = value(await handle.sign('ecdsa-p256-sha256', data, context()));
+  assert.equal(createVerify('sha256').update(data).verify({key: spki, dsaEncoding: 'ieee-p1363'}, signature), true);
 });
 
 test('capability, purpose and approval options belong to matching keys only', async () => {

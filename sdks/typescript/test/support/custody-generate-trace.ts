@@ -1,11 +1,14 @@
 // Observe the keys that the real engine creates and exports for generated custody.
 // The library captures Web Crypto when it loads, so this runs in its own process.
-// Every call is forwarded to the engine.
+// Every call is forwarded to the engine. Deno 2.5 implements wrapKey through the public exportKey;
+// those internal calls are not the library's.
 import assert from 'node:assert/strict';
 import type {webcrypto} from 'node:crypto';
 const created: CryptoKey[] = [], exported: string[] = [];
 const native = crypto.subtle;
 const generateKey = native.generateKey.bind(native) as (...args: unknown[]) => Promise<CryptoKey | webcrypto.CryptoKeyPair>;
+const wrapKey = native.wrapKey.bind(native) as (...args: unknown[]) => Promise<unknown>;
+let wrapping = 0;
 const exportKey = native.exportKey.bind(native) as (...args: unknown[]) => Promise<unknown>;
 Object.defineProperty(native, 'generateKey', {configurable: true, value: async (...args: unknown[]) => {
   const result = await generateKey(...args);
@@ -13,8 +16,12 @@ Object.defineProperty(native, 'generateKey', {configurable: true, value: async (
   return result;
 }});
 Object.defineProperty(native, 'exportKey', {configurable: true, value: (...args: unknown[]) => {
-  exported.push((args[1] as CryptoKey).type);
+  if (wrapping === 0) exported.push((args[1] as CryptoKey).type);
   return exportKey(...args);
+}});
+Object.defineProperty(native, 'wrapKey', {configurable: true, value: async (...args: unknown[]) => {
+  wrapping++;
+  try {return await wrapKey(...args);} finally {wrapping--;}
 }});
 async function main() {
   const {Custody} = await import('../../src/index.ts');
