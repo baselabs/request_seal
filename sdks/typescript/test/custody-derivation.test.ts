@@ -143,8 +143,8 @@ test('the family and the domain are framed, so no pair of them gives the key of 
   const expected = (family: string, name: string) => Buffer.from(hkdfSync('sha256', IKM, prefix, Buffer.concat([Buffer.from(prefix), framed(family), framed(name)]), 32));
   const colliding = 'example\0hmac-sha256-key', seed = expected('ed25519-seed', colliding);
   const pair = createPrivateKey({key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seed]), format: 'der', type: 'pkcs8'});
-  const pem = createPublicKey(pair).export({type: 'spki', format: 'pem'}).toString();
-  assert.equal(await thumbprint(await derived(t, parent, 'ed25519', text(colliding))), value(await value(await api.PublicKey.import(pem)).thumbprint()));
+  const published = createPublicKey(pair).export({format: 'jwk'});
+  assert.equal(await thumbprint(await derived(t, parent, 'ed25519', text(colliding))), value(await value(await api.PublicKey.import(published)).thumbprint()));
   const tag = value(await (await derived(t, parent, 'hmac-sha256', text('example'))).sign('hmac-sha256', message, context()));
   assert.deepEqual(Buffer.from(tag), createHmac('sha256', expected('hmac-sha256-key', 'example')).update(message).digest());
   assert.notDeepEqual(Buffer.from(tag), createHmac('sha256', seed).update(message).digest());
