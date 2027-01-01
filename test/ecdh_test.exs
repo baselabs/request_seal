@@ -76,6 +76,63 @@ defmodule RequestSeal.ECDHTest do
     assert {:ok, _} = PublicKey.thumbprint(key)
   end
 
+  test "one X25519 key has one import and one thumbprint while every ephemeral encoding agrees" do
+    prime = Bitwise.bsl(1, 255) - 19
+    encode = fn value -> <<value::little-unsigned-256>> end
+    {recipient, material} = pair("X25519")
+    assert {:ok, _} = PublicKey.import({:x25519, encode.(prime - 1)}, :raw)
+    {:ok, low} = PublicKey.import({:x25519, encode.(9)}, :raw)
+    protected = [{"alg", "ECDH-ES"}, {"enc", "A128GCM"}]
+    assert {:ok, _} = JWE.encrypt(protected, "payload", low)
+
+    for value <- [prime, prime + 9, Bitwise.bsl(1, 255) + 9, Bitwise.bsl(1, 256) - 1] do
+      bytes = encode.(value)
+      jwk = %{"kty" => "OKP", "crv" => "X25519", "x" => enc(bytes)}
+      assert {:error, %{reason: :invalid_key}} = PublicKey.import({:x25519, bytes}, :raw)
+      assert {:error, %{reason: :invalid_key}} = PublicKey.import(jwk, :jwk)
+
+      supplied = %{low | material: {:x25519, bytes}}
+      assert {:error, %{reason: :invalid_key}} = PublicKey.thumbprint(supplied)
+      assert {:error, _} = JWE.encrypt(protected, "payload", supplied)
+    end
+
+    # These are three encodings of base point 9. Each gives the scalar's own public key.
+    {:x25519, public} = recipient.material
+
+    for value <- [9, prime + 9, Bitwise.bsl(1, 255) + 9] do
+      epk = Agreement.parse_epk!(%{"kty" => "OKP", "crv" => "X25519", "x" => enc(encode.(value))})
+
+      assert epk == low
+      assert Agreement.shared_secret(epk, material) == public
+    end
+  end
+
+  test "a held X25519 key opens a message whose ephemeral key is not reduced" do
+    {recipient, material} = pair("X25519")
+    {:x25519, z} = recipient.material
+    {:ok, handle} = Local.new({:jwe, "ECDH-ES"}, material)
+
+    try do
+      for value <- [9, Bitwise.bsl(1, 255) - 10, Bitwise.bsl(1, 255) + 9] do
+        epk = %{"kty" => "OKP", "crv" => "X25519", "x" => enc(<<value::little-unsigned-256>>)}
+        header = %{"alg" => "ECDH-ES", "enc" => "A128GCM", "epk" => epk}
+        protected = enc(IO.iodata_to_binary(:json.encode(header)))
+        {:ok, key} = Agreement.kdf(z, "A128GCM", "", "", 128)
+        iv = :crypto.strong_rand_bytes(12)
+
+        {ciphertext, tag} =
+          :crypto.crypto_one_time_aead(:aes_128_gcm, key, iv, "payload", protected, true)
+
+        token = Enum.join([protected, "", enc(iv), enc(ciphertext), enc(tag)], ".")
+
+        assert {:ok, %{plaintext: "payload"}} =
+                 JWE.decrypt(token, policy("ECDH-ES", "A128GCM", handle))
+      end
+    after
+      Custody.release(handle)
+    end
+  end
+
   test "X25519 signature use is algorithm_mismatch" do
     {:ok, key} = PublicKey.import({:x25519, hex(@bob_pub)}, :raw)
     token = enc(~s({"alg":"EdDSA"})) <> "." <> enc("message") <> "." <> enc(<<0::512>>)

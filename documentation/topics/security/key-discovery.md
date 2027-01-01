@@ -179,7 +179,7 @@ revoked, expired, not-yet-valid, or verification-forbidden keys cannot establish
 JWKS key's `alg` may use its standard RFC 7517 JOSE name (`"EdDSA"`) or the HTTP registry identifier
 (`"ed25519"`); either spelling normalizes once at import, and either allowlist spelling selects the key.
 
-A key whose `alg` names an algorithm RequestSeal does not verify with, an encryption key, or a name
+A key whose `alg` names an algorithm RequestSeal does not verify with, an encryption key (including any X25519 key), or a name
 outside both registries, is skipped and the rest of the set still resolves; a malformed non-string `alg`
 still rejects the whole set.
 

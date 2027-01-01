@@ -762,6 +762,10 @@ defmodule RequestSeal.Discovery do
 
         public =
           case PublicKey.import(imported, :jwk) do
+            # X25519 is for encryption only, so it is skipped like an encryption `alg`.
+            {:ok, %{material: {:x25519, _}}} ->
+              :skipped
+
             {:ok, public} ->
               public
 

@@ -28,7 +28,7 @@ defmodule RequestSeal.Ash.Scope do
               principal: :attributed | :unattributed,
               covered: [binary()],
               content: :not_required | :checked,
-              freshness: :not_evaluated | :evaluated,
+              freshness: :not_evaluated | :unbounded | :evaluated,
               replay: :not_required | :claimed
             }
           },

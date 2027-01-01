@@ -1556,7 +1556,14 @@ defmodule RequestSeal.Conformance.Surfaces do
     result =
       RequestSeal.JOSE.Support.safe(
         fn ->
-          {:ok, public} = PublicKey.import({:x25519, V.hex(t["public"])}, :raw)
+          # These vectors include values that only a received ephemeral key may have.
+          public =
+            KeyManagement.Agreement.parse_epk!(%{
+              "kty" => "OKP",
+              "crv" => "X25519",
+              "x" => V.enc(V.hex(t["public"]))
+            })
+
           {:ok, KeyManagement.Agreement.shared_secret(public, {:x25519, V.hex(t["private"])})}
         end,
         :decryption_failed,

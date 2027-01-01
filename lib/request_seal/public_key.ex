@@ -25,7 +25,9 @@ defmodule RequestSeal.PublicKey do
   and must decode to a curve point under
   [RFC 8032 Section 5.1.3](https://www.rfc-editor.org/rfc/rfc8032.html#section-5.1.3):
   x must have a square root modulo 2^255-19, and x = 0 cannot have its sign bit
-  set. Non-points and all eight small-order points reject with `:invalid_key`
+  set. X25519 keys must be 32 bytes that encode a value below 2^255-19
+  ([RFC 7748 Section 5](https://www.rfc-editor.org/rfc/rfc7748.html#section-5)), so each key has one
+  thumbprint. Ed25519 non-points and all eight small-order points reject with `:invalid_key`
   in every format, including supplied-struct validation.
   The check ignores the encoded x sign, following the
   libsodium small-order blocklist (`ge25519_has_small_order` in
@@ -46,6 +48,7 @@ defmodule RequestSeal.PublicKey do
   @pss {1, 2, 840, 113_549, 1, 1, 10}
   @ec {1, 2, 840, 10045, 2, 1}
   @ed {1, 3, 101, 112}
+  # RFC 7748 and RFC 8032 share this field prime.
   @ed25519_p Bitwise.bsl(1, 255) - 19
   # d = -121665/121666 mod p; sqrt(-1) = 2^((p-1)/4) mod p (RFC 8032).
   @ed25519_d 37_095_705_934_669_439_343_138_083_508_754_565_189_542_113_879_843_219_016_388_785_533_085_940_283_555
@@ -71,6 +74,7 @@ defmodule RequestSeal.PublicKey do
     * `value` - the encoded public key, matching `format`:
       * `:raw` - `{:rsa, n, e}`, `{:rsa_pss, n, e}`,
         `{:ec, "P-256" | "P-384", uncompressed_point}`, `{:ed25519, public_bytes}`, or `{:x25519, public_bytes}` (32 bytes).
+        An X25519 value must be reduced, as in the module documentation.
       * `:jwk` - a public JWK map of at most 32 entries: `"RSA"` (`"n"`, `"e"`),
         `"EC"` (`"crv"`, `"x"`, `"y"`), or `"OKP"` Ed25519/X25519 (`"x"`). Components are
         canonical unpadded Base64url of at most 1,366 characters; RSA integers have
@@ -741,6 +745,14 @@ defmodule RequestSeal.PublicKey do
     end)
   end
 
+  # RFC 7748 Section 5 requires a receiver to accept every string as an ephemeral
+  # value: ignore the top bit, then reduce. Both forms agree on the same secret.
+  @doc false
+  def reduce_x25519(<<encoded::little-unsigned-256>>) do
+    reduced = rem(Bitwise.band(encoded, Bitwise.bsl(1, 255) - 1), @ed25519_p)
+    <<reduced::little-unsigned-256>>
+  end
+
   @doc false
   def validate!(%__MODULE__{} = key) do
     ensure(map_size(key) == 5, :invalid_key)
@@ -951,8 +963,11 @@ defmodule RequestSeal.PublicKey do
     material
   end
 
+  # RFC 7748 Section 5 maps several strings to one key. Accepting only the reduced
+  # one gives each key one thumbprint.
   defp material!({:x25519, bytes} = material) do
     ensure(bounded_binary?(bytes, 32, 32), :invalid_key)
+    ensure(:binary.decode_unsigned(bytes, :little) < @ed25519_p, :invalid_key)
     material
   end
 

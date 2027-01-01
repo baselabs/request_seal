@@ -107,7 +107,9 @@ The ECDH-ES family accepts `RequestSeal.PublicKey` recipients on P-256, P-384, o
 §4.6](https://www.rfc-editor.org/rfc/rfc7518.html#section-4.6),
 [RFC 8037](https://www.rfc-editor.org/rfc/rfc8037.html)). Import EC JWKs or OKP JWKs with
 `crv: "X25519"`; raw X25519 material is `{:x25519, public_bytes}` with exactly 32 bytes. X25519
-cannot verify a signature.
+cannot verify a signature. An imported X25519 key must be the reduced value of
+[RFC 7748 §5](https://www.rfc-editor.org/rfc/rfc7748.html#section-5), which every key generator
+produces. Another encoding of the same key returns `:invalid_key`. A received `epk` may use any encoding.
 
 For encryption, supply the public key to `JWE.encrypt/3`. Each call generates a fresh ephemeral
 private key inside its sensitive worker. Direct `ECDH-ES` derives the CEK; the +KW variants derive a

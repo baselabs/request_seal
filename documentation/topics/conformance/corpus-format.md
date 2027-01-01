@@ -98,7 +98,8 @@ lookup clock for `keyid` under the snapshot's `expires_at`. A lookup clock can b
 interval. The `legacy` flag omits the entry's original start facts to exercise the fetch-time bound.
 
 Format `request-seal-conformance-case/1` requires `id`, `surface`, `class`, `evidence_class`,
-`source`, `inputs` and `expected`. Source identity contains `document`, `section` and `url`.
+`source`, `inputs` and `expected`. Every `source` has a `url` and at least one of `document`,
+`section` and `file`. A `file` is a listed path under `sources/`.
 Evidence is `published_vector` or `reviewed_derivation`; the latter requires `derivation`. Every
 `positive` reference must name an existing case other than itself and requires `reviewed_derivation`.
 Authored rejection cases name their `positive` baseline and describe one defect, derived from the

@@ -507,7 +507,7 @@ defmodule RequestSeal.JOSE.JWE.Codec do
         %{"kty" => "OKP", "crv" => "X25519", "x" => x} when map_size(jwk) == 3 ->
           x = decode(x)
           ensure(byte_size(x) == 32, :invalid_header)
-          {:x25519, x}
+          {:x25519, RequestSeal.PublicKey.reduce_x25519(x)}
 
         %{"kty" => "EC", "crv" => crv, "x" => x, "y" => y}
         when crv in ["P-256", "P-384"] and map_size(jwk) == 4 ->

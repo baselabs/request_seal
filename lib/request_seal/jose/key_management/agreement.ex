@@ -171,7 +171,22 @@ defmodule RequestSeal.JOSE.KeyManagement.Agreement do
 
     ensure(Enum.sort(Map.keys(jwk)) == keys, :invalid_header)
 
-    case PublicKey.import(jwk, :jwk) do
+    imported =
+      case jwk do
+        %{"crv" => "X25519"} ->
+          case safe(fn -> decode(jwk["x"]) end) do
+            <<_::binary-size(32)>> = x ->
+              PublicKey.import({:x25519, PublicKey.reduce_x25519(x)}, :raw)
+
+            _ ->
+              fail(:invalid_header)
+          end
+
+        _ ->
+          PublicKey.import(jwk, :jwk)
+      end
+
+    case imported do
       {:ok, key} -> validated!(key, :invalid_header, :input)
       _ -> fail(:invalid_header)
     end

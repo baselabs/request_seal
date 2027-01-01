@@ -121,6 +121,30 @@ defmodule RequestSeal.DiscoveryFetchTest do
     [resolution] = Map.values(set.keys)
     assert resolution.key_id == usable_kid
 
+    # With directory key IDs, a valid X25519 key needs no `kid` to be skipped.
+    {encryption_public, _} = :crypto.generate_key(:ecdh, :x25519)
+    valid_x25519 = %{x25519 | "x" => Base.url_encode64(encryption_public, padding: false)}
+
+    for skipped <- [valid_x25519, Map.put(valid_x25519, "kid", "encryption")] do
+      published =
+        peer(fn socket, _ ->
+          Peer.reply(socket, Peer.directory([skipped, Map.put(usable, "kid", "signing")]), [
+            {"Content-Type", "application/jwk-set+json"}
+          ])
+        end)
+
+      by_directory =
+        source(published, %{
+          type: :jwks_uri,
+          location: "https://localhost:#{published.port}/keys",
+          key_id: :directory
+        })
+
+      assert {:ok, set} = Discovery.fetch(by_directory, [])
+      assert {:ok, %{thumbprint: ^usable_kid}} = KeySet.lookup(set, "signing", ["ed25519"])
+      assert :error = KeySet.lookup(set, "encryption", ["ed25519"])
+    end
+
     for body <- [[leaked], [Map.put(Peer.public_jwk(), "d", "canary")]] do
       leaky =
         peer(fn socket, _ ->
