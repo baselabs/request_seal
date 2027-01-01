@@ -57,7 +57,7 @@ test('independent claims contend behind a database barrier under simultaneous an
         }
         finally {await claimant.query('SELECT pg_advisory_unlock_shared($1)', [barrier]);}
       }}));
-      const waiting = peer.waitLine(s => s.startsWith('RESULT='), 10000);
+      const waiting: Promise<string> = peer.waitLine(s => s.startsWith('RESULT='), 10000);
       peer.write(JSON.stringify({
         operation: 'claim', namespace: Buffer.from(namespace).toString('hex'),
         key: Buffer.from(key).toString('hex'), end: retainUntil, barrier,
