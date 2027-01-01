@@ -10,7 +10,7 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
   assert.equal(fixture.entries.length, 217);
   assert.equal(fixture.modules.reduce((n: number, m: {reasons: string[]}) => n + m.reasons.length, 0), 216);
   const replayReasons = ['late_replay', 'maintenance_undeclared', 'install_mismatch', 'maintenance_unverified', 'maintenance_overdue', 'externally_managed'];
-  const coreRules = ['key.algorithm_mismatch', 'key.key_issued_for_mismatch', 'replay.ambiguous_replay_scope', 'replay.replay_identity_mismatch', 'replay.limit',
+  const coreRules = ['key.algorithm_mismatch', 'key.key_issued_for_mismatch', 'key.key_identity_changed', 'replay.ambiguous_replay_scope', 'replay.replay_identity_mismatch', 'replay.limit',
     'replay.late_replay', 'replay.maintenance_undeclared', 'replay.install_mismatch', 'replay.maintenance_unverified', 'replay.maintenance_overdue'];
   const supplement = [
     {kind: 'core', layer: 'replay', reason: 'store_indeterminate', rule_id: 'core/replay.store_indeterminate'},
@@ -31,6 +31,12 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
   const layers = source('lib/request_seal/error.ex').split(/^  \* (?:Web Bot Auth |AshOnetime )?`:/m);
   for (const rule of coreRules) {
     const [layer, reason] = rule.split('.') as [string, string];
+    if (reason === 'key_identity_changed') {
+      // error.ex has this reason only in its type; authentication.ex raises it at the key layer.
+      assert.match(source('lib/request_seal/error.ex'), /\| :key_identity_changed\b/);
+      assert.match(source('lib/request_seal/authentication.ex'), /:key_identity_changed, :key\)/);
+      continue;
+    }
     assert.ok(layers.some(text => text.startsWith(`${layer}\``) && text.includes(`\`:${reason}\``)), rule);
   }
   const rules = new Set(supplement.map(entry => entry.rule_id));

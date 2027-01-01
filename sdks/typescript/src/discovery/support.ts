@@ -1,6 +1,7 @@
 import { snapshotOptions, deepFreeze, inspection } from "../brand.ts";
 import { discoveryError, isRequestSealError, type DiscoveryError } from "../errors/types.ts";
 import type { Reason } from "../errors/parity.ts";
+import { readInterval, type Interval } from "../freshness.ts";
 import { err, type Result } from "../result.ts";
 export function ensure(
   value: unknown,
@@ -44,19 +45,16 @@ export function list(
     ensure(Object.hasOwn(owned, i), reason);
   return owned;
 }
-export function clockSeconds(value: unknown): value is number {
-  return (
-    Number.isSafeInteger(value) &&
-    (value as number) >= 0 &&
-    (value as number) <= 253_402_300_799
-  );
+/** Read a caller's time: one second or `[lower, upper]`. */
+export function interval(value: unknown): Interval {
+  const at = readInterval(value);
+  ensure(at, "invalid_options");
+  return at;
 }
-export function clockValue(clock: unknown): number {
+export function clockValue(clock: unknown): Interval {
   ensure(typeof clock === "function", "invalid_options");
   try {
-    const n: unknown = clock();
-    ensure(clockSeconds(n), "invalid_options");
-    return n;
+    return interval(clock());
   } catch {
     throw discoveryError("invalid_options");
   }

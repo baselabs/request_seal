@@ -10,6 +10,7 @@ import {
 } from "../crypto/algorithm.ts";
 import { digest } from "../crypto/subtle.ts";
 import { encodeBase64Url } from "../bytes.ts";
+import type { ClockReading, Interval } from "../freshness.ts";
 import { ok, type Result } from "../result.ts";
 import {
   isDiscoverySource,
@@ -22,7 +23,7 @@ import {
   ensure,
   unwrap,
   failure,
-  clockSeconds,
+  interval,
   inspectable,
   systemClock,
   list,
@@ -42,13 +43,36 @@ export type Resolution = Readonly<{
   origin: string;
   sourceType: DiscoverySource["type"];
   location: string;
+  /** The upper bound of the clock reading when the key arrived. */
   fetchedAt: number;
+  /** The first second at which the key is valid: its `nbf` and the directory proof, or 0. */
+  notBefore: number;
+  /** The first second at which the key is no longer valid. */
   expiresAt: number;
   proof: Proof;
   revision: string | null;
 }>;
+/** One verified directory signature: its signer, algorithm and validity window. */
+export type ProofFact = Readonly<{
+  signer: string;
+  algorithm: SigningAlgorithm;
+  created: number;
+  expires: number;
+}>;
+/** Every usable published key by identifier, including keys that are valid only earlier or later. */
+export type Candidates = ReadonlyMap<string, readonly Resolution[]>;
+type SetFacts = Readonly<{
+  candidates: Candidates;
+  proofs: readonly ProofFact[];
+  /** The lower bound of the clock reading when the set arrived. */
+  fetchedLower: number;
+}>;
 const resolutions = new WeakSet<object>(),
-  sets = new WeakSet<object>();
+  sets = new WeakMap<object, SetFacts>();
+/** Internal selection facts of a branded key set. */
+export function setFacts(set: KeySet): SetFacts {
+  return sets.get(set)!;
+}
 /** Check the private brand of a discovery resolution. */
 export function isResolution(v: unknown): v is Resolution {
   return !!v && typeof v === "object" && resolutions.has(v);
@@ -71,18 +95,23 @@ export function resolution(data: Resolution): Resolution {
 export type KeySet = Readonly<{
   source: DiscoverySource;
   origin: string;
+  /** The keys that were valid when the set was fetched. `lookup` also finds keys that became valid later. */
   keys: Readonly<Record<string, Resolution>>;
+  /** The upper bound of the clock reading when the set arrived. */
   fetchedAt: number;
   expiresAt: number;
   revision: string;
   proof: Proof;
   /** The source's ETag validator, if it sent one; the cache revalidates with it. */
   etag: string | null;
-  /** Resolve an eligible key by identifier, allowed algorithms, and current time. */
+  /**
+   * Resolve a key by identifier, allowed algorithms, and current time. With `[lower, upper]`,
+   * the key must be valid at both bounds. The default is system time.
+   */
   lookup: (
     keyId: unknown,
     algorithms: unknown,
-    now?: number,
+    now?: ClockReading,
   ) => Promise<Result<Resolution>>;
 }>;
 export function algorithmList(input: unknown): readonly SigningAlgorithm[] {
@@ -93,14 +122,14 @@ export function algorithmList(input: unknown): readonly SigningAlgorithm[] {
   }));
 }
 
-export function keySet(data: Omit<KeySet, "lookup">): KeySet {
+export function keySet(data: Omit<KeySet, "lookup">, facts: SetFacts): KeySet {
   const out = Object.assign(Object.create(null), data) as KeySet;
   Object.defineProperty(out, "lookup", {
     enumerable: false,
-    value: (kid: unknown, allowed: unknown, now = systemClock()) =>
+    value: (kid: unknown, allowed: unknown, now: unknown = systemClock()) =>
       lookup(out, kid, allowed, now),
   });
-  sets.add(out);
+  sets.set(out, facts);
   return inspectable(out, {
     kind: "KeySet",
     fetchedAt: data.fetchedAt,
@@ -108,36 +137,98 @@ export function keySet(data: Omit<KeySet, "lookup">): KeySet {
     proof: data.proof,
   });
 }
-/** Resolve an eligible key by identifier, allowed algorithms, and current time. */
+const within = (entry: Resolution, start: number, end: number): boolean =>
+  entry.notBefore <= start && end < entry.expiresAt;
+/**
+ * Select the one key valid at both bounds. A second key that may be valid makes the choice
+ * ambiguous, and a second key that is certainly valid makes it a duplicate.
+ */
+export function select(
+  entries: readonly Resolution[] | undefined,
+  source: DiscoverySource,
+  [lower, upper]: Interval,
+): Resolution | "unavailable" | "ambiguous" | "duplicate" {
+  const possible = (entries ?? []).filter(
+    (entry) => within(entry, upper, lower) && !source.revoked.includes(entry.thumbprint),
+  );
+  const first = possible[0];
+  if (!first) return "unavailable";
+  if (possible.length === 1) return within(first, lower, upper) ? first : "unavailable";
+  return possible.filter((entry) => within(entry, lower, upper)).length > 1
+    ? "duplicate"
+    : "ambiguous";
+}
+function compatible(entry: Resolution, algorithm: SigningAlgorithm): boolean {
+  return (
+    (entry.assertedAlgorithm === null || entry.assertedAlgorithm === joseId(algorithm)) &&
+    entry.key.bind(algorithm).ok
+  );
+}
+/** Select a key whose directory signatures and their signers are valid too, and narrow its window to theirs. */
+function selectProven(
+  facts: SetFacts,
+  source: DiscoverySource,
+  id: string,
+  at: Interval,
+): Resolution | undefined {
+  const entry = select(facts.candidates.get(id), source, at);
+  if (typeof entry === "string") return undefined;
+  let { notBefore, expiresAt } = entry;
+  for (const proof of facts.proofs) {
+    const signer = select(facts.candidates.get(proof.signer), source, at);
+    if (
+      typeof signer === "string" ||
+      signer.thumbprint !== proof.signer ||
+      proof.created > at[0] ||
+      at[1] >= proof.expires ||
+      !compatible(signer, proof.algorithm)
+    )
+      return undefined;
+    notBefore = Math.max(notBefore, proof.created, signer.notBefore);
+    expiresAt = Math.min(expiresAt, proof.expires, signer.expiresAt);
+  }
+  return resolution({ ...entry, notBefore, expiresAt });
+}
+/** The keys a set shows: those valid at the reading that fetched it. */
+export function validKeys(
+  facts: SetFacts,
+  source: DiscoverySource,
+  at: Interval,
+): Readonly<Record<string, Resolution>> {
+  const keys = Object.create(null) as Record<string, Resolution>;
+  for (const id of facts.candidates.keys()) {
+    const entry = selectProven(facts, source, id, at);
+    if (entry) keys[id] = entry;
+  }
+  return Object.freeze(keys);
+}
+/** Whether every key under an identifier was live when fetched and has certainly expired since. */
+export function expired(set: KeySet, id: string, lower: number): boolean {
+  const entries = setFacts(set).candidates.get(id) ?? [];
+  return (
+    entries.some((entry) => entry.fetchedAt < entry.expiresAt) &&
+    entries.every((entry) => lower >= entry.expiresAt)
+  );
+}
+/** Resolve a valid key by identifier, allowed algorithms, and current time. */
 export async function lookup(
   set: unknown,
   kid: unknown,
   allowed: unknown,
-  now = systemClock(),
+  now: unknown = systemClock(),
   transient = false,
 ): Promise<Result<Resolution>> {
   try {
     ensure(isKeySet(set), "invalid_options");
     const choices = algorithmList(allowed);
-    ensure(clockSeconds(now), "invalid_options");
+    const at = interval(now);
     ensure(
-      keyIdValid(set.source, kid) && (transient || now < set.expiresAt),
+      keyIdValid(set.source, kid) && (transient || at[1] < set.expiresAt),
       "unknown_key",
     );
-    const entry = Object.hasOwn(set.keys, kid) ? set.keys[kid] : undefined;
-    ensure(
-      entry &&
-        isResolution(entry) &&
-        now < entry.expiresAt &&
-        !set.source.revoked.includes(entry.thumbprint),
-      "unknown_key",
-    );
-    const algorithm = choices.find(
-      (a) =>
-        (entry.assertedAlgorithm === null ||
-          entry.assertedAlgorithm === joseId(a)) &&
-        entry.key.bind(a).ok,
-    );
+    const entry = selectProven(setFacts(set), set.source, kid, at);
+    ensure(entry, "unknown_key");
+    const algorithm = choices.find((a) => compatible(entry, a));
     ensure(algorithm, "unknown_key");
     return ok(resolution({ ...entry, algorithm, revision: set.revision }));
   } catch (e) {
@@ -207,14 +298,15 @@ function keyTime(v: unknown): number {
 export async function bodyKeys(
   doc: Record<string, unknown>,
   source: DiscoverySource,
-  now: number,
+  at: Interval,
   location = source.location,
   context?: Context,
-): Promise<Readonly<Record<string, Resolution>>> {
+): Promise<Candidates> {
   ensure(!context || remainingMs(context) > 0, "deadline_exceeded");
   ensure(Array.isArray(doc.keys), "invalid_key_set");
   ensure(doc.keys.length <= source.maxKeys, "limit");
-  const keys = Object.create(null) as Record<string, Resolution>;
+  const upper = at[1];
+  const candidates = new Map<string, Resolution[]>();
   for (const input of doc.keys) {
     ensure(!context || remainingMs(context) > 0, "deadline_exceeded");
     ensure(
@@ -275,8 +367,9 @@ export async function bodyKeys(
         j.kid === thumbprint,
       "invalid_key_set",
     );
-    const nbf = Object.hasOwn(j, "nbf") ? keyTime(j.nbf) : null,
-      exp = Object.hasOwn(j, "exp") ? keyTime(j.exp) : null;
+    const notBefore = Object.hasOwn(j, "nbf") ? keyTime(j.nbf) : 0,
+      exp = Object.hasOwn(j, "exp") ? keyTime(j.exp) : Infinity,
+      expiresAt = Math.min(upper + source.maxTtl, exp);
     const publicJwk = unwrap(key.jwk(), "invalid_key_set");
     const algorithm: SigningAlgorithm =
       normalized === undefined
@@ -288,14 +381,13 @@ export async function bodyKeys(
                 : "ecdsa-p384-sha384"
               : "rsa-pss-sha512")
         : { jws: normalized };
+    // A key that starts later stays: a later lookup can prove that it has started.
     if (
       key.bind(algorithm).ok &&
-      (nbf === null || now >= nbf) &&
-      (exp === null || now < exp) &&
+      notBefore < expiresAt &&
       !source.revoked.includes(thumbprint)
     ) {
-      ensure(!Object.hasOwn(keys, kid), "invalid_key_set");
-      keys[kid] = resolution({
+      const entry = resolution({
         key,
         keyId: kid,
         thumbprint,
@@ -304,14 +396,20 @@ export async function bodyKeys(
         origin: sourceOrigin(sourceUrl(location)),
         sourceType: source.type,
         location,
-        fetchedAt: now,
-        expiresAt: Math.min(now + source.maxTtl, exp ?? now + source.maxTtl),
+        fetchedAt: upper,
+        notBefore,
+        expiresAt,
         proof: "not_applicable",
         revision: null,
       });
+      const same = candidates.get(kid);
+      if (same) same.push(entry);
+      else candidates.set(kid, [entry]);
     }
   }
-  return Object.freeze(keys);
+  for (const entries of candidates.values())
+    ensure(select(entries, source, at) !== "duplicate", "invalid_key_set");
+  return candidates;
 }
 export async function parseBody(
   bytes: unknown,
@@ -330,9 +428,10 @@ export async function parseBody(
     );
     ensure(bytes instanceof Uint8Array, "invalid_response");
     ensure(bytes.length <= source.maxBytes, "limit");
-    ensure(clockSeconds(now), "invalid_options");
+    const at = interval(now);
     const owned = new Uint8Array(bytes);
-    return ok(await bodyKeys(bodyDocument(owned, source), source, now));
+    const candidates = await bodyKeys(bodyDocument(owned, source), source, at);
+    return ok(validKeys({ candidates, proofs: [], fetchedLower: at[0] }, source, at));
   } catch (e) {
     return failure(e);
   }

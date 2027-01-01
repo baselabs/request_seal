@@ -12,7 +12,8 @@ export function renderParity(): string {
 Use this reference to compare the TypeScript error vocabulary with the
 pinned Elixir release. The baseline is Elixir \`v1.0.0\` (commit ${ELIXIR_ERROR_PIN}). The
 corpus has its own pin to the same release. This table includes the 2.0.0 fingerprint,
-signature-base parse, replay, and trusted key purpose outcomes used by this package.
+signature-base parse, replay, trusted key purpose, and salted key identity outcomes used by
+this package.
 
 The pins are independent ([ADR 0005](../adr/0005-shared-corpus-and-separate-pins.md)).
 Signature-base parsing returns \`signature_base/limit\` above 1,048,576 bytes.

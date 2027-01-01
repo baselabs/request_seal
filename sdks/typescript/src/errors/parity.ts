@@ -1240,6 +1240,12 @@ const entries = [
   },
   {
     "kind": "core",
+    "layer": "key",
+    "reason": "key_identity_changed",
+    "rule_id": "core/key.key_identity_changed"
+  },
+  {
+    "kind": "core",
     "layer": "replay",
     "reason": "ambiguous_replay_scope",
     "rule_id": "core/replay.ambiguous_replay_scope"
@@ -1543,6 +1549,10 @@ const retryableRules = {
       "value": false
     },
     "key_issued_for_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "key_identity_changed": {
       "kind": "constant",
       "value": false
     },

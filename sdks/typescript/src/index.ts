@@ -21,7 +21,7 @@ export type {Bare, Parameters, Item, InnerList, Member, List, Dictionary, Value,
 export {Message, FieldOccurrence, Body, TransportFacts, createMessage, validateMessage, isMessage, isFieldOccurrence, isBody, isTransportFacts} from './message/index.ts';
 export {SignatureBase, build as buildSignatureBase, parseSignatureBase, components as signatureBaseComponents, type SignatureBaseParts, type ParsedSignatureBase} from './signature-base/index.ts';
 export {Policy,createPolicy,isPolicy} from './policy.ts';
-export type {Freshness,ContentPolicy,ReplayPolicy,ReplayKeyPolicy,ReplayIdentifier,ReplayScope,KeyResolver,ResolvedKey,Verifier} from './policy.ts';
+export type {Freshness,ContentPolicy,ReplayPolicy,ReplayKeyPolicy,ReplayIdentifier,ReplayScope,KeyResolver,ResolvedKey} from './policy.ts';
 export {Digest,DigestState,digest,parseDigest,serializeDigest,checkDigest,isDigestState} from './digest.ts';
 export type {DigestAlgorithm,DigestKind,DigestFacts,HashSession,IncrementalHasher} from './digest.ts';
 export {sign} from './sign.ts';
@@ -29,6 +29,7 @@ export type {Signer,SignatureSpec,SigningSpec,SigningParameters} from './sign.ts
 export {verify} from './verify.ts';
 export {isVerification,serializeVerification} from './verification.ts';
 export type {Verification,FreshnessFacts} from './verification.ts';
+export type {ClockReading} from './freshness.ts';
 export type {ReplayStore,ReplayStoreFailure,ReplayStoreResult,ReplaySweepResult,ReplayClaim,ReplayFacts,ReplayReceipt,ReplayPending} from './replay-port.ts';
 export {type Header as JoseProtectedHeader} from './jose/header.ts';
 export {JWS, type JwsResult, isJwsResult} from './jose/jws.ts';

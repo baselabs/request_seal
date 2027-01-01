@@ -12,13 +12,16 @@ import {
   keySet,
   resolution,
   revision,
+  validKeys,
   type KeySet,
+  type Resolution,
 } from "./body.ts";
+import type { Interval } from "../freshness.ts";
 import { fields, expiry, header, mediaType, type Headers } from "./headers.ts";
 import { possessionProof } from "./proof.ts";
-import { ensure, unwrap, failure, clockSeconds } from "./support.ts";
+import { ensure, unwrap, failure, interval } from "./support.ts";
 import { decodeBody } from "./gzip.ts";
-/** Caller owns fetching/address policy; a snapshot never starts a connection. */
+/** Caller owns fetching/address policy; a snapshot never starts a connection. `fetchedAt` is a second or `[lower, upper]`. */
 export async function fromSnapshot(
   config: unknown,
   bodyBytes: unknown,
@@ -29,7 +32,7 @@ export async function fromSnapshot(
     const source = unwrap(createSource(config), "invalid_source");
     ensure(bodyBytes instanceof Uint8Array, "invalid_response");
     ensure(bodyBytes.length <= source.maxBytes, "limit");
-    ensure(clockSeconds(fetchedAt), "invalid_options");
+    const at = interval(fetchedAt);
     const encoded = new Uint8Array(bodyBytes);
     const fs = fields(headers);
     mediaType(fs, source.type);
@@ -44,7 +47,7 @@ export async function fromSnapshot(
       source,
       decoded,
       encoded,
-      fetchedAt,
+      at,
       fs,
       source.location,
     );
@@ -56,14 +59,13 @@ export async function fromResource(
   source: DiscoverySource,
   decoded: Uint8Array,
   encoded: Uint8Array,
-  now: number,
+  at: Interval,
   fs: ReturnType<typeof fields>,
   location: string,
   outerExpiry?: number,
   nested = false,
   context?: Context,
-  requestedAt = now,
-  receivedAt = now,
+  requestedAt = at[0],
 ): Promise<Result<KeySet>> {
   try {
     ensure(!context || remainingMs(context) > 0, "deadline_exceeded");
@@ -88,27 +90,24 @@ export async function fromResource(
       );
       doc = doc.jwks as Record<string, unknown>;
     }
-    const parsed = await bodyKeys(doc, source, now, location, context);
+    const parsed = await bodyKeys(doc, source, at, location, context);
     ensure(!context || remainingMs(context) > 0, "deadline_exceeded");
     const proven =
       source.type === "directory"
-        ? await possessionProof(source, parsed, location, fs, encoded, now, context)
-        : { proof: "not_applicable" as const, expiresAt: now + source.maxTtl };
+        ? await possessionProof(source, parsed, location, fs, encoded, at, context)
+        : { proof: "not_applicable" as const, proofs: [] };
     ensure(!context || remainingMs(context) > 0, "deadline_exceeded");
-    let expiresAt = Math.min(
-      expiry(fs, source, receivedAt, requestedAt),
-      proven.expiresAt,
+    const candidates = new Map<string, readonly Resolution[]>();
+    for (const [id, entries] of parsed)
+      candidates.set(id, entries.map((entry) => resolution({ ...entry, proof: proven.proof })));
+    const facts = { candidates, proofs: proven.proofs, fetchedLower: at[0] };
+    const keys = validKeys(facts, source, at);
+    const expiresAt = Math.min(
+      expiry(fs, source, at, requestedAt),
       outerExpiry ?? Infinity,
+      ...proven.proofs.map((proof) => proof.expires),
+      ...Object.values(keys).map((entry) => entry.expiresAt),
     );
-    const keys = Object.create(null) as Record<string, (typeof parsed)[string]>;
-    for (const [kid, entry] of Object.entries(parsed)) {
-      keys[kid] = resolution({
-        ...entry,
-        proof: proven.proof,
-        expiresAt: Math.min(entry.expiresAt, proven.expiresAt),
-      });
-      expiresAt = Math.min(expiresAt, keys[kid]!.expiresAt);
-    }
     const bodyRevision = await revision(decoded);
     ensure(!context || remainingMs(context) > 0, "deadline_exceeded");
     const storedEtag = header(fs, "etag");
@@ -120,13 +119,13 @@ export async function fromResource(
       keySet({
         source,
         origin: sourceOrigin(sourceUrl(location)),
-        keys: Object.freeze(keys),
-        fetchedAt: now,
+        keys,
+        fetchedAt: at[1],
         expiresAt,
         revision: bodyRevision,
         proof: proven.proof,
         etag: storedEtag,
-      }),
+      }, facts),
     );
   } catch (e) {
     return failure(e);

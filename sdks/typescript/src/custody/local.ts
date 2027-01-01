@@ -14,7 +14,7 @@ import {
   type KeyHandle,
   type Custodian,
 } from '../key_handle.ts';
-import {KeyIdentity} from '../key_identity.ts';
+import {copySalt, KeyIdentity} from '../key_identity.ts';
 import {PublicKey} from '../public_key.ts';
 import {
   resolveAlgorithm,
@@ -24,7 +24,8 @@ import {
 } from '../crypto/algorithm.ts';
 import {boundedBinary, signKey, verifyKey} from '../crypto/primitive.ts';
 import * as subtle from '../crypto/subtle.ts';
-import {decodeKey, publicSpki, type DecodedKey} from './der.ts';
+import {encodeUtf8} from '../runtime.ts';
+import {concat, decodeKey, publicSpki, type DecodedKey} from './der.ts';
 import {
   component,
   snapshotJwk,
@@ -35,6 +36,7 @@ import {
   type Jwk,
 } from './jwk.ts';
 import {confineContentKey, type UnwrappedKey} from './content_key.ts';
+const IDENTITY_DOMAIN = 'request-seal key-identity v1';
 /** @internal Direct custodian implementation; use the public factory for handles. */
 export class LocalPort implements Custodian {
   #key: CryptoKey | undefined;
@@ -86,6 +88,15 @@ export class LocalPort implements Custodian {
   }
   async identity(): Promise<Result<KeyIdentity>> {
     return this.#key ? ok(this.#identity) : err(custodyError('key_not_found'));
+  }
+  async saltedIdentity(salt: unknown): Promise<Result<KeyIdentity>> {
+    if (!this.#key) return err(custodyError('key_not_found'));
+    if (this.#spec.family !== 'hmac') return err(custodyError('unsupported_operation'));
+    const owned = copySalt(salt);
+    if (!owned) return err(custodyError('invalid_options'));
+    const length = Uint8Array.of(0, 0, 0, owned.length);
+    const tag = await signKey(this.#spec, this.#key, concat(encodeUtf8(IDENTITY_DOMAIN), length, owned));
+    return tag.ok ? KeyIdentity.symmetric(tag.value, {salt: owned}) : err(custodyError('custodian_failure'));
   }
   async unwrap(
     _algorithm: unknown,

@@ -9,11 +9,14 @@ import { coreError } from "./errors/types.ts";
 import { ok, err, type Result } from "./result.ts";
 /** The clock, age, skew, and timestamps used in successful freshness validation. */
 export type FreshnessFacts = Readonly<{
+  /** The upper bound of the clock reading. Every freshness rule was checked at this second. */
   now: number;
   created: number | null;
   expires: number | null;
   maxAge: number | null;
   skew: number;
+  /** Whether the signature has `created` or `expires`. It is false when no time was compared. */
+  checked: boolean;
 }>;
 /** Branded signature, content, freshness, replay, and principal verification facts. */
 export type Verification = Readonly<{
@@ -123,6 +126,12 @@ function tagged(v: Bare): unknown {
   return v.value;
 }
 
+/** The corpus projection predates `checked`, which restates whether a time is present. */
+function freshnessWire(value: Verification["freshness"]): unknown {
+  if (value === "not_evaluated") return value;
+  const { checked: _checked, ...facts } = value;
+  return wire(facts);
+}
 function wire(value: unknown): unknown {
   if (value === null || typeof value !== "object") return value;
   if (value instanceof Uint8Array) return value;
@@ -165,7 +174,7 @@ export function verificationFacts(value: unknown): Result<unknown> {
       value.content === "not_required"
         ? "not_required"
         : { ...value.content, bytes: number(value.content.bytes) },
-    freshness: wire(value.freshness),
+    freshness: freshnessWire(value.freshness),
     replay: value.replay === "not_required" ? "not_required"
       : isReplayPending(value.replay) ? {status: "pending", retain_until: number(value.replay.retainUntil)}
       : {store: "store", retain_until: number(value.replay.retainUntil)},

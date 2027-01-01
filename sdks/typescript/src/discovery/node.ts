@@ -585,7 +585,7 @@ async function conditional(
       "invalid_options",
     );
     const clock = Object.hasOwn(a, "clock") ? a.clock : systemClock;
-    const requestedAt = clockValue(clock);
+    const [requestedAt] = clockValue(clock);
     let servers: readonly string[] | undefined;
     if (Object.hasOwn(a, "dnsServers")) {
       servers = Object.freeze(
@@ -631,7 +631,7 @@ async function conditional(
           0,
           validator?.etag,
         );
-        const now = clockValue(clock);
+        const at = clockValue(clock);
         if ("notModified" in outer) {
           // RFC 9111 Sections 3.2 and 4.3.4: a 304's own directives
           // recalculate freshness; without them the stored representation's
@@ -646,10 +646,10 @@ async function conditional(
           const fresh: NotModified = Object.freeze({
             notModified: true,
             etag: validator!.etag,
-            fetchedAt: now,
+            fetchedAt: at[1],
             expiresAt: hasFreshness(outer.fields)
-              ? expiry(outer.fields, source, now, requestedAt)
-              : now + validator!.lifetime,
+              ? expiry(outer.fields, source, at, requestedAt)
+              : Math.max(Math.min(at[0], requestedAt) + validator!.lifetime, at[0]),
           });
           return ok(fresh);
         }
@@ -679,9 +679,9 @@ async function conditional(
               }),
               "invalid_source",
             );
-            const nestedRequestedAt = clockValue(clock);
+            const [nestedRequestedAt] = clockValue(clock);
             const nested = await resource(url, nestedSource, context, servers);
-            const nestedReceivedAt = clockValue(clock);
+            const nestedAt = clockValue(clock);
             // The nested subresource is always fetched unconditionally, so a
             // 304 cannot occur here; keep the rejection total anyway.
             if ("notModified" in nested)
@@ -690,14 +690,13 @@ async function conditional(
               source,
               nested.decoded,
               nested.encoded,
-              now,
+              nestedAt,
               nested.fields,
               nested.location,
-              expiry(outer.fields, source, now, requestedAt),
+              expiry(outer.fields, source, at, requestedAt),
               true,
               context,
               nestedRequestedAt,
-              nestedReceivedAt,
             );
             remaining(context);
             return result;
@@ -707,14 +706,13 @@ async function conditional(
           source,
           outer.decoded,
           outer.encoded,
-          now,
+          at,
           outer.fields,
           outer.location,
           undefined,
           false,
           context,
           requestedAt,
-          now,
         );
         remaining(context);
         return result;

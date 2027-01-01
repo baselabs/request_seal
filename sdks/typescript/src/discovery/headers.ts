@@ -4,6 +4,7 @@ import {
 } from "../message/index.ts";
 import { ensure, unwrap, list } from "./support.ts";
 import type { DiscoverySource } from "./source.ts";
+import type { Interval } from "../freshness.ts";
 /** Ordered discovery response header names and string or byte values. */
 export type Headers = readonly (readonly [string, string | Uint8Array])[];
 /** RFC 9110 Section 5.6.3: HTTP optional whitespace is only SP / HTAB. */
@@ -97,18 +98,19 @@ export function httpDate(input: string | null, now: number): number | null {
     ? date.getTime() / 1000
     : null;
 }
+/** End of HTTP freshness. Ages count from the earliest possible request and response times. */
 export function expiry(
   fs: readonly Field[],
   source: DiscoverySource,
-  now: number,
-  requestedAt = now,
+  at: Interval,
+  requestedAt = at[0],
 ): number {
   const controls = values(fs, "cache-control")
     .join(",")
     .toLowerCase()
     .split(",")
     .map(trimOws);
-  return expiryFromControls(fs, source, now, controls, requestedAt);
+  return expiryFromControls(fs, source, at, controls, requestedAt);
 }
 /** RFC 9111 Section 4.3.4: whether a response carries freshness directives of its own. */
 export function hasFreshness(fs: readonly Field[]): boolean {
@@ -128,7 +130,7 @@ export function hasFreshness(fs: readonly Field[]): boolean {
 function expiryFromControls(
   fs: readonly Field[],
   source: DiscoverySource,
-  now: number,
+  [lower, upper]: Interval,
   controls: readonly string[],
   requestedAt: number,
 ): number {
@@ -136,7 +138,7 @@ function expiryFromControls(
     .filter((v) => v.startsWith("max-age="))
     .map((v) => v.slice(8).replace(/^"+|"+$/g, ""));
   ensure(ages.length <= 1, "invalid_response");
-  const date = httpDate(header(fs, "date"), now) ?? now;
+  const date = httpDate(header(fs, "date"), upper), base = date ?? upper;
   let ttl = source.minTtl;
   if (ages.length) {
     ensure(/^[0-9]{1,10}$/.test(ages[0]!), "invalid_response");
@@ -144,7 +146,7 @@ function expiryFromControls(
   } else {
     const expires = header(fs, "expires");
     if (expires !== null)
-      ttl = Math.max((httpDate(expires, now) ?? date) - date, 0);
+      ttl = Math.max((httpDate(expires, upper) ?? base) - base, 0);
   }
   const age = header(fs, "age") ?? "0";
   ensure(/^[0-9]{1,10}$/.test(age), "invalid_response");
@@ -152,19 +154,15 @@ function expiryFromControls(
   // qualified, as in no-cache="content-type" (and the RFC 7234 quoted form whose
   // member can itself contain commas). Match the directive name before any "=",
   // so every spelling still forces revalidation.
-  return (
-    now +
-    (controls.some((v) => {
-      const name = trimOws(v.split("=", 1)[0]!);
-      return name === "no-store" || name === "no-cache";
-    })
-      ? 0
-      : Math.max(
-          // RFC 9111 Section 4.2.3: corrected_age_value includes response_delay.
-          Math.min(ttl, source.maxTtl) - Math.max(Number(age) + Math.max(now - requestedAt, 0), now - date, 0),
-          0,
-        ))
-  );
+  const revalidate = controls.some((v) => {
+    const name = trimOws(v.split("=", 1)[0]!);
+    return name === "no-store" || name === "no-cache";
+  });
+  const lifetime = revalidate ? 0 : Math.min(ttl, source.maxTtl);
+  // RFC 9111 Section 4.2.3: corrected_age_value includes response_delay, so it counts from the request.
+  const corrected = Math.min(lower, requestedAt) + lifetime - Number(age);
+  const apparent = Math.min(lower, date ?? lower) + lifetime;
+  return Math.max(Math.min(corrected, apparent), lower);
 }
 export function mediaType(
   fs: readonly Field[],

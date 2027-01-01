@@ -3,21 +3,44 @@ import { coreError } from "./errors/types.ts";
 import { err, ok, type Result } from "./result.ts";
 import type { FreshnessFacts } from "./verification.ts";
 
-export type FreshnessWindow = Omit<FreshnessFacts, "now">;
+/**
+ * One reading of a verification clock in Unix seconds: an exact second, or the inclusive
+ * bounds `[lower, upper]` that contain the true time when the clock has a known error.
+ */
+export type ClockReading = number | readonly [lower: number, upper: number];
+/** A validated reading. An exact second has equal bounds. */
+export type Interval = readonly [lower: number, upper: number];
+export type FreshnessWindow = Omit<FreshnessFacts, "now" | "checked">;
 
-export function readClock(clock: () => number): Result<number> {
+/** Copy a reading, or return undefined. Only plain data elements are read, so no accessor runs. */
+export function readInterval(value: unknown): Interval | undefined {
+  if (validSeconds(value)) return Object.freeze([value, value] as const);
   try {
-    const now = clock();
-    if (validSeconds(now)) return ok(now);
+    if (!Array.isArray(value) || value.length !== 2) return undefined;
+    const lower: unknown = Object.getOwnPropertyDescriptor(value, 0)?.value,
+      upper: unknown = Object.getOwnPropertyDescriptor(value, 1)?.value;
+    return validSeconds(lower) && validSeconds(upper) && lower <= upper
+      ? Object.freeze([lower, upper] as const)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function readClock(clock: () => unknown): Result<Interval> {
+  try {
+    const now = readInterval(clock());
+    if (now) return ok(now);
   } catch {
     // Clock exceptions carry no caller details.
   }
   return err(coreError("invalid_clock", "freshness"));
 }
 
+/** Every bound uses the upper endpoint, so a wider interval never extends acceptance. */
 export function checkFreshness(
   window: FreshnessWindow,
-  now: number,
+  [, now]: Interval,
   requireExpires = false,
 ): Result<FreshnessFacts> {
   const { created, expires, maxAge, skew } = window;
@@ -34,5 +57,6 @@ export function checkFreshness(
   if (maxAge !== null && created !== null && earliest > created + maxAge)
     return err(coreError("too_old", "freshness"));
 
-  return ok(Object.freeze({ now, created, expires, maxAge, skew }));
+  const checked = created !== null || expires !== null;
+  return ok(Object.freeze({ now, created, expires, maxAge, skew, checked }));
 }

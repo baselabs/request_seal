@@ -6,7 +6,7 @@ import {concat, publicSpki} from '../custody/der.ts';
 import type {Jwk} from '../custody/jwk.ts';
 import {coreError} from '../errors/types.ts';
 import {Fingerprint} from '../fingerprint.ts';
-import {identityValue, type KeyIdentity} from '../key_identity.ts';
+import {identitySalt, identityValue, KeyIdentity} from '../key_identity.ts';
 import {ok, err, type Result} from '../result.ts';
 import {decodeUtf8, encodeUtf8} from '../runtime.ts';
 import {boundedText} from '../signature-fields.ts';
@@ -78,8 +78,8 @@ export function operationLines(ids: readonly string[], components: OperationLine
   return lines;
 }
 
-function keyScope(kind: 'public' | 'symmetric', value: Uint8Array): Uint8Array {
-  return concat(encodeUtf8('key'), prefixed(encodeUtf8(kind)), prefixed(value));
+function keyScope(kind: 'public' | 'symmetric', ...members: readonly Uint8Array[]): Uint8Array {
+  return concat(encodeUtf8('key'), prefixed(encodeUtf8(kind)), ...members.map(prefixed));
 }
 /** Undefined marks a scope that cannot separate one signer from another. */
 async function scopeBytes(scope: KeyScope | null, framed: boolean): Promise<Uint8Array | undefined> {
@@ -88,7 +88,10 @@ async function scopeBytes(scope: KeyScope | null, framed: boolean): Promise<Uint
       const {identity} = scope;
       const value = identity ? identityValue(identity) : undefined;
       if (!identity || !value) return undefined;
-      if (identity.kind === 'symmetric') return keyScope('symmetric', value);
+      if (identity.kind === 'symmetric') {
+        const salt = identitySalt(identity);
+        return salt ? keyScope('symmetric', salt, value) : keyScope('symmetric', value);
+      }
       // A public identity holds the RFC 7638 members, so its digest is the thumbprint.
       if (!framed) return keyScope('public', encodeUtf8(encodeBase64Url(new Uint8Array(await subtle.digest('SHA-256', value)))));
       const der = publicSpki(JSON.parse(decodeUtf8(value)) as Jwk);
@@ -174,9 +177,11 @@ export function libraryKey(policy: KeySettings, profile: ProfileFacts, scope: Ke
 export function sameScope(a: KeyScope | null, b: KeyScope | null): boolean {
   if (!a || !b || a.kind !== b.kind) return false;
   if (a.kind === 'namespace') return true;
-  const left = a.kind === 'key' ? a.identity && identityValue(a.identity) : a.value;
-  const right = b.kind === 'key' ? b.identity && identityValue(b.identity) : b.kind === 'namespace' ? undefined : b.value;
-  if (!left || !right || !sameBytes(left, right)) return false;
-  if (a.kind === 'key') return b.kind === 'key' && a.identity!.kind === b.identity!.kind;
+  if (a.kind === 'key') {
+    const same = b.kind === 'key' ? KeyIdentity.same(a.identity, b.identity) : undefined;
+    return same !== undefined && same.ok && same.value;
+  }
+  if (b.kind === 'key' || b.kind === 'namespace') return false;
+  if (!a.value || !b.value || !sameBytes(a.value, b.value)) return false;
   return a.kind !== 'credential' || b.kind === 'credential' && a.purpose !== undefined && a.purpose === b.purpose;
 }

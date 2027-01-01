@@ -40,7 +40,7 @@ import {
   bounded,
   envelope,
 } from "../signature-fields.ts";
-import { CLOCK_MAX_SECONDS } from "../constants.ts";
+import { checkFreshness, readClock, type Interval } from "../freshness.ts";
 import { claimRetention } from "../replay/claim.ts";
 import { identifierBytes, libraryKey, sameScope, type KeyScope, type UseIdentity } from "../replay/commitment.ts";
 import { validPurpose } from "../replay/frame.ts";
@@ -79,22 +79,18 @@ const testKeys = new Set([
 function unresolved(detail: CoreDetail): never {
   return fail("agent_unresolved", "key", detail);
 }
-function clock(p: WebBotAuthPolicy): number {
-  let n: unknown;
-  try {
-    n = p.freshness.clock();
-  } catch {
-    n = null;
-  }
-  ensure(
-    typeof n === "number" &&
-      Number.isSafeInteger(n) &&
-      n >= 0 &&
-      n <= CLOCK_MAX_SECONDS,
-    "invalid_clock",
-    "freshness",
-  );
-  return n;
+/** Read the policy clock once. The signature's times, its key and its verification share this reading. */
+function freshInterval(params: Readonly<Record<string, unknown>>, p: WebBotAuthPolicy): Interval {
+  const at = readClock(() => p.freshness.clock());
+  if (!at.ok) throw at.error;
+  const checked = checkFreshness({
+    created: params.created as number,
+    expires: params.expires as number,
+    maxAge: p.freshness.maxAge,
+    skew: p.freshness.skew,
+  }, at.value);
+  if (!checked.ok) throw checked.error;
+  return at.value;
 }
 async function callback<T>(
   context: Context,
@@ -127,6 +123,7 @@ async function associated(
   params: Readonly<Record<string, unknown>>,
   p: WebBotAuthPolicy,
   c: Context,
+  at: Interval,
 ): Promise<
   Readonly<{
     algorithm: Resolution["algorithm"];
@@ -164,17 +161,16 @@ async function associated(
     unresolved("source_mismatch");
   if (source.revoked.includes(params.keyid as string))
     unresolved("revoked_key");
-  const now = clock(p);
   let resolved: Result<Resolution>;
   if (isKeySet(configured))
     resolved = await run(c, () =>
-      configured.lookup(params.keyid, p.algorithms, now),
+      configured.lookup(params.keyid, p.algorithms, at),
     );
   else {
     if (!p.cache) unresolved("source_unavailable");
     resolved = await p.cache.resolve(source, params.keyid, {
       algorithms: p.algorithms,
-      clock: () => now,
+      clock: () => at,
       context: c,
     });
   }
@@ -243,9 +239,10 @@ async function resolve(
   params: Readonly<Record<string, unknown>>,
   p: WebBotAuthPolicy,
   c: Context,
+  at: Interval,
 ) {
   try {
-    return await associated(agent, params, p, c);
+    return await associated(agent, params, p, c, at);
   } catch (e) {
     if (
       !isRequestSealError(e) ||
@@ -516,20 +513,8 @@ async function verifyWebBotAuthSpanned(
         "lifetime_exceeded",
         "freshness",
       );
-      const now = clock(p);
-      ensure(
-        params.created <= now + p.freshness.skew,
-        "created_in_future",
-        "freshness",
-      );
-      ensure(now < params.expires + p.freshness.skew, "expired", "freshness");
-      ensure(
-        p.freshness.maxAge === null ||
-          now - p.freshness.skew <= params.created + p.freshness.maxAge,
-        "too_old",
-        "freshness",
-      );
-      const resolved = await resolve(agent, label, params, p, c);
+      const at = freshInterval(params, p);
+      const resolved = await resolve(agent, label, params, p, c, at);
       const generic = Policy.create({
         algorithms: p.algorithms,
         components: required(
@@ -538,7 +523,7 @@ async function verifyWebBotAuthSpanned(
         ),
         keyResolver: async () =>
           ok({ algorithm: resolved.algorithm, key: resolved.key }),
-        freshness: p.freshness,
+        freshness: { ...p.freshness, clock: () => at },
         content: p.content,
         replay: "not_required",
         maxSignatures: p.maxSignatures,

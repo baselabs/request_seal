@@ -19,7 +19,7 @@ import {
 } from './crypto/algorithm.ts';
 import {dataBytes, boundedBinary, binaryByteLength} from './crypto/primitive.ts';
 import {isPublicKey, type PublicKey} from './public_key.ts';
-import {isKeyIdentity, type KeyIdentity} from './key_identity.ts';
+import {copySalt, identitySalt, isKeyIdentity, KeyIdentity, saltedBy} from './key_identity.ts';
 import {isUnwrappedKey, type UnwrappedKey} from './custody/content_key.ts';
 import { emit, monotonicMs, span } from "./telemetry.ts";
 /** A branded algorithm-bound capability that confines private key operations. */
@@ -45,6 +45,13 @@ export type KeyHandle = Readonly<{
   publicKey: (context?: Context) => Promise<Result<PublicKey>>;
   /** Return the handle's branded key identity. */
   identity: (context?: Context) => Promise<Result<KeyIdentity>>;
+  /**
+   * Compute the key's symmetric identity under a 32-byte salt, inside custody. The tag is
+   * HMAC-SHA256 keyed by the secret over `"request-seal key-identity v1"` and the salt with a
+   * four-byte big-endian length prefix. Equal secrets give equal tags under one salt. A
+   * custodian without this operation gives an unknown identity.
+   */
+  saltedIdentity: (salt: unknown, context?: Context) => Promise<Result<KeyIdentity>>;
   /** Unwrap an encrypted key into a confined decryption capability. */
   unwrap: (
     algorithm: unknown,
@@ -55,11 +62,11 @@ export type KeyHandle = Readonly<{
   /** Release retained custody and invalidate the capability. */
   release: () => Promise<Result<true>>;
 }>;
-/** The caller-provided operation port wrapped by a branded key handle. */
+/** The caller-provided operation port wrapped by a branded key handle. `saltedIdentity` is optional. */
 export type Custodian = Pick<
   KeyHandle,
   'sign' | 'verify' | 'publicKey' | 'identity' | 'unwrap' | 'release'
->;
+> & Partial<Pick<KeyHandle, 'saltedIdentity'>>;
 const handles = new WeakSet<object>();
 const token = Object.freeze({});
 /** Check the private brand of a custody handle. */
@@ -86,7 +93,7 @@ class ManagedHandle implements KeyHandle {
     Object.freeze(this);
   }
   async #invoke<T>(
-    op: 'sign' | 'verify' | 'unwrap' | 'publicKey' | 'identity',
+    op: 'sign' | 'verify' | 'unwrap' | 'publicKey' | 'identity' | 'saltedIdentity',
     context: Context | undefined,
     work: (port: Custodian, c: Context) => Promise<Result<T>>,
     valid: (v: unknown) => v is T,
@@ -246,7 +253,22 @@ class ManagedHandle implements KeyHandle {
       'identity',
       context,
       (p, c) => p.identity(c),
-      isKeyIdentity,
+      // A salted tag answers only the operation that names its salt.
+      (v): v is KeyIdentity => isKeyIdentity(v) && identitySalt(v) === undefined,
+    );
+  }
+  async saltedIdentity(salt: unknown, context?: Context): Promise<Result<KeyIdentity>> {
+    const owned = copySalt(salt);
+    if (!owned || (context !== undefined && !isContext(context)))
+      return err(custodyError('invalid_options'));
+    if (!this.#port) return err(custodyError('key_not_found'));
+    const operation = this.#port.saltedIdentity;
+    if (!operation) return KeyIdentity.unknown();
+    return this.#invoke(
+      'saltedIdentity',
+      context,
+      (_p, c) => operation(new Uint8Array(owned), c),
+      (v): v is KeyIdentity => isKeyIdentity(v) && v.kind === 'symmetric' && saltedBy(v, owned),
     );
   }
   async unwrap(
@@ -366,6 +388,11 @@ export function createKeyHandle(
       if (typeof method !== 'function')
         return err(custodyError('invalid_handle'));
       Object.defineProperty(captured, name, {value: method.bind(port)});
+    }
+    const salted = port.saltedIdentity;
+    if (salted !== undefined) {
+      if (typeof salted !== 'function') return err(custodyError('invalid_handle'));
+      Object.defineProperty(captured, 'saltedIdentity', {value: salted.bind(port)});
     }
     return ok(
       new ManagedHandle(token, spec, Object.freeze(captured), selected),

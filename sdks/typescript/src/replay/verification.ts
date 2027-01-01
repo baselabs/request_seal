@@ -1,7 +1,7 @@
 import { snapshotOptions } from "../brand.ts";
 import { withDeadline, releaseContext, remainingMs, run, type Context } from "../context.ts";
 import { coreError } from "../errors/types.ts";
-import { readClock, checkFreshness, type FreshnessWindow } from "../freshness.ts";
+import { readClock, checkFreshness, type ClockReading, type FreshnessWindow } from "../freshness.ts";
 import type { ReplayClaim, ReplayPending, ReplayReceipt, ReplayStore } from "../replay-port.ts";
 import { err, ok, type Result } from "../result.ts";
 import { emit, monotonicMs } from "../telemetry.ts";
@@ -20,7 +20,7 @@ export type KeyDerivation = (context: Context) => Promise<Result<Uint8Array>>;
 type PendingSettings = Readonly<{
   store: ReplayStore;
   timeoutMs: number;
-  clock: () => number;
+  clock: () => ClockReading;
   windows: readonly FreshnessWindow[];
 }>;
 const pendingClaims = new WeakMap<ReplayPending, PendingSettings>();
@@ -80,7 +80,7 @@ export async function completeReplay(
   retainUntil: number,
   policy: ReplaySettings,
   context: Context,
-  clock: () => number,
+  clock: () => ClockReading,
   windows: readonly FreshnessWindow[],
 ): Promise<ReplayReceipt | ReplayPending> {
   const derive = async (c: Context): Promise<Result<ReplayClaim>> => {

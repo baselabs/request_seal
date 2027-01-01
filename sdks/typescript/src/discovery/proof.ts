@@ -20,7 +20,8 @@ import { algorithms, joseId } from "../crypto/algorithm.ts";
 import { encodeBase64 } from "../bytes.ts";
 import type { DiscoverySource } from "./source.ts";
 import { sourceAuthority, sourceUrl, thumbprintId } from "./source.ts";
-import type { Resolution, Proof } from "./body.ts";
+import type { Interval } from "../freshness.ts";
+import { select, type Candidates, type Proof, type ProofFact } from "./body.ts";
 import { ensure, unwrap } from "./support.ts";
 import { values } from "./headers.ts";
 const inputSchema = unwrap(
@@ -128,19 +129,19 @@ export async function proofMessage(
 }
 export async function possessionProof(
   source: DiscoverySource,
-  keys: Readonly<Record<string, Resolution>>,
+  candidates: Candidates,
   location: string,
   fs: readonly FieldOccurrence[],
   encoded: Uint8Array,
-  now: number,
+  at: Interval,
   context?: Context,
-): Promise<{ proof: Proof; expiresAt: number }> {
+): Promise<Readonly<{ proof: Proof; proofs: readonly ProofFact[] }>> {
   ensure(!context || remainingMs(context) > 0, "deadline_exceeded");
   const inputs = values(fs, "signature-input"),
     signatures = values(fs, "signature");
   if (!inputs.length && !signatures.length) {
     ensure(!source.requireSignedDirectory, "directory_unsigned");
-    return { proof: "unsigned", expiresAt: now + source.maxTtl };
+    return { proof: "unsigned", proofs: [] };
   }
   const input = dictionary(inputs.join(", "), inputSchema),
     signature = dictionary(signatures.join(", "), signatureSchema);
@@ -152,7 +153,7 @@ export async function possessionProof(
     ([label, m]) =>
       label === "directory" ||
       (textParam(params(m), "tag") === "http-message-signatures-directory" &&
-        Object.hasOwn(keys, textParam(params(m), "keyid") ?? "")),
+        select(candidates.get(textParam(params(m), "keyid") ?? ""), source, at) !== "unavailable"),
   );
   ensure(selected.length > 0, "directory_signature_invalid");
   const message = await proofMessage(location, fs, encoded, source.type);
@@ -189,7 +190,7 @@ export async function possessionProof(
     recognized = true;
   }
   ensure(recognized, "directory_signature_invalid");
-  let expiresAt = now + source.maxTtl;
+  const proofs: ProofFact[] = [];
   for (const [label, m] of selected) {
     ensure(m.kind === "inner_list", "directory_signature_invalid");
     const p = params(m);
@@ -200,14 +201,14 @@ export async function possessionProof(
       thumbprintId(kid) &&
         textParam(p, "tag") === "http-message-signatures-directory" &&
         created !== null &&
-        created <= now &&
+        created <= at[0] &&
         expires !== null &&
-        expires > now &&
+        expires > at[1] &&
         expires >= created,
       "directory_signature_invalid",
     );
-    const entry = Object.hasOwn(keys, kid) ? keys[kid] : undefined;
-    ensure(entry, "directory_signature_invalid");
+    const entry = select(candidates.get(kid), source, at);
+    ensure(typeof entry !== "string", "directory_signature_invalid");
     const sig = signature.value.find(([n]) => n === label)?.[1];
     ensure(
       sig?.kind === "item" &&
@@ -234,7 +235,7 @@ export async function possessionProof(
       SignatureBase.build(message, m as InnerList),
       "directory_signature_invalid",
     );
-    let valid = false;
+    let verified: ProofFact["algorithm"] | undefined;
     for (const algorithm of unwrap(algorithms(), "directory_signature_invalid")) {
       ensure(!context || remainingMs(context) > 0, "deadline_exceeded");
       if (
@@ -246,14 +247,14 @@ export async function possessionProof(
         if (
           (await Crypto.verify(algorithm, entry.key, sig.value.value, base)).ok
         ) {
-          valid = true;
+          verified = algorithm;
           break;
         }
       }
     }
     ensure(!context || remainingMs(context) > 0, "deadline_exceeded");
-    ensure(valid, "directory_signature_invalid");
-    expiresAt = Math.min(expiresAt, expires);
+    ensure(verified, "directory_signature_invalid");
+    proofs.push(Object.freeze({ signer: entry.thumbprint, algorithm: verified, created, expires }));
   }
-  return { proof: "signed", expiresAt };
+  return { proof: "signed", proofs };
 }

@@ -52,7 +52,7 @@ export type WebBotAuthReplayPolicy = Omit<ReplayPolicy, "commitment"> &
  */
 export type WebBotAuthPolicy = Omit<
   GenericPolicy,
-  "keyResolver" | "replay" | "freshness"
+  "keyResolver" | "replay" | "freshness" | "keyIdentitySalt"
 > &
   Readonly<{
     agents: AgentTrust;
@@ -167,7 +167,7 @@ export function createPolicy(input: unknown): Result<WebBotAuthPolicy> {
       );
       unresolved = Object.freeze({ heldKeys: u.value.heldKeys as KeyResolver });
     }
-    const { keyResolver: _resolver, ...base } = generic.value;
+    const { keyResolver: _resolver, keyIdentitySalt: _salt, ...base } = generic.value;
     const p: WebBotAuthPolicy = {
       ...base,
       freshness: generic.value.freshness,

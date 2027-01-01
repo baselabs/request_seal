@@ -16,13 +16,16 @@ import {
 } from "./source.ts";
 import {
   algorithmList,
+  expired,
   isKeySet,
   keySet,
   lookup,
+  setFacts,
   type KeySet,
   type NotModified,
   type Resolution,
 } from "./body.ts";
+import type { ClockReading } from "../freshness.ts";
 import { algorithms } from "../crypto/algorithm.ts";
 import {
   ensure,
@@ -37,7 +40,7 @@ import {
 export type DiscoveryFetch = (
   source: DiscoverySource,
   options: {
-    clock: () => number;
+    clock: () => ClockReading;
     context: Context;
     validators?: Readonly<{etag: string; lifetime: number}>;
   },
@@ -60,14 +63,14 @@ export type DiscoveryCache = Readonly<{
   close: () => Result<true>;
 }>;
 const caches = new WeakSet<object>();
-type DecidedResolve = (s: unknown, kid: unknown, input: unknown, decision: () => number) => Promise<Result<Resolution>>;
+type DecidedResolve = (s: unknown, kid: unknown, input: unknown, decision: unknown) => Promise<Result<Resolution>>;
 const decided = new WeakMap<object, DecidedResolve>();
 /**
  * Internal to the resolver bridge, not exported from the package: resolve with the
  * cache's own clock for fetching, storing, negative caching, and entry freshness, and
  * decide the key's freshness on `decision`.
  */
-export function resolveOnClock(cache: DiscoveryCache, s: unknown, kid: unknown, input: unknown, decision: () => number): Promise<Result<Resolution>> {
+export function resolveOnClock(cache: DiscoveryCache, s: unknown, kid: unknown, input: unknown, decision: unknown): Promise<Result<Resolution>> {
   return decided.get(cache)!(s, kid, input, decision);
 }
 /** Check the private brand of a discovery cache. */
@@ -93,7 +96,7 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
     const a = options(input, ["clock", "maxSources", "maxInFlight", "fetch"]);
     const clock = Object.hasOwn(a, "clock") ? a.clock : systemClock;
     clockValue(clock);
-    const clockFn = clock as () => number;
+    const clockFn = clock as () => ClockReading;
     const maxSources = Object.hasOwn(a, "maxSources") ? a.maxSources : 64,
       maxInFlight = Object.hasOwn(a, "maxInFlight") ? a.maxInFlight : 8;
     ensure(
@@ -127,16 +130,21 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
       return e;
     }
     function filter(set: KeySet, e: Enrollment): KeySet {
-      const keys = Object.assign(Object.create(null), set.keys) as Record<
-        string,
-        Resolution
-      >;
-      for (const [kid, key] of Object.entries(keys))
-        if (e.removed.has(key.thumbprint)) delete keys[kid];
-      return keySet({ ...set, keys: Object.freeze(keys) });
+      const facts = setFacts(set);
+      // A removed key proves nothing, so its directory signature takes the whole set with it.
+      const unproven = facts.proofs.some((proof) => e.removed.has(proof.signer));
+      const kept = (entry: Resolution) => !unproven && !e.removed.has(entry.thumbprint);
+      const keys = Object.create(null) as Record<string, Resolution>;
+      for (const [kid, key] of Object.entries(set.keys)) if (kept(key)) keys[kid] = key;
+      const candidates = new Map<string, readonly Resolution[]>();
+      for (const [kid, entries] of facts.candidates) {
+        const rest = entries.filter(kept);
+        if (rest.length) candidates.set(kid, rest);
+      }
+      return keySet({ ...set, keys: Object.freeze(keys) }, { ...facts, candidates });
     }
-    function store(e: Enrollment, result: Result<KeySet | NotModified>, clock: () => number, snapshot = false): Result<KeySet> {
-      const now = clockValue(clock);
+    function store(e: Enrollment, result: Result<KeySet | NotModified>, clock: () => ClockReading, snapshot = false): Result<KeySet> {
+      const [lower, upper] = clockValue(clock);
       if (result.ok && "notModified" in result.value && result.value.notModified === true) {
         // RFC 9111 Section 4.3.4: the stored representation stays; the 304's
         // own freshness directives and validator replace the stored ones. The
@@ -158,13 +166,13 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
           etag: fresh.etag,
           fetchedAt: fresh.fetchedAt,
           expiresAt: Math.min(fresh.expiresAt, earliest),
-        });
+        }, setFacts(set));
         e.fetchedAtHighWater = Math.max(
           e.fetchedAtHighWater ?? merged.fetchedAt,
           merged.fetchedAt,
         );
         delete e.failureUntil;
-        if (merged.expiresAt > now) e.set = merged;
+        if (merged.expiresAt > Math.max(upper, merged.fetchedAt)) e.set = merged;
         else delete e.set;
         return ok(merged);
       }
@@ -174,25 +182,25 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
             sourceIdentity(result.value.source) === sourceIdentity(e.source),
           "source_unavailable",
         );
-        ensure(result.value.fetchedAt <= now, snapshot ? "invalid_options" : "source_unavailable");
+        ensure(setFacts(result.value).fetchedLower <= upper, snapshot ? "invalid_options" : "source_unavailable");
         if (snapshot) ensure(
           (e.fetchedAtHighWater === undefined || result.value.fetchedAt >= e.fetchedAtHighWater), "invalid_options");
         // Freshness may be discarded, but successful observation of a rotation persists.
         e.fetchedAtHighWater = Math.max(e.fetchedAtHighWater ?? result.value.fetchedAt, result.value.fetchedAt);
         const set = filter(result.value, e);
         delete e.failureUntil;
-        if (set.expiresAt > now) e.set = set;
+        if (set.expiresAt > Math.max(upper, set.fetchedAt)) e.set = set;
         else delete e.set;
         return ok(set);
       }
       if (e.source.type !== "cimd" && e.source.negativeTtl > 0)
-        e.failureUntil = now + e.source.negativeTtl;
+        e.failureUntil = lower + e.source.negativeTtl;
       else delete e.failureUntil;
       return result;
     }
     async function load(
       e: Enrollment,
-      clock: () => number,
+      clock: () => ClockReading,
       context?: Context,
     ): Promise<Result<KeySet>> {
       const id = sourceIdentity(e.source);
@@ -217,13 +225,13 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
         let validators: Readonly<{etag: string; lifetime: number}> | undefined;
         const stored = e.set;
         if (stored && stored.etag !== null && e.source.type !== "cimd") {
-          const now = clockValue(clock);
+          const [, upper] = clockValue(clock);
           // A 304 keeps the stored keys, so it can only renew a set whose
           // every key is still inside its own expiry; any dead key forces a
           // full fetch.
+          const published = [...setFacts(stored).candidates.values()].flat();
           const alive =
-            Object.keys(stored.keys).length > 0 &&
-            Object.values(stored.keys).every((key) => now < key.expiresAt);
+            published.length > 0 && published.every((key) => upper < key.expiresAt);
           if (alive)
             validators = Object.freeze({
               etag: stored.etag,
@@ -298,7 +306,7 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
         }
       }
     }
-    async function resolveWith(s: unknown, kid: unknown, input: unknown, decision?: () => number): Promise<Result<Resolution>> {
+    async function resolveWith(s: unknown, kid: unknown, input: unknown, decision?: unknown): Promise<Result<Resolution>> {
         try {
           ensure(isDiscoverySource(s), "invalid_source");
           const a = options(input, ["algorithms", "clock", "context", "timeoutMs"]);
@@ -338,13 +346,14 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
           const e = enroll(s);
           ensure(e.source.keyId === "directory" ||
             (!e.removed.has(kid) && !e.source.revoked.includes(kid)), "revoked_key");
-          if (e.set && now < e.set.expiresAt)
+          const [lower, upper] = now;
+          if (e.set && upper < e.set.expiresAt && !expired(e.set, kid, lower))
             return await lookup(e.set, kid, choices, decisionNow);
           ensure(
-            e.failureUntil === undefined || now >= e.failureUntil,
+            e.failureUntil === undefined || upper >= e.failureUntil,
             "source_unavailable",
           );
-          const fetched = await load(e, selectedClock as () => number, context);
+          const fetched = await load(e, selectedClock as () => ClockReading, context);
           if (!fetched.ok) return fetched;
           ensure(
             e.source.keyId === "directory" || !e.removed.has(kid),
@@ -354,8 +363,8 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
             filter(fetched.value, e),
             kid,
             choices,
-            decision === undefined ? clockValue(selectedClock) : clockValue(decision),
-            fetched.value.expiresAt === fetched.value.fetchedAt,
+            clockValue(decision === undefined ? selectedClock : decision),
+            fetched.value.expiresAt <= fetched.value.fetchedAt,
           );
         } catch (e) {
           return failure(e, "source_unavailable");

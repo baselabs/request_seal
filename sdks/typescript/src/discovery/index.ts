@@ -55,7 +55,7 @@ function resolver(input: unknown, opts: unknown): Result<KeyResolver> {
             : await set.lookup(kid, allowed, clockValue(clock))
           : clock === undefined
             ? await cache!.resolve(source!, kid, { algorithms: allowed })
-            : await resolveOnClock(cache!, source!, kid, { algorithms: allowed }, clock as () => number);
+            : await resolveOnClock(cache!, source!, kid, { algorithms: allowed }, clock);
         return result.ok
           ? ok(
               Object.freeze({
@@ -80,7 +80,7 @@ const Resolver = Object.freeze(Object.assign(resolver, {
 export const Discovery = Object.freeze({
   /**
    * Create a resolver over a branded key set or caller-owned discovery cache.
-   * Options are `algorithms` and an optional `clock` (integer Unix seconds); pass the
+   * Options are `algorithms` and an optional `clock` (a Unix second or `[lower, upper]`); pass the
    * policy's freshness clock so key freshness and signature freshness agree. Without
    * `clock`, a key set uses system time and a cache uses its own clock. With a cache,
    * `clock` decides only the returned key's freshness; the cache keeps its own clock for

@@ -11,13 +11,12 @@ import {
   isPolicy,
   type Policy,
   type Freshness,
-  type Verifier,
 } from "./policy.ts";
 import { resolveAlgorithm, selection, type SigningAlgorithm } from "./crypto/algorithm.ts";
 import { Crypto } from "./crypto/index.ts";
-import { isKeyHandle } from "./key_handle.ts";
+import { isKeyHandle, type KeyHandle } from "./key_handle.ts";
 import { isPublicKey, type PublicKey } from "./public_key.ts";
-import { KeyIdentity, isKeyIdentity } from "./key_identity.ts";
+import { KeyIdentity, identitySalt, isKeyIdentity, saltedBy } from "./key_identity.ts";
 import { buildWithComponents } from "./signature-base/index.ts";
 import { digestField, checkDigest, isDigestState } from "./digest.ts";
 import {
@@ -229,9 +228,22 @@ function signerFacts(
   }
   return {scope, identity: identity as KeyIdentity | undefined};
 }
+/** Compute an HMAC key's tag under the policy salt. A stated tag for that salt must still match. */
+async function saltedIdentity(
+  key: KeyHandle, salt: Uint8Array, supplied: KeyIdentity | undefined, context: Context,
+): Promise<KeyIdentity | undefined> {
+  const tag = await key.saltedIdentity(salt, context);
+  const computed = tag.ok && tag.value.kind === "symmetric" ? tag.value : undefined;
+  if (!supplied || supplied.kind === "unknown") return computed;
+  ensure(saltedBy(supplied, salt), "key_resolver_failed", "key");
+  const same = computed && KeyIdentity.same(computed, supplied);
+  ensure(same && same.ok && same.value, "key_identity_changed", "key");
+  return computed;
+}
 /** Prove the key identity of a verified signature, or return undefined when custody cannot. */
 async function signerIdentity(
-  key: unknown, exported: PublicKey | undefined, symmetric: boolean, supplied: KeyIdentity | undefined, context: Context,
+  key: unknown, exported: PublicKey | undefined, symmetric: boolean, salt: Uint8Array | null,
+  supplied: KeyIdentity | undefined, context: Context,
 ): Promise<KeyIdentity | undefined> {
   const agreed = (actual: KeyIdentity): KeyIdentity => {
     if (supplied) {
@@ -252,10 +264,11 @@ async function signerIdentity(
     return agreed(actual.value);
   }
   if (isKeyHandle(key) && symmetric) {
+    if (salt) return saltedIdentity(key, salt, supplied, context);
     const actual = await key.identity(context);
     if (!actual.ok) return undefined;
     if (actual.value.kind !== "unknown" || !supplied) return agreed(actual.value);
-    ensure(supplied.kind === "symmetric", "key_resolver_failed", "key");
+    ensure(supplied.kind === "symmetric" && !identitySalt(supplied), "key_resolver_failed", "key");
     return supplied;
   }
   ensure(!supplied, "key_resolver_failed", "key");
@@ -366,11 +379,11 @@ export async function verifyLabel(
       algorithm !== null &&
         Object.hasOwn(binding, "algorithm") &&
         Object.hasOwn(binding, "key") &&
-        (typeof key === "function" || isPublicKey(key) || isKeyHandle(key)),
+        (isPublicKey(key) || isKeyHandle(key)),
       "key_resolver_failed",
       "key",
     );
-    ensure(selected.ok && (selected.value.family !== "hmac" || typeof key === "function" || isKeyHandle(key)), "key_resolver_failed", "key");
+    ensure(selected.ok && (selected.value.family !== "hmac" || isKeyHandle(key)), "key_resolver_failed", "key");
     const signer = signerFacts(binding, trusted, algorithm, policy.requireIssuedFor);
     const keyScoped = policy.replay !== "not_required" && "scope" in policy.replay && policy.replay.scope === "key";
     const symmetric = selected.value.family === "hmac";
@@ -392,38 +405,22 @@ export async function verifyLabel(
       try {
         const sig = new Uint8Array(signature.value.value as Uint8Array),
           data = new Uint8Array(base.value.bytes);
-        const r =
-          typeof key === "function"
-            ? await (key as Verifier)(algorithm, data, sig, context)
-            : isKeyHandle(key)
-              ? await key.verify(algorithm, sig, data, context)
-              : await Crypto.verify(algorithm, key, sig, data);
-        if (typeof key === "function") {
-          const result = snapshotOptions(r, ["ok", "value", "error"]);
-          if (result.ok && Object.keys(result.value).length === 2) {
-            const v = result.value;
-            if (v.ok === true && Object.hasOwn(v, "value")) {
-              if (v.value === true) return ok(true as const);
-              if (v.value === false) return err(coreError("invalid_signature", "crypto"));
-            }
-            if (v.ok === false && Object.hasOwn(v, "error")) return err(coreError("invalid_signature", "crypto"));
-          }
-        } else {
-          if (r && r.ok === true && r.value === true) {
-            if (!keyScoped || symmetric || !isKeyHandle(key)) return ok(true as const);
-            // The exported key identifies the signer only after it verifies the same signature.
-            const held = await key.publicKey(context);
-            const proof = held.ok ? await Crypto.verify(algorithm, held.value, sig, data) : held;
-            if (held.ok && proof.ok) {
-              exported = held.value;
-              return ok(true as const);
-            }
-            return err(coreError(!proof.ok && proof.error.kind === "crypto" && proof.error.reason === "invalid_signature" ? "invalid_signature" : "verifier_failed", "crypto"));
-          }
-          if (r && r.ok === false && r.error && (r.error.kind === "crypto" || r.error.kind === "custody") && r.error.reason === "invalid_signature")
-            return err(coreError("invalid_signature", "crypto"));
+        const r = isKeyHandle(key)
+          ? await key.verify(algorithm, sig, data, context)
+          : await Crypto.verify(algorithm, key, sig, data);
+        if (!r.ok) {
+          const rejected = (r.error.kind === "crypto" || r.error.kind === "custody") && r.error.reason === "invalid_signature";
+          return err(coreError(rejected ? "invalid_signature" : "verifier_failed", "crypto"));
         }
-        return err(coreError("verifier_failed", "crypto"));
+        if (!keyScoped || symmetric || !isKeyHandle(key)) return ok(true as const);
+        // The exported key identifies the signer only after it verifies the same signature.
+        const held = await key.publicKey(context);
+        const proof = held.ok ? await Crypto.verify(algorithm, held.value, sig, data) : held;
+        if (held.ok && proof.ok) {
+          exported = held.value;
+          return ok(true as const);
+        }
+        return err(coreError(!proof.ok && proof.error.kind === "crypto" && proof.error.reason === "invalid_signature" ? "invalid_signature" : "verifier_failed", "crypto"));
       } catch {
         return err(coreError("verifier_failed", "crypto"));
       }
@@ -445,7 +442,7 @@ export async function verifyLabel(
     let identity: KeyIdentity | undefined;
     if (keyScoped || signer.identity) {
       const proven = await run(c.value, async context => {
-        try { return ok(await signerIdentity(key, exported, symmetric, signer.identity, context)); }
+        try { return ok(await signerIdentity(key, exported, symmetric, policy.keyIdentitySalt, signer.identity, context)); }
         catch (e) { return err(bounded(e, "key_resolver_failed", "key")); }
       });
       if (!proven.ok) throw proven.error;

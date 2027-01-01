@@ -1,4 +1,4 @@
-import { snapshotData, snapshotOptions } from "./brand.ts";
+import { inspection, snapshotData, snapshotOptions } from "./brand.ts";
 import { inner, ensure, bounded } from "./signature-fields.ts";
 import { resolveAlgorithm, selection, type SigningAlgorithm } from "./crypto/algorithm.ts";
 import {
@@ -16,21 +16,15 @@ import {
 } from "./constants.ts";
 import { ok, err, type Result } from "./result.ts";
 import type { Context } from "./context.ts";
+import type { ClockReading } from "./freshness.ts";
 import type { KeyHandle } from "./key_handle.ts";
 import type { PublicKey } from "./public_key.ts";
-import type { KeyIdentity } from "./key_identity.ts";
+import { copySalt, type KeyIdentity } from "./key_identity.ts";
 import { boundedReplayBytes } from "./replay/claim.ts";
 import { parseOperation } from "./replay/commitment.ts";
 import { validPurpose, wireIdentifiers } from "./replay/frame.ts";
 import { createReplayStore } from "./replay/store.ts";
 import type { ReplayStore, ReplayFacts } from "./replay-port.ts";
-/** A caller-owned signature verification callback receiving a bounded context. */
-export type Verifier = (
-  algorithm: SigningAlgorithm,
-  base: Uint8Array,
-  signature: Uint8Array,
-  context: Context,
-) => Result<boolean> | Promise<Result<boolean>>;
 /**
  * A caller-authenticated signer: a principal, or a credential with its trusted purpose.
  * Strings are UTF-8. Values hold 1 to 256 bytes. An omitted purpose is null.
@@ -46,15 +40,18 @@ export type ReplayScope =
       /** The trusted purpose the credential was issued for. */
       purpose?: string | null;
     }>;
-/** The authoritative algorithm, its key or verification capability, and optional trusted facts about the key. */
+/** The authoritative algorithm, its public key or custody handle, and optional trusted facts about the key. */
 export type ResolvedKey = Readonly<{
   algorithm: SigningAlgorithm;
-  key: PublicKey | KeyHandle | Verifier;
+  key: PublicKey | KeyHandle;
   /** The purpose the key was issued for. Set it only with a public key. */
   issuedFor?: string | null;
   /** The credential that holds the key: 1 to 256 bytes, or UTF-8 text of that size. */
   credentialId?: Uint8Array | string;
-  /** The expected key identity. It must equal the identity of the returned key. */
+  /**
+   * The expected key identity. It must equal the identity of the returned key. Under a policy
+   * `keyIdentitySalt`, an HMAC key's identity is the salted tag.
+   */
   identity?: KeyIdentity;
   /** The replay scope of the signer. It must agree with `credentialId` when both are present. */
   replayScope?: ReplayScope | null;
@@ -66,8 +63,11 @@ export type KeyResolver = (
 ) => Result<ResolvedKey | null> | Promise<Result<ResolvedKey | null>>;
 /** Clock, age, skew, and expiration rules for signature freshness. */
 export type Freshness = Readonly<{
-  /** Return the current Unix time in seconds. */
-  clock: () => number;
+  /**
+   * Return the current Unix time: one second, or `[lower, upper]` when the clock has a known
+   * error. Every freshness rule uses the upper bound.
+   */
+  clock: () => ClockReading;
   maxAge: number | null;
   skew: number;
   requireExpires: boolean;
@@ -131,6 +131,12 @@ export type Policy = Readonly<{
   maxSignatures: number;
   /** The trusted purpose the resolver must return as `issuedFor`, or null. */
   requireIssuedFor: string | null;
+  /**
+   * A 32-byte salt that gives each HMAC custody handle a salted key identity, or null. Services
+   * that share the secret and the salt then claim the same `"key"` replay scope. Each read
+   * returns a copy. JSON and inspection omit it. Public keys ignore it.
+   */
+  keyIdentitySalt: Uint8Array | null;
 }>;
 const MAX_POLICY_ITEMS = 64;
 const policies = new WeakSet<object>();
@@ -225,7 +231,7 @@ export function normalizeFreshness(input: unknown): Freshness | "not_evaluated" 
     "input",
   );
   return Object.freeze({
-    clock: f.clock as () => number,
+    clock: f.clock as () => ClockReading,
     maxAge: f.maxAge as number | null,
     skew: f.skew,
     requireExpires: f.requireExpires,
@@ -326,6 +332,7 @@ export function createPolicy(input: unknown): Result<Policy> {
       "extraComponents",
       "maxSignatures",
       "requireIssuedFor",
+      "keyIdentitySalt",
     ]);
     ensure(
       [
@@ -392,7 +399,10 @@ export function createPolicy(input: unknown): Result<Policy> {
       "invalid_policy",
       "input",
     );
-    const p = Object.freeze({
+    const stated = Object.hasOwn(a, "keyIdentitySalt") ? a.keyIdentitySalt : null,
+      salt = stated === null ? null : copySalt(stated);
+    ensure(salt !== undefined, "invalid_policy", "input");
+    const p: Policy = {
       algorithms,
       components: components.value,
       keyResolver: a.keyResolver as KeyResolver,
@@ -403,7 +413,18 @@ export function createPolicy(input: unknown): Result<Policy> {
       extraComponents: extra,
       maxSignatures: max,
       requireIssuedFor: purpose,
-    });
+      get keyIdentitySalt() {
+        return salt && new Uint8Array(salt);
+      },
+    };
+    const inspect = () =>
+      Object.freeze({
+        algorithms: p.algorithms,
+        extraComponents: p.extraComponents,
+        maxSignatures: p.maxSignatures,
+      });
+    Object.defineProperties(p, { toJSON: { value: inspect }, ...inspection(inspect) });
+    Object.freeze(p);
     policies.add(p);
     return ok(p);
   } catch (e) {
@@ -418,7 +439,8 @@ export const Policy = Object.freeze({
    * Six choices are required and none is defaulted: `algorithms`, `components`,
    * `keyResolver`, `freshness`, `content`, and `replay`. Optional members are
    * `extraComponents` (`"allow"` or `"reject"`), `maxSignatures` (1 through 64, default 16),
-   * `fieldSchemas`, and `requireIssuedFor` (the trusted key purpose, default null).
+   * `fieldSchemas`, `requireIssuedFor` (the trusted key purpose, default null), and
+   * `keyIdentitySalt` (32 bytes, default null).
    *
    * @returns `ok(policy)`, or `core` `input.invalid_policy` when any choice is missing,
    *   unknown, or malformed.
