@@ -4,10 +4,15 @@ import {createHmac} from 'node:crypto';
 import {resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {readFile} from 'node:fs/promises';
-import {Claim, Custody, Message, Policy, Profile, PublicKey, Quorum, Replay, WebBotAuth, ok, sign, verify, verifyQuorum, withDeadline, type Message as HttpMessage, type ReplayClaim, type ReplayStore, type Result} from '../src/index.ts';
+import {Claim, Custody, Idempotency, Journal, Message, Policy, Profile, PublicKey, Quorum, Replay, WebBotAuth, ok, sign, verify, verifyQuorum, withDeadline, type Message as HttpMessage, type ReplayClaim, type ReplayStore, type Result} from '../src/index.ts';
+import * as responses from '../src/idempotency/postgres.ts';
+import * as journals from '../src/journal/postgres.ts';
 import {createStore, ddl, ddlIndex} from '../src/replay/postgres.ts';
+import type {Connection, Pool} from '../interop/replay/pg.mjs';
 import {cleanupReplay} from './support/replay-cleanup.ts';
 import {requireHex, spawnPeer} from './support/peer-process.ts';
+import {databaseClock, untilClock, waitingOnLock} from './support/postgres.ts';
+import * as state from './support/stored-state.ts';
 import {digestKey, framedKey, join, lp, nonce as nonceIdentity, operationDigest, operationFramed, principal, principals, salted, text} from './support/replay-frames.ts';
 
 function value<T>(result: Result<T>): T {assert.ok(result.ok, JSON.stringify(result)); return result.value;}
@@ -373,5 +378,217 @@ test('signed requests spend one claim across TypeScript and Elixir 2.0.0', {time
   finally {
     await local?.release();
     await cleanupReplay({...(peer ? {peer} : {}), control, claimant, db, table, bodyFailed});
+  }
+});
+
+type Signed = Readonly<{fields: Fields; body: string}>;
+type StateRequest =
+  | Signed & Readonly<{operation: 'reserve'; principal: string; now: number; lease: number; retention: number}>
+  | Readonly<{operation: 'complete'; principal: string; status: number; headers: Fields; body: string}>
+  | Readonly<{operation: 'sweep_responses'; now: number}>
+  | Signed & Readonly<{operation: 'record' | 'sent'; key: string}>
+  | Readonly<{operation: 'load' | 'reissue'; key: string}>
+  | Readonly<{operation: 'outcome'; key: string; number: number; outcome: string}>;
+/** One library over the shared tables. `hold` keeps the transition's transaction open while `during` runs. */
+type Library = Readonly<{
+  run: (request: StateRequest) => Promise<unknown>;
+  hold: <T>(request: StateRequest, during: () => Promise<T>) => Promise<Readonly<{held: unknown; during: T}>>;
+}>;
+const shown = (result: Result<unknown>): unknown => result.ok ? result.value : result.error.reason;
+
+/** This library under the choices that StoredExchange in exchange.exs also applies. */
+async function storedState(db: Pool, tables: Readonly<{responses: string; journal: string}>, signer: state.Signer): Promise<Library> {
+  const {rowQuery} = await import('../interop/replay/pg.mjs');
+  const reservations = new Map<string, unknown>();
+  const over = (source: Pick<Pool, 'query'>) => {
+    const answers = value(responses.createStore({query: rowQuery(source), table: tables.responses}));
+    const journal = value(journals.createStore({query: rowQuery(source), table: tables.journal}));
+    const post = async ({fields, body}: Signed) => value(await Message.request('POST', state.target, fields, body));
+    const load = async (key: string) => {
+      const entry = value(await Journal.load(journal, 'shipping', key, context()));
+      assert.ok(entry !== 'not_found');
+      return entry;
+    };
+    return async (request: StateRequest): Promise<unknown> => {
+      switch (request.operation) {
+        case 'reserve': {
+          const {principal, now, lease, retention} = request, message = await post(request);
+          const verification = value(await verify(message, state.policy(signer.key, {replay: 'not_required'}), {label: 'sig'}));
+          const result = await Idempotency.reserve(answers, await state.record({message, verification}, {principal, now, lease, retention}), context());
+          if (!result.ok) return result.error.reason;
+          if (result.value.state === 'reserved') reservations.set(principal, result.value.reservation);
+          if (result.value.state !== 'stored') return result.value.state;
+          const {status, headers, body} = result.value.response;
+          return {status, headers, body: hex(body)};
+        }
+        case 'complete': {
+          const {principal, status, headers, body} = request;
+          return shown(await Idempotency.store(answers, reservations.get(principal), {status, headers, body: new Uint8Array(Buffer.from(body, 'hex'))},
+            {allowHeaders: ['content-type']}, context()));
+        }
+        case 'sweep_responses': return shown(await Idempotency.sweep(answers, request.now, context()));
+        case 'record': {
+          const entry = value(await Journal.entry(await post(request), {namespace: 'shipping', operationKey: request.key, retainUntil: state.now + 300, now: state.now}));
+          return shown(await Journal.record(journal, entry, context()));
+        }
+        case 'load': {
+          const {digest, method, target, fields, body, retainUntil, attempts} = await load(request.key);
+          return {digest: hex(digest), method, target, fields, body: Buffer.from(body).toString('utf8'), end: retainUntil,
+            attempts: attempts.map(({number, digest, sentAt, outcome}) => [number, hex(digest), sentAt, outcome])};
+        }
+        case 'reissue': {
+          const result = await Journal.reissue(journal, 'shipping', request.key, {sign: async (rebuilt: HttpMessage) => ok(await state.signed(rebuilt, signer))}, context());
+          return result.ok && result.value !== 'not_found' ? fieldsOf(result.value) : shown(result);
+        }
+        case 'sent': return shown(await Journal.sent(journal, await load(request.key), await post(request), {now: state.now}, context()));
+        case 'outcome': return shown(await Journal.outcome(journal, await load(request.key), request.number, request.outcome, context()));
+      }
+    };
+  };
+  return {
+    run: over(db),
+    async hold(request, during) {
+      const session: Connection = await db.connect();
+      try {
+        await session.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+        const held = await over(session)(request), result = await during();
+        await session.query('COMMIT');
+        return {held, during: result};
+      } finally {try {await session.query('ROLLBACK');} finally {session.release();}}
+    },
+  };
+}
+
+// The holder is also the library that creates both tables.
+for (const holding of ['typescript', 'elixir'] as const) test(`stored responses and journal entries are shared with Elixir 2.0.0 while ${holding} holds each lock`, {timeout: 90000, skip: process.env.REQUESTSEAL_REPLAY_ELIXIR !== '1'}, async t => {
+  const url = process.env.REQUESTSEAL_REPLAY_PG_URL;
+  assert.ok(url, 'The reciprocal qualification job requires PostgreSQL');
+  const {pool} = await import('../interop/replay/pg.mjs');
+  const db = pool(url), base = 'cross_v2_' + crypto.randomUUID().replaceAll('-', '');
+  const tables = {responses: base + '_r', journal: base + '_j'};
+  const control = await db.connect(), claimant = await db.connect();
+  const pem = (name: string) => readFile(`conformance/sources/rfc9421/keys/${name}.pem`, 'utf8');
+  let peer: ReturnType<typeof spawnPeer> | undefined, handle: state.Signer['handle'] | undefined, bodyFailed = false;
+  try {
+    handle = value(await Custody.local('ed25519', await pem('ed25519_private')));
+    const signer = {handle, key: value(await PublicKey.import(await pem('ed25519_public'), 'pem'))};
+    await requireHex({cwd, signal: t.signal});
+    const child = spawnPeer('mix', ['run', '--no-compile', '--no-deps-check', 'exchange.exs', base, 'typescript'], {cwd, signal: t.signal});
+    peer = child;
+    await child.waitLine(line => line === 'READY=2.0.0', 15000);
+    const send = async (request: Record<string, unknown>): Promise<unknown> => {
+      const answer = child.waitLine(line => line.startsWith('RESULT='), 10000);
+      child.write(JSON.stringify(request) + '\n');
+      return JSON.parse((await answer).slice('RESULT='.length));
+    };
+    if (holding === 'elixir') assert.equal(await send({operation: 'state_tables'}), 'created');
+    else for (const statement of [responses.ddl(tables.responses), responses.ddlIndex(tables.responses), journals.ddl(tables.journal), journals.ddlIndex(tables.journal)]) await db.query(value(statement));
+    const typescript = await storedState(db, tables, signer);
+    const elixir: Library = {
+      run: request => send({operation: 'state', request}),
+      async hold(request, during) {
+        const held = await send({operation: 'hold', request}), result = await during();
+        assert.equal(await send({operation: 'commit'}), 'committed');
+        return {held, during: result};
+      },
+    };
+    const [holder, waiter] = holding === 'typescript' ? [typescript, elixir] : [elixir, typescript];
+    /** Start the waiter behind the holder's transaction, which commits at the given database second. */
+    const behind = async (held: StateRequest, waiting: StateRequest, until?: number): Promise<readonly [unknown, unknown]> => {
+      const result = await holder.hold(held, async () => {
+        // Settle later: a rejected wait must not end the process before the holder commits.
+        const pending = Promise.allSettled([waiter.run(waiting)]);
+        await waitingOnLock(db, base);
+        if (until !== undefined) await untilClock(db, until);
+        return {pending};
+      });
+      const [outcome] = await result.during.pending;
+      if (outcome.status === 'rejected') throw outcome.reason;
+      return [result.held, outcome.value];
+    };
+    const post = async (body: string, key = '"create-1"'): Promise<Signed> =>
+      ({fields: fieldsOf(await state.signed(await state.request(body, [['idempotency-key', key]]), signer)), body});
+    const first = await post('first'), changed = await post('changed');
+    const reserve = (principal: string, now: number, choices: Partial<Signed & {lease: number; retention: number}> = {}): StateRequest =>
+      ({operation: 'reserve', ...first, principal, now, lease: 30, retention: 300, ...choices});
+    const answer = {status: 201, headers: [['content-type', 'text/plain']] as Fields, body: '00ff80c3a9'};
+    const complete = (principal: string): StateRequest => ({operation: 'complete', principal, ...answer});
+    const leaseEnd = async (principal: string) => Number((await control.query(
+      `SELECT in_progress_until::text AS lease FROM "${tables.responses}" WHERE principal = $1`, [Buffer.from(principal)])).rows[0]?.lease);
+
+    for (const [name, one, other] of [['holder first', holder, waiter], ['waiter first', waiter, holder]] as const) {
+      const now = await databaseClock(db);
+      assert.equal(await one.run(reserve(name, now)), 'reserved', name);
+      assert.equal(await other.run(reserve(name, now, await post('first'))), 'in_progress', name);
+      assert.equal(await other.run(reserve(name, now, changed)), 'conflict', name);
+      assert.equal(await one.run(complete(name)), 'stored', name);
+      assert.equal(await one.run(complete(name)), 'not_reserved', name);
+      assert.deepEqual(await other.run(reserve(name, now, await post('first'))), answer, name);
+      assert.deepEqual(await one.run(reserve(name, now)), answer, name);
+      assert.equal(await other.run(reserve(name, now, changed)), 'conflict', name);
+    }
+
+    // Two reservations at once: the holder's wins.
+    let start = await databaseClock(db);
+    assert.deepEqual(await behind(reserve('concurrent', start), reserve('concurrent', start)), ['reserved', 'in_progress']);
+
+    // An insert that waits behind a sweep starts its lease after the wait.
+    await control.query(`INSERT INTO "${tables.responses}" VALUES ('orders', 'swept', '"create-1"', decode(repeat('00', 32), 'hex'), 1, 1)`);
+    start = await databaseClock(db);
+    assert.deepEqual(await behind({operation: 'sweep_responses', now: 1}, reserve('swept', start, {lease: 1, retention: 60}), start + 3), [1, 'reserved']);
+    assert.ok(await leaseEnd('swept') >= start + 4);
+
+    // The holder's own reservation locks the row and changes nothing. The lease ends while the completion waits.
+    start = await databaseClock(db);
+    assert.equal(await waiter.run(reserve('late', start, {lease: 2})), 'reserved');
+    assert.deepEqual(await behind(reserve('late', start), complete('late'), await leaseEnd('late')), ['in_progress', 'not_reserved']);
+    assert.equal(await holder.run(reserve('late', start)), 'reserved');
+    assert.equal(await waiter.run(complete('late')), 'not_reserved');
+    assert.equal(await holder.run(complete('late')), 'stored');
+    assert.deepEqual(await waiter.run(reserve('late', start)), answer);
+
+    const loaded = async (key: string) => {
+      const entry = await typescript.run({operation: 'load', key});
+      assert.deepEqual(await elixir.run({operation: 'load', key}), entry, key);
+      return entry as {attempts: [number: number, digest: string, sentAt: number, outcome: string | null][]};
+    };
+    for (const [key, one, other] of [['"order-1"', holder, waiter], ['"order-2"', waiter, holder]] as const) {
+      const record = {operation: 'record', key, ...await post('parcel', key)} as const;
+      assert.equal(await one.run(record), 'recorded', key);
+      assert.equal(await other.run(record), 'already_recorded', key);
+      assert.equal(await other.run({...record, ...await post('changed', key)}), 'conflict', key);
+      const sent = async (signing: Library) => ({operation: 'sent', key, body: 'parcel', fields: await signing.run({operation: 'reissue', key}) as Fields} as const);
+      const message = await sent(one);
+      assert.equal(await one.run(message), 1, key);
+      assert.equal(await other.run(message), 2, key);
+      const attempts = (await loaded(key)).attempts;
+      // Both libraries give the same signed request the same digest.
+      assert.equal(attempts[0]?.[1], attempts[1]?.[1], key);
+      assert.equal(await one.run({operation: 'outcome', key, number: 1, outcome: 'unknown'}), 'classified', key);
+      assert.equal(await other.run({operation: 'outcome', key, number: 1, outcome: 'answered'}), 'already_classified', key);
+      const retry = await sent(other);
+      assert.equal(await other.run(retry), 3, key);
+      assert.equal(await other.run({operation: 'outcome', key, number: 3, outcome: 'answered'}), 'classified', key);
+      assert.deepEqual((await loaded(key)).attempts.map(([number, , sentAt, outcome]) => [number, sentAt, outcome]),
+        [[1, state.now, 'unknown'], [2, state.now, null], [3, state.now, 'answered']], key);
+      for (const library of [one, other]) {
+        assert.equal(await library.run(retry), 'already_answered', key);
+        assert.equal(await library.run({operation: 'reissue', key}), 'already_answered', key);
+      }
+    }
+
+    // A record that waits behind an uncommitted insert compares the committed digest.
+    for (const [key, body, expected] of [['"order-3"', 'parcel', 'already_recorded'], ['"order-4"', 'changed', 'conflict']] as const)
+      assert.deepEqual(await behind({operation: 'record', key, ...await post('parcel', key)}, {operation: 'record', key, ...await post(body, key)}), ['recorded', expected], key);
+    // Two sends at once: both are kept, with the numbers 1 and 2.
+    const concurrent = {operation: 'sent', key: '"order-3"', ...await post('parcel', '"order-3"')} as const;
+    assert.deepEqual(await behind(concurrent, concurrent), [1, 2]);
+    assert.deepEqual((await loaded('"order-3"')).attempts.map(([number]) => number), [1, 2]);
+    child.end();
+    assert.equal(await child.waitExit(5000), 0);
+  } catch (error) {bodyFailed = true; throw error;}
+  finally {
+    await handle?.release();
+    await cleanupReplay({...(peer ? {peer} : {}), control, claimant, db, table: Object.values(tables), bodyFailed});
   }
 });

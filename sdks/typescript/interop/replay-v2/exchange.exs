@@ -196,6 +196,194 @@ defmodule SignedExchange do
   defp fields(message), do: Enum.map(message.fields, &[&1.name, &1.value])
 end
 
+defmodule StoredExchange do
+  alias RequestSeal.{Custody.Context, Idempotency, Journal, Message, Policy}
+
+  @now 1_760_000_000
+  @target "https://api.example.test/orders"
+  @components ~s[("@method" "@target-uri" "content-digest" "idempotency-key")]
+  @outcomes %{"answered" => :answered, "refused" => :refused, "unknown" => :unknown}
+
+  def create(conn, {responses, journal}) do
+    for sql <- [
+          Idempotency.Postgres.ddl(responses),
+          Idempotency.Postgres.ddl_index(responses),
+          Journal.Postgres.ddl(journal),
+          Journal.Postgres.ddl_index(journal)
+        ],
+        do: Postgrex.query!(conn, sql, [])
+
+    "created"
+  end
+
+  def run(%{"operation" => "reserve"} = input, conn, {table, _}, {_, key}) do
+    record = facts(input, key)
+
+    case Idempotency.reserve(Idempotency.Postgres.store(conn, table: table), record, timeout: 8_000) do
+      {:reserved, reservation} ->
+        Process.put({:reservation, record.principal}, reservation)
+        "reserved"
+
+      {:stored, response} ->
+        %{
+          status: response.status,
+          headers: Enum.map(response.headers, &Tuple.to_list/1),
+          body: Base.encode16(response.body, case: :lower)
+        }
+
+      result ->
+        answer(result)
+    end
+  end
+
+  def run(%{"operation" => "complete"} = input, conn, {table, _}, _) do
+    response = %{
+      status: input["status"],
+      headers: Enum.map(input["headers"], &List.to_tuple/1),
+      body: Base.decode16!(input["body"], case: :lower)
+    }
+
+    Idempotency.Postgres.store(conn, table: table)
+    |> Idempotency.store(Process.get({:reservation, input["principal"]}), response,
+      timeout: 8_000,
+      allow_headers: ["content-type"]
+    )
+    |> answer()
+  end
+
+  def run(input, conn, {_, table}, signer) do
+    journal(input, Journal.Postgres.store(conn, table: table), signer)
+  end
+
+  defp journal(%{"operation" => "record"} = input, store, _),
+    do: answer(Journal.record(store, entry(input), timeout: 8_000))
+
+  defp journal(%{"operation" => "load", "key" => key}, store, _) do
+    entry = load(store, key)
+
+    %{
+      digest: Base.encode16(entry.digest, case: :lower),
+      method: entry.method,
+      target: entry.target,
+      fields: Enum.map(entry.fields, &Tuple.to_list/1),
+      body: entry.body,
+      end: entry.retain_until,
+      attempts:
+        Enum.map(entry.attempts, fn {number, digest, sent_at, outcome} ->
+          [number, Base.encode16(digest, case: :lower), sent_at, outcome || :null]
+        end)
+    }
+  end
+
+  defp journal(%{"operation" => "reissue", "key" => key}, store, {handle, _}) do
+    spec = %{label: "sig", algorithm: "ed25519", components: @components, expires_in: 60}
+    sign = &RequestSeal.sign(&1, spec, handle, clock: fn -> @now end)
+
+    case Journal.reissue(store, "shipping", key, %{sign: sign, timeout: 8_000}) do
+      {:ok, signed} -> Enum.map(signed.fields, &[&1.name, &1.value])
+      result -> answer(result)
+    end
+  end
+
+  defp journal(%{"operation" => "sent", "key" => key} = input, store, _),
+    do: answer(Journal.sent(store, load(store, key), message(input), now: @now, timeout: 8_000))
+
+  defp journal(%{"operation" => "outcome", "key" => key} = input, store, _) do
+    outcome = Map.fetch!(@outcomes, input["outcome"])
+    answer(Journal.outcome(store, load(store, key), input["number"], outcome, timeout: 8_000))
+  end
+
+  # Run one store transition inside a transaction that stays open until the next input line.
+  def hold(input, conn, tables, {_, key}) do
+    {:ok, _} =
+      Postgrex.transaction(
+        conn,
+        fn tx ->
+          context = %Context{owner: self(), deadline: System.monotonic_time(:millisecond) + 8_000}
+          result = held(input, tx, tables, key, context)
+          IO.binwrite(:stdio, ["RESULT=", :json.encode(answer(result)), "\n"])
+          IO.binread(:stdio, :line)
+        end,
+        timeout: 30_000
+      )
+
+    "committed"
+  end
+
+  defp held(%{"operation" => "sweep_responses", "now" => now}, tx, {table, _}, _, context),
+    do: Idempotency.Postgres.sweep({tx, table}, now, context)
+
+  defp held(%{"operation" => "reserve"} = input, tx, {table, _}, key, context) do
+    case Idempotency.Postgres.reserve({tx, table}, facts(input, key), context) do
+      {:reserved, _} -> :reserved
+      result -> result
+    end
+  end
+
+  defp held(%{"operation" => "record"} = input, tx, {_, table}, _, context),
+    do: Journal.Postgres.record({tx, table}, entry(input), context)
+
+  defp held(%{"operation" => "sent"} = input, tx, {_, table}, _, context) do
+    attempt = {:crypto.hash(:sha256, input["body"]), @now}
+    Journal.Postgres.sent({tx, table}, Journal.Entry.reference(entry(input)), attempt, context)
+  end
+
+  defp facts(input, key) do
+    message = message(input)
+
+    {:ok, policy} =
+      Policy.new(%{
+        algorithms: ["ed25519"],
+        components: @components,
+        key_resolver: fn _ -> {:ok, %{algorithm: "ed25519", key: key}} end,
+        freshness: %{clock: fn -> @now end, max_age: 120, skew: 0, require_expires: true},
+        content: %{kind: :content, algorithms: ["sha-256"], section: :headers},
+        replay: :not_required
+      })
+
+    {:ok, verification} = RequestSeal.verify(message, policy, label: "sig")
+
+    {:ok, record} =
+      Idempotency.facts(message, verification,
+        namespace: "orders",
+        principal: input["principal"],
+        now: input["now"],
+        lease: input["lease"],
+        retention: input["retention"]
+      )
+
+    record
+  end
+
+  defp entry(input) do
+    {:ok, entry} =
+      Journal.entry(message(input),
+        namespace: "shipping",
+        operation_key: input["key"],
+        retain_until: @now + 300,
+        now: @now
+      )
+
+    entry
+  end
+
+  defp load(store, key) do
+    {:ok, entry} = Journal.load(store, "shipping", key, timeout: 8_000)
+    entry
+  end
+
+  defp message(input) do
+    headers = Enum.map(input["fields"], &List.to_tuple/1)
+    {:ok, message} = Message.request("POST", @target, headers, input["body"])
+    message
+  end
+
+  defp answer({:error, %{reason: reason}}), do: Atom.to_string(reason)
+  defp answer({:error, reason}), do: Atom.to_string(reason)
+  defp answer({:ok, value}), do: value
+  defp answer(state), do: Atom.to_string(state)
+end
+
 # Hold the shared lock around one operation so that both peers start together.
 with_barrier = fn input, operation ->
   barrier = Map.get(input, "barrier")
@@ -209,6 +397,7 @@ with_barrier = fn input, operation ->
 end
 
 signers = SignedExchange.signers()
+state_tables = {table <> "_r", table <> "_j"}
 
 if owner == "elixir" do
   Postgrex.query!(conn, Postgres.ddl(table), [])
@@ -251,6 +440,15 @@ try do
             {:ok, count} -> count
             {:error, reason} -> Atom.to_string(reason)
           end
+
+        %{"operation" => "state_tables"} ->
+          StoredExchange.create(conn, state_tables)
+
+        %{"operation" => "state", "request" => input} ->
+          StoredExchange.run(input, conn, state_tables, signers["ed25519"])
+
+        %{"operation" => "hold", "request" => input} ->
+          StoredExchange.hold(input, conn, state_tables, signers["ed25519"])
       end
 
     IO.binwrite(:stdio, ["RESULT=", :json.encode(result), "\n"])

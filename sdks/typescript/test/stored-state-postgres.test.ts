@@ -195,7 +195,7 @@ test('the database clock starts the lease and refuses only ended retention', liv
 test('a reservation that waits behind a sweep starts its lease after the wait', live, async t => {
   const from = await verified(await ed25519(t));
   await database(async ({a, b, responses: table, responseStore}) => {
-    for (const [retention, expected, statements] of [[60, 'reserved', 2], [1, 'expired', 1]] as const) {
+    for (const [retention, expected, statements] of [[60, 'reserved', 2], [2, 'expired', 1]] as const) {
       await a.query(`DELETE FROM "${table}"`);
       const start = await databaseClock(a), facts = await record(from, {now: start, lease: 1, retention});
       await a.query(`INSERT INTO "${table}" VALUES ($1, $2, $3, $4, 1, 1)`, [facts.namespace, facts.principal, facts.key, facts.fingerprint].map(part => Buffer.from(part)));
