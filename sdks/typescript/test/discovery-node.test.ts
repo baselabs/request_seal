@@ -610,8 +610,8 @@ test(
       // Clock reads: client document request and response, then the nested
       // JWKS request and response. The shorter JWKS lifetime governs.
       assert.equal(reads.length, 4);
-      const [, received, keysRequested, keysReceived] = reads as [number, number, number, number];
-      assert.equal(set.fetchedAt, received);
+      const [, , keysRequested, keysReceived] = reads as [number, number, number, number];
+      assert.equal(set.fetchedAt, keysReceived);
       assert.equal(set.expiresAt, currentLifetime(10, keysRequested, keysReceived, keysSent));
       assert.equal(set.keys[kid]!.sourceType, "cimd");
       assert.equal(set.keys[kid]!.location, `https://localhost:${p.port}/keys`);

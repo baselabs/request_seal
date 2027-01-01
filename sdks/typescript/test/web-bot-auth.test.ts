@@ -80,26 +80,45 @@ test("signing lifetime accepts one second and one day and rejects outside those 
     assert.equal(calls, 2, "invalid lifetime never reaches signing custody");
   } finally { await h.release(); }
 });
-test("advancing clocks retain independent profile, key, and generic freshness samples", async () => {
+test("one clock reading decides freshness, the agent key and the inner verification", async () => {
   const m = await request();
   let reads = 0;
-  const verified = value(await Seal.WebBotAuth.verify(m, policy({
-    freshness: {clock: () => now + ++reads, maxAge: null, skew: 0},
-  })));
-  assert.equal(reads, 3);
-  const freshness = verified.signatures.agent!.freshness;
-  assert.notEqual(freshness, "not_evaluated");
-  if (freshness !== "not_evaluated") assert.equal(freshness.now, now + 3);
-  reads = 0;
-  rejection(await Seal.WebBotAuth.verify(m, policy({
-    freshness: {clock: () => now + 3597 + ++reads, maxAge: null, skew: 0},
-  })), "expired");
-  assert.equal(reads, 3, "generic sample reaches exclusive expiry after earlier samples accept");
-  reads = 0;
-  rejection(await Seal.WebBotAuth.verify(m, policy({
-    freshness: {clock: () => now + 7198 + ++reads, maxAge: null, skew: 7200},
-  })), "agent_unresolved", "unknown_key");
-  assert.equal(reads, 2, "key lookup uses its own sample at the snapshot expiration");
+  const at = (reading: () => Seal.ClockReading, skew = 0) => {
+    reads = 0;
+    return policy({freshness: {clock: () => { reads++; return reading(); }, maxAge: null, skew}});
+  };
+  const facts = async (p: ReturnType<typeof policy>) => {
+    const { freshness } = value(await Seal.WebBotAuth.verify(m, p)).signatures.agent!;
+    assert.ok(freshness !== "not_evaluated");
+    assert.equal(reads, 1);
+    return freshness;
+  };
+  // A clock that advances on every read shows which reading each step used.
+  assert.equal((await facts(at(() => now + reads))).now, now + 1);
+  assert.equal((await facts(at(() => now + 3598 + reads))).now, now + 3599);
+  rejection(await Seal.WebBotAuth.verify(m, at(() => now + 3599 + reads)), "expired");
+  assert.equal(reads, 1);
+  // The set from `trust` ends at now + 7200; only the skew keeps the signature fresh that long.
+  assert.equal((await facts(at(() => now + 7198 + reads, 7200))).now, now + 7199);
+  rejection(await Seal.WebBotAuth.verify(m, at(() => now + 7199 + reads, 7200)), "agent_unresolved", "unknown_key");
+  assert.equal(reads, 1);
+});
+test("a clock interval binds the signature and the agent key at its upper bound", async () => {
+  const m = await request();
+  const verified = (clock: () => unknown, skew = 0) =>
+    Seal.WebBotAuth.verify(m, policy({freshness: {clock, maxAge: null, skew}}));
+  const { freshness } = value(await verified(() => [now - 5, now + 1])).signatures.agent!;
+  assert.deepEqual({...(freshness as Seal.FreshnessFacts)}, {created: now, expires: now + 3600, maxAge: null, skew: 0, now: now + 1, checked: true});
+  // `created` is accepted once the upper bound reaches it, and refused one second earlier.
+  value(await verified(() => [now - 1, now]));
+  rejection(await verified(() => [now - 2, now - 1]), "created_in_future");
+  value(await verified(() => [now, now + 3599]));
+  rejection(await verified(() => [now, now + 3600]), "expired");
+  // The key set ends at now + 7200.
+  value(await verified(() => [now + 7100, now + 7199], 7200));
+  rejection(await verified(() => [now + 7100, now + 7200], 7200), "agent_unresolved", "unknown_key");
+  for (const clock of [() => [now + 1, now], () => [now], () => { throw new Error("no time"); }])
+    rejection(await verified(clock), "invalid_clock");
 });
 test("nested coverage includes an ignored unverified inner label without attributing it", async () => {
   const m = await signedMember('agent="https://signature-agent.test"', [
@@ -122,26 +141,38 @@ test("directory host normalization rejects noncanonical IPv6 and IPv4 before tru
   assert.equal(calls, 1);
 });
 test("per-signature deadline returns retryable custody failure after successful resolution", async () => {
-  const context = value(Seal.withDeadline({timeoutMs: 500}));
-  let clocks = 0, trusts = 0;
-  const r = await Seal.WebBotAuth.verify(await request(), policy({
+  let trusts = 0, finishes = 0;
+  const state = value(await Seal.DigestState.create("content", ["sha-256"], {
+    create: () => ({
+      update: () => {},
+      // The body check starts after the agent key resolved, and never settles.
+      finish: () => { finishes++; return new Promise<Uint8Array>(() => {}); },
+    }),
+  }));
+  const r = await Seal.WebBotAuth.verify(await request("content"), policy({
     agents: (a: Seal.AgentRequest) => { trusts++; return trust(a); },
-    freshness: {clock: () => {
-      if (++clocks === 3) {
-        // Expire the real absolute deadline inside the generic freshness check.
-        while (Seal.remainingMs(context) > 0) { /* bounded by the Context */ }
-      }
-      return now;
-    }, maxAge: null, skew: 0},
-  }), {context});
+    content: {kind: "content", algorithms: ["sha-256"], section: "headers"},
+  }), {timeoutMs: 1000, digestState: state});
   assert.equal(trusts, 1);
-  assert.equal(clocks, 3);
+  assert.equal(finishes, 1);
   assert.equal(r.ok, false);
   if (!r.ok) {
     assert.equal(r.error.kind, "custody");
     assert.equal(r.error.reason, "deadline_exceeded");
     assert.equal(r.error.retryable, true);
   }
+});
+test("a deadline that passes inside the clock stops before the agent is asked", async () => {
+  const context = value(Seal.withDeadline({timeoutMs: 500}));
+  let trusts = 0;
+  rejection(await Seal.WebBotAuth.verify(await request(), policy({
+    agents: (a: Seal.AgentRequest) => { trusts++; return trust(a); },
+    freshness: {clock: () => {
+      while (Seal.remainingMs(context) > 0) { /* bounded by the Context */ }
+      return now;
+    }, maxAge: null, skew: 0},
+  }), {context}), "agent_unresolved", "timeout");
+  assert.equal(trusts, 0);
 });
 test("held-key fallback runs for eligible resolution failures and never bypasses binding or revocation", async () => {
   const m = await request(), h = await custody();

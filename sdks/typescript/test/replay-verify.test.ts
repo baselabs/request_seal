@@ -29,7 +29,12 @@ async function setup() {
     assert.equal(api.isContext(c), true);
     return api.ok(new TextEncoder().encode(facts.identifier));
   };
-  const attrs = {algorithms: ['ed25519'], components: '("@method")', keyResolver: async () => {events.push('key'); return api.ok({algorithm: 'ed25519', key: async (algorithm: api.SigningAlgorithm, base: Uint8Array, signature: Uint8Array) => {events.push('crypto'); return api.Crypto.verify(algorithm, key, signature, base);}});}, freshness: {clock: () => {events.push('freshness'); return 100;}, maxAge: 60, skew: 2, requireExpires: false}, content: 'not_required', replay: {identifier: 'nonce', namespace: new Uint8Array([1]), commitment, store, timeoutMs: 5000}};
+  // The handle records the real check, so the order of events includes it.
+  const counted = value(api.createKeyHandle('ed25519', {
+    sign: h.sign.bind(h), publicKey: h.publicKey.bind(h), identity: h.identity.bind(h), unwrap: h.unwrap.bind(h), release: async () => api.ok(true as const),
+    verify: async (algorithm, signature, base) => {events.push('crypto'); return api.Crypto.verify(algorithm, key, signature, base);},
+  }));
+  const attrs = {algorithms: ['ed25519'], components: '("@method")', keyResolver: async () => {events.push('key'); return api.ok({algorithm: 'ed25519', key: counted});}, freshness: {clock: () => {events.push('freshness'); return 100;}, maxAge: 60, skew: 2, requireExpires: false}, content: 'not_required', replay: {identifier: 'nonce', namespace: new Uint8Array([1]), commitment, store, timeoutMs: 5000}};
   const policy = (extra: Record<string, unknown> = {}) => value(api.Policy.create({...attrs, ...extra}));
   return {h, m, signed, signer, events, memory, store, commitment, attrs, policy};
 }

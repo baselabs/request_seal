@@ -172,7 +172,7 @@ test("helpers: preflight shares coverage and freshness checks before resolution"
   rejection(await p.preflight(c.input,'("@query")',"allow","not_evaluated"),"missing_required_component","policy");
   rejection(await p.preflight(c.input,"()","reject","not_evaluated"),"unexpected_component","policy");
   const fresh={clock:()=>1618884473,maxAge:60,skew:0,requireExpires:false};
-  assert.deepEqual(value(await p.preflight(c.input,"()","allow",fresh)),{now:1618884473,created:1618884473,expires:null,maxAge:60,skew:0});
+  assert.deepEqual(value(await p.preflight(c.input,"()","allow",fresh)),{now:1618884473,created:1618884473,expires:null,maxAge:60,skew:0,checked:true});
   rejection(await p.preflight(c.input,"()","allow",{...fresh,clock:()=>{throw new Error("CANARY");}}),"invalid_clock","freshness");
   rejection(await p.preflight(c.input,"()","allow",{...fresh,unknown:true}),"invalid_policy","input");
   rejection(await p.preflight(c.input,"()","allow",{clock:()=>0,maxAge:null,requireExpires:false}),"invalid_policy","input");

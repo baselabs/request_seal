@@ -12,6 +12,7 @@ import {
   err,
   decodeBase64,
   createMemoryStore,
+  createKeyHandle,
   type KeyHandle,
   type SigningAlgorithm,
   type Context,
@@ -203,14 +204,23 @@ export async function manifestPolicy(
   if (!p || typeof p !== "object")
     return err(coreError("invalid_policy", "input"));
   const resolver = p.keyResolver;
-  if (resolver?.behavior === "raise")
+  if (resolver?.behavior === "raise") {
+    const fault = async (): Promise<never> => {
+      throw new Error("Verifier fault");
+    };
+    const faulty = createKeyHandle("ed25519", {
+      sign: fault,
+      verify: fault,
+      publicKey: fault,
+      identity: fault,
+      unwrap: fault,
+      release: async () => ok(true as const),
+    });
+    if (!faulty.ok) return faulty;
+    handles.push(faulty.value);
     p.keyResolver = async () =>
-      ok({
-        algorithm: "ed25519",
-        key: () => {
-          throw new Error("Verifier fault");
-        },
-      });
+      ok({ algorithm: "ed25519", key: faulty.value });
+  }
   else {
     const imported = await key(m, r, resolver?.key, false);
     if (!imported.ok) return imported;

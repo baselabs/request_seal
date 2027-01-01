@@ -112,7 +112,7 @@ test('cancellation stops the real multi-key import loop', async () => {
   const doc = {keys:Array.from({length:128},(_,i)=>({...jwk, get kid(){
     reads++; if(reads === 1) setTimeout(()=>caller.abort(),0); return `key-${i}`;
   }}))};
-  const r = await run(c,async()=>ok(await bodyKeys(doc,s,100,s.location,c)));
+  const r = await run(c,async()=>ok(await bodyKeys(doc,s,[100,100],s.location,c)));
   reason(r,'deadline_exceeded'); const stopped = reads;
   await new Promise(done=>setTimeout(done,100));
   assert.equal(reads,stopped,'key imports continued after cancellation returned');

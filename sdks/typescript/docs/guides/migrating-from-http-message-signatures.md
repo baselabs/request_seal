@@ -15,18 +15,28 @@ Where a statement rests on a standard instead, it cites [RFC 9421](https://www.r
 
 Both libraries produce RFC 9421 signature headers, and they agree on the bytes. Given the same message, the same covered components, the same parameters, and an Ed25519 key, they produce identical `Signature-Input` and `Signature` header values (claim 1). RequestSeal verifies signatures that `http-message-signatures` made (claim 2), and `http-message-signatures` verifies signatures that RequestSeal made (claim 3). You can move senders and receivers independently, in either order.
 
-The program below verifies the example signature printed in the package's own README with RequestSeal. The secret is only 12 bytes, which is shorter than RequestSeal's 32-byte minimum for an HMAC key handle (claim 13), so the program verifies through a callback. Inside the signature's lifetime it verifies, and after `expires` it is refused.
+The program below verifies the example signature printed in the package's own README with RequestSeal. The secret is only 12 bytes, which is shorter than RequestSeal's 32-byte minimum for an HMAC key handle (claim 13), so the program keeps the secret in a small custodian of its own and wraps it with `createKeyHandle`. Inside the signature's lifetime it verifies, and after `expires` it is refused.
 
 ```ts
 import assert from "node:assert/strict";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { Message, Policy, ok, verify, type KeyResolver, type Result } from "@request-seal/core";
+import { KeyIdentity, Message, Policy, createKeyHandle, ok, verify, type KeyResolver, type Result } from "@request-seal/core";
 
 const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
 
 // Headers copied from the library's own README example output. The secret is 12 bytes, shorter than RequestSeal's
-// 32-byte HMAC key minimum, so verify through a callback instead of importing the secret into a handle.
+// 32-byte HMAC key minimum, so the program checks it in a custodian of its own.
 const secret = "sharedsecret";
+// Only verify runs for this handle, so the other operations refuse.
+const unsupported = async (): Promise<never> => { throw new Error("This key only verifies"); };
+const shared = must(createKeyHandle("hmac-sha256", {
+  verify: async (_algorithm, signature, base) => {
+    const expected = createHmac("sha256", secret).update(base as Uint8Array).digest(), actual = signature as Uint8Array;
+    return ok(actual.length === expected.length && timingSafeEqual(expected, actual));
+  },
+  sign: unsupported, publicKey: unsupported, unwrap: unsupported,
+  identity: async () => KeyIdentity.unknown(), release: async () => ok(true as const),
+}, ["verify"]));
 const message = must(await Message.request("POST", "https://example.com", [
   ["content-type", "application/json"],
   ["signature", "sig=:RkplfaUzQ4xIkSVP9hT+Y55yAYX9VwSeHmjS5X7d0fE=:"],
@@ -34,8 +44,7 @@ const message = must(await Message.request("POST", "https://example.com", [
 ], '{"hello": "world"}\n'));
 
 const keyResolver: KeyResolver = ({ keyid }) => ok(keyid === "my-key-id" ? {
-  algorithm: "hmac-sha256",
-  key: async (_algorithm, base, signature) => ok(timingSafeEqual(createHmac("sha256", secret).update(base).digest(), Buffer.from(signature))),
+  algorithm: "hmac-sha256", key: shared,
 } : null);
 const policy = (clock: () => number) => must(Policy.create({
   algorithms: ["hmac-sha256"], components: "()", keyResolver,
@@ -48,6 +57,7 @@ must(await verify(message, policy(() => 1_700_669_100), { label: "sig" }));
 // After `expires` RequestSeal refuses it.
 const late = await verify(message, policy(() => 1_700_669_400), { label: "sig" });
 assert.ok(!late.ok && late.error.kind === "core" && late.error.reason === "expired");
+must(await shared.release());
 ```
 
 ## What differs, and why it matters
@@ -65,7 +75,7 @@ The older package is a signing and verification toolkit that leaves most securit
 | Declared algorithm is not checked | A key without an `algs` list uses its configured verifier without checking the declared `alg`: the tested HMAC signature declares `ed25519` and verifies. | The policy lists the allowed algorithms (`algorithm_not_permitted`), and the resolver's algorithm must match the signature's (`algorithm_mismatch`). | claim 8 |
 | Coverage and freshness | Accepts a signature with no `created` or `expires` under `maxAge`, and one that covers no components, unless you set `requiredFields`. | The policy states the required components and refuses missing coverage (`missing_required_component`) and missing times (`missing_created`). | claim 9 |
 | Generated parameters | Defaults to `keyid`, `alg`, `created`, and `expires` five minutes after creation. No nonce. | `expiresIn` is required, a random `nonce` is on by default, and `alg` is on. | claim 4 |
-| HMAC secrets | The 12-byte published example signs. | A key handle refuses that short secret; an application verification callback can verify it. | claim 13 |
+| HMAC secrets | The 12-byte published example signs. | `Custody.local` refuses that short secret; a handle over the application's own custodian can verify it. | claim 13 |
 | Algorithms | `ed25519`, `ecdsa-p256-sha256`, `ecdsa-p384-sha384`, `rsa-pss-sha512`, `rsa-v1_5-sha256`, `hmac-sha256`, and `rsa-v1_5-sha1`. | `ed25519`, `ecdsa-p256-sha256`, `ecdsa-p384-sha384`, `rsa-pss-sha512`, `rsa-v1_5-sha256`, `hmac-sha256`. No SHA-1. | claim 12 |
 
 The package's README describes its own examples as "minimal" signatures: they prove the sender holds the key and give no integrity over the message, and callers add the fields and checks they need. RequestSeal's policy is where those choices become code.

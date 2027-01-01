@@ -9,9 +9,11 @@ import { readFileSync } from "node:fs";
 import {
   Crypto,
   Custody,
+  KeyIdentity,
   Message,
   Policy,
   PublicKey,
+  createKeyHandle,
   createMemoryStore,
   ok,
   sign,
@@ -301,7 +303,7 @@ test("claim 12: algorithm support differs: the library also signs rsa-v1_5-sha1 
   assert.ok(!result.ok && result.error.kind === "core" && result.error.reason === "missing_signature_input");
 });
 
-test("claim 13: the published short HMAC secret signs; RequestSeal handles refuse it, and a verifier callback verifies it", async () => {
+test("claim 13: the published short HMAC secret signs; a local RequestSeal handle refuses it, and a custodian the application writes verifies it", async () => {
   assert.equal(new TextEncoder().encode("sharedsecret").length, 12);
   for (const size of [31, 32]) {
     const result = await Custody.local("hmac-sha256", {hmac: new Uint8Array(randomBytes(size))});
@@ -311,21 +313,26 @@ test("claim 13: the published short HMAC secret signs; RequestSeal handles refus
   }
   const refused = await Custody.local("hmac-sha256", { hmac: new TextEncoder().encode("sharedsecret") });
   assert.ok(!refused.ok && refused.error.kind === "custody" && refused.error.reason === "invalid_key");
-  // The same inputs as the library README example reproduce its published headers, which the guide verifies with a callback.
+  // The same inputs as the library README example reproduce its published headers, which the guide verifies through its own custodian.
   const signed = await signMessage(
     { key: createSigner("sharedsecret", "hmac-sha256", "my-key-id"), name: "sig", fields: [], paramValues: { created: new Date(1_700_669_009_000), expires: new Date(1_700_669_309_000) } },
     { method: "POST", url: "https://example.com", headers: { "content-type": "application/json" } });
   assert.equal(signed.headers.Signature, "sig=:RkplfaUzQ4xIkSVP9hT+Y55yAYX9VwSeHmjS5X7d0fE=:");
   assert.equal(signed.headers["Signature-Input"], 'sig=();keyid="my-key-id";alg="hmac-sha256";created=1700669009;expires=1700669309');
-  const shortSecret = "sharedsecret";
+  // Only verify runs for this handle, so the other operations refuse.
+  const unsupported = async (): Promise<never> => { throw new Error("This key only verifies"); };
+  const shared = must(createKeyHandle("hmac-sha256", {
+    verify: async (_algorithm, signature, base) => {
+      const expected = createHmac("sha256", "sharedsecret").update(base as Uint8Array).digest(), actual = signature as Uint8Array;
+      return ok(actual.length === expected.length && timingSafeEqual(expected, actual));
+    },
+    sign: unsupported, publicKey: unsupported, unwrap: unsupported,
+    identity: async () => KeyIdentity.unknown(), release: async () => ok(true as const),
+  }, ["verify"]));
   const shortPolicy = (at: number) => must(Policy.create({
     algorithms: ["hmac-sha256"], components: "()",
     keyResolver: ({ keyid }: {keyid: string | null}) => ok(keyid === "my-key-id" ? {
-      algorithm: "hmac-sha256",
-      key: async (_algorithm: unknown, base: Uint8Array, signature: Uint8Array) => {
-        const expected = createHmac("sha256", shortSecret).update(base).digest();
-        return ok(signature.length === expected.length && timingSafeEqual(expected, signature));
-      },
+      algorithm: "hmac-sha256", key: shared,
     } : null),
     freshness: {clock: () => at, maxAge: 600, skew: 0, requireExpires: true}, content: "not_required", replay: "not_required",
   }));
@@ -336,4 +343,5 @@ test("claim 13: the published short HMAC secret signs; RequestSeal handles refus
   const wrong = must(Message.create({...message, fields: message.fields.map(f => f.name.toLowerCase() === "signature" ? {...f, value: new TextEncoder().encode(`sig=:${Buffer.alloc(32, 1).toString("base64")}:`)} : f)}));
   const invalid = await verify(wrong, shortPolicy(1_700_669_100), {label: "sig"});
   assert.ok(!invalid.ok && invalid.error.reason === "invalid_signature");
+  must(await shared.release());
 });

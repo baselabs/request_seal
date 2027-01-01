@@ -141,9 +141,9 @@ test('a key scope follows the verified key through every kind of custody', async
     assert.deepEqual(await claimed(mac, {algorithm: 'hmac-sha256', key: unnamed, identity}), macKey);
 
     s.claims.length = 0;
-    const verifier: api.Verifier = (algorithm, base, signature) => api.Crypto.verify(algorithm, s.key, signature, base);
     refused(await s.run(mac, {algorithm: 'hmac-sha256', key: unnamed}, {scope: 'key'}), 'ambiguous_replay_scope', 'replay');
-    refused(await s.run(request, {key: verifier}, {scope: 'key'}), 'ambiguous_replay_scope', 'replay');
+    const verifier = (algorithm: api.SigningAlgorithm, base: Uint8Array, signature: Uint8Array) => api.Crypto.verify(algorithm, s.key, signature, base);
+    refused(await s.run(request, {key: verifier}, {scope: 'key'}), 'key_resolver_failed', 'key');
     // The real handle verifies; only its exported facts disagree with the key that signed.
     const port = (change: Partial<api.Custodian>) => value(api.createKeyHandle('ed25519', {
       sign: s.handle.sign.bind(s.handle), verify: s.handle.verify.bind(s.handle), publicKey: s.handle.publicKey.bind(s.handle),

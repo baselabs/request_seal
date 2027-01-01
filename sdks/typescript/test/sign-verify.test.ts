@@ -399,7 +399,7 @@ test("freshness rejects missing timestamps and excessive age", async () => {
     await h.release();
   }
 });
-test("resolver and verifier faults return bounded errors without callback diagnostics", async () => {
+test("resolver and custodian faults return bounded errors without callback diagnostics", async () => {
   assert.equal(typeof A.sign, "function");
   const h = await handle("ed25519");
   try {
@@ -413,6 +413,13 @@ test("resolver and verifier faults return bounded errors without callback diagno
           signing(h),
         ),
       );
+    const faulty = value(api.createKeyHandle("ed25519", {
+      sign: h.sign.bind(h), publicKey: h.publicKey.bind(h), identity: h.identity.bind(h),
+      unwrap: h.unwrap.bind(h), release: async () => ok(true as const),
+      verify: async () => {
+        throw new Error("DIAGNOSTIC-CANARY");
+      },
+    }));
     for (const [resolver, reason] of [
       [
         async () => {
@@ -425,9 +432,7 @@ test("resolver and verifier faults return bounded errors without callback diagno
         async () =>
           ok({
             algorithm: "ed25519",
-            key: () => {
-              throw new Error("DIAGNOSTIC-CANARY");
-            },
+            key: faulty,
           }),
         "verifier_failed",
       ],

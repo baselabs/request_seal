@@ -68,7 +68,7 @@ test("discovery field boundaries trim SP and HTAB without deleting obs-text whit
     assert.throws(() => mediaType(fs, "jwks_uri"), (e: unknown) => !!e && typeof e === "object" && "reason" in e && e.reason === "unexpected_media_type");
   }
   const fs = fields([["cache-control", "\xa0max-age=300\xa0"]]);
-  assert.equal(expiry(fs, source, epoch), epoch + 7);
+  assert.equal(expiry(fs, source, [epoch, epoch]), epoch + 7);
   await assert.rejects(() => decodeBody(bytes(jwks()), "\xa0identity\xa0", 65536));
   assert.doesNotThrow(() => mediaType(fields([["content-type", " \tapplication/json\t ;charset=utf-8"]]), "jwks_uri"));
   assert.deepEqual(await decodeBody(bytes(jwks()), " \tidentity\t ", 65536), bytes(jwks()));

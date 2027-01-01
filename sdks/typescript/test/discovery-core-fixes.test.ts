@@ -35,9 +35,9 @@ test('parsing is internal and unsigned directory resolutions retain proof status
 test('a late body cannot begin key import or parsing after cancellation',async()=>{
   const s=source(); const controller=new AbortController(), c=value(withDeadline({signal:controller.signal}));controller.abort();
   // The actual delayed body contains a bad second key: cancellation must win first.
-  const r=await fromResource(s,bytes(jwks()),bytes(jwks()),100,fields(headers),s.location,undefined,false,c);
+  const r=await fromResource(s,bytes(jwks()),bytes(jwks()),[100,100],fields(headers),s.location,undefined,false,c);
   reason(r,'deadline_exceeded');
-  await assert.rejects(()=>bodyKeys(bodyDocument(bytes('{"keys":[{},{}]}'),s),s,100,s.location,c),e => !!e && typeof e==='object' && 'reason' in e && e.reason==='deadline_exceeded');
+  await assert.rejects(()=>bodyKeys(bodyDocument(bytes('{"keys":[{},{}]}'),s),s,[100,100],s.location,c),e => !!e && typeof e==='object' && 'reason' in e && e.reason==='deadline_exceeded');
 });
 
 for (const discarded of ['no-store', 'expiry', 'invalidate'] as const) test(`cache rollback history survives ${discarded}`, async () => {

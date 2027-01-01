@@ -19,6 +19,13 @@ function reason(r: any, name: string, layer?: string) {
   assert.equal(r.error.reason, name);
   if (layer) { assert.equal(r.error.kind, "core"); assert.equal(r.error.layer, layer); assert.equal(r.error.retryable, false); }
 }
+/** A handle over the test key's own custody whose verify operation is replaced. */
+function custodian(h: api.KeyHandle, verify: (algorithm: unknown, signature: unknown, data: unknown, context: api.Context) => any): api.KeyHandle {
+  return value(api.createKeyHandle("ed25519", {
+    sign: h.sign.bind(h), verify, publicKey: h.publicKey.bind(h), identity: h.identity.bind(h),
+    unwrap: h.unwrap.bind(h), release: async () => ok(true as const),
+  }));
+}
 async function setup() {
   const h = value(await api.Custody.local("ed25519", readFileSync("test/fixtures/upstream/crypto/ed25519_private.pem", "utf8")));
   const pub = value(await api.PublicKey.import(readFileSync("test/fixtures/upstream/crypto/ed25519_public.pem", "utf8"), "pem"));
@@ -97,7 +104,7 @@ test("resolver accepts algorithm, key and a matching public identity and rejects
   try {
     const verifier = (a: api.SigningAlgorithm, b: Uint8Array, s: Uint8Array) => api.Crypto.verify(a, x.pub, s, b);
     const identity = value(api.KeyIdentity.fromPublic(x.pub));
-    for (const key of [x.pub, x.h, verifier]) {
+    for (const key of [x.pub, x.h, custodian(x.h, (a, s, b) => api.Crypto.verify(a, x.pub, s, b))]) {
       const binding = {algorithm: "ed25519", key};
       value(await api.verify(x.signed, x.policy({keyResolver: () => ok(binding)}), {label: "s"}));
       if (key === x.pub) value(await api.verify(x.signed, x.policy({keyResolver: () => ok({...binding, identity})}), {label: "s"}));
@@ -113,13 +120,13 @@ test("resolver accepts no alternate verification member in place of key", async 
     reason(await api.verify(x.signed, x.policy({keyResolver: () => ok({algorithm: "ed25519", verify: verifier})}), {label: "s"}), "key_resolver_failed", "key");
   } finally {await x.h.release();}
 });
-test("verifier validates exact result discriminants and negative shapes", async () => {
+test("a custodian's verify result needs an exact discriminant, a boolean value and a library error", async () => {
   const x = await setup();
   try {
-    for (const [result, expected] of [[true, "verifier_failed"], [{}, "verifier_failed"], [{ok: 1, value: true}, "verifier_failed"], [{ok: false}, "verifier_failed"], [{ok: undefined, error: "no"}, "verifier_failed"], [{ok: true, value: true, extra: 1}, "verifier_failed"], [{ok: false, error: "no", value: true}, "verifier_failed"], [{ok: true, value: false}, "invalid_signature"], [{ok: false, error: null}, "invalid_signature"], [{ok: false, error: coreError("replayed", "replay")}, "invalid_signature"]] as const) {
-      reason(await api.verify(x.signed, x.policy({keyResolver: () => ok({algorithm: "ed25519", key: () => result})}), {label: "s"}), expected, "crypto");
+    for (const [result, expected] of [[true, "verifier_failed"], [{}, "verifier_failed"], [{ok: 1, value: true}, "verifier_failed"], [{ok: false}, "verifier_failed"], [{ok: undefined, error: "no"}, "verifier_failed"], [{ok: true}, "verifier_failed"], [{ok: true, value: 1}, "verifier_failed"], [{ok: false, error: "no", value: true}, "verifier_failed"], [{ok: false, error: null}, "verifier_failed"], [{ok: false, error: coreError("replayed", "replay")}, "verifier_failed"], [{ok: false, error: custodyError("custodian_failure")}, "verifier_failed"], [{ok: false, error: cryptoError("invalid_signature")}, "invalid_signature"], [{ok: true, value: false}, "invalid_signature"]] as const) {
+      reason(await api.verify(x.signed, x.policy({keyResolver: () => ok({algorithm: "ed25519", key: custodian(x.h, async () => result)})}), {label: "s"}), expected, "crypto");
     }
-    value(await api.verify(x.signed, x.policy({keyResolver: () => ok({algorithm: "ed25519", key: (a: any, b: any, s: any) => api.Crypto.verify(a, x.pub, s, b)})}), {label: "s"}));
+    value(await api.verify(x.signed, x.policy({keyResolver: () => ok({algorithm: "ed25519", key: custodian(x.h, (a, s, b) => api.Crypto.verify(a, x.pub, s, b))})}), {label: "s"}));
   } finally {await x.h.release();}
 });
 test("reserved options precede unknown option rejection and are read once", async () => {
@@ -236,7 +243,7 @@ test("already-aborted signals keep the clock resolver crypto and signer mappings
       const r = await api.verify(x.signed, x.policy({freshness}), {label: "s", context: context()}); reason(r, "deadline_exceeded"); assert.equal(!r.ok && r.error.kind, "custody");
     }
     const live = new AbortController();
-    reason(await api.verify(x.signed, x.policy({keyResolver: () => ok({algorithm: "ed25519", key: async (a: any, b: any, sig: any) => {live.abort(); return api.Crypto.verify(a, x.pub, sig, b);}})}), {label: "s", context: value(api.withDeadline({signal: live.signal}))}), "deadline_exceeded");
+    reason(await api.verify(x.signed, x.policy({keyResolver: () => ok({algorithm: "ed25519", key: custodian(x.h, async (a, sig, b) => {live.abort(); return api.Crypto.verify(a, x.pub, sig, b);})})}), {label: "s", context: value(api.withDeadline({signal: live.signal}))}), "deadline_exceeded");
   } finally {await x.h.release();}
 });
 test("every reference JWS selection is accepted; RS256 signs and verifies through the registry", async () => {
@@ -320,11 +327,11 @@ for (const required of [false, true]) test(required
       const margin = [0.002, 0.005, 0.01, 0.02, 0.05][i % 5]!;
       const p = x.policy({
         content: required ? {kind: "content", algorithms: ["sha-256"], section: "headers"} : "not_required",
-        keyResolver: () => ok({algorithm: "ed25519", key: async (a: any, b: any, sig: any, ctx: api.Context) => {
+        keyResolver: () => ok({algorithm: "ed25519", key: custodian(x.h, async (a, sig, b, ctx) => {
           const r = await api.Crypto.verify(a, x.pub, sig, b);
           while (ctx.deadline - performance.now() > margin) {}
           return r;
-        }}),
+        })}),
       });
       const before = finishes;
       const r = await api.verify(signed, p, {label: "s", ...(required ? {digestState: state} : {}), context: value(api.withDeadline({timeoutMs: 15}))});
