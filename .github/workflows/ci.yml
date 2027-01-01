@@ -572,7 +572,7 @@ jobs:
         env:
           REQUEST_SEAL_REPO: ${{ github.workspace }}
         run: |
-          git cat-file -e '511fed142044ccea28bdcbb317c091cb2c8a515d^{commit}'
+          git cat-file -e '77ba2b1f9affd7d58eeb95856279fc0396afc2c3^{commit}'
           node --experimental-strip-types --no-warnings --test --test-reporter=spec test/extract-elixir-reasons.ts
       - run: npm ci --prefix interop --ignore-scripts
       - run: npm audit --prefix interop --audit-level=high

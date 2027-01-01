@@ -9,7 +9,7 @@ test('both parity regeneration paths produce identical bytes and are idempotent'
   const root = await mkdtemp(join(tmpdir(), 'rs-parity-'));
   try {
     for (const dir of ['scripts', 'src/errors', 'test/fixtures']) await mkdir(join(root, dir), {recursive: true});
-    const files = ['scripts/generate-parity.ts', 'scripts/render-parity.ts', 'src/errors/parity.ts', 'test/fixtures/elixir-reasons-511fed1.json'];
+    const files = ['scripts/generate-parity.ts', 'scripts/render-parity.ts', 'src/errors/parity.ts', 'test/fixtures/elixir-reasons-77ba2b1.json'];
     for (const file of files) await copyFile(file, join(root, file));
     // Copy any shared script dependencies along with the two entry points.
     const {readdir} = await import('node:fs/promises');
@@ -19,11 +19,11 @@ test('both parity regeneration paths produce identical bytes and are idempotent'
     const generated = join(root, 'src/errors/parity.ts');
     run('scripts/generate-parity.ts');
     const first = await readFile(generated, 'utf8');
-    run('scripts/render-parity.ts', ['--update-table', 'test/fixtures/elixir-reasons-511fed1.json']);
+    run('scripts/render-parity.ts', ['--update-table', 'test/fixtures/elixir-reasons-77ba2b1.json']);
     assert.equal(await readFile(generated, 'utf8'), first);
     run('scripts/generate-parity.ts');
     assert.equal(await readFile(generated, 'utf8'), first);
-    run('scripts/render-parity.ts', ['--update-table', 'test/fixtures/elixir-reasons-511fed1.json']);
+    run('scripts/render-parity.ts', ['--update-table', 'test/fixtures/elixir-reasons-77ba2b1.json']);
     assert.equal(await readFile(generated, 'utf8'), first);
   } finally {await rm(root, {recursive: true, force: true});}
 });

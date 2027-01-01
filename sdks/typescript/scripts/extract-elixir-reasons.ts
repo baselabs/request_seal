@@ -9,7 +9,8 @@ type Site = {rule_id: string; path: string; line: number; expression: string; vi
 type Definition = {id: number; public: boolean; name: string; params: Ast[]; body: Ast; guard?: Ast | undefined; owner: Module};
 type Module = {name: string; path: string; aliases: Map<string, string>; imports: string[]; definitions: Definition[]; defaults: Map<string, Ast[]>};
 type Env = Map<string, string[]>;
-const kinds = ['core', 'message', 'structured_fields', 'signature_base', 'digest', 'crypto', 'custody', 'discovery', 'jose', 'replay', 'adapter'];
+const kinds = ['core', 'message', 'structured_fields', 'signature_base', 'digest', 'crypto', 'custody', 'discovery', 'jose', 'replay', 'adapter', 'fingerprint', 'idempotency', 'journal', 'verification_record'];
+const tupleKinds = ['fingerprint', 'verification_record'];
 const unique = (values: string[]) => [...new Set(values)].sort();
 const atoms = (text: string) => [...text.matchAll(/:([a-z][a-z0-9_]*)/g)].map(m => m[1]!);
 const obj = (value: Ast | undefined): Node => value && !Array.isArray(value) && typeof value === 'object' ? value : {};
@@ -89,19 +90,19 @@ export function extractCallSites(sources: Record<string, string>): {entries: Ent
     if (Array.isArray(value)) return unique(value.flatMap(v => values(v, env, owner, depth + 1)));
     if (n.call === '__block__') return values(n.args?.at(-1), env, owner, depth + 1);
     if (n.call) return unique(targets(n.call, n.receiver, owner).flatMap(d => {
-      const scope = bind(d, n.args ?? [], env, owner); if (!scope) return [];
+      const scope = bind(d, n.args ?? [], env, owner, depth + 1); if (!scope) return [];
       if (d.guard) { const g = obj(d.guard); if (g.call === 'in' && obj(g.args?.[0]).var) scope.set(obj(g.args![0]).var!, values(g.args?.[1], scope, d.owner, depth + 1)); }
       return values(keyword(d.body, 'do'), scope, d.owner, depth + 1);
     }));
     return [];
   }
-  function bind(d: Definition, args: Ast[], env: Env, caller: Module): Env | undefined {
+  function bind(d: Definition, args: Ast[], env: Env, caller: Module, depth = 0): Env | undefined {
     const required = d.params.filter(p => obj(p).call !== '\\\\').length;
     if (args.length < required || args.length > d.params.length) return undefined;
     const scope: Env = new Map();
     for (let i = 0; i < d.params.length; i++) {
       const param = obj(d.params[i]); const base = param.call === '\\\\' ? obj(param.args?.[0]) : param;
-      const actual = i < args.length ? values(args[i], env, caller) : values(param.args?.[1], env, d.owner);
+      const actual = i < args.length ? values(args[i], env, caller, depth) : values(param.args?.[1], env, d.owner, depth);
       if (base.atom && actual.length && !actual.includes(base.atom)) return undefined;
       if (base.var) scope.set(base.var, actual);
     }
@@ -156,7 +157,7 @@ export function extractCallSites(sources: Record<string, string>): {entries: Ent
   for (const owner of modules) for (const d of owner.definitions) { const env: Env = new Map(); if (d.guard) visit(d.guard, env, owner); visit(d.body, env, owner); }
   return {entries: [...entries.values()].sort((a,b) => kinds.indexOf(a.kind) - kinds.indexOf(b.kind) || a.rule_id.localeCompare(b.rule_id, 'en')), sites, audited};
 }
-export function extract(repo: string, commit: string, output: string, sourceRef = commit): void {
+export function extract(repo: string, commit: string, output: string, sourceRef = commit): ReturnType<typeof extractCallSites> {
   const sources: Record<string, string> = Object.create(null);
   function read(path: string): string { return execFileSync('git', ['-C', repo, 'show', `${sourceRef}:${path}`], {encoding: 'utf8'}); }
   function walk(path: string): void {
@@ -166,22 +167,34 @@ export function extract(repo: string, commit: string, output: string, sourceRef 
   }
   walk('lib/request_seal');
   const found = extractCallSites(sources);
+  // A coordinator expiry tuple is subsequently turned into an error by Codec.error.
+  // Its layer travels through the coordinator state, outside helper-call propagation.
+  const coordinatorPath = 'lib/request_seal/jose/jwe/coordinator.ex';
+  const coordinator = sources[coordinatorPath] ?? '';
+  for (const match of coordinator.matchAll(/^  def expiry\([^\n]+\), do: \{:(\w+), :(\w+), nil\}$/gm)) {
+    const reason = match[1]!, layer = match[2]!;
+    const rule_id = `jose/${layer}.${reason}`;
+    if (found.entries.some(entry => entry.rule_id === rule_id)) continue;
+    found.entries.push({kind: 'jose', layer, reason, rule_id});
+    const sites = found.sites.get('jose') ?? [];
+    sites.push({rule_id, path: coordinatorPath, line: coordinator.slice(0, match.index).split('\n').length, expression: match[0], via: []});
+    found.sites.set('jose', sites);
+  }
   const modules = kinds.map(kind => {
-    const path = kind === 'core' ? 'lib/request_seal/error.ex' : `lib/request_seal/${kind}/error.ex`;
+    const tuple = tupleKinds.includes(kind);
+    const path = kind === 'core' ? 'lib/request_seal/error.ex' : tuple ? `lib/request_seal/${kind}.ex` : `lib/request_seal/${kind}/error.ex`;
     const source = sources[path]!;
-    const doc = source.match(/@moduledoc """([\s\S]*?)"""/)?.[1] ?? '';
     const words = source.match(/@reasons ~w\(([\s\S]*?)\)a/)?.[1];
     const union = source.match(/@type reason ::([\s\S]*?)@type t/)?.[1];
-    const closed = words ? words.trim().split(/\s+/) : union ? atoms(union) : atoms(source.match(/@type t ::([\s\S]*?)\nend/)?.[1] ?? '');
+    const tuples = [...source.matchAll(/^  @spec[^\n]*(?:\n {8,}[^\n]+)*/gm)].flatMap(spec =>
+      [...spec[0].matchAll(/\{:error, :([a-z_]+)\}/g)].map(match => match[1]!));
+    const closed = tuple ? tuples : words ? words.trim().split(/\s+/) : union ? atoms(union) : atoms(source.match(/@type t ::([\s\S]*?)\nend/)?.[1] ?? '');
     const call_sites = found.sites.get(kind) ?? [];
-    const entries = ['core','jose','structured_fields','digest'].includes(kind) ? found.entries.filter(e => e.kind === kind) : unique(closed).map(reason => ({kind, reason, rule_id: `${kind}/${reason}`}));
-    // Prose cross-checks cannot add reasons to open reason types. An atom the
-    // moduledoc names as an option ("the `:unique_keys` option of ...") is
-    // configuration vocabulary riding inside a reason's sentence, not a reason.
-    const documented = ['structured_fields','digest'].includes(kind) ? unique(atoms(doc)).filter(x => x !== 'max_bytes' && !doc.includes(`\`:${x}\` option`)) : [];
+    const entries = ['core', 'jose'].includes(kind)
+      ? found.entries.filter(e => e.kind === kind).sort((a, b) => a.rule_id.localeCompare(b.rule_id, 'en'))
+      : unique(closed).map(reason => ({kind, reason, rule_id: `${kind}/${reason}`}));
     const extracted = unique(entries.map(e => e.reason));
-    const docOnly = documented.filter(r => !extracted.includes(r));
-    if (docOnly.length) throw new Error(`${kind}: documented reasons without call sites: ${docOnly.join(',')}`);
+    if (extracted.length === 0) throw new Error(`${kind}: empty reason vocabulary`);
     if (kind === 'jose' && closed.some(r => !extracted.includes(r))) throw new Error('JOSE reason not resolved from call sites');
     // The constructor's retryable expression names its always-retryable
     // reasons in one of three spellings: "reason in [...]" (the list can
@@ -201,14 +214,15 @@ export function extract(repo: string, commit: string, output: string, sourceRef 
             path: statusSite.path, line: statusSite.line}
         : {kind: "constant", value: constructor.includes(reason)}];
     }));
-    const fieldsBlock = source.match(/def(?:struct|exception) ([^\n]+)/)?.[1] ?? '';
+    const fieldsBlock = tuple ? '' : source.match(/def(?:struct|exception) ([^\n]+)/)?.[1] ?? '';
     const fields = unique([...atoms(fieldsBlock), ...[...fieldsBlock.matchAll(/\b([a-z_]+):/g)].map(m => m[1]!)]);
-    return {kind, module: source.match(/defmodule ([\w.]+)/)?.[1], path, fields, reasons: extracted, retryable: {constructor, rules, documented: kind === 'discovery' ? [...constructor, 'unexpected_status (5xx only)'] : constructor}, ...(documented.length ? {documented_reasons: documented} : {}), call_sites, entries};
+    return {kind, module: source.match(/defmodule ([\w.]+)/)?.[1], path, fields, reasons: extracted, retryable: {constructor, rules}, entries};
   });
   const entries = modules.flatMap(m => m.entries);
   if (!entries.some(e => e.rule_id === 'jose/key.algorithm_mismatch') || !entries.some(e => e.rule_id === 'core/crypto.invalid_signature')) throw new Error('known-positive call-site extraction failed');
   writeFileSync(output, JSON.stringify({commit, modules, entries}, null, 2) + '\n');
   console.log(`Extracted ${entries.length} rule IDs from ${Object.keys(sources).length} pinned source files; audited ${found.audited.length} constructor/helper sites`);
+  return found;
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const repo = process.env.REQUEST_SEAL_REPO;

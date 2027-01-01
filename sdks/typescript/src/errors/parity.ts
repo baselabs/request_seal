@@ -1,6 +1,6 @@
-// Derived from pinned Elixir reasons and the 2.0.0 supplement; regenerate with scripts/generate-parity.ts or scripts/render-parity.ts --update-table.
+// Derived from the pinned Elixir vocabulary and the TypeScript supplement. Regenerate with scripts/generate-parity.ts or scripts/render-parity.ts --update-table.
 /** The immutable reference release used for the baseline error vocabulary. */
-export const ELIXIR_ERROR_PIN = '511fed142044ccea28bdcbb317c091cb2c8a515d';
+export const ELIXIR_ERROR_PIN = '77ba2b1f9affd7d58eeb95856279fc0396afc2c3';
 const entries = [
   {
     "kind": "core",
@@ -19,6 +19,12 @@ const entries = [
     "layer": "binding",
     "reason": "invalid_verification",
     "rule_id": "core/binding.invalid_verification"
+  },
+  {
+    "kind": "core",
+    "layer": "binding",
+    "reason": "scope_unbound",
+    "rule_id": "core/binding.scope_unbound"
   },
   {
     "kind": "core",
@@ -227,8 +233,32 @@ const entries = [
   {
     "kind": "core",
     "layer": "input",
+    "reason": "invalid_quorum",
+    "rule_id": "core/input.invalid_quorum"
+  },
+  {
+    "kind": "core",
+    "layer": "input",
     "reason": "invalid_request",
     "rule_id": "core/input.invalid_request"
+  },
+  {
+    "kind": "core",
+    "layer": "input",
+    "reason": "issued_for_mismatch",
+    "rule_id": "core/input.issued_for_mismatch"
+  },
+  {
+    "kind": "core",
+    "layer": "input",
+    "reason": "key_denied",
+    "rule_id": "core/input.key_denied"
+  },
+  {
+    "kind": "core",
+    "layer": "input",
+    "reason": "key_fingerprint_unknown",
+    "rule_id": "core/input.key_fingerprint_unknown"
   },
   {
     "kind": "core",
@@ -263,6 +293,36 @@ const entries = [
   {
     "kind": "core",
     "layer": "key",
+    "reason": "algorithm_mismatch",
+    "rule_id": "core/key.algorithm_mismatch"
+  },
+  {
+    "kind": "core",
+    "layer": "key",
+    "reason": "key_denied",
+    "rule_id": "core/key.key_denied"
+  },
+  {
+    "kind": "core",
+    "layer": "key",
+    "reason": "key_fingerprint_unknown",
+    "rule_id": "core/key.key_fingerprint_unknown"
+  },
+  {
+    "kind": "core",
+    "layer": "key",
+    "reason": "key_identity_changed",
+    "rule_id": "core/key.key_identity_changed"
+  },
+  {
+    "kind": "core",
+    "layer": "key",
+    "reason": "key_issued_for_mismatch",
+    "rule_id": "core/key.key_issued_for_mismatch"
+  },
+  {
+    "kind": "core",
+    "layer": "key",
     "reason": "key_resolver_failed",
     "rule_id": "core/key.key_resolver_failed"
   },
@@ -289,6 +349,12 @@ const entries = [
     "layer": "negotiation",
     "reason": "negotiation_unfulfillable",
     "rule_id": "core/negotiation.negotiation_unfulfillable"
+  },
+  {
+    "kind": "core",
+    "layer": "negotiation",
+    "reason": "negotiation_unfulfilled",
+    "rule_id": "core/negotiation.negotiation_unfulfilled"
   },
   {
     "kind": "core",
@@ -340,6 +406,156 @@ const entries = [
   },
   {
     "kind": "core",
+    "layer": "profile",
+    "reason": "body_not_empty",
+    "rule_id": "core/profile.body_not_empty"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "body_required",
+    "rule_id": "core/profile.body_required"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "idempotency_key_required",
+    "rule_id": "core/profile.idempotency_key_required"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "incomplete_grant",
+    "rule_id": "core/profile.incomplete_grant"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "invalid_header",
+    "rule_id": "core/profile.invalid_header"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "invalid_idempotency_key",
+    "rule_id": "core/profile.invalid_idempotency_key"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "invalid_keyid",
+    "rule_id": "core/profile.invalid_keyid"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "invalid_nonce",
+    "rule_id": "core/profile.invalid_nonce"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "invalid_related_request",
+    "rule_id": "core/profile.invalid_related_request"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "invalid_signature_params",
+    "rule_id": "core/profile.invalid_signature_params"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "method_not_permitted",
+    "rule_id": "core/profile.method_not_permitted"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "origin_mismatch",
+    "rule_id": "core/profile.origin_mismatch"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "target_mismatch",
+    "rule_id": "core/profile.target_mismatch"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "test_key_rejected",
+    "rule_id": "core/profile.test_key_rejected"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "unexpected_grant",
+    "rule_id": "core/profile.unexpected_grant"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "unexpected_idempotency_key",
+    "rule_id": "core/profile.unexpected_idempotency_key"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "unexpected_label",
+    "rule_id": "core/profile.unexpected_label"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "window_exceeded",
+    "rule_id": "core/profile.window_exceeded"
+  },
+  {
+    "kind": "core",
+    "layer": "quorum",
+    "reason": "ambiguous_key_identity",
+    "rule_id": "core/quorum.ambiguous_key_identity"
+  },
+  {
+    "kind": "core",
+    "layer": "quorum",
+    "reason": "binding_unsatisfied",
+    "rule_id": "core/quorum.binding_unsatisfied"
+  },
+  {
+    "kind": "core",
+    "layer": "quorum",
+    "reason": "deadline",
+    "rule_id": "core/quorum.deadline"
+  },
+  {
+    "kind": "core",
+    "layer": "quorum",
+    "reason": "nonqualifying_signature",
+    "rule_id": "core/quorum.nonqualifying_signature"
+  },
+  {
+    "kind": "core",
+    "layer": "quorum",
+    "reason": "quorum_not_met",
+    "rule_id": "core/quorum.quorum_not_met"
+  },
+  {
+    "kind": "core",
+    "layer": "quorum",
+    "reason": "unexpected_signature",
+    "rule_id": "core/quorum.unexpected_signature"
+  },
+  {
+    "kind": "core",
+    "layer": "replay",
+    "reason": "ambiguous_replay_scope",
+    "rule_id": "core/replay.ambiguous_replay_scope"
+  },
+  {
+    "kind": "core",
     "layer": "replay",
     "reason": "commitment_failed",
     "rule_id": "core/replay.commitment_failed"
@@ -347,8 +563,44 @@ const entries = [
   {
     "kind": "core",
     "layer": "replay",
+    "reason": "install_mismatch",
+    "rule_id": "core/replay.install_mismatch"
+  },
+  {
+    "kind": "core",
+    "layer": "replay",
+    "reason": "late_replay",
+    "rule_id": "core/replay.late_replay"
+  },
+  {
+    "kind": "core",
+    "layer": "replay",
+    "reason": "maintenance_overdue",
+    "rule_id": "core/replay.maintenance_overdue"
+  },
+  {
+    "kind": "core",
+    "layer": "replay",
+    "reason": "maintenance_undeclared",
+    "rule_id": "core/replay.maintenance_undeclared"
+  },
+  {
+    "kind": "core",
+    "layer": "replay",
+    "reason": "maintenance_unverified",
+    "rule_id": "core/replay.maintenance_unverified"
+  },
+  {
+    "kind": "core",
+    "layer": "replay",
     "reason": "missing_replay_identifier",
     "rule_id": "core/replay.missing_replay_identifier"
+  },
+  {
+    "kind": "core",
+    "layer": "replay",
+    "reason": "replay_identity_mismatch",
+    "rule_id": "core/replay.replay_identity_mismatch"
   },
   {
     "kind": "core",
@@ -533,6 +785,11 @@ const entries = [
   },
   {
     "kind": "signature_base",
+    "reason": "malformed",
+    "rule_id": "signature_base/malformed"
+  },
+  {
+    "kind": "signature_base",
     "reason": "missing_dictionary_key",
     "rule_id": "signature_base/missing_dictionary_key"
   },
@@ -688,6 +945,16 @@ const entries = [
   },
   {
     "kind": "crypto",
+    "reason": "key_denied",
+    "rule_id": "crypto/key_denied"
+  },
+  {
+    "kind": "crypto",
+    "reason": "key_fingerprint_unknown",
+    "rule_id": "crypto/key_fingerprint_unknown"
+  },
+  {
+    "kind": "crypto",
     "reason": "key_mismatch",
     "rule_id": "crypto/key_mismatch"
   },
@@ -733,6 +1000,56 @@ const entries = [
   },
   {
     "kind": "custody",
+    "reason": "digest_mismatch",
+    "rule_id": "custody/digest_mismatch"
+  },
+  {
+    "kind": "custody",
+    "reason": "gate_coverage",
+    "rule_id": "custody/gate_coverage"
+  },
+  {
+    "kind": "custody",
+    "reason": "gate_denied",
+    "rule_id": "custody/gate_denied"
+  },
+  {
+    "kind": "custody",
+    "reason": "gate_malformed_base",
+    "rule_id": "custody/gate_malformed_base"
+  },
+  {
+    "kind": "custody",
+    "reason": "gate_mismatch",
+    "rule_id": "custody/gate_mismatch"
+  },
+  {
+    "kind": "custody",
+    "reason": "gate_spent",
+    "rule_id": "custody/gate_spent"
+  },
+  {
+    "kind": "custody",
+    "reason": "gate_store_failed",
+    "rule_id": "custody/gate_store_failed"
+  },
+  {
+    "kind": "custody",
+    "reason": "gate_unavailable",
+    "rule_id": "custody/gate_unavailable"
+  },
+  {
+    "kind": "custody",
+    "reason": "gate_unrecorded",
+    "rule_id": "custody/gate_unrecorded"
+  },
+  {
+    "kind": "custody",
+    "reason": "gate_window",
+    "rule_id": "custody/gate_window"
+  },
+  {
+    "kind": "custody",
     "reason": "invalid_data",
     "rule_id": "custody/invalid_data"
   },
@@ -763,6 +1080,21 @@ const entries = [
   },
   {
     "kind": "custody",
+    "reason": "issued_for_mismatch",
+    "rule_id": "custody/issued_for_mismatch"
+  },
+  {
+    "kind": "custody",
+    "reason": "key_denied",
+    "rule_id": "custody/key_denied"
+  },
+  {
+    "kind": "custody",
+    "reason": "key_fingerprint_unknown",
+    "rule_id": "custody/key_fingerprint_unknown"
+  },
+  {
+    "kind": "custody",
     "reason": "key_mismatch",
     "rule_id": "custody/key_mismatch"
   },
@@ -780,6 +1112,11 @@ const entries = [
     "kind": "custody",
     "reason": "no_public_key",
     "rule_id": "custody/no_public_key"
+  },
+  {
+    "kind": "custody",
+    "reason": "unavailable",
+    "rule_id": "custody/unavailable"
   },
   {
     "kind": "custody",
@@ -843,6 +1180,11 @@ const entries = [
   },
   {
     "kind": "discovery",
+    "reason": "embedded_key_mismatch",
+    "rule_id": "discovery/embedded_key_mismatch"
+  },
+  {
+    "kind": "discovery",
     "reason": "invalid_key_set",
     "rule_id": "discovery/invalid_key_set"
   },
@@ -863,8 +1205,18 @@ const entries = [
   },
   {
     "kind": "discovery",
+    "reason": "key_not_valid_at",
+    "rule_id": "discovery/key_not_valid_at"
+  },
+  {
+    "kind": "discovery",
     "reason": "limit",
     "rule_id": "discovery/limit"
+  },
+  {
+    "kind": "discovery",
+    "reason": "not_cached",
+    "rule_id": "discovery/not_cached"
   },
   {
     "kind": "discovery",
@@ -943,6 +1295,12 @@ const entries = [
   {
     "kind": "jose",
     "layer": "crypto",
+    "reason": "quorum_not_met",
+    "rule_id": "jose/crypto.quorum_not_met"
+  },
+  {
+    "kind": "jose",
+    "layer": "crypto",
     "reason": "signer_failed",
     "rule_id": "jose/crypto.signer_failed"
   },
@@ -957,6 +1315,12 @@ const entries = [
     "layer": "input",
     "reason": "compression_unsupported",
     "rule_id": "jose/input.compression_unsupported"
+  },
+  {
+    "kind": "jose",
+    "layer": "input",
+    "reason": "deadline_exceeded",
+    "rule_id": "jose/input.deadline_exceeded"
   },
   {
     "kind": "jose",
@@ -1015,8 +1379,44 @@ const entries = [
   {
     "kind": "jose",
     "layer": "input",
+    "reason": "key_denied",
+    "rule_id": "jose/input.key_denied"
+  },
+  {
+    "kind": "jose",
+    "layer": "input",
+    "reason": "key_fingerprint_unknown",
+    "rule_id": "jose/input.key_fingerprint_unknown"
+  },
+  {
+    "kind": "jose",
+    "layer": "input",
     "reason": "limit",
     "rule_id": "jose/input.limit"
+  },
+  {
+    "kind": "jose",
+    "layer": "input",
+    "reason": "payload_mismatch",
+    "rule_id": "jose/input.payload_mismatch"
+  },
+  {
+    "kind": "jose",
+    "layer": "input",
+    "reason": "protected_mismatch",
+    "rule_id": "jose/input.protected_mismatch"
+  },
+  {
+    "kind": "jose",
+    "layer": "input",
+    "reason": "unexpected_member",
+    "rule_id": "jose/input.unexpected_member"
+  },
+  {
+    "kind": "jose",
+    "layer": "input",
+    "reason": "unexpected_payload",
+    "rule_id": "jose/input.unexpected_payload"
   },
   {
     "kind": "jose",
@@ -1045,6 +1445,24 @@ const entries = [
   {
     "kind": "jose",
     "layer": "key",
+    "reason": "issued_for_mismatch",
+    "rule_id": "jose/key.issued_for_mismatch"
+  },
+  {
+    "kind": "jose",
+    "layer": "key",
+    "reason": "key_denied",
+    "rule_id": "jose/key.key_denied"
+  },
+  {
+    "kind": "jose",
+    "layer": "key",
+    "reason": "key_fingerprint_unknown",
+    "rule_id": "jose/key.key_fingerprint_unknown"
+  },
+  {
+    "kind": "jose",
+    "layer": "key",
     "reason": "key_resolver_failed",
     "rule_id": "jose/key.key_resolver_failed"
   },
@@ -1068,6 +1486,11 @@ const entries = [
   },
   {
     "kind": "replay",
+    "reason": "install_mismatch",
+    "rule_id": "replay/install_mismatch"
+  },
+  {
+    "kind": "replay",
     "reason": "invalid_claim",
     "rule_id": "replay/invalid_claim"
   },
@@ -1080,6 +1503,26 @@ const entries = [
     "kind": "replay",
     "reason": "invalid_store",
     "rule_id": "replay/invalid_store"
+  },
+  {
+    "kind": "replay",
+    "reason": "late_replay",
+    "rule_id": "replay/late_replay"
+  },
+  {
+    "kind": "replay",
+    "reason": "maintenance_overdue",
+    "rule_id": "replay/maintenance_overdue"
+  },
+  {
+    "kind": "replay",
+    "reason": "maintenance_undeclared",
+    "rule_id": "replay/maintenance_undeclared"
+  },
+  {
+    "kind": "replay",
+    "reason": "maintenance_unverified",
+    "rule_id": "replay/maintenance_unverified"
   },
   {
     "kind": "replay",
@@ -1108,13 +1551,28 @@ const entries = [
   },
   {
     "kind": "adapter",
+    "reason": "already_scoped",
+    "rule_id": "adapter/already_scoped"
+  },
+  {
+    "kind": "adapter",
     "reason": "already_verified",
     "rule_id": "adapter/already_verified"
   },
   {
     "kind": "adapter",
+    "reason": "ambiguous_path",
+    "rule_id": "adapter/ambiguous_path"
+  },
+  {
+    "kind": "adapter",
     "reason": "body_unavailable",
     "rule_id": "adapter/body_unavailable"
+  },
+  {
+    "kind": "adapter",
+    "reason": "body_uninspected",
+    "rule_id": "adapter/body_uninspected"
   },
   {
     "kind": "adapter",
@@ -1133,8 +1591,18 @@ const entries = [
   },
   {
     "kind": "adapter",
+    "reason": "invalid_query",
+    "rule_id": "adapter/invalid_query"
+  },
+  {
+    "kind": "adapter",
     "reason": "invalid_request",
     "rule_id": "adapter/invalid_request"
+  },
+  {
+    "kind": "adapter",
+    "reason": "invalid_scope",
+    "rule_id": "adapter/invalid_scope"
   },
   {
     "kind": "adapter",
@@ -1158,6 +1626,21 @@ const entries = [
   },
   {
     "kind": "adapter",
+    "reason": "path_not_covered",
+    "rule_id": "adapter/path_not_covered"
+  },
+  {
+    "kind": "adapter",
+    "reason": "path_rewritten",
+    "rule_id": "adapter/path_rewritten"
+  },
+  {
+    "kind": "adapter",
+    "reason": "request_not_sent",
+    "rule_id": "adapter/request_not_sent"
+  },
+  {
+    "kind": "adapter",
     "reason": "request_rejected",
     "rule_id": "adapter/request_rejected"
   },
@@ -1168,8 +1651,43 @@ const entries = [
   },
   {
     "kind": "adapter",
+    "reason": "scope_in_body",
+    "rule_id": "adapter/scope_in_body"
+  },
+  {
+    "kind": "adapter",
+    "reason": "scope_in_header",
+    "rule_id": "adapter/scope_in_header"
+  },
+  {
+    "kind": "adapter",
+    "reason": "scope_in_query",
+    "rule_id": "adapter/scope_in_query"
+  },
+  {
+    "kind": "adapter",
     "reason": "signing_failed",
     "rule_id": "adapter/signing_failed"
+  },
+  {
+    "kind": "adapter",
+    "reason": "single_attempt_required",
+    "rule_id": "adapter/single_attempt_required"
+  },
+  {
+    "kind": "adapter",
+    "reason": "template_mismatch",
+    "rule_id": "adapter/template_mismatch"
+  },
+  {
+    "kind": "adapter",
+    "reason": "tenant_lookup_timeout",
+    "rule_id": "adapter/tenant_lookup_timeout"
+  },
+  {
+    "kind": "adapter",
+    "reason": "tenant_mismatch",
+    "rule_id": "adapter/tenant_mismatch"
   },
   {
     "kind": "adapter",
@@ -1187,193 +1705,14 @@ const entries = [
     "rule_id": "adapter/untrusted_proxy"
   },
   {
-    "kind": "signature_base",
-    "reason": "malformed",
-    "rule_id": "signature_base/malformed"
+    "kind": "adapter",
+    "reason": "unverified",
+    "rule_id": "adapter/unverified"
   },
   {
     "kind": "fingerprint",
     "reason": "invalid_input",
     "rule_id": "fingerprint/invalid_input"
-  },
-  {
-    "kind": "replay",
-    "reason": "late_replay",
-    "rule_id": "replay/late_replay"
-  },
-  {
-    "kind": "replay",
-    "reason": "maintenance_undeclared",
-    "rule_id": "replay/maintenance_undeclared"
-  },
-  {
-    "kind": "replay",
-    "reason": "install_mismatch",
-    "rule_id": "replay/install_mismatch"
-  },
-  {
-    "kind": "replay",
-    "reason": "maintenance_unverified",
-    "rule_id": "replay/maintenance_unverified"
-  },
-  {
-    "kind": "replay",
-    "reason": "maintenance_overdue",
-    "rule_id": "replay/maintenance_overdue"
-  },
-  {
-    "kind": "replay",
-    "reason": "externally_managed",
-    "rule_id": "replay/externally_managed"
-  },
-  {
-    "kind": "core",
-    "layer": "key",
-    "reason": "algorithm_mismatch",
-    "rule_id": "core/key.algorithm_mismatch"
-  },
-  {
-    "kind": "core",
-    "layer": "key",
-    "reason": "key_issued_for_mismatch",
-    "rule_id": "core/key.key_issued_for_mismatch"
-  },
-  {
-    "kind": "core",
-    "layer": "key",
-    "reason": "key_identity_changed",
-    "rule_id": "core/key.key_identity_changed"
-  },
-  {
-    "kind": "core",
-    "layer": "replay",
-    "reason": "ambiguous_replay_scope",
-    "rule_id": "core/replay.ambiguous_replay_scope"
-  },
-  {
-    "kind": "core",
-    "layer": "replay",
-    "reason": "replay_identity_mismatch",
-    "rule_id": "core/replay.replay_identity_mismatch"
-  },
-  {
-    "kind": "core",
-    "layer": "replay",
-    "reason": "limit",
-    "rule_id": "core/replay.limit"
-  },
-  {
-    "kind": "core",
-    "layer": "replay",
-    "reason": "late_replay",
-    "rule_id": "core/replay.late_replay"
-  },
-  {
-    "kind": "core",
-    "layer": "replay",
-    "reason": "maintenance_undeclared",
-    "rule_id": "core/replay.maintenance_undeclared"
-  },
-  {
-    "kind": "core",
-    "layer": "replay",
-    "reason": "install_mismatch",
-    "rule_id": "core/replay.install_mismatch"
-  },
-  {
-    "kind": "core",
-    "layer": "replay",
-    "reason": "maintenance_unverified",
-    "rule_id": "core/replay.maintenance_unverified"
-  },
-  {
-    "kind": "core",
-    "layer": "replay",
-    "reason": "maintenance_overdue",
-    "rule_id": "core/replay.maintenance_overdue"
-  },
-  {
-    "kind": "core",
-    "layer": "input",
-    "reason": "invalid_quorum",
-    "rule_id": "core/input.invalid_quorum"
-  },
-  {
-    "kind": "core",
-    "layer": "quorum",
-    "reason": "deadline",
-    "rule_id": "core/quorum.deadline"
-  },
-  {
-    "kind": "core",
-    "layer": "quorum",
-    "reason": "quorum_not_met",
-    "rule_id": "core/quorum.quorum_not_met"
-  },
-  {
-    "kind": "core",
-    "layer": "quorum",
-    "reason": "binding_unsatisfied",
-    "rule_id": "core/quorum.binding_unsatisfied"
-  },
-  {
-    "kind": "core",
-    "layer": "quorum",
-    "reason": "nonqualifying_signature",
-    "rule_id": "core/quorum.nonqualifying_signature"
-  },
-  {
-    "kind": "core",
-    "layer": "quorum",
-    "reason": "unexpected_signature",
-    "rule_id": "core/quorum.unexpected_signature"
-  },
-  {
-    "kind": "core",
-    "layer": "quorum",
-    "reason": "ambiguous_key_identity",
-    "rule_id": "core/quorum.ambiguous_key_identity"
-  },
-  {
-    "kind": "core",
-    "layer": "negotiation",
-    "reason": "negotiation_unfulfilled",
-    "rule_id": "core/negotiation.negotiation_unfulfilled"
-  },
-  {
-    "kind": "idempotency",
-    "reason": "invalid_options",
-    "rule_id": "idempotency/invalid_options"
-  },
-  {
-    "kind": "idempotency",
-    "reason": "invalid_message",
-    "rule_id": "idempotency/invalid_message"
-  },
-  {
-    "kind": "idempotency",
-    "reason": "invalid_verification",
-    "rule_id": "idempotency/invalid_verification"
-  },
-  {
-    "kind": "idempotency",
-    "reason": "method_not_covered",
-    "rule_id": "idempotency/method_not_covered"
-  },
-  {
-    "kind": "idempotency",
-    "reason": "target_not_covered",
-    "rule_id": "idempotency/target_not_covered"
-  },
-  {
-    "kind": "idempotency",
-    "reason": "content_not_checked",
-    "rule_id": "idempotency/content_not_checked"
-  },
-  {
-    "kind": "idempotency",
-    "reason": "body_unavailable",
-    "rule_id": "idempotency/body_unavailable"
   },
   {
     "kind": "idempotency",
@@ -1382,18 +1721,28 @@ const entries = [
   },
   {
     "kind": "idempotency",
-    "reason": "invalid_store",
-    "rule_id": "idempotency/invalid_store"
+    "reason": "body_unavailable",
+    "rule_id": "idempotency/body_unavailable"
   },
   {
     "kind": "idempotency",
-    "reason": "missing_idempotency_key",
-    "rule_id": "idempotency/missing_idempotency_key"
+    "reason": "content_not_checked",
+    "rule_id": "idempotency/content_not_checked"
   },
   {
     "kind": "idempotency",
     "reason": "invalid_idempotency_key",
     "rule_id": "idempotency/invalid_idempotency_key"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "invalid_message",
+    "rule_id": "idempotency/invalid_message"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "invalid_options",
+    "rule_id": "idempotency/invalid_options"
   },
   {
     "kind": "idempotency",
@@ -1412,13 +1761,38 @@ const entries = [
   },
   {
     "kind": "idempotency",
+    "reason": "invalid_store",
+    "rule_id": "idempotency/invalid_store"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "invalid_verification",
+    "rule_id": "idempotency/invalid_verification"
+  },
+  {
+    "kind": "idempotency",
     "reason": "legacy_response",
     "rule_id": "idempotency/legacy_response"
   },
   {
     "kind": "idempotency",
-    "reason": "store_unavailable",
-    "rule_id": "idempotency/store_unavailable"
+    "reason": "method_not_covered",
+    "rule_id": "idempotency/method_not_covered"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "missing_idempotency_key",
+    "rule_id": "idempotency/missing_idempotency_key"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "store_failed",
+    "rule_id": "idempotency/store_failed"
+  },
+  {
+    "kind": "idempotency",
+    "reason": "store_full",
+    "rule_id": "idempotency/store_full"
   },
   {
     "kind": "idempotency",
@@ -1432,23 +1806,18 @@ const entries = [
   },
   {
     "kind": "idempotency",
-    "reason": "store_full",
-    "rule_id": "idempotency/store_full"
+    "reason": "store_unavailable",
+    "rule_id": "idempotency/store_unavailable"
   },
   {
     "kind": "idempotency",
-    "reason": "store_failed",
-    "rule_id": "idempotency/store_failed"
+    "reason": "target_not_covered",
+    "rule_id": "idempotency/target_not_covered"
   },
   {
     "kind": "journal",
-    "reason": "invalid_message",
-    "rule_id": "journal/invalid_message"
-  },
-  {
-    "kind": "journal",
-    "reason": "invalid_options",
-    "rule_id": "journal/invalid_options"
+    "reason": "already_answered",
+    "rule_id": "journal/already_answered"
   },
   {
     "kind": "journal",
@@ -1467,18 +1836,13 @@ const entries = [
   },
   {
     "kind": "journal",
-    "reason": "operation_key_mismatch",
-    "rule_id": "journal/operation_key_mismatch"
+    "reason": "invalid_message",
+    "rule_id": "journal/invalid_message"
   },
   {
     "kind": "journal",
-    "reason": "limit",
-    "rule_id": "journal/limit"
-  },
-  {
-    "kind": "journal",
-    "reason": "invalid_store",
-    "rule_id": "journal/invalid_store"
+    "reason": "invalid_options",
+    "rule_id": "journal/invalid_options"
   },
   {
     "kind": "journal",
@@ -1487,13 +1851,23 @@ const entries = [
   },
   {
     "kind": "journal",
+    "reason": "invalid_store",
+    "rule_id": "journal/invalid_store"
+  },
+  {
+    "kind": "journal",
     "reason": "journal_corrupt",
     "rule_id": "journal/journal_corrupt"
   },
   {
     "kind": "journal",
-    "reason": "already_answered",
-    "rule_id": "journal/already_answered"
+    "reason": "limit",
+    "rule_id": "journal/limit"
+  },
+  {
+    "kind": "journal",
+    "reason": "operation_key_mismatch",
+    "rule_id": "journal/operation_key_mismatch"
   },
   {
     "kind": "journal",
@@ -1507,8 +1881,13 @@ const entries = [
   },
   {
     "kind": "journal",
-    "reason": "store_unavailable",
-    "rule_id": "journal/store_unavailable"
+    "reason": "store_failed",
+    "rule_id": "journal/store_failed"
+  },
+  {
+    "kind": "journal",
+    "reason": "store_full",
+    "rule_id": "journal/store_full"
   },
   {
     "kind": "journal",
@@ -1522,158 +1901,8 @@ const entries = [
   },
   {
     "kind": "journal",
-    "reason": "store_full",
-    "rule_id": "journal/store_full"
-  },
-  {
-    "kind": "journal",
-    "reason": "store_failed",
-    "rule_id": "journal/store_failed"
-  },
-  {
-    "kind": "core",
-    "layer": "input",
-    "reason": "issued_for_mismatch",
-    "rule_id": "core/input.issued_for_mismatch"
-  },
-  {
-    "kind": "jose",
-    "layer": "key",
-    "reason": "issued_for_mismatch",
-    "rule_id": "jose/key.issued_for_mismatch"
-  },
-  {
-    "kind": "custody",
-    "reason": "issued_for_mismatch",
-    "rule_id": "custody/issued_for_mismatch"
-  },
-  {
-    "kind": "custody",
-    "reason": "digest_mismatch",
-    "rule_id": "custody/digest_mismatch"
-  },
-  {
-    "kind": "custody",
-    "reason": "key_fingerprint_unknown",
-    "rule_id": "custody/key_fingerprint_unknown"
-  },
-  {
-    "kind": "custody",
-    "reason": "gate_malformed_base",
-    "rule_id": "custody/gate_malformed_base"
-  },
-  {
-    "kind": "custody",
-    "reason": "gate_coverage",
-    "rule_id": "custody/gate_coverage"
-  },
-  {
-    "kind": "custody",
-    "reason": "gate_window",
-    "rule_id": "custody/gate_window"
-  },
-  {
-    "kind": "custody",
-    "reason": "gate_denied",
-    "rule_id": "custody/gate_denied"
-  },
-  {
-    "kind": "custody",
-    "reason": "gate_unavailable",
-    "rule_id": "custody/gate_unavailable"
-  },
-  {
-    "kind": "custody",
-    "reason": "gate_mismatch",
-    "rule_id": "custody/gate_mismatch"
-  },
-  {
-    "kind": "custody",
-    "reason": "gate_spent",
-    "rule_id": "custody/gate_spent"
-  },
-  {
-    "kind": "custody",
-    "reason": "gate_store_failed",
-    "rule_id": "custody/gate_store_failed"
-  },
-  {
-    "kind": "custody",
-    "reason": "gate_unrecorded",
-    "rule_id": "custody/gate_unrecorded"
-  },
-  {
-    "kind": "custody",
-    "reason": "unavailable",
-    "rule_id": "custody/unavailable"
-  },
-  {
-    "kind": "core",
-    "layer": "input",
-    "reason": "key_denied",
-    "rule_id": "core/input.key_denied"
-  },
-  {
-    "kind": "core",
-    "layer": "input",
-    "reason": "key_fingerprint_unknown",
-    "rule_id": "core/input.key_fingerprint_unknown"
-  },
-  {
-    "kind": "core",
-    "layer": "key",
-    "reason": "key_denied",
-    "rule_id": "core/key.key_denied"
-  },
-  {
-    "kind": "core",
-    "layer": "key",
-    "reason": "key_fingerprint_unknown",
-    "rule_id": "core/key.key_fingerprint_unknown"
-  },
-  {
-    "kind": "jose",
-    "layer": "input",
-    "reason": "key_denied",
-    "rule_id": "jose/input.key_denied"
-  },
-  {
-    "kind": "jose",
-    "layer": "input",
-    "reason": "key_fingerprint_unknown",
-    "rule_id": "jose/input.key_fingerprint_unknown"
-  },
-  {
-    "kind": "jose",
-    "layer": "key",
-    "reason": "key_denied",
-    "rule_id": "jose/key.key_denied"
-  },
-  {
-    "kind": "jose",
-    "layer": "key",
-    "reason": "key_fingerprint_unknown",
-    "rule_id": "jose/key.key_fingerprint_unknown"
-  },
-  {
-    "kind": "crypto",
-    "reason": "key_denied",
-    "rule_id": "crypto/key_denied"
-  },
-  {
-    "kind": "crypto",
-    "reason": "key_fingerprint_unknown",
-    "rule_id": "crypto/key_fingerprint_unknown"
-  },
-  {
-    "kind": "custody",
-    "reason": "key_denied",
-    "rule_id": "custody/key_denied"
-  },
-  {
-    "kind": "verification_record",
-    "reason": "not_accepted",
-    "rule_id": "verification_record/not_accepted"
+    "reason": "store_unavailable",
+    "rule_id": "journal/store_unavailable"
   },
   {
     "kind": "verification_record",
@@ -1681,173 +1910,9 @@ const entries = [
     "rule_id": "verification_record/invalid_record"
   },
   {
-    "kind": "jose",
-    "layer": "input",
-    "reason": "deadline_exceeded",
-    "rule_id": "jose/input.deadline_exceeded"
-  },
-  {
-    "kind": "jose",
-    "layer": "input",
-    "reason": "unexpected_member",
-    "rule_id": "jose/input.unexpected_member"
-  },
-  {
-    "kind": "jose",
-    "layer": "input",
-    "reason": "protected_mismatch",
-    "rule_id": "jose/input.protected_mismatch"
-  },
-  {
-    "kind": "jose",
-    "layer": "input",
-    "reason": "unexpected_payload",
-    "rule_id": "jose/input.unexpected_payload"
-  },
-  {
-    "kind": "jose",
-    "layer": "input",
-    "reason": "payload_mismatch",
-    "rule_id": "jose/input.payload_mismatch"
-  },
-  {
-    "kind": "jose",
-    "layer": "crypto",
-    "reason": "quorum_not_met",
-    "rule_id": "jose/crypto.quorum_not_met"
-  },
-  {
-    "kind": "discovery",
-    "reason": "key_not_valid_at",
-    "rule_id": "discovery/key_not_valid_at"
-  },
-  {
-    "kind": "discovery",
-    "reason": "embedded_key_mismatch",
-    "rule_id": "discovery/embedded_key_mismatch"
-  },
-  {
-    "kind": "discovery",
-    "reason": "not_cached",
-    "rule_id": "discovery/not_cached"
-  },
-  {
-    "kind": "adapter",
-    "reason": "single_attempt_required",
-    "rule_id": "adapter/single_attempt_required"
-  },
-  {
-    "kind": "adapter",
-    "reason": "request_not_sent",
-    "rule_id": "adapter/request_not_sent"
-  },
-  {
-    "kind": "core",
-    "layer": "profile",
-    "reason": "method_not_permitted",
-    "rule_id": "core/profile.method_not_permitted"
-  },
-  {
-    "kind": "core",
-    "layer": "profile",
-    "reason": "target_mismatch",
-    "rule_id": "core/profile.target_mismatch"
-  },
-  {
-    "kind": "core",
-    "layer": "profile",
-    "reason": "unexpected_label",
-    "rule_id": "core/profile.unexpected_label"
-  },
-  {
-    "kind": "core",
-    "layer": "profile",
-    "reason": "invalid_signature_params",
-    "rule_id": "core/profile.invalid_signature_params"
-  },
-  {
-    "kind": "core",
-    "layer": "profile",
-    "reason": "window_exceeded",
-    "rule_id": "core/profile.window_exceeded"
-  },
-  {
-    "kind": "core",
-    "layer": "profile",
-    "reason": "idempotency_key_required",
-    "rule_id": "core/profile.idempotency_key_required"
-  },
-  {
-    "kind": "core",
-    "layer": "profile",
-    "reason": "unexpected_idempotency_key",
-    "rule_id": "core/profile.unexpected_idempotency_key"
-  },
-  {
-    "kind": "core",
-    "layer": "profile",
-    "reason": "invalid_idempotency_key",
-    "rule_id": "core/profile.invalid_idempotency_key"
-  },
-  {
-    "kind": "core",
-    "layer": "profile",
-    "reason": "body_not_empty",
-    "rule_id": "core/profile.body_not_empty"
-  },
-  {
-    "kind": "core",
-    "layer": "profile",
-    "reason": "body_required",
-    "rule_id": "core/profile.body_required"
-  },
-  {
-    "kind": "core",
-    "layer": "profile",
-    "reason": "unexpected_grant",
-    "rule_id": "core/profile.unexpected_grant"
-  },
-  {
-    "kind": "core",
-    "layer": "profile",
-    "reason": "incomplete_grant",
-    "rule_id": "core/profile.incomplete_grant"
-  },
-  {
-    "kind": "core",
-    "layer": "profile",
-    "reason": "invalid_header",
-    "rule_id": "core/profile.invalid_header"
-  },
-  {
-    "kind": "core",
-    "layer": "profile",
-    "reason": "invalid_nonce",
-    "rule_id": "core/profile.invalid_nonce"
-  },
-  {
-    "kind": "core",
-    "layer": "profile",
-    "reason": "invalid_keyid",
-    "rule_id": "core/profile.invalid_keyid"
-  },
-  {
-    "kind": "core",
-    "layer": "profile",
-    "reason": "invalid_related_request",
-    "rule_id": "core/profile.invalid_related_request"
-  },
-  {
-    "kind": "core",
-    "layer": "profile",
-    "reason": "test_key_rejected",
-    "rule_id": "core/profile.test_key_rejected"
-  },
-  {
-    "kind": "core",
-    "layer": "profile",
-    "reason": "origin_mismatch",
-    "rule_id": "core/profile.origin_mismatch"
+    "kind": "verification_record",
+    "reason": "not_accepted",
+    "rule_id": "verification_record/not_accepted"
   },
   {
     "kind": "core",
@@ -1856,80 +1921,15 @@ const entries = [
     "rule_id": "core/input.body_unavailable"
   },
   {
-    "kind": "adapter",
-    "reason": "unverified",
-    "rule_id": "adapter/unverified"
-  },
-  {
-    "kind": "adapter",
-    "reason": "path_not_covered",
-    "rule_id": "adapter/path_not_covered"
-  },
-  {
-    "kind": "adapter",
-    "reason": "path_rewritten",
-    "rule_id": "adapter/path_rewritten"
-  },
-  {
-    "kind": "adapter",
-    "reason": "ambiguous_path",
-    "rule_id": "adapter/ambiguous_path"
-  },
-  {
-    "kind": "adapter",
-    "reason": "template_mismatch",
-    "rule_id": "adapter/template_mismatch"
-  },
-  {
-    "kind": "adapter",
-    "reason": "invalid_scope",
-    "rule_id": "adapter/invalid_scope"
-  },
-  {
-    "kind": "adapter",
-    "reason": "scope_in_header",
-    "rule_id": "adapter/scope_in_header"
-  },
-  {
-    "kind": "adapter",
-    "reason": "scope_in_query",
-    "rule_id": "adapter/scope_in_query"
-  },
-  {
-    "kind": "adapter",
-    "reason": "invalid_query",
-    "rule_id": "adapter/invalid_query"
-  },
-  {
-    "kind": "adapter",
-    "reason": "scope_in_body",
-    "rule_id": "adapter/scope_in_body"
-  },
-  {
-    "kind": "adapter",
-    "reason": "body_uninspected",
-    "rule_id": "adapter/body_uninspected"
-  },
-  {
-    "kind": "adapter",
-    "reason": "tenant_mismatch",
-    "rule_id": "adapter/tenant_mismatch"
-  },
-  {
-    "kind": "adapter",
-    "reason": "tenant_lookup_timeout",
-    "rule_id": "adapter/tenant_lookup_timeout"
-  },
-  {
-    "kind": "adapter",
-    "reason": "already_scoped",
-    "rule_id": "adapter/already_scoped"
-  },
-  {
     "kind": "core",
-    "layer": "binding",
-    "reason": "scope_unbound",
-    "rule_id": "core/binding.scope_unbound"
+    "layer": "replay",
+    "reason": "limit",
+    "rule_id": "core/replay.limit"
+  },
+  {
+    "kind": "replay",
+    "reason": "externally_managed",
+    "rule_id": "replay/externally_managed"
   }
 ] as const;
 
@@ -1951,6 +1951,26 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "ambiguous_key_identity": {
+      "kind": "constant",
+      "value": false
+    },
+    "ambiguous_replay_scope": {
+      "kind": "constant",
+      "value": false
+    },
+    "binding_unsatisfied": {
+      "kind": "constant",
+      "value": false
+    },
+    "body_not_empty": {
+      "kind": "constant",
+      "value": false
+    },
+    "body_required": {
+      "kind": "constant",
+      "value": false
+    },
     "body_unavailable": {
       "kind": "constant",
       "value": false
@@ -1960,6 +1980,10 @@ const retryableRules = {
       "value": false
     },
     "created_in_future": {
+      "kind": "constant",
+      "value": false
+    },
+    "deadline": {
       "kind": "constant",
       "value": false
     },
@@ -1987,7 +2011,19 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "idempotency_key_required": {
+      "kind": "constant",
+      "value": false
+    },
     "inapplicable_component": {
+      "kind": "constant",
+      "value": false
+    },
+    "incomplete_grant": {
+      "kind": "constant",
+      "value": false
+    },
+    "install_mismatch": {
       "kind": "constant",
       "value": false
     },
@@ -2007,11 +2043,23 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "invalid_header": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_idempotency_key": {
+      "kind": "constant",
+      "value": false
+    },
     "invalid_keyid": {
       "kind": "constant",
       "value": false
     },
     "invalid_message": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_nonce": {
       "kind": "constant",
       "value": false
     },
@@ -2024,6 +2072,14 @@ const retryableRules = {
       "value": false
     },
     "invalid_profile": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_quorum": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_related_request": {
       "kind": "constant",
       "value": false
     },
@@ -2047,7 +2103,31 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "invalid_signature_params": {
+      "kind": "constant",
+      "value": false
+    },
     "invalid_verification": {
+      "kind": "constant",
+      "value": false
+    },
+    "issued_for_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "key_denied": {
+      "kind": "constant",
+      "value": false
+    },
+    "key_fingerprint_unknown": {
+      "kind": "constant",
+      "value": false
+    },
+    "key_identity_changed": {
+      "kind": "constant",
+      "value": false
+    },
+    "key_issued_for_mismatch": {
       "kind": "constant",
       "value": false
     },
@@ -2063,11 +2143,31 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "late_replay": {
+      "kind": "constant",
+      "value": false
+    },
     "lifetime_exceeded": {
       "kind": "constant",
       "value": false
     },
     "limit": {
+      "kind": "constant",
+      "value": false
+    },
+    "maintenance_overdue": {
+      "kind": "constant",
+      "value": false
+    },
+    "maintenance_undeclared": {
+      "kind": "constant",
+      "value": false
+    },
+    "maintenance_unverified": {
+      "kind": "constant",
+      "value": false
+    },
+    "method_not_permitted": {
       "kind": "constant",
       "value": false
     },
@@ -2099,6 +2199,10 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "negotiation_unfulfilled": {
+      "kind": "constant",
+      "value": false
+    },
     "nested_coverage_incomplete": {
       "kind": "constant",
       "value": false
@@ -2107,11 +2211,31 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "nonqualifying_signature": {
+      "kind": "constant",
+      "value": false
+    },
+    "origin_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "quorum_not_met": {
+      "kind": "constant",
+      "value": false
+    },
+    "replay_identity_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
     "replayed": {
       "kind": "constant",
       "value": false
     },
     "retention_exceeded": {
+      "kind": "constant",
+      "value": false
+    },
+    "scope_unbound": {
       "kind": "constant",
       "value": false
     },
@@ -2135,11 +2259,19 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "store_indeterminate": {
+      "kind": "constant",
+      "value": false
+    },
     "store_timeout": {
       "kind": "constant",
       "value": false
     },
     "store_unavailable": {
+      "kind": "constant",
+      "value": false
+    },
+    "target_mismatch": {
       "kind": "constant",
       "value": false
     },
@@ -2163,6 +2295,18 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "unexpected_grant": {
+      "kind": "constant",
+      "value": false
+    },
+    "unexpected_idempotency_key": {
+      "kind": "constant",
+      "value": false
+    },
+    "unexpected_label": {
+      "kind": "constant",
+      "value": false
+    },
     "unexpected_signature": {
       "kind": "constant",
       "value": false
@@ -2183,151 +2327,7 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
-    "store_indeterminate": {
-      "kind": "constant",
-      "value": false
-    },
-    "key_issued_for_mismatch": {
-      "kind": "constant",
-      "value": false
-    },
-    "key_identity_changed": {
-      "kind": "constant",
-      "value": false
-    },
-    "ambiguous_replay_scope": {
-      "kind": "constant",
-      "value": false
-    },
-    "replay_identity_mismatch": {
-      "kind": "constant",
-      "value": false
-    },
-    "late_replay": {
-      "kind": "constant",
-      "value": false
-    },
-    "maintenance_undeclared": {
-      "kind": "constant",
-      "value": false
-    },
-    "install_mismatch": {
-      "kind": "constant",
-      "value": false
-    },
-    "maintenance_unverified": {
-      "kind": "constant",
-      "value": false
-    },
-    "maintenance_overdue": {
-      "kind": "constant",
-      "value": false
-    },
-    "invalid_quorum": {
-      "kind": "constant",
-      "value": false
-    },
-    "deadline": {
-      "kind": "constant",
-      "value": false
-    },
-    "quorum_not_met": {
-      "kind": "constant",
-      "value": false
-    },
-    "binding_unsatisfied": {
-      "kind": "constant",
-      "value": false
-    },
-    "nonqualifying_signature": {
-      "kind": "constant",
-      "value": false
-    },
-    "ambiguous_key_identity": {
-      "kind": "constant",
-      "value": false
-    },
-    "negotiation_unfulfilled": {
-      "kind": "constant",
-      "value": false
-    },
-    "issued_for_mismatch": {
-      "kind": "constant",
-      "value": false
-    },
-    "key_denied": {
-      "kind": "constant",
-      "value": false
-    },
-    "key_fingerprint_unknown": {
-      "kind": "constant",
-      "value": false
-    },
-    "method_not_permitted": {
-      "kind": "constant",
-      "value": false
-    },
-    "target_mismatch": {
-      "kind": "constant",
-      "value": false
-    },
-    "unexpected_label": {
-      "kind": "constant",
-      "value": false
-    },
-    "invalid_signature_params": {
-      "kind": "constant",
-      "value": false
-    },
     "window_exceeded": {
-      "kind": "constant",
-      "value": false
-    },
-    "idempotency_key_required": {
-      "kind": "constant",
-      "value": false
-    },
-    "unexpected_idempotency_key": {
-      "kind": "constant",
-      "value": false
-    },
-    "invalid_idempotency_key": {
-      "kind": "constant",
-      "value": false
-    },
-    "body_not_empty": {
-      "kind": "constant",
-      "value": false
-    },
-    "body_required": {
-      "kind": "constant",
-      "value": false
-    },
-    "unexpected_grant": {
-      "kind": "constant",
-      "value": false
-    },
-    "incomplete_grant": {
-      "kind": "constant",
-      "value": false
-    },
-    "invalid_header": {
-      "kind": "constant",
-      "value": false
-    },
-    "invalid_nonce": {
-      "kind": "constant",
-      "value": false
-    },
-    "invalid_related_request": {
-      "kind": "constant",
-      "value": false
-    },
-    "origin_mismatch": {
-      "kind": "constant",
-      "value": false
-    },
-    "scope_unbound": {
       "kind": "constant",
       "value": false
     }
@@ -2450,6 +2450,10 @@ const retryableRules = {
       "value": false
     },
     "limit": {
+      "kind": "constant",
+      "value": false
+    },
+    "malformed": {
       "kind": "constant",
       "value": false
     },
@@ -2581,6 +2585,14 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "key_denied": {
+      "kind": "constant",
+      "value": false
+    },
+    "key_fingerprint_unknown": {
+      "kind": "constant",
+      "value": false
+    },
     "key_mismatch": {
       "kind": "constant",
       "value": false
@@ -2619,6 +2631,46 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "digest_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "gate_coverage": {
+      "kind": "constant",
+      "value": false
+    },
+    "gate_denied": {
+      "kind": "constant",
+      "value": false
+    },
+    "gate_malformed_base": {
+      "kind": "constant",
+      "value": false
+    },
+    "gate_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "gate_spent": {
+      "kind": "constant",
+      "value": false
+    },
+    "gate_store_failed": {
+      "kind": "constant",
+      "value": false
+    },
+    "gate_unavailable": {
+      "kind": "constant",
+      "value": true
+    },
+    "gate_unrecorded": {
+      "kind": "constant",
+      "value": false
+    },
+    "gate_window": {
+      "kind": "constant",
+      "value": false
+    },
     "invalid_data": {
       "kind": "constant",
       "value": false
@@ -2643,6 +2695,18 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "issued_for_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "key_denied": {
+      "kind": "constant",
+      "value": false
+    },
+    "key_fingerprint_unknown": {
+      "kind": "constant",
+      "value": false
+    },
     "key_mismatch": {
       "kind": "constant",
       "value": false
@@ -2659,6 +2723,10 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "unavailable": {
+      "kind": "constant",
+      "value": false
+    },
     "unsupported_algorithm": {
       "kind": "constant",
       "value": false
@@ -2668,62 +2736,6 @@ const retryableRules = {
       "value": false
     },
     "unsupported_operation": {
-      "kind": "constant",
-      "value": false
-    },
-    "issued_for_mismatch": {
-      "kind": "constant",
-      "value": false
-    },
-    "digest_mismatch": {
-      "kind": "constant",
-      "value": false
-    },
-    "key_fingerprint_unknown": {
-      "kind": "constant",
-      "value": false
-    },
-    "gate_malformed_base": {
-      "kind": "constant",
-      "value": false
-    },
-    "gate_coverage": {
-      "kind": "constant",
-      "value": false
-    },
-    "gate_window": {
-      "kind": "constant",
-      "value": false
-    },
-    "gate_denied": {
-      "kind": "constant",
-      "value": false
-    },
-    "gate_unavailable": {
-      "kind": "constant",
-      "value": true
-    },
-    "gate_mismatch": {
-      "kind": "constant",
-      "value": false
-    },
-    "gate_spent": {
-      "kind": "constant",
-      "value": false
-    },
-    "gate_store_failed": {
-      "kind": "constant",
-      "value": false
-    },
-    "gate_unrecorded": {
-      "kind": "constant",
-      "value": false
-    },
-    "unavailable": {
-      "kind": "constant",
-      "value": false
-    },
-    "key_denied": {
       "kind": "constant",
       "value": false
     }
@@ -2765,6 +2777,10 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "embedded_key_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
     "invalid_key_set": {
       "kind": "constant",
       "value": false
@@ -2781,7 +2797,15 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "key_not_valid_at": {
+      "kind": "constant",
+      "value": false
+    },
     "limit": {
+      "kind": "constant",
+      "value": false
+    },
+    "not_cached": {
       "kind": "constant",
       "value": false
     },
@@ -2822,21 +2846,9 @@ const retryableRules = {
       "minimum": 500,
       "maximum": 599,
       "path": "lib/request_seal/discovery.ex",
-      "line": 534
+      "line": 672
     },
     "unknown_key": {
-      "kind": "constant",
-      "value": false
-    },
-    "key_not_valid_at": {
-      "kind": "constant",
-      "value": false
-    },
-    "embedded_key_mismatch": {
-      "kind": "constant",
-      "value": false
-    },
-    "not_cached": {
       "kind": "constant",
       "value": false
     }
@@ -2910,6 +2922,18 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "issued_for_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "key_denied": {
+      "kind": "constant",
+      "value": false
+    },
+    "key_fingerprint_unknown": {
+      "kind": "constant",
+      "value": false
+    },
     "key_resolver_failed": {
       "kind": "constant",
       "value": false
@@ -2922,7 +2946,27 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "payload_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "protected_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "quorum_not_met": {
+      "kind": "constant",
+      "value": false
+    },
     "signer_failed": {
+      "kind": "constant",
+      "value": false
+    },
+    "unexpected_member": {
+      "kind": "constant",
+      "value": false
+    },
+    "unexpected_payload": {
       "kind": "constant",
       "value": false
     },
@@ -2941,41 +2985,13 @@ const retryableRules = {
     "unsupported_serialization": {
       "kind": "constant",
       "value": false
-    },
-    "issued_for_mismatch": {
-      "kind": "constant",
-      "value": false
-    },
-    "key_denied": {
-      "kind": "constant",
-      "value": false
-    },
-    "key_fingerprint_unknown": {
-      "kind": "constant",
-      "value": false
-    },
-    "unexpected_member": {
-      "kind": "constant",
-      "value": false
-    },
-    "protected_mismatch": {
-      "kind": "constant",
-      "value": false
-    },
-    "unexpected_payload": {
-      "kind": "constant",
-      "value": false
-    },
-    "payload_mismatch": {
-      "kind": "constant",
-      "value": false
-    },
-    "quorum_not_met": {
-      "kind": "constant",
-      "value": false
     }
   },
   "replay": {
+    "install_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
     "invalid_claim": {
       "kind": "constant",
       "value": false
@@ -2988,11 +3004,31 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "late_replay": {
+      "kind": "constant",
+      "value": false
+    },
+    "maintenance_overdue": {
+      "kind": "constant",
+      "value": false
+    },
+    "maintenance_undeclared": {
+      "kind": "constant",
+      "value": false
+    },
+    "maintenance_unverified": {
+      "kind": "constant",
+      "value": false
+    },
     "store_failed": {
       "kind": "constant",
       "value": false
     },
     "store_full": {
+      "kind": "constant",
+      "value": false
+    },
+    "store_indeterminate": {
       "kind": "constant",
       "value": false
     },
@@ -3004,41 +3040,29 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
-    "store_indeterminate": {
-      "kind": "constant",
-      "value": false
-    },
-    "late_replay": {
-      "kind": "constant",
-      "value": false
-    },
-    "maintenance_undeclared": {
-      "kind": "constant",
-      "value": false
-    },
-    "install_mismatch": {
-      "kind": "constant",
-      "value": false
-    },
-    "maintenance_unverified": {
-      "kind": "constant",
-      "value": false
-    },
-    "maintenance_overdue": {
-      "kind": "constant",
-      "value": false
-    },
     "externally_managed": {
       "kind": "constant",
       "value": false
     }
   },
   "adapter": {
+    "already_scoped": {
+      "kind": "constant",
+      "value": false
+    },
     "already_verified": {
       "kind": "constant",
       "value": false
     },
+    "ambiguous_path": {
+      "kind": "constant",
+      "value": false
+    },
     "body_unavailable": {
+      "kind": "constant",
+      "value": false
+    },
+    "body_uninspected": {
       "kind": "constant",
       "value": false
     },
@@ -3054,7 +3078,15 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "invalid_query": {
+      "kind": "constant",
+      "value": false
+    },
     "invalid_request": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_scope": {
       "kind": "constant",
       "value": false
     },
@@ -3074,6 +3106,18 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "path_not_covered": {
+      "kind": "constant",
+      "value": false
+    },
+    "path_rewritten": {
+      "kind": "constant",
+      "value": false
+    },
+    "request_not_sent": {
+      "kind": "constant",
+      "value": false
+    },
     "request_rejected": {
       "kind": "constant",
       "value": false
@@ -3082,7 +3126,35 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "scope_in_body": {
+      "kind": "constant",
+      "value": false
+    },
+    "scope_in_header": {
+      "kind": "constant",
+      "value": false
+    },
+    "scope_in_query": {
+      "kind": "constant",
+      "value": false
+    },
     "signing_failed": {
+      "kind": "constant",
+      "value": false
+    },
+    "single_attempt_required": {
+      "kind": "constant",
+      "value": false
+    },
+    "template_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "tenant_lookup_timeout": {
+      "kind": "constant",
+      "value": false
+    },
+    "tenant_mismatch": {
       "kind": "constant",
       "value": false
     },
@@ -3098,93 +3170,19 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
-    "single_attempt_required": {
-      "kind": "constant",
-      "value": false
-    },
-    "request_not_sent": {
-      "kind": "constant",
-      "value": false
-    },
     "unverified": {
       "kind": "constant",
       "value": false
-    },
-    "path_not_covered": {
-      "kind": "constant",
-      "value": false
-    },
-    "path_rewritten": {
-      "kind": "constant",
-      "value": false
-    },
-    "ambiguous_path": {
-      "kind": "constant",
-      "value": false
-    },
-    "template_mismatch": {
-      "kind": "constant",
-      "value": false
-    },
-    "invalid_scope": {
-      "kind": "constant",
-      "value": false
-    },
-    "scope_in_header": {
-      "kind": "constant",
-      "value": false
-    },
-    "scope_in_query": {
-      "kind": "constant",
-      "value": false
-    },
-    "invalid_query": {
-      "kind": "constant",
-      "value": false
-    },
-    "scope_in_body": {
-      "kind": "constant",
-      "value": false
-    },
-    "body_uninspected": {
-      "kind": "constant",
-      "value": false
-    },
-    "tenant_mismatch": {
-      "kind": "constant",
-      "value": false
-    },
-    "tenant_lookup_timeout": {
-      "kind": "constant",
-      "value": false
-    },
-    "already_scoped": {
+    }
+  },
+  "fingerprint": {
+    "invalid_input": {
       "kind": "constant",
       "value": false
     }
   },
   "idempotency": {
-    "invalid_options": {
-      "kind": "constant",
-      "value": false
-    },
-    "invalid_message": {
-      "kind": "constant",
-      "value": false
-    },
-    "invalid_verification": {
-      "kind": "constant",
-      "value": false
-    },
-    "method_not_covered": {
-      "kind": "constant",
-      "value": false
-    },
-    "target_not_covered": {
-      "kind": "constant",
-      "value": false
-    },
-    "content_not_checked": {
+    "ambiguous_idempotency_key": {
       "kind": "constant",
       "value": false
     },
@@ -3192,19 +3190,19 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
-    "ambiguous_idempotency_key": {
-      "kind": "constant",
-      "value": false
-    },
-    "invalid_store": {
-      "kind": "constant",
-      "value": false
-    },
-    "missing_idempotency_key": {
+    "content_not_checked": {
       "kind": "constant",
       "value": false
     },
     "invalid_idempotency_key": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_message": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_options": {
       "kind": "constant",
       "value": false
     },
@@ -3220,11 +3218,31 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "invalid_store": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_verification": {
+      "kind": "constant",
+      "value": false
+    },
     "legacy_response": {
       "kind": "constant",
       "value": false
     },
-    "store_unavailable": {
+    "method_not_covered": {
+      "kind": "constant",
+      "value": false
+    },
+    "missing_idempotency_key": {
+      "kind": "constant",
+      "value": false
+    },
+    "store_failed": {
+      "kind": "constant",
+      "value": false
+    },
+    "store_full": {
       "kind": "constant",
       "value": false
     },
@@ -3236,21 +3254,17 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
-    "store_full": {
+    "store_unavailable": {
       "kind": "constant",
       "value": false
     },
-    "store_failed": {
+    "target_not_covered": {
       "kind": "constant",
       "value": false
     }
   },
   "journal": {
-    "invalid_message": {
-      "kind": "constant",
-      "value": false
-    },
-    "invalid_options": {
+    "already_answered": {
       "kind": "constant",
       "value": false
     },
@@ -3266,15 +3280,11 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
-    "operation_key_mismatch": {
+    "invalid_message": {
       "kind": "constant",
       "value": false
     },
-    "limit": {
-      "kind": "constant",
-      "value": false
-    },
-    "invalid_store": {
+    "invalid_options": {
       "kind": "constant",
       "value": false
     },
@@ -3282,11 +3292,19 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "invalid_store": {
+      "kind": "constant",
+      "value": false
+    },
     "journal_corrupt": {
       "kind": "constant",
       "value": false
     },
-    "already_answered": {
+    "limit": {
+      "kind": "constant",
+      "value": false
+    },
+    "operation_key_mismatch": {
       "kind": "constant",
       "value": false
     },
@@ -3298,7 +3316,11 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
-    "store_unavailable": {
+    "store_failed": {
+      "kind": "constant",
+      "value": false
+    },
+    "store_full": {
       "kind": "constant",
       "value": false
     },
@@ -3310,21 +3332,17 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
-    "store_full": {
-      "kind": "constant",
-      "value": false
-    },
-    "store_failed": {
+    "store_unavailable": {
       "kind": "constant",
       "value": false
     }
   },
   "verification_record": {
-    "not_accepted": {
+    "invalid_record": {
       "kind": "constant",
       "value": false
     },
-    "invalid_record": {
+    "not_accepted": {
       "kind": "constant",
       "value": false
     }

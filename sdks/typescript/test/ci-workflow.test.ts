@@ -12,11 +12,11 @@ test('parity table regeneration preserves helpers after the entries terminator',
     const source = read('src/errors/parity.ts').replace('] as const;', '] as const;\nconst plantedHelper = 42;');
     writeFileSync(join(root, 'src/errors/parity.ts'), source);
     const prefix = Object.hasOwn(process.versions, 'deno') ? ['run', '--allow-read', '--allow-write'] : Object.hasOwn(process.versions, 'bun') ? ['run'] : ['--experimental-strip-types', '--no-warnings'];
-    const child = spawnSync(process.execPath, [...prefix, resolve('scripts/render-parity.ts'), '--update-table', resolve('test/fixtures/elixir-reasons-511fed1.json')], {cwd: root, encoding: 'utf8'});
+    const child = spawnSync(process.execPath, [...prefix, resolve('scripts/render-parity.ts'), '--update-table', resolve('test/fixtures/elixir-reasons-77ba2b1.json')], {cwd: root, encoding: 'utf8'});
     assert.equal(child.status, 0, child.stdout + child.stderr);
     assert.ok(read(join(root, 'src/errors/parity.ts')).includes('const plantedHelper = 42;'));
     const first = read(join(root, 'src/errors/parity.ts'));
-    const again = spawnSync(process.execPath, [...prefix, resolve('scripts/render-parity.ts'), '--update-table', resolve('test/fixtures/elixir-reasons-511fed1.json')], {cwd: root, encoding: 'utf8'});
+    const again = spawnSync(process.execPath, [...prefix, resolve('scripts/render-parity.ts'), '--update-table', resolve('test/fixtures/elixir-reasons-77ba2b1.json')], {cwd: root, encoding: 'utf8'});
     assert.equal(again.status, 0, again.stdout + again.stderr);
     assert.equal(read(join(root, 'src/errors/parity.ts')), first, 'second regeneration must preserve identical bytes');
   } finally {rmSync(root, {recursive: true, force: true});}

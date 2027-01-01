@@ -5,15 +5,15 @@ import {ELIXIR_ERROR_PIN} from '../src/errors/parity.ts';
 import {CORPUS_PIN} from '../src/constants.ts';
 import {readToolchain} from './support/toolchain.ts';
 
-test('the reciprocal peer, corpus and public errors pin the same published release', () => {
+test('the corpus and public errors identify the Elixir 2.0.0 reference', () => {
   assert.ok(existsSync('interop/elixir/mix.exs'), 'published reciprocal peer workspace exists');
   const project = readFileSync('interop/elixir/mix.exs', 'utf8');
-  const fixture = JSON.parse(readFileSync('test/fixtures/elixir-reasons-511fed1.json', 'utf8')) as Record<string, unknown>;
-  assert.equal(ELIXIR_ERROR_PIN, '511fed142044ccea28bdcbb317c091cb2c8a515d');
+  const fixture = JSON.parse(readFileSync('test/fixtures/elixir-reasons-77ba2b1.json', 'utf8')) as Record<string, unknown>;
+  assert.equal(ELIXIR_ERROR_PIN, '77ba2b1f9affd7d58eeb95856279fc0396afc2c3');
   assert.equal(ELIXIR_ERROR_PIN, CORPUS_PIN.commit);
   assert.ok(JSON.stringify(fixture).includes(ELIXIR_ERROR_PIN));
   assert.match(project, /\{:request_seal, "== 1\.0\.0"\}/);
-  assert.equal(CORPUS_PIN.tag, 'v1.0.0', 'the corpus and reciprocal peer use the v1.0.0 release');
+  assert.equal(CORPUS_PIN.tag, 'baselabs_request_seal-v2.0.0');
   assert.match(readFileSync('docs/reference/reciprocity.md', 'utf8'), /request_seal == 1\.0\.0/);
 });
 

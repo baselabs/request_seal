@@ -83,11 +83,12 @@ test('unknown error reasons and pairs throw TypeError', () => {
   assert.throws(() => errors.joseError('invalid_options', 'crypto'), TypeError);
   assert.throws(() => errors.adapterError('typo' as never, 'req', 'sign', 1), TypeError);
 });
-test('open reasons retain pinned call-site provenance', () => {
-  const fixture = JSON.parse(read('./fixtures/elixir-reasons-511fed1.json'));
+test('closed wire and digest reasons name their pinned declarations', () => {
+  const fixture = JSON.parse(read('./fixtures/elixir-reasons-77ba2b1.json'));
   for (const id of ['structured_fields/revision_type', 'digest/invalid_state']) {
     assert.ok(fixture.entries.some((e: {rule_id: string}) => e.rule_id === id), id);
-    assert.ok(fixture.modules.some((m: any) => m.call_sites?.some((s: any) => s.rule_id === id)), id);
+    const kind = id.split('/')[0];
+    assert.ok(fixture.modules.some((m: any) => m.kind === kind && m.path === `lib/request_seal/${kind}/error.ex`), id);
   }
 });
 test('deepFreeze copies typed arrays and caller graphs', () => {

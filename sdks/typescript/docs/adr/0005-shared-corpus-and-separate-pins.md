@@ -8,8 +8,8 @@ Both implementations use independently published corpus bytes and expectations t
 
 ## Decision
 
-`CORPUS_PIN` in `src/constants.ts` pins the `v1.0.0` corpus release, commit, and index digest; `ELIXIR_ERROR_PIN` in `src/errors/parity.ts` independently pins the error-vocabulary source. Both name commit `511fed142044ccea28bdcbb317c091cb2c8a515d`.
-Vendoring verifies release assets, archive paths, and every digest before updating the corpus and its pin together. The runner requires every surface and item to execute under one strict development and release gate: executed + not applicable + runtime limited equals listed, and the known-positive case matches. Integrity failures, unsupported surfaces or formats, and disagreements fail.
+`CORPUS_PIN` in `src/constants.ts` pins the `baselabs_request_seal-v2.0.0` corpus release, commit, and index digest; `ELIXIR_ERROR_PIN` in `src/errors/parity.ts` independently pins the error-vocabulary source. Both name commit `77ba2b1f9affd7d58eeb95856279fc0396afc2c3`.
+Vendoring verifies release assets, archive paths, and every digest before updating the corpus and its pin together. The same runner accounts for every case and requires the known-positive case to execute and match. The format reference defines the counts and the case exceptions. Integrity failures, unsupported surfaces or formats, and disagreements fail.
 The vocabulary is extracted from pinned public source by `scripts/extract-elixir-reasons.ts`, rendered by `scripts/render-parity.ts`, and re-extracted in CI.
 
 ## Consequences
