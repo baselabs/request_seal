@@ -613,10 +613,10 @@ test('every signer covers the digest, and equal digest rules check the body once
 
   // A stored result for the rule is the one both signers receive, whatever the order of its algorithms.
   const [inputs, signatures] = pairedDictionaries(valid, 16);
-  const shared: SharedChecks = {now: [now, now], salt: null, bases: new Map(), digests: new Map()};
+  const shared: Omit<SharedChecks, 'bases'> = {now: [now, now], salt: null, digests: new Map()};
   const check = (label: string, ...algorithms: readonly string[]) => checkLabel(
     valid, policy(resolve(null), content(...algorithms)), label,
-    {input: inputs.get(label)!, signature: signatures.get(label) as Item}, context(5000), {name: 'rfc9421'}, {}, shared,
+    {input: inputs.get(label)!, signature: signatures.get(label) as Item}, context(5000), {name: 'rfc9421'}, {}, {...shared, bases: new Map()},
   );
   const checked = await check('one', 'sha-256', 'sha-512');
   assert.notEqual(checked.verification.content, 'not_required');
