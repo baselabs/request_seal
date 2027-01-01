@@ -334,6 +334,8 @@ test("scope validates the entire captured query before looking at every selector
     for (const [query, reason] of [
       ["%74enant=other", "scope_in_query"], ["a%5Btenant%5D=other", "scope_in_query"],
       ["tenant%5B%5D=other", "scope_in_query"], ["a%5Borg%5D=other", "scope_in_query"],
+      ["%5Btenant%5D=other", "scope_in_query"], ["tenant%5Bx%5Dy=other", "scope_in_query"],
+      ["note%5Btenant%5D_suffix=other", "scope_in_query"],
       ["customer=other", "scope_in_query"], ["note=%FF", "invalid_query"], ["%FF=note", "invalid_query"],
       ["tenant=other&note=%FF", "invalid_query"], ["a" + "%5Bb%5D".repeat(32) + "=one", "invalid_query"],
       ["filters%5B%74enant_id%5D=other&filters=plain", "scope_in_query"],
@@ -351,7 +353,7 @@ test("scope validates the entire captured query before looking at every selector
     assert.equal(lookups, 0);
     for (const query of [
       "filters=tenant_id&filters%5B%5D=tenant", "a" + "%5Bb%5D".repeat(31) + "=one", "note=two+words&n=%EF%BB%BF",
-      "note%5Btenant%5D_suffix=one",
+      "note%5Bitem%5D_suffix=one",
     ]) {
       await send({ target: route + "?" + query }, async req => {
         assert.equal(value(await scopeRequest(req, scope)).captures.org, "acme");
@@ -380,6 +382,8 @@ test("scope inspects retained form and JSON bytes before lookup", async () => {
       ['{"\\u0074enant":"other"}', json, "scope_in_body"],
       ["a[tenant]=other&a=plain", form, "scope_in_body"],
       ["tenant[]=other", form, "scope_in_body"],
+      ["[tenant]=other", form, "scope_in_body"],
+      ["tenant[x]y=other", form, "scope_in_body"],
       ["a%5Btenant%5D=other&a[]=plain", form, "scope_in_body"],
       ["note=%FF", form, "body_uninspected"],
       ["tenant=other&note=%ZZ", form, "body_uninspected"],

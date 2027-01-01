@@ -503,8 +503,9 @@ validates the template, checks both captured and current headers, and compares a
 validates the query. A trailing bare `?` is part of the captured query spelling.
 
 Form-style queries decode names and values as strict UTF-8 and allow up to 32 keys
-per nested name, including the root. Scope checks every original name, including its
-bracketed members. Empty bodies pass. A nonempty body requires one captured and one
+per nested name, including the root. Scope checks every original name, including each
+part that a bracket separates. Node parsers read uneven names such as `[tenant]` and
+`tenant[x]y` differently, so both are refused. Empty bodies pass. A nonempty body requires one captured and one
 current `Content-Type` with the same value. Scope accepts JSON objects under
 `application/json` or `application/*+json`, checking every member at every depth,
 including duplicates. URL-encoded forms use the query's name and encoding rules.

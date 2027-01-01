@@ -190,6 +190,8 @@ function formDecode(text: string): string {
 }
 
 function appendFormKeys(name: string, keys: string[]): void {
+  // Node parsers disagree on uneven brackets: qs reads both "[tenant]" and "tenant[x]y" as tenant.
+  for (const part of name.split(/[[\]]/)) keys.push(part);
   const open = name.indexOf("[");
   if (open < 1 || !name.endsWith("]")) {
     keys.push(name);
