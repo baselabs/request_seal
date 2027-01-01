@@ -101,7 +101,7 @@ export function isUnverifiedJws(value: unknown): value is UnverifiedJws {
 /** What a compact JWS claims. No key was selected and no signature was checked. */
 export class UnverifiedJws {
   /** Always true: verify the token before you use its contents. */
-  readonly unverified = true;
+  readonly unverified: true = true;
   readonly header: Header;
   #payload: Uint8Array<ArrayBuffer>;
   constructor(t: object, header: Header, payload: Uint8Array) {
