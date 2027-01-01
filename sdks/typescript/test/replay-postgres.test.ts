@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {setTimeout as delay} from 'node:timers/promises';
 import * as api from '../src/index.ts';
 import type {Pool} from '../interop/replay/pg.mjs';
+import {live, url, waitingOnLock} from './support/postgres.ts';
 type QueryFactory = typeof import('../interop/replay/pg.mjs')['query'];
 const A = api as any;
 function value(r: any): any {assert.equal(r.ok, true, r.ok ? 'Result accepted' : JSON.stringify(r)); return r.value;}
@@ -13,7 +14,6 @@ async function adapter(): Promise<any> {
   assert.equal(typeof pkg.exports['./replay-postgres']?.default, 'string', 'replay-postgres is an exported adapter');
   return import('../src/replay/postgres.ts');
 }
-const url = process.env.REQUESTSEAL_REPLAY_PG_URL;
 async function database(t: {skip(reason: string): void}, run: (a: Pool, b: Pool, table: string, pg: any, query: QueryFactory) => Promise<void>) {
   if (!url && process.env.CI !== undefined) throw new Error('CI requires REQUESTSEAL_REPLAY_PG_URL');
   if (!url) {console.log('SKIP PostgreSQL replay: REQUESTSEAL_REPLAY_PG_URL is unset'); t.skip('REQUESTSEAL_REPLAY_PG_URL is unset'); return;}
@@ -162,18 +162,7 @@ test('PostgreSQL retains the exact signed bigint minimum and sweeps negative end
   });
 });
 
-const live = {timeout: 30000, skip: !url && process.env.CI === undefined ? 'REQUESTSEAL_REPLAY_PG_URL is unset' : false};
 const sentinel = "namespace = ''::bytea AND key = ''::bytea";
-async function waitingOnLock(pool: Pool, prefix: string): Promise<number> {
-  const deadline = performance.now() + 5000;
-  while (performance.now() < deadline) {
-    const result = await pool.query("SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND starts_with(query, $1)", [prefix]);
-    if (typeof result.rows[0]?.pid === 'number') return result.rows[0].pid;
-    await delay(10);
-  }
-  throw new Error('Expected a live PostgreSQL lock waiter');
-}
-
 test('a server lock timeout is a store timeout', live, async t => {
   await database(t, async (a,b,table,pg) => {
     const session = await a.connect(), holder = await b.connect();

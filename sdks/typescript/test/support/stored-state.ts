@@ -64,3 +64,6 @@ export function reservation(result: api.Result<api.IdempotencyReserveResult>): a
   assert.ok(answer.state === 'reserved', JSON.stringify(answer));
   return answer.reservation;
 }
+/** Sign a rebuilt journal request with its operation key and a content digest. */
+export const attemptSigner = (signer: Signer, operationKey: string, choices: Choices = {}) => async (rebuilt: api.Message): Promise<api.Result<api.Message>> =>
+  api.ok(await signed(await request(rebuilt.body.bytes ?? '', [...fieldsOf(rebuilt), ['idempotency-key', operationKey]]), signer, choices));

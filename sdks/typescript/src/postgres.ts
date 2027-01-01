@@ -59,9 +59,9 @@ export function statements(query: Query): Statement {
       const remaining = remainingMs(context);
       if (remaining <= 0) return refused('timeout');
       const answer: unknown = await query(sql, Object.freeze([...params]), Object.freeze({signal: context.signal, remainingMs: remaining}));
-      const result = snapshotOptions(answer, ['rowCount', 'rows']);
-      if (!result.ok) return refused('failure');
-      const {rowCount: count, rows} = result.value;
+      if (typeof answer !== 'object' || answer === null) return refused('failure');
+      // A driver's own result object can have more members than these two.
+      const {rowCount: count, rows} = answer as Readonly<Partial<Record<keyof QueryResult, unknown>>>;
       if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 || !Array.isArray(rows)) return refused('failure');
       if (columns.length === 0) return rows.length === 0 ? Object.freeze({ok: true as const, count, row: undefined}) : refused('failure');
       if (rows.length !== count || count > 1) return refused('failure');
