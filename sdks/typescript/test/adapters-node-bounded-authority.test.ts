@@ -4,7 +4,7 @@ import { once } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { connect, createSecureServer, type Http2ServerRequest, type Http2ServerResponse } from "node:http2";
-import test from "node:test";
+import nativeTest from "node:test";
 import {
   AuthorityPolicy, AuthorityResponsePolicy, Custody, Message, ServicePolicy, createMemoryStore, ok, ruleId,
   signAuthorityRequest, signAuthorityResponse, signServiceRequest, verifyAuthorityRequest, verifyAuthorityResponse,
@@ -12,6 +12,9 @@ import {
 } from "../src/index.ts";
 import { captureRequest, verification, verifyRequest } from "../src/adapters/node-http/index.ts";
 import { peer } from "./support/discovery-peer.ts";
+import { nodeAdapterTest } from "./support/node-adapter-test.ts";
+
+const test = nodeAdapterTest(import.meta.url);
 
 const origin = "https://authority.example.test";
 const path = "/decisions?";
@@ -57,7 +60,7 @@ async function receive(res: IncomingMessage, request: Message): Promise<Message>
   return value(await Message.response(res.statusCode, rawFields(res.rawHeaders), await collect(res), { request }));
 }
 
-test("a grant of 65,536 bytes signs and verifies", async () => {
+nativeTest("a grant of 65,536 bytes signs and verifies", async () => {
   const signer = value(await Custody.generate("ed25519"));
   try {
     const key = value(await signer.publicKey());
@@ -119,7 +122,7 @@ test("authority exchange over TLS uses the verified canonical origin and exact r
     const verified = value(await verifyRequest(req, policy, { label: "ba-authority" }));
     assert.equal(verified.message.authority, "authority.example.test");
     assert.equal(verified.message.rawTarget, path);
-    assert.equal(value(verification(req)), verified);
+    assert.equal(value(verification(req)), verified.verification);
     assert.equal(Buffer.from(verified.bytes).toString(), '{"decision":"check"}');
     failure(await verifyRequest(req, policy, { label: "ba-authority" }), "already_verified");
     const message = value(await Message.response(202, [["content-type", "application/vnd.api+json"]], '{"data":[]}',
@@ -207,7 +210,6 @@ test("HTTP/2 authority capture retains the exact target and authenticates the se
     const response = once(stream, "response");
     const drained = once(stream, "end");
     stream.resume();
-    stream.end(request.body.bytes);
     const [headers] = await response;
     assert.equal(headers[":status"], 204, String(problem));
     await drained;
