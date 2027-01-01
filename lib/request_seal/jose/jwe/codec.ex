@@ -5,6 +5,7 @@ defmodule RequestSeal.JOSE.JWE.Codec do
 
   @algorithms ~w(RSA-OAEP RSA-OAEP-256 A128KW A256KW A128GCMKW A256GCMKW dir ECDH-ES ECDH-ES+A128KW ECDH-ES+A256KW)
   @reserved ~w(alg enc iv tag epk apu apv)
+  @x25519_top_bit Bitwise.bsl(1, 255)
 
   @spec fail(atom()) :: no_return()
   @spec fail(atom(), atom()) :: no_return()
@@ -507,7 +508,7 @@ defmodule RequestSeal.JOSE.JWE.Codec do
         %{"kty" => "OKP", "crv" => "X25519", "x" => x} when map_size(jwk) == 3 ->
           x = decode(x)
           ensure(byte_size(x) == 32, :invalid_header)
-          {:x25519, RequestSeal.PublicKey.reduce_x25519(x)}
+          {:x25519, reduce_x25519(x)}
 
         %{"kty" => "EC", "crv" => crv, "x" => x, "y" => y}
         when crv in ["P-256", "P-384"] and map_size(jwk) == 4 ->
@@ -536,6 +537,13 @@ defmodule RequestSeal.JOSE.JWE.Codec do
       end
 
     %RequestSeal.PublicKey{material: material}
+  end
+
+  # RFC 7748 Section 5 requires a receiver to accept every string as an ephemeral
+  # value: ignore the top bit, then reduce. Both forms agree on the same secret.
+  def reduce_x25519(<<encoded::little-unsigned-256>>) do
+    reduced = rem(rem(encoded, @x25519_top_bit), @x25519_top_bit - 19)
+    <<reduced::little-unsigned-256>>
   end
 
   defp curve("P-256"),

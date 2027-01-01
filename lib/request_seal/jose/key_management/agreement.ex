@@ -2,7 +2,7 @@ defmodule RequestSeal.JOSE.KeyManagement.Agreement do
   @moduledoc false
   import RequestSeal.JOSE.Support
   alias RequestSeal.{PublicKey, Crypto.Algorithm}
-  alias RequestSeal.JOSE.KeyManagement
+  alias RequestSeal.JOSE.{JWE.Codec, KeyManagement}
   @family ~w(ECDH-ES ECDH-ES+A128KW ECDH-ES+A256KW)
 
   # Deterministic protocol stage. Production supplies CSPRNG material, never a
@@ -176,7 +176,7 @@ defmodule RequestSeal.JOSE.KeyManagement.Agreement do
         %{"crv" => "X25519"} ->
           case safe(fn -> decode(jwk["x"]) end) do
             <<_::binary-size(32)>> = x ->
-              PublicKey.import({:x25519, PublicKey.reduce_x25519(x)}, :raw)
+              PublicKey.import({:x25519, Codec.reduce_x25519(x)}, :raw)
 
             _ ->
               fail(:invalid_header)

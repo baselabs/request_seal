@@ -745,14 +745,6 @@ defmodule RequestSeal.PublicKey do
     end)
   end
 
-  # RFC 7748 Section 5 requires a receiver to accept every string as an ephemeral
-  # value: ignore the top bit, then reduce. Both forms agree on the same secret.
-  @doc false
-  def reduce_x25519(<<encoded::little-unsigned-256>>) do
-    reduced = rem(Bitwise.band(encoded, Bitwise.bsl(1, 255) - 1), @ed25519_p)
-    <<reduced::little-unsigned-256>>
-  end
-
   @doc false
   def validate!(%__MODULE__{} = key) do
     ensure(map_size(key) == 5, :invalid_key)
