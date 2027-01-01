@@ -44,7 +44,7 @@ jobs:
             "https://raw.githubusercontent.com/baselabs/.github/$HEX_PUBLISH_MIRROR_SHA/.github/actions/hex-publish/hex-version")"
           [[ "$hex_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "version=$hex_version" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ steps.pins.outputs.python }}
       - name: Refuse a differing installed Python
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ needs.toolchain.outputs.python }}
       - name: Refuse a differing installed Python
@@ -169,7 +169,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ needs.toolchain.outputs.python }}
       - name: Refuse a differing installed Python
@@ -243,7 +243,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ needs.toolchain.outputs.python }}
       - name: Refuse a differing installed Python
@@ -258,7 +258,7 @@ jobs:
           lookup-only: true
           path: ~/.npm/_cacache
           key: npm-sdk-${{ runner.os }}-${{ runner.arch }}-${{ needs.toolchain.outputs.npm }}-${{ hashFiles('sdks/typescript/**/package-lock.json') }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.npm-cache.outputs.cache-hit != 'true'
         with:
           node-version: ${{ needs.toolchain.outputs.nodejs }}
