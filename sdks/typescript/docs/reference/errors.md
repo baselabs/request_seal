@@ -212,7 +212,7 @@ Returned by `Crypto.sign`, `Crypto.verify`, and `publicKey.verify`.
 
 ## custody
 
-Returned by `Custody.local`, `Custody.generate`, KeyHandle methods, `createKeyHandle`, `createSshAgent`, `Gate`, and deadlines. The `gate_*` reasons belong to [one-time approval](../guides/one-time-approval.md), which says what each refusal spent.
+Returned by `Custody.local`, `Custody.generate`, `Custody.derive`, KeyHandle methods, `createKeyHandle`, `createSshAgent`, `Gate`, and deadlines. The `gate_*` reasons belong to [one-time approval](../guides/one-time-approval.md), which says what each refusal spent.
 
 | Reason | Meaning | What to do |
 | --- | --- | --- |
@@ -232,7 +232,7 @@ Returned by `Custody.local`, `Custody.generate`, KeyHandle methods, `createKeyHa
 | `custody/gate_unavailable` | Your `port` reported `unavailable`, threw, or returned a malformed answer. Retryable. | Retry later; if it persists, fix the `port`. |
 | `custody/gate_unrecorded` | Your recorder failed, so the signature was withheld. The decision is spent. | Fix the recorder and get a new approval. |
 | `custody/gate_window` | A time rule failed: `created`, `expires`, the lifetime, or the approval's end, or the clock gave no valid time. | Sign and send within the approved time; check the clock. |
-| `custody/invalid_data` | The data is not bytes, exceeds `maxBytes`, or is not an input of the assigned key's protocol; a content key is not 16 or 32 bytes; or the `params` of an unwrap do not fit the algorithm. | Pass bytes within the bound, of the key's own protocol, and the exact `params`. |
+| `custody/invalid_data` | The data is not bytes, exceeds `maxBytes`, or is not an input of the assigned key's protocol; a content key is not 16 or 32 bytes; the `params` of an unwrap do not fit the algorithm; or a derivation domain is not 1 to 255 bytes. | Pass bytes within the bound, of the key's own protocol, and the exact `params`. |
 | `custody/invalid_handle` | `createKeyHandle` received a malformed custodian, capability list, or purpose, or a purpose for a custodian that states no assignment; or `Gate.wrap` received no handle. | Fix the custodian. |
 | `custody/invalid_key` | The key material is invalid, or failed its health check. | Use valid key material. |
 | `custody/invalid_options` | Options are malformed. | Fix the options. |
@@ -245,6 +245,7 @@ Returned by `Custody.local`, `Custody.generate`, KeyHandle methods, `createKeyHa
 | `custody/key_not_found` | The handle was released, or the agent no longer holds the key. | Create a new handle. |
 | `custody/limit` | Input exceeds a bound. | Send less. |
 | `custody/no_public_key` | The handle has no public key, as for HMAC and AES. | Do not ask a symmetric handle for a public key. |
+| `custody/unavailable` | A derived key was used before its custodian committed it, or a commit came after a release or a second time. | Derive the key again. In your own custodian, use the key only after its commit. |
 | `custody/unsupported_algorithm` | The algorithm is not supported by this custody. | Use a supported algorithm. |
 | `custody/unsupported_format` | The key format is not supported. | Import a supported format. |
 | `custody/unsupported_operation` | The handle lacks the capability, such as `sign`; an assigned or approved key was asked for raw use or another protocol; or the key has no salted identity. | Use a handle with that capability, and pass the key's `operation`. |

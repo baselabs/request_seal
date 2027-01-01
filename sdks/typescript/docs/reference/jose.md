@@ -244,6 +244,51 @@ size that the algorithm cannot produce skips the resolver and returns `decryptio
 decoded as one JSON object and returned as `object`, which is otherwise null. A plaintext that does not
 decode returns an `input` error and no plaintext.
 
+## Batch decryption
+
+`JWE.decryptMany(items, policy, options)` decrypts a list of compact JWEs under one clock. It returns
+`ok(results)` with one result for each item, in order, and `ok([])` for an empty list. Each result is the one
+that `JWE.decrypt` gives for that token, so one bad item never changes another.
+
+An item is exactly `{token, expected}`. `expected` follows the rules of
+[protected members](#protected-members) and belongs to this token alone. The list and its byte tokens are
+copied at the call. Do not change an `expected` object before the promise settles.
+
+The policy has the members of `JWE.decrypt`, with these differences:
+
+| Member | Value |
+| --- | --- |
+| `protected` | Exactly `{permitted}`. A name that is also in an item's `expected` makes that item `invalid_policy`. |
+| `max_tokens` | 1 to 10,000 items. |
+| `max_total_input` | 1 to 67,108,864 bytes: each token, and the JSON of each accepted `expected`. |
+| `max_total_plaintext` | 1 to 67,108,864 bytes, computed from the length of each ciphertext. |
+
+All three totals are checked before any resolver runs. The call itself fails, without results, in these cases:
+
+| Cause | Error |
+| --- | --- |
+| A faulty policy or option | `invalid_policy` or `invalid_options` at `input` |
+| A value that is not a list | `invalid_serialization` at `input` |
+| A total above its limit | `limit` at `input` |
+| The context or `timeout` ended before the totals were known | `deadline_exceeded` at `crypto` |
+
+An item of another shape has the result `invalid_serialization`, and one with a faulty `expected` has
+`invalid_policy`.
+
+The resolvers of all items run at the same time. Custody starts when the last one has answered, or when
+`resolve_timeout` ends. An item whose encrypted key has an impossible size needs neither.
+
+| Budget | Items that are unfinished when it ends |
+| --- | --- |
+| `resolve_timeout` | Not checked yet: `deadline_exceeded` at `input`. Resolver unfinished: `key_resolver_failed` at `key`. |
+| `unwrap_timeout` | No key delivered: `decryption_failed` at `crypto`. |
+| `timeout` | `deadline_exceeded` at `crypto`. Finished items keep their results. |
+
+Custody gets one call for each KeyHandle object, with all of its items. Return the same handle for the same
+key: two handles make two calls. A custodian takes the whole group with
+[`unwrapMany`](../guides/key-custody.md#unwrap-many-keys-in-one-call). At most 32 content decryptions run at
+once.
+
 ## JSON objects
 
 `decodeJoseObject(bytes, {max_bytes})` decodes one JSON object of at most `max_bytes` (1 to 1,048,576). It
@@ -293,6 +338,7 @@ whose reason is `deadline_exceeded`; an unbranded error with that reason gives
 
 Decrypt releases the capability that a handle delivers, also when it arrives late. A handle's `unwrap`
 returns this capability where the reference returns key bytes, so it opens A128GCM and A256GCM content only.
+In a batch, a custodian's `deliver` takes the key itself, not a result.
 Decrypt generates its fallback key with WebCrypto `generateKey`, non-extractably,
 so fallback key bytes never enter library memory.
 

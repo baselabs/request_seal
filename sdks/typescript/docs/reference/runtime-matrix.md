@@ -157,7 +157,8 @@ A test-owned `node:http` server on loopback and an ephemeral port serves the
 page and built `dist/` modules. Contexts permit requests only to that server.
 The page executes core contracts, byte/JSON codecs, eight JWS algorithms subject
 to the exact Ed25519 custody limitation, every JWE encryption algorithm with both
-content ciphers and each ECDH-ES curve, nested JOSE, and Fetch signing in every engine. It checks changed signatures/tags and refuses verification.
+content ciphers and each ECDH-ES curve, a derived key of each kind, one batch decryption, nested JOSE, and Fetch
+signing in every engine. It checks changed signatures/tags and refuses verification.
 
 Each engine uses separate regular and planted-failure contexts. Console records
 tie out with executed counts. Running browser versions must match the declared releases in the table above. Every

@@ -22,7 +22,7 @@ Look up the HTTP, custody, verification and replay terms used in the SDK.
 | Quorum | A policy for several independent signatures on one message: slots, what to count, and one replay claim. | [Quorums](../guides/quorum.md) |
 | Slot | One place in a quorum, with its own verification policy and the principal or role it stands for. | [Quorum verification](sign-and-verify.md#quorum-verification) |
 | Profile | The contract a Verification was checked under: `rfc9421`, `web_bot_auth`, or an extension stamp. | [Extension profiles](profiles.md) |
-| KeyHandle | A custody handle that can sign, verify, wrap, unwrap, or compute MACs without ever returning the private or secret key. `Custody.local`, `Custody.generate`, `createKeyHandle`, and `createSshAgent` create them. | [Key custody](../guides/key-custody.md) |
+| KeyHandle | A custody handle that can sign, verify, wrap, unwrap, compute MACs, or derive keys without ever returning the private or secret key. `Custody.local`, `Custody.generate`, `Custody.derive`, `createKeyHandle`, and `createSshAgent` create them. | [Key custody](../guides/key-custody.md) |
 | Content key | The one-time AES key that encrypts one JWE. A custody handle wraps and unwraps it. | [JWE keys](jose.md#jwe-keys) |
 | Ephemeral key | The key pair that a sender creates for one ECDH-ES message. Its public half travels as `epk`. | [JOSE encryption](jose.md#encryption) |
 | Custodian | Trusted code behind a KeyHandle, such as a key service or hardware module, wrapped by `createKeyHandle`. | [Key custody](../guides/key-custody.md#hardware-vaults-and-key-services) |
@@ -30,6 +30,9 @@ Look up the HTTP, custody, verification and replay terms used in the SDK.
 | One-time approval | A decision that lets a key sign one exact request once. `Gate` and the `admission` option put it in front of a key. | [One-time approval](../guides/one-time-approval.md) |
 | Signing commitment | The 32-byte digest of the covered components and values that an approval names. `Gate.commitment` computes it. | [One-time approval](../guides/one-time-approval.md#how-it-works) |
 | MAC-only key | An HMAC key that computes tags over labeled, framed fields and grants nothing else. | [Key custody](../guides/key-custody.md#keys-that-only-compute-macs) |
+| Root key | A secret of 32 to 64 bytes in custody that only derives other keys. | [Derive keys from one root](../guides/key-custody.md#derive-keys-from-one-root) |
+| Derived key | A key that custody computes from a root key, an algorithm, and a domain. The same three give the same key everywhere. | [Derive keys from one root](../guides/key-custody.md#derive-keys-from-one-root) |
+| Domain | The 1 to 255 bytes that separate one derived key from the others of its root, such as a tenant and a purpose. | [Derive keys from one root](../guides/key-custody.md#derive-keys-from-one-root) |
 | PublicKey | A branded, validated public key used for verification and encryption. | [Key custody](../guides/key-custody.md) |
 | Deny set | Public keys to refuse, by RFC 7638 thumbprint, when you sign, verify, encrypt, or load a key. | [Deny a leaked key](../guides/key-rotation.md#deny-a-leaked-key) |
 | Context | A deadline and cancellation signal created with `withDeadline` and passed through an operation. | [Key custody](../guides/key-custody.md#deadlines-and-cancellation) |

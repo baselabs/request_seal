@@ -56,6 +56,8 @@ The caller controls accepted profiles, trusted origins and proxies, trust anchor
 | A key used for another purpose or protocol | The custodian compares the requested purpose, protocol, and algorithm with its own record in the call that uses the key, and an assigned key accepts only its protocol's input. | `test/custody-purpose.test.ts`, `test/custody-corpus.test.ts`, and `test/custody-ssh-agent-purpose.test.ts` with a real OpenSSH agent. |
 | An approval used twice or for another request | The approval names a digest of the covered components and values. One atomic claim spends it before the key is used, and it stays spent after a later failure. | `test/custody-gate.test.ts`, `test/custody-gate-postgres.test.ts`, and `test/replay-v2-reciprocal.test.ts`. |
 | Key exfiltration | Opaque handles; signing, wrapping, unwrapping, and key agreement inside custody; public-only serialization; redaction; no secret fields in inspection. | `test/custody.test.ts`, `test/crypto-fixes.test.ts`, and the allocation tracker in `test/support/zeroing.ts`. |
+| A derived key that is used for another tenant or algorithm, or that nobody holds | The derivation binds the key family and the domain, each with its length. A derived key works only after an acknowledged commit, and an unconfirmed one is returned as a duty to release it. | `test/custody-derivation.test.ts`, `test/jose-corpus.test.ts`, and `test/replay-v2-reciprocal.test.ts`. |
+| One bad or slow message that affects others in a batch | Totals are checked before any resolver runs. Each item has its own result, every item that lacks its key authenticates with a fallback key, and one clock ends the call. | `test/jose-decrypt-many.test.ts`. |
 | Forwarded-header spoofing | An explicit trusted-proxy policy and one authoritative external origin; ingress and reconstructed facts stay separate. | `test/adapters-node-http.test.ts` and `test/adapters-node-fixes.test.ts`, and the proxy program in the [Node HTTP guide](../guides/node-http.md). |
 | Retry or redirect reuse | Every hop and attempt signs afresh with new time and nonce; a cross-origin hop needs approval and drops credential fields; responses bind to the supplied request. | `test/adapters-node-fixes.test.ts`, `test/adapters-fetch-fixes.test.ts`, and the retry program in the [Fetch guide](../guides/fetch.md). |
 | Parser and resource exhaustion | Bounded bytes, members, depth, signature, component, and key counts, numeric magnitudes, deadlines, and streaming work. | `test/structured-fields.test.ts`, `test/json.test.ts`, `test/numbers.test.ts`, `test/discovery-core-fixes.test.ts`, and the context tests. |
@@ -292,6 +294,23 @@ telemetry. The `port` and the recorder receive them and must protect them.
 A generated private key is non-extractable from its creation, so its bytes never reach JavaScript. This
 is a boundary of the engine, not hardware isolation.
 
+### Derived keys
+
+A root key is a non-extractable HKDF key. Custody computes derived bytes inside one call, imports them as a
+non-extractable key, and overwrites them, also after a failure. For Ed25519 and ECDH the engine computes
+the public half, which takes a temporary extractable import and a JWK export. The private strings in that
+JWK cannot be overwritten; the library drops them at once. The caller's own root bytes stay with the caller.
+
+Whoever holds the root bytes, or a handle that grants `derive`, can obtain every derived key or use it. A
+derived key therefore separates purposes and limits what one handle can do. It does not protect one tenant
+from a leaked root. The domain is not secret in the derivation, but it can name a tenant, so it stays out of
+errors, JSON, inspection, and telemetry.
+
+Your own custodian is trusted to keep a candidate unusable before its commit, to end it at the deadline, and
+to confirm a release only when the key is gone. The library cannot check any of these. If a commit has no
+known result, it asks once for a release and otherwise returns `cleanup`. An application that drops `cleanup`
+can leave a working key in the service.
+
 ### Captured methods and verdicts
 
 Subtle methods are captured at module load. The library uses exact HTTP and JWS registries, fixed
@@ -374,6 +393,12 @@ an encrypted key is public.
 Late operation results are withheld and owned temporary plaintext buffers are overwritten. A content key
 that a handle delivers late is released. Telemetry reports an unwrap without an outcome, so it does not
 tell a wrong key from a forged tag.
+
+`JWE.decryptMany` follows the same path for each item and returns the same error. It makes one fallback key
+for each content cipher in the call, not one for each item, and no item succeeds with it. Items are grouped
+by the handle object, so your custodian and the `groups` count show how many handles a batch used. Every
+resolver runs at the same time, up to 10,000 for one call: bound the work that yours starts. Results arrive
+together, but the total time depends on the number of items and on your service, and no claim is made about it.
 
 `test/jose-uniform.test.ts` uses OpenSSL raw RSA operations to change the OAEP leading zero,
 masked seed, and masked data block independently. Both RSA-OAEP hash selections and a changed GCM tag

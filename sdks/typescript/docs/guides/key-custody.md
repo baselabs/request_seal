@@ -13,6 +13,7 @@ The [threat model](../design/threat-model.md#custody-and-cryptographic-boundarie
 | Asymmetric private key | PEM text (a string), PKCS #8 DER bytes (a `Uint8Array`), or a private JWK (an object). The form follows the type you pass; the `format` option (`"pem"`, `"pkcs8"`, or `"jwk"`) overrides it. |
 | HMAC secret | `{ hmac: bytes, identity? }` with 32 to 16,384 bytes. `identity` is an optional nonsecret label you choose; it is never a hash of the secret. |
 | AES key for JWE | `{ aes: bytes }` with 16 or 32 bytes for A128KW, A256KW, A128GCMKW, and A256GCMKW, `{ cek: bytes }` for `dir`, or an `oct` JWK. |
+| Root key | `{ ikm: bytes }` with 32 to 64 bytes, for [deriving other keys](#derive-keys-from-one-root). |
 
 | Option | Meaning |
 | --- | --- |
@@ -23,7 +24,7 @@ The [threat model](../design/threat-model.md#custody-and-cryptographic-boundarie
 | `capabilities` | `["mac"]` for a [MAC-only key](#keys-that-only-compute-macs), or `["wrap"]` or `["unwrap"]` for an A128KW or A256KW key that works in one direction. |
 | `equivalence` | A nonsecret label that identifies an HMAC secret, in place of `identity`. |
 
-The `algorithm` is an HTTP algorithm token such as `"ed25519"`, or a JOSE selector such as `{ jws: "EdDSA" }` or `{ jwe: "ECDH-ES+A256KW" }`. The two registries are separate on purpose. The [JOSE reference](../reference/jose.md#jwe-keys) lists the material of each JWE algorithm.
+The `algorithm` is an HTTP algorithm token such as `"ed25519"`, a JOSE selector such as `{ jws: "EdDSA" }` or `{ jwe: "ECDH-ES+A256KW" }`, or `{ derive: "hkdf-sha256" }` for a root key. The HTTP and JOSE registries are separate on purpose. The [JOSE reference](../reference/jose.md#jwe-keys) lists the material of each JWE algorithm.
 
 Import checks the key before the runtime sees it: RSA moduli, exponents, and CRT parameters; matching public components for EC and OKP keys; and the PSS and OAEP restrictions a container carries. The operational key is held non-extractably. Printing, `JSON.stringify`, and `util.inspect` show public facts only, and a structured clone of a handle exposes no usable key. Releasing a handle drops its key reference, and later calls return `key_not_found`.
 
@@ -78,6 +79,81 @@ The library overwrites the byte buffers it copies while importing. It cannot ove
 `Custody.generate(algorithm, options)` creates the key inside custody. The private key is non-extractable from the start, so no PEM text or JWK of it ever exists. The handle is returned only after the key passes a real sign and verify, wrap and unwrap, or key agreement. Save the public key from `handle.publicKey()` if others must verify. A generated private or AES key cannot be saved and ends with the process.
 
 It supports every HTTP and JWS signing algorithm, and every JWE algorithm except A128GCMKW, A256GCMKW, and `dir`, which only decrypt what a partner sends. RSA requires `bits`: 2048, 3072, or 4096. ECDH-ES and its AES key wrap forms require `curve`: `"P-256"`, `"P-384"`, or `"X25519"`. A128KW and A256KW take neither. The [JOSE guide](jose.md#encrypt-to-an-elliptic-curve-or-x25519-key) has complete programs. `capabilities` narrows what the handle grants, for example to `["sign"]`. `issuedFor` and `admission` work as they do for `Custody.local`. `timeoutMs` is 1 to 300,000, 5,000 by default; raise it for 4096-bit RSA keys on slow machines.
+
+## Derive keys from one root
+
+A service with many tenants or purposes can keep one root key and derive a separate key for each. The same root, algorithm, and domain give the same key on every machine, and in RequestSeal for Elixir 2.0.0. You store and back up one secret, and you never see a byte of a derived key.
+
+Import the root with `Custody.local({ derive: "hkdf-sha256" }, { ikm: bytes })`. Use 32 to 64 bytes from a cryptographic random generator, not a password. The root key grants only `derive`. It cannot sign or decrypt, and `Custody.generate` does not create one, because its bytes would be lost with the process.
+
+`Custody.derive(root, algorithm, domain, options)` returns an ordinary handle. The algorithm is `"ed25519"`, `"hmac-sha256"`, or a `{ jwe }` selector for A128KW, A256KW, ECDH-ES, ECDH-ES+A128KW, or ECDH-ES+A256KW.
+
+| Argument | Meaning |
+| --- | --- |
+| `domain` | 1 to 255 bytes that name this key, such as a tenant and a purpose. Nothing is normalized, so encode the name the same way everywhere. |
+| `curve` | `"P-256"`, `"P-384"`, or `"X25519"`. Required for ECDH-ES and its AES key wrap forms, and refused for the others. |
+| `capabilities` | Narrows the handle, for example to `["sign"]` or `["unwrap"]`. |
+| `timeoutMs` | 1 to 300,000, 5,000 by default. |
+
+Put a version into the domain, such as `orders/acme/v1`, so that you can replace one tenant's key. A new domain gives an unrelated key. The derived key has no [purpose](#give-a-key-one-purpose), and it lives on when you release the root. Whoever has the root bytes can compute every derived key, so a leaked root means that all of them must be replaced.
+
+The program derives the same signing key on two machines, a different one for another tenant, and an encryption key.
+
+<!-- run: bun -->
+```ts
+import assert from "node:assert/strict";
+import { Custody, JWE, ok, withDeadline, type KeyHandle, type Result } from "@request-seal/core";
+
+const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
+const text = new TextEncoder();
+
+// Load the root secret from your secret store. Each handle keeps its own copy.
+const secret = crypto.getRandomValues(new Uint8Array(32));
+const east = must(await Custody.local({ derive: "hkdf-sha256" }, { ikm: secret }));
+const west = must(await Custody.local({ derive: "hkdf-sha256" }, { ikm: secret }));
+secret.fill(0);
+assert.deepEqual(east.capabilities, ["derive"]);
+
+const signingKey = async (root: KeyHandle, tenant: string): Promise<KeyHandle> => {
+  const derived = await Custody.derive(root, "ed25519", text.encode(`orders/${tenant}/v1`));
+  if (derived.ok) return derived.value;
+  // Only a key service can leave this. The key may be active there, so ask for its release until it is confirmed.
+  while (derived.cleanup && !(await derived.cleanup.release()).ok) await new Promise((resume) => setTimeout(resume, 1000));
+  throw new Error(`No signing key: ${derived.error.reason}`);
+};
+const thumbprint = async (key: KeyHandle) => must(await must(await key.publicKey()).thumbprint());
+
+const acme = await signingKey(east, "acme"), acmeWest = await signingKey(west, "acme"), globex = await signingKey(east, "globex");
+assert.equal(await thumbprint(acme), await thumbprint(acmeWest)); // One tenant, one key, on every machine.
+assert.notEqual(await thumbprint(acme), await thumbprint(globex));
+
+// A key for stored messages comes from the same root under its own domain.
+const storage = must(await Custody.derive(east, { jwe: "A256KW" }, text.encode("storage/acme/v1")));
+for (const root of [east, west]) must(await root.release()); // The derived keys stay.
+
+const message = text.encode("order 5512"), context = must(withDeadline({ timeoutMs: 2000 }));
+const signature = must(await acme.sign("ed25519", message, context));
+must(await must(await acmeWest.publicKey()).verify("ed25519", signature, message));
+
+const sealed = must(await JWE.encrypt([["alg", "A256KW"], ["enc", "A256GCM"]], message, storage));
+const opened = must(await JWE.decrypt(sealed, {
+  algorithms: ["A256KW"], encryption: ["A256GCM"], max_plaintext: 1024,
+  resolve_timeout: 1000, unwrap_timeout: 3000, timeout: 5000, protected: { expected: {}, permitted: [] },
+  key_resolver: () => ok({ algorithm: "A256KW", key: storage }),
+}));
+assert.deepEqual(opened.plaintext, message);
+for (const key of [acme, acmeWest, globex, storage]) must(await key.release());
+```
+
+### The three results of a derivation
+
+| Result | Meaning | What to do |
+| --- | --- | --- |
+| `{ ok: true, value }` | The key is in use and the handle is yours. | Release it when you are done. |
+| `{ ok: false, error }` | No derived key is in use. | Fix the cause or try again. |
+| `{ ok: false, error, cleanup }` | Your key service may have put the key into use, but its answer was lost and a release was not confirmed. | Call `cleanup.release()` until it returns `ok(true)`. |
+
+`cleanup.release(context)` asks the service to release the key. Without a context it has 5,000 ms. A failed attempt changes nothing, and you can repeat it. After a confirmed release it returns `ok(true)` without asking the service again. If your process ends first, find and release the key with the tools of your service. Keys of `Custody.local` never need a cleanup.
 
 ## Give a key one purpose
 
@@ -174,6 +250,8 @@ Anything that can sign can be a custodian: a cloud key service, a hardware modul
 | `mac(label, fields, context, request)` | Computes the framed tag for a handle created with `["mac"]`. |
 | `saltedIdentity(salt, context)` | [Identifies a shared HMAC secret](#identify-a-shared-hmac-secret). |
 | `wrap(algorithm, contentKey, context)` | [Wraps a content key](#hold-jwe-keys-in-your-key-service) with A128KW or A256KW. |
+| `unwrapMany(algorithm, items, context, deliver)` | [Unwraps the keys of a batch](#unwrap-many-keys-in-one-call) in one call. |
+| `derive(request, context)` | [Derives a key](#derive-keys-in-your-key-service) from a root key. |
 
 ### Enforce a purpose in your custodian
 
@@ -232,6 +310,33 @@ const opened = must(await JWE.decrypt(sealed, {
 assert.equal(new TextDecoder().decode(opened.plaintext), "meter reading");
 must(await handle.release());
 ```
+
+### Unwrap many keys in one call
+
+[`JWE.decryptMany`](jose.md#decrypt-many-messages-in-one-call) asks each key handle once for all of its messages. Implement `unwrapMany(algorithm, items, context, deliver)` if your service can unwrap many keys in one request. Without it, the handle calls `unwrap` for each item, at most 32 at a time.
+
+`items` is a list of `{ encryptedKey, request }` with the values that `unwrap` receives. Call `deliver(index, key)` with an item's position in that list and its key, as raw bytes or an `UnwrappedKey`, as soon as each key is ready. Pass the key itself, not a `Result`. Then return `ok(true)`.
+
+- The first delivery for an item counts. A key of the wrong width makes that item fail, and a later one does not repair it.
+- An item without a delivery fails as a wrong key does. Do not report which one failed.
+- Delivered items keep their keys if your call then fails or runs out of time.
+- `deliver` copies raw bytes before it returns, so you can overwrite your array at once.
+
+### Derive keys in your key service
+
+Create the handle of a root key in your service with `createKeyHandle({ derive: "hkdf-sha256" }, custodian)`. The `DerivationCustodian` type describes it: `derive`, `publicKey`, `identity`, and `release`.
+
+`derive(request, context)` receives `{ algorithm, curve, domain, capabilities }`, where `curve` is null for a key without one. It returns `ok({ custodian, commit })`, a **candidate**. `custodian` is a `Custodian` or `KeyManagementCustodian` for the new key, and not a `KeyHandle`. The library checks its methods, then calls `commit(context)`, which puts the key into use and returns `ok(true)`. One deadline covers both steps.
+
+A lost answer must never leave a working key that nobody holds. Your service therefore owes these rules:
+
+- A candidate refuses every operation before its commit.
+- Without a commit, a candidate ends by itself at the deadline of `context`. This also holds when `derive` never returned or the commit was refused.
+- A commit after the deadline, after a release, or for a second time is refused and revives nothing.
+- A committed key outlives that deadline and the root key.
+- `release` returns `ok(true)` only when the key is gone, and it can be called again after a failure.
+
+To refuse a commit, return an error; the library then reports it and releases nothing. If the commit throws, returns something else, or misses the deadline, the library calls `release` once with 1,000 ms. If that is not confirmed, the caller gets the [cleanup](#the-three-results-of-a-derivation).
 
 ### Identify a shared HMAC secret
 

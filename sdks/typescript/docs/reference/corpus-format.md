@@ -207,7 +207,7 @@ match the declared count. Every other item retains its upstream verdict.
 The inventory understands Wycheproof group/test layouts for AES-GCM, RSA-OAEP,
 Ed25519, and ECDSA. An unfamiliar item format rejects with `unsupported_item_format`; a malformed
 source for a registered format rejects with `unexpected_item_shape`.
-Ed25519 and ECDSA execute on `crypto.verify`; AES-GCM and RSA-OAEP execute through the `jwe.decrypt` batch adapters. The RSA-OAEP adapter uses the unwrap of local custody with a readable target key, because its published plaintexts are not content keys. All four JOSE single-case surfaces are registered. Counts and override references are validated before execution.
+Ed25519 and ECDSA execute on `crypto.verify`; AES-GCM and RSA-OAEP execute through the `jwe.decrypt` batch adapters. The RSA-OAEP adapter uses the unwrap of local custody with a readable target key, because its published plaintexts are not content keys. All four JOSE single-case surfaces are registered. The repository's `/v1` JOSE, key-management, key-derivation, and batch-decryption cases run in `test/jose-corpus.test.ts`, which also counts them. Counts and override references are validated before execution.
 See the [published format contract](https://github.com/baselabs/request_seal/blob/v1.0.0/docs/reference/corpus-format.md)
 for the complete surface and batch semantics.
 

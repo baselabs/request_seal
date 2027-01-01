@@ -13,6 +13,7 @@ Verification and decryption take a policy object with exact keys. Unknown keys a
 | `JWS.verify`, `JWS.verifyDetached` | `algorithms`, `timeout` (1 to 300,000 ms), `key_resolver`, `protected`, and optionally `requireIssuedFor` and `deny` |
 | `JWS.verifyQuorum` | `signers`, `mode`, `timeout`, `protected`, and optionally `deny` |
 | `JWE.decrypt` | `algorithms`, `encryption`, `max_plaintext` (1 to 1,048,576), `timeout`, `resolve_timeout`, `unwrap_timeout`, `key_resolver`, `protected`, and optionally `content` |
+| `JWE.decryptMany` | The keys of `JWE.decrypt`, with `protected: { permitted }`, and `max_tokens` (1 to 10,000), `max_total_input`, and `max_total_plaintext` (1 to 67,108,864) |
 | `Nested.decrypt` | `{ jwe, jws }` with the two policies above, and a `content_types` option |
 
 The JWS algorithms are RS256, PS256, PS384, PS512, HS256, ES256, ES384, and EdDSA. JWE encrypts with RSA-OAEP, RSA-OAEP-256, A128KW, A256KW, ECDH-ES, ECDH-ES+A128KW, and ECDH-ES+A256KW, and it decrypts these and A128GCMKW, A256GCMKW, and `dir`. The content encryption is A128GCM or A256GCM. The resolver receives the algorithm and the parsed header. It returns `ok({ algorithm, key })`, where `key` is a `PublicKey` or key handle for JWS and a key handle for JWE. If the returned `algorithm` differs from the token's, the call fails with `algorithm_mismatch`. Return `{ ok: false }` for an unknown key.
@@ -299,6 +300,50 @@ const refused = await JWE.encrypt([["alg", "A256KW"], ["enc", "A256GCM"]], new T
 assert.ok(!refused.ok && refused.error.reason === "signer_failed");
 for (const handle of [sender, receiver]) must(await handle.release());
 ```
+
+### Decrypt many messages in one call
+
+Use `JWE.decryptMany` for an inbox, a queue, or a table of encrypted rows. One policy gives the whole list one time limit and one limit for its total size, and custody gets one call for each key instead of one for each message. You get a result for each message, in order.
+
+Each item states its own `expected` members. Put there what your records already say about the message, so that a message filed under another tenant is refused. Return the same handle object for the same key: the handle decides which messages share a custody call.
+
+```ts
+import assert from "node:assert/strict";
+import { Custody, JWE, ok, type JoseProtectedHeader, type KeyHandle, type Result } from "@request-seal/core";
+
+const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
+const keys = new Map<string, KeyHandle>();
+for (const tenant of ["acme", "globex"]) keys.set(tenant, must(await Custody.generate({ jwe: "A256KW" })));
+const seal = async (tenant: string, message: string) => must(await JWE.encrypt(
+  [["alg", "A256KW"], ["enc", "A256GCM"], ["kid", tenant]], new TextEncoder().encode(message), keys.get(tenant)!,
+));
+
+// Your table says which tenant each message belongs to.
+const rows = [
+  { tenant: "acme", token: await seal("acme", "invoice 1") },
+  { tenant: "globex", token: await seal("globex", "invoice 2") },
+  { tenant: "acme", token: (await seal("acme", "invoice 3")).slice(0, -4) + "AAAA" }, // Damaged in storage.
+  { tenant: "acme", token: await seal("globex", "invoice 4") }, // Filed under the wrong tenant.
+];
+
+const results = must(await JWE.decryptMany(rows.map(({ tenant, token }) => ({ token, expected: { kid: tenant } })), {
+  algorithms: ["A256KW"], encryption: ["A256GCM"], max_plaintext: 1024, protected: { permitted: [] },
+  max_tokens: 100, max_total_input: 100_000, max_total_plaintext: 50_000,
+  // These limits are for the whole list.
+  resolve_timeout: 1000, unwrap_timeout: 3000, timeout: 5000,
+  key_resolver: ({ header }: { header: JoseProtectedHeader }) => {
+    const key = keys.get(String(header.find(([name]) => name === "kid")?.[1]));
+    return key ? ok({ algorithm: "A256KW", key }) : { ok: false };
+  },
+}));
+assert.deepEqual(
+  results.map((result) => result.ok ? new TextDecoder().decode(result.value.plaintext) : result.error.reason),
+  ["invoice 1", "invoice 2", "decryption_failed", "protected_mismatch"],
+);
+for (const handle of keys.values()) must(await handle.release());
+```
+
+A list above one of its totals fails as a whole with `limit`, before your resolver runs, so split a long queue into several calls. The [batch reference](../reference/jose.md#batch-decryption) lists the other errors and what happens when a budget ends.
 
 ## Where to go next
 

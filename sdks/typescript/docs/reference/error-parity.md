@@ -5,7 +5,7 @@ pinned Elixir release. The baseline is Elixir `v1.0.0` (commit 511fed142044ccea2
 corpus has its own pin to the same release. This table includes the 2.0.0 fingerprint,
 signature-base parse, replay, trusted key purpose, salted key identity, and quorum outcomes
 used by this package, the 2.0.0 `idempotency`, `journal`, and `verification_record`
-kinds, and the 2.0.0 outcomes for assigned keys, signing approval, deny sets, and JOSE policies.
+kinds, and the 2.0.0 outcomes for assigned keys, signing approval, deny sets, JOSE policies, and derived keys.
 
 The pins are independent ([ADR 0005](../adr/0005-shared-corpus-and-separate-pins.md)).
 Signature-base parsing returns `signature_base/limit` above 1,048,576 bytes.
@@ -321,6 +321,7 @@ Results are frozen on construction. `deepFreeze` returns a Result containing a s
 | custody |  | gate_spent | custody/gate_spent |
 | custody |  | gate_store_failed | custody/gate_store_failed |
 | custody |  | gate_unrecorded | custody/gate_unrecorded |
+| custody |  | unavailable | custody/unavailable |
 | core | input | key_denied | core/input.key_denied |
 | core | input | key_fingerprint_unknown | core/input.key_fingerprint_unknown |
 | core | key | key_denied | core/key.key_denied |

@@ -108,6 +108,7 @@ caller-built message under an explicit policy independently of the Fetch adapter
 | RequestSeal for Elixir 2.0.0 | Version 1 verification records | [Records made by one library and checked by the other](reciprocity.md#verification-records) in both directions. |
 | RequestSeal for Elixir 2.0.0 | Embedded keys, detached payloads, and JWS quorums | [Tokens signed by one library and verified by both](reciprocity.md#token-keys-detached-payloads-and-quorums) in both directions. |
 | RequestSeal for Elixir 2.0.0 | Every JWE encryption algorithm, and nested tokens | [Messages encrypted by one library and opened by the other](reciprocity.md#encrypted-tokens) in both directions. |
+| RequestSeal for Elixir 2.0.0 | Derived keys, and batch decryption | [Keys derived from one root by both, and lists decrypted in one call](reciprocity.md#derived-keys-and-batches) in both directions. |
 | `http-message-signatures` 1.0.6 | RFC 9421 wire format | The [migration guide](../guides/migrating-from-http-message-signatures.md) tests. |
 
 Importing a public key from a certificate path is available in RequestSeal for Elixir only.

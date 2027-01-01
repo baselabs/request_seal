@@ -195,4 +195,14 @@ receiver must return `jose/crypto.decryption_failed`.
 A128GCMKW, A256GCMKW, and `dir` have no encrypting side in either library. The conformance corpus and
 Web Crypto messages cover their decryption.
 
+## Derived keys and batches
+
+The same Hex release and this package derive keys from one new root secret, for three domains each: Ed25519,
+HMAC-SHA256, A128KW, A256KW, and ECDH on P-256, P-384, and X25519. Both must give the same public key, the
+same HMAC tag, or the same wrapped content key.
+
+Each library also encrypts a list of five messages with derived A256KW and X25519 keys, under A128GCM and
+A256GCM, and the other decrypts the list in one batch call. One message has a changed authentication tag and
+one is for another key. Both must return `jose/crypto.decryption_failed`, and the other three their plaintext.
+
 [rfc-replay]: https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2.2

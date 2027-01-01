@@ -46,6 +46,12 @@
 - Import and export X25519 public keys as JWK with `PublicKey`. They verify no signature. An `x` that is not reduced returns `crypto/invalid_key`, and key discovery skips X25519 keys.
 - Add the `custodyWrap` telemetry event, one for each wrap and for each JWE encryption through a handle.
 - Export the types `KeyManagementCustodian`, `UnwrapRequest`, `UnwrapParams`, `GcmKeyWrapParams`, `KeyAgreementParams`, and `WrappedKey`.
+- Derive a separate key for each tenant or purpose from one root key with `Custody.local({derive: "hkdf-sha256"}, {ikm})` and `Custody.derive`. Targets are Ed25519, HMAC-SHA256, A128KW, A256KW, and ECDH-ES on P-256, P-384, and X25519. The same root, algorithm, and domain give the same key as in RequestSeal for Elixir 2.0.0. [Derive keys from one root](docs/guides/key-custody.md#derive-keys-from-one-root)
+- A failed `Custody.derive` has `cleanup` when a key service may have kept the key. Call `cleanup.release()` until it returns `ok(true)`. `isDerivationCleanup` checks the value.
+- Decrypt up to 10,000 JWEs in one call with `JWE.decryptMany`. The list has one time limit and limits on its total size, custody gets one call for each key handle, and each message has its own result. [Batch decryption](docs/reference/jose.md#batch-decryption)
+- A custodian can have `derive`, which answers an uncommitted key and its `commit`, and `unwrapMany`, which unwraps the keys of a batch in one call. [Key services](docs/guides/key-custody.md#unwrap-many-keys-in-one-call)
+- Add the `joseDecryptMany` telemetry event, one for each batch. `custodyUnwrap.items` is the number of keys that a batch asked a handle for.
+- Export the types `DerivationAlgorithm`, `DerivationResult`, `DerivationCleanup`, `DerivationCustodian`, `DeriveRequest`, `DerivedCandidate`, and `UnwrapItem`.
 - A discovery `Resolution` has `proofSigners`, the thumbprints of the keys that signed its directory.
 - A discovery `Resolution` has `notBefore`. A key that starts after the fetch resolves once its time comes, without another fetch.
 
@@ -63,7 +69,7 @@
   };
   ```
 
-- **Breaking type change:** a telemetry subscriber must check `event.event` before it reads `reason`, `layer`, `detail`, or `durationMs`, because `joseContentAuthentication` has only `outcome`, `custodyUnwrap` has only `durationMs` and `items`, and `custodyWrap` has only `durationMs` and `outcome`. `joseContentAuthentication` can have the outcome `failed`.
+- **Breaking type change:** a telemetry subscriber must check `event.event` before it reads `reason`, `layer`, `detail`, or `durationMs`, because `joseContentAuthentication` has only `outcome`, `custodyUnwrap` has only `durationMs` and `items`, `custodyWrap` has only `durationMs` and `outcome`, and `joseDecryptMany` has only counts. `joseContentAuthentication` can have the outcome `failed`.
 - JWE key resolution that is unfinished at `resolve_timeout` returns `jose/key.key_resolver_failed`, and custody that is unfinished at `unwrap_timeout` returns `jose/crypto.decryption_failed`. Both were `jose/crypto.deadline_exceeded` at `timeout`.
 - A JOSE resolver answer without `algorithm` returns `jose/key.key_resolver_failed`. This was `jose/key.algorithm_mismatch`, which now always means a different algorithm.
 - **Breaking type change:** `JweResult` requires `object`, which is null unless the policy has `content: "object"`. Add the member if you build or compare this type.
@@ -104,10 +110,10 @@
 
 - **Breaking:** encryption with A128GCMKW, A256GCMKW, and `dir` is removed without a replacement and returns `jose/input.algorithm_not_permitted`. Decryption of these tokens stays. Move senders to A128KW or A256KW. The raw content-key bytes that `KeyManagementHandle.decrypt` returned have no replacement either; `handle.unwrap` returns a confined key.
 - **Breaking:** an RSA-OAEP handle is no longer a recipient of `JWE.encrypt` and returns `jose/key.algorithm_mismatch`. Encrypt to its `PublicKey`.
-- **Breaking type change:** `KeyHandle` requires `issuedFor`, `operationFamily`, `confirm`, `binding`, `mac`, and `wrap`, and `capabilities` can hold `"mac"` and `"wrap"`. Update code that builds the type or matches capabilities exhaustively. A `Custodian` you wrote keeps working without changes.
+- **Breaking type change:** `KeyHandle` requires `issuedFor`, `operationFamily`, `confirm`, `binding`, `mac`, and `wrap`, `capabilities` can hold `"mac"`, `"wrap"`, and `"derive"`, and `algorithm` can be `{derive: "hkdf-sha256"}`. Update code that builds the type or matches capabilities or algorithms exhaustively. A `Custodian` you wrote keeps working without changes.
 - HTTP verification with a handle for another algorithm than the resolver's answer returns `core/key.algorithm_mismatch`. Without trusted key facts this was `core/crypto.verifier_failed`.
 - `createSshAgent` asks the agent to sign 69 fresh bytes instead of an empty message.
-- The error vocabulary adds `core/input.issued_for_mismatch`, `jose/key.issued_for_mismatch`, and the custody reasons `issued_for_mismatch`, `digest_mismatch`, `key_fingerprint_unknown`, `gate_malformed_base`, `gate_coverage`, `gate_window`, `gate_denied`, `gate_unavailable`, `gate_mismatch`, `gate_spent`, `gate_store_failed`, and `gate_unrecorded`. Only `gate_unavailable` is retryable. Update exhaustive matches; the [error reference](docs/reference/errors.md#custody) lists each one.
+- The error vocabulary adds `core/input.issued_for_mismatch`, `jose/key.issued_for_mismatch`, and the custody reasons `issued_for_mismatch`, `digest_mismatch`, `key_fingerprint_unknown`, `gate_malformed_base`, `gate_coverage`, `gate_window`, `gate_denied`, `gate_unavailable`, `gate_mismatch`, `gate_spent`, `gate_store_failed`, `gate_unrecorded`, and `unavailable`. Only `gate_unavailable` is retryable. Update exhaustive matches; the [error reference](docs/reference/errors.md#custody) lists each one.
 - **Breaking type change:** `Freshness.clock` and the `clock` that a `DiscoveryFetch` callback receives have the type `() => ClockReading`, a number or `readonly [lower, upper]`. A clock that returns a number needs no change. If your code calls one of these clocks, handle the pair.
 - **Breaking type change:** `FreshnessFacts` requires `checked`, `Policy` requires `keyIdentitySalt`, and `Resolution` requires `notBefore`. Add the members if you build or compare these types. `serializeVerification()` omits `checked`, so its bytes do not change.
 - Web Bot Auth refuses a key from a signed directory when a published test key signed that directory, unless `testKeys` is `"allow"`. The agent's own key was already checked.
@@ -132,7 +138,7 @@
 - The error vocabulary adds `core/key.algorithm_mismatch`, `core/key.key_issued_for_mismatch`, `core/replay.ambiguous_replay_scope`, `core/replay.replay_identity_mismatch`, and `core/replay.limit` for library keys and trusted key facts.
 - `Claim.create` and caller stores can receive a framed key of up to 1,536 bytes. If your store column or port limits keys to 256 bytes, raise the limit before you select `encoding: "framed"`.
 - A shared namespace uses one key form. To move a `commitment` policy to a library key, stop the old verifiers and wait for their claims to end. [Steps](docs/reference/replay.md#change-the-key-form)
-- `TelemetryEvent` discriminates events by name. `replayPair` events include `operation` and `position`. Account for this event, `verifyQuorum`, `idempotencyReserve`, `idempotencyStore`, `joseContentAuthentication`, `custodyUnwrap`, and `custodyWrap` if your subscriber exhaustively handles event names. `TelemetryOutcome` adds `reserved`, `stored`, `in_progress`, `conflict`, `expired`, and `not_reserved`.
+- `TelemetryEvent` discriminates events by name. `replayPair` events include `operation` and `position`. Account for this event, `verifyQuorum`, `idempotencyReserve`, `idempotencyStore`, `joseContentAuthentication`, `custodyUnwrap`, `custodyWrap`, and `joseDecryptMany` if your subscriber exhaustively handles event names. `TelemetryOutcome` adds `reserved`, `stored`, `in_progress`, `conflict`, `expired`, and `not_reserved`.
 
 ## 0.6.0 - 2026-11-30
 

@@ -14,8 +14,9 @@ import { Custody, Message, Policy, Telemetry, ok, sign, verify, withDeadline } f
 // At most sixteen subscribers run at once; the handle's detach() stops delivery.
 const seen: string[] = [];
 const attached = Telemetry.attach((event) => {
-  // These three events have no reason, so narrow on the name before you read one.
-  if (event.event === "joseContentAuthentication" || event.event === "custodyUnwrap" || event.event === "custodyWrap") return;
+  // These four events have no reason, so narrow on the name before you read one.
+  if (event.event === "joseContentAuthentication" || event.event === "custodyUnwrap" ||
+    event.event === "custodyWrap" || event.event === "joseDecryptMany") return;
   seen.push(`${event.event} ${event.outcome}${event.reason ? " " + event.reason : ""}`);
 });
 assert.ok(attached.ok);
@@ -54,15 +55,16 @@ await h.value.release();
 | `replayPair` | each consulted store in `Replay.pair` | `ok`, `claimed`, `already_claimed`, `error` |
 | `idempotencyReserve` | `Idempotency.reserve` | `reserved`, `stored`, `in_progress`, `conflict`, `expired`, `error` |
 | `idempotencyStore` | `Idempotency.store` | `stored`, `not_reserved`, `error` |
-| `joseContentAuthentication` | `JWE.decrypt` and `Nested.decrypt`, when content decryption ran | `ok`, `failed` |
-| `custodyUnwrap` | a key handle that was asked for a content key | none |
+| `joseContentAuthentication` | `JWE.decrypt`, `JWE.decryptMany`, and `Nested.decrypt`, for each content decryption that ran | `ok`, `failed` |
+| `custodyUnwrap` | a key handle that was asked for content keys | none |
 | `custodyWrap` | a key handle that was asked to wrap a content key | `ok`, `failed` |
+| `joseDecryptMany` | `JWE.decryptMany`, once for each call with a valid policy | none |
 
 `Telemetry.events()` lists the names. Internal per-label work emits nothing; public verification entry points report their calls.
 
 ## Payload
 
-Every event is a frozen object. Read `event` first: the three [encryption and decryption events](#encryption-and-decryption-events)
+Every event is a frozen object. Read `event` first: the four [encryption and decryption events](#encryption-and-decryption-events)
 have fewer fields. The other events have these.
 
 | Field | Meaning |
@@ -86,8 +88,9 @@ A handle emits one `custodySign` event for each call, including a call that an a
 | Event | Fields |
 | --- | --- |
 | `joseContentAuthentication` | `event`, `outcome` |
-| `custodyUnwrap` | `event`, `durationMs`, `items` (always 1) |
+| `custodyUnwrap` | `event`, `durationMs`, `items`, the number of keys asked for in the call |
 | `custodyWrap` | `event`, `durationMs`, `outcome` |
+| `joseDecryptMany` | `event`, `count`, `groups`, `failed`, `deadlineExceeded` |
 
 `JWE.decrypt` emits `joseContentAuthentication` once if content decryption ran. `outcome` is `ok` when
 the ciphertext authenticated, also if the plaintext then fails to decode under `content: "object"`. A
@@ -97,10 +100,18 @@ token that is refused earlier, and a call that ends at its deadline, emit none.
 emits it too. It has no outcome, because an outcome would tell a wrong key from a forged tag. An
 encrypted key of a size that the algorithm cannot produce emits none.
 
+`JWE.decryptMany` emits all of its events when the call ends. First comes one `joseContentAuthentication` for
+each content decryption that ran, then one `custodyUnwrap` for each custody call, then `joseDecryptMany`.
+`count` is the number of items and `groups` the number of key handles that they use. `failed` counts the items
+with an error, and `deadlineExceeded` those of them with `deadline_exceeded`. A call that fails as a whole
+reports no failed items, and a call with an invalid policy emits nothing.
+
 `custodyWrap` is emitted once for each `handle.wrap`, and once when `JWE.encrypt` ends after it asked a key
 handle. A failure has the outcome `failed` without a reason. Encryption to a PublicKey emits none.
 
-No signature label, key ID, purpose, decision identifier, header name or value, URL, principal, nonce, body or base bytes, captured evidence, deny-set entry, exception message, or any other attacker-controlled or high-cardinality value ever appears in an event. A rejected verification reports its bounded `reason` and `layer` exactly as returned to the caller, so resource exhaustion (`core/input.limit`) and internal faults (`core/internal.internal`) are countable without reading anything else.
+`Custody.derive` emits no event.
+
+No signature label, key ID, purpose, derivation domain, decision identifier, header name or value, URL, principal, nonce, body or base bytes, captured evidence, deny-set entry, exception message, or any other attacker-controlled or high-cardinality value ever appears in an event. A rejected verification reports its bounded `reason` and `layer` exactly as returned to the caller, so resource exhaustion (`core/input.limit`) and internal faults (`core/internal.internal`) are countable without reading anything else.
 
 ## Attachment
 
