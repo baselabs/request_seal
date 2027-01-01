@@ -27,14 +27,14 @@ test('constructed error pairs have registered rule IDs', () => {
   for (const layer of ['input', 'key', 'nesting']) assert.equal(RULE_IDS.has(`jose/${layer}.deadline_exceeded`), false);
   assert.ok(RULE_IDS.has('jose/crypto.deadline_exceeded'));
   for (const entry of ERROR_PARITY) {
-    const constructors = {message: errors.messageError, structured_fields: errors.structuredFieldsError, signature_base: errors.signatureBaseError, digest: errors.digestError, crypto: errors.cryptoError, custody: errors.custodyError, discovery: errors.discoveryError, replay: errors.replayError, idempotency: errors.idempotencyError, journal: errors.journalError, fingerprint: errors.fingerprintError};
+    const constructors = {message: errors.messageError, structured_fields: errors.structuredFieldsError, signature_base: errors.signatureBaseError, digest: errors.digestError, crypto: errors.cryptoError, custody: errors.custodyError, discovery: errors.discoveryError, replay: errors.replayError, idempotency: errors.idempotencyError, journal: errors.journalError, verification_record: errors.verificationRecordError, fingerprint: errors.fingerprintError};
     const e = entry.kind === 'core' ? errors.coreError(entry.reason, entry.layer) : entry.kind === 'jose' ? errors.joseError(entry.reason, entry.layer) : entry.kind === 'adapter' ? errors.adapterError(entry.reason, 'req', 'sign', 1) : (constructors[entry.kind] as (r: never) => errors.RequestSealError)(entry.reason as never);
     assert.ok(RULE_IDS.has(errors.ruleId(e)), errors.ruleId(e));
   }
   assert.throws(() => errors.joseError('invalid_signature', 'input'), TypeError);
 });
 test('public exports protect brands and freeze Results', async () => {
-  for (const name of ['brand', 'isBranded', 'coreError', 'joseError', 'messageError', 'structuredFieldsError', 'signatureBaseError', 'digestError', 'cryptoError', 'custodyError', 'discoveryError', 'replayError', 'idempotencyError', 'journalError', 'adapterError']) assert.equal(Object.hasOwn(api, name), false, name);
+  for (const name of ['brand', 'isBranded', 'coreError', 'joseError', 'messageError', 'structuredFieldsError', 'signatureBaseError', 'digestError', 'cryptoError', 'custodyError', 'discoveryError', 'replayError', 'idempotencyError', 'journalError', 'verificationRecordError', 'adapterError']) assert.equal(Object.hasOwn(api, name), false, name);
   assert.equal(typeof (api as Record<string, unknown>).isContext, 'function');
   const c = withDeadline({timeoutMs: 5000}); assert.ok(c.ok);
   assert.equal((api as any).isContext(c.value), true);
@@ -75,7 +75,7 @@ test('core excludes extension-profile layers', () => {
   assert.throws(() => errors.coreError('invalid_options', 'profile' as never), TypeError);
 });
 test('unknown error reasons and pairs throw TypeError', () => {
-  const factories = [errors.messageError, errors.structuredFieldsError, errors.signatureBaseError, errors.digestError, errors.cryptoError, errors.custodyError, errors.discoveryError, errors.replayError, errors.idempotencyError, errors.journalError];
+  const factories = [errors.messageError, errors.structuredFieldsError, errors.signatureBaseError, errors.digestError, errors.cryptoError, errors.custodyError, errors.discoveryError, errors.replayError, errors.idempotencyError, errors.journalError, errors.verificationRecordError];
   for (const factory of factories) assert.throws(() => factory('typo' as never), TypeError);
   assert.throws(() => errors.coreError('typo' as never, 'input'), TypeError);
   assert.throws(() => errors.coreError('invalid_signature', 'input'), TypeError);

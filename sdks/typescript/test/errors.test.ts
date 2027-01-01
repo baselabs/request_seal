@@ -24,6 +24,7 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
   assert.equal(kinds.journal!.length, 18);
   const custodyReasons = ['issued_for_mismatch', 'digest_mismatch', 'key_fingerprint_unknown', 'gate_malformed_base', 'gate_coverage', 'gate_window', 'gate_denied',
     'gate_unavailable', 'gate_mismatch', 'gate_spent', 'gate_store_failed', 'gate_unrecorded'];
+  const denials = ['key_denied', 'key_fingerprint_unknown'], recordReasons = ['not_accepted', 'invalid_record'];
   const supplement = [
     {kind: 'core', layer: 'replay', reason: 'store_indeterminate', rule_id: 'core/replay.store_indeterminate'},
     {kind: 'replay', reason: 'store_indeterminate', rule_id: 'replay/store_indeterminate'},
@@ -35,6 +36,10 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
     {kind: 'core', layer: 'input', reason: 'issued_for_mismatch', rule_id: 'core/input.issued_for_mismatch'},
     {kind: 'jose', layer: 'key', reason: 'issued_for_mismatch', rule_id: 'jose/key.issued_for_mismatch'},
     ...custodyReasons.map(reason => ({kind: 'custody', reason, rule_id: `custody/${reason}`})),
+    ...['core', 'jose'].flatMap(kind => ['input', 'key'].flatMap(layer => denials.map(reason => ({kind, layer, reason, rule_id: `${kind}/${layer}.${reason}`})))),
+    ...denials.map(reason => ({kind: 'crypto', reason, rule_id: `crypto/${reason}`})),
+    {kind: 'custody', reason: 'key_denied', rule_id: 'custody/key_denied'},
+    ...recordReasons.map(reason => ({kind: 'verification_record', reason, rule_id: `verification_record/${reason}`})),
   ];
   // Elixir RequestSeal 2.0.0 is built from this commit. Read only the declarations
   // and adapter outcomes that supply the new vocabulary, independently of the generator.
@@ -58,6 +63,11 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
   assert.match(source('lib/request_seal/jose/error.ex'), /:issued_for_mismatch\b/);
   assert.match(source('lib/request_seal/jose/jws.ex'), /:issued_for_mismatch, :key\)/);
   assert.match(source('lib/request_seal/error.ex'), /:issued_for_mismatch\b/);
+  for (const reason of denials) {
+    for (const file of ['error.ex', 'jose/error.ex', 'crypto/error.ex', 'custody/error.ex'])
+      assert.match(source(`lib/request_seal/${file}`), new RegExp(`\\b${reason}\\b`), file);
+  }
+  for (const reason of recordReasons) assert.match(source('lib/request_seal/verification_record.ex'), new RegExp(`\\{:error, :${reason}\\}`), reason);
   const rules = new Set(supplement.map(entry => entry.rule_id));
   assert.equal(new Set(ERROR_PARITY.map(e => e.rule_id)).size, fixture.entries.length + supplement.length);
   assert.deepEqual(ERROR_PARITY.filter(e => !rules.has(e.rule_id)), fixture.entries);
@@ -68,11 +78,12 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
   for (const reason of replayReasons) retryable.replay[reason] = {kind: 'constant', value: false};
   retryable.core.issued_for_mismatch = retryable.jose.issued_for_mismatch = {kind: 'constant', value: false};
   for (const reason of custodyReasons) retryable.custody[reason] = {kind: 'constant', value: reason === 'gate_unavailable'};
-  for (const [kind, reasons] of Object.entries(kinds))
+  for (const reason of denials) retryable.core[reason] = retryable.jose[reason] = retryable.custody[reason] = {kind: 'constant', value: false};
+  for (const [kind, reasons] of Object.entries({...kinds, verification_record: recordReasons}))
     retryable[kind] = Object.fromEntries(reasons.map(reason => [reason, {kind: 'constant', value: false}]));
   assert.deepEqual(ERROR_RETRYABLE, retryable);
 });
-import { coreError, custodyError, discoveryError, joseError, adapterError, messageError, structuredFieldsError, signatureBaseError, digestError, cryptoError, replayError, idempotencyError, journalError, isRequestSealError } from '../src/errors/types.ts';
+import { coreError, custodyError, discoveryError, joseError, adapterError, messageError, structuredFieldsError, signatureBaseError, digestError, cryptoError, replayError, idempotencyError, journalError, verificationRecordError, isRequestSealError } from '../src/errors/types.ts';
 import { renderParity } from '../scripts/render-parity.ts';
 test('parity documentation is generated from the same table', () => {
   assert.equal(readFileSync(new URL('../docs/reference/error-parity.md', import.meta.url), 'utf8'), renderParity());
@@ -94,8 +105,8 @@ test('error shapes, closed fields, branding and retryability match the pinned st
   assert.equal(coreError('invalid_signature', 'crypto', 'caller secret' as never).detail, null);
   assert.throws(() => adapterError('invalid_request', 'req', 'capture', 0, {bytes: new Uint8Array([1])} as never), TypeError);
 });
-test('stored-response and journal errors are branded, frozen and carry only a nonretryable reason', () => {
-  for (const error of [idempotencyError('legacy_response'), journalError('journal_corrupt')]) {
+test('stored-response, journal and record errors are branded, frozen and carry only a nonretryable reason', () => {
+  for (const error of [idempotencyError('legacy_response'), journalError('journal_corrupt'), verificationRecordError('invalid_record')]) {
     assert.ok(isRequestSealError(error));
     assert.ok(Object.isFrozen(error));
     assert.deepEqual(Object.keys(error), ['kind', 'reason', 'retryable']);
@@ -103,6 +114,7 @@ test('stored-response and journal errors are branded, frozen and carry only a no
   }
   assert.throws(() => idempotencyError('journal_corrupt' as never), TypeError);
   assert.throws(() => journalError('legacy_response' as never), TypeError);
+  assert.throws(() => verificationRecordError('journal_corrupt' as never), TypeError);
 });
 test('an unavailable approval port is the only retryable signing approval refusal', () => {
   assert.equal(custodyError('gate_unavailable').retryable, true);
