@@ -10,6 +10,7 @@ type Fixture = {entries: Entry[]; modules: {kind: string; retryable: {rules: Rec
 // custody/error.ex and jose/error.ex supply the reasons for assigned keys, and custody/error.ex those of signing approval.
 // idempotency/error.ex and journal/error.ex supply two kinds that the baseline release does not have.
 // deny_set.ex and its callers supply the refusals of a listed or unknown key. verification_record.ex supplies the last kind.
+// jose/support.ex, jose/jws.ex and jose/jwe supply the reasons for protected members, separate payloads, several signers and late admission.
 const added = {
   idempotency: ['invalid_options', 'invalid_message', 'invalid_verification', 'method_not_covered', 'target_not_covered',
     'content_not_checked', 'body_unavailable', 'ambiguous_idempotency_key', 'invalid_store', 'missing_idempotency_key',
@@ -46,8 +47,13 @@ const supplement: Entry[] = [
       return {kind, reason, rule_id};
     }),
   ...records.map(reason => ({kind: 'verification_record', reason, rule_id: `verification_record/${reason}`})),
+  ...['input.deadline_exceeded', 'input.unexpected_member', 'input.protected_mismatch', 'input.unexpected_payload', 'input.payload_mismatch', 'crypto.quorum_not_met']
+    .map(rule => {
+      const [layer, reason] = rule.split('.') as [string, string];
+      return {kind: 'jose', layer, reason, rule_id: `jose/${rule}`};
+    }),
 ];
-const retryableSupplement: ReadonlySet<string> = new Set(['custody/gate_unavailable']);
+const retryableSupplement: ReadonlySet<string> = new Set(['custody/gate_unavailable', 'jose/input.deadline_exceeded']);
 
 /** Include the 2.0.0 reasons used by the TypeScript library. */
 export function parityData(fixture: Fixture) {

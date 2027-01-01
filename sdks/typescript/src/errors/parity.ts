@@ -1674,6 +1674,42 @@ const entries = [
     "kind": "verification_record",
     "reason": "invalid_record",
     "rule_id": "verification_record/invalid_record"
+  },
+  {
+    "kind": "jose",
+    "layer": "input",
+    "reason": "deadline_exceeded",
+    "rule_id": "jose/input.deadline_exceeded"
+  },
+  {
+    "kind": "jose",
+    "layer": "input",
+    "reason": "unexpected_member",
+    "rule_id": "jose/input.unexpected_member"
+  },
+  {
+    "kind": "jose",
+    "layer": "input",
+    "reason": "protected_mismatch",
+    "rule_id": "jose/input.protected_mismatch"
+  },
+  {
+    "kind": "jose",
+    "layer": "input",
+    "reason": "unexpected_payload",
+    "rule_id": "jose/input.unexpected_payload"
+  },
+  {
+    "kind": "jose",
+    "layer": "input",
+    "reason": "payload_mismatch",
+    "rule_id": "jose/input.payload_mismatch"
+  },
+  {
+    "kind": "jose",
+    "layer": "crypto",
+    "reason": "quorum_not_met",
+    "rule_id": "jose/crypto.quorum_not_met"
   }
 ] as const;
 
@@ -2611,6 +2647,26 @@ const retryableRules = {
       "value": false
     },
     "key_fingerprint_unknown": {
+      "kind": "constant",
+      "value": false
+    },
+    "unexpected_member": {
+      "kind": "constant",
+      "value": false
+    },
+    "protected_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "unexpected_payload": {
+      "kind": "constant",
+      "value": false
+    },
+    "payload_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "quorum_not_met": {
       "kind": "constant",
       "value": false
     }
