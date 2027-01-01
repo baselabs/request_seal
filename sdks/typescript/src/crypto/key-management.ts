@@ -159,7 +159,7 @@ export async function rsaEncrypt(spec: Spec, recipient: Jwk, cek: Uint8Array<Arr
 export type Ephemeral = Readonly<{key: CryptoKey; epk: Jwk}>;
 /** Generate the one-time key of a sender on the recipient's curve. */
 export async function ephemeralKey(curve: AgreementCurve): Promise<Ephemeral> {
-  const created = await subtle.generateKey(agreementParameters(curve), false, ['deriveBits']);
+  const created = await subtle.generateKey(agreementParameters(curve) as Parameters<typeof subtle.generateKey>[0], false, ['deriveBits']);
   ensure('privateKey' in created);
   return {key: created.privateKey, epk: publicMembers(await subtle.exportKey('jwk', created.publicKey) as Jwk)};
 }
