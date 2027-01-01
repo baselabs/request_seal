@@ -11,7 +11,8 @@ test('every pinned Elixir reason has a unique parity rule, including the known p
   assert.equal(fixture.modules.reduce((n: number, m: {reasons: string[]}) => n + m.reasons.length, 0), 216);
   const replayReasons = ['late_replay', 'maintenance_undeclared', 'install_mismatch', 'maintenance_unverified', 'maintenance_overdue', 'externally_managed'];
   const coreRules = ['key.algorithm_mismatch', 'key.key_issued_for_mismatch', 'key.key_identity_changed', 'replay.ambiguous_replay_scope', 'replay.replay_identity_mismatch', 'replay.limit',
-    'replay.late_replay', 'replay.maintenance_undeclared', 'replay.install_mismatch', 'replay.maintenance_unverified', 'replay.maintenance_overdue'];
+    'replay.late_replay', 'replay.maintenance_undeclared', 'replay.install_mismatch', 'replay.maintenance_unverified', 'replay.maintenance_overdue',
+    'input.invalid_quorum', 'quorum.deadline', 'quorum.quorum_not_met', 'quorum.binding_unsatisfied', 'quorum.nonqualifying_signature', 'quorum.unexpected_signature', 'quorum.ambiguous_key_identity', 'negotiation.negotiation_unfulfilled'];
   const supplement = [
     {kind: 'core', layer: 'replay', reason: 'store_indeterminate', rule_id: 'core/replay.store_indeterminate'},
     {kind: 'replay', reason: 'store_indeterminate', rule_id: 'replay/store_indeterminate'},

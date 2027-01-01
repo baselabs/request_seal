@@ -1291,6 +1291,54 @@ const entries = [
     "layer": "replay",
     "reason": "maintenance_overdue",
     "rule_id": "core/replay.maintenance_overdue"
+  },
+  {
+    "kind": "core",
+    "layer": "input",
+    "reason": "invalid_quorum",
+    "rule_id": "core/input.invalid_quorum"
+  },
+  {
+    "kind": "core",
+    "layer": "quorum",
+    "reason": "deadline",
+    "rule_id": "core/quorum.deadline"
+  },
+  {
+    "kind": "core",
+    "layer": "quorum",
+    "reason": "quorum_not_met",
+    "rule_id": "core/quorum.quorum_not_met"
+  },
+  {
+    "kind": "core",
+    "layer": "quorum",
+    "reason": "binding_unsatisfied",
+    "rule_id": "core/quorum.binding_unsatisfied"
+  },
+  {
+    "kind": "core",
+    "layer": "quorum",
+    "reason": "nonqualifying_signature",
+    "rule_id": "core/quorum.nonqualifying_signature"
+  },
+  {
+    "kind": "core",
+    "layer": "quorum",
+    "reason": "unexpected_signature",
+    "rule_id": "core/quorum.unexpected_signature"
+  },
+  {
+    "kind": "core",
+    "layer": "quorum",
+    "reason": "ambiguous_key_identity",
+    "rule_id": "core/quorum.ambiguous_key_identity"
+  },
+  {
+    "kind": "core",
+    "layer": "negotiation",
+    "reason": "negotiation_unfulfilled",
+    "rule_id": "core/negotiation.negotiation_unfulfilled"
   }
 ] as const;
 
@@ -1581,6 +1629,34 @@ const retryableRules = {
       "value": false
     },
     "maintenance_overdue": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_quorum": {
+      "kind": "constant",
+      "value": false
+    },
+    "deadline": {
+      "kind": "constant",
+      "value": false
+    },
+    "quorum_not_met": {
+      "kind": "constant",
+      "value": false
+    },
+    "binding_unsatisfied": {
+      "kind": "constant",
+      "value": false
+    },
+    "nonqualifying_signature": {
+      "kind": "constant",
+      "value": false
+    },
+    "ambiguous_key_identity": {
+      "kind": "constant",
+      "value": false
+    },
+    "negotiation_unfulfilled": {
       "kind": "constant",
       "value": false
     }

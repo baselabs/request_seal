@@ -6,14 +6,15 @@ type Fixture = {entries: Entry[]; modules: {kind: string; retryable: {rules: Rec
 
 // Elixir 2.0.0 (77ba2b1): signature_base/error.ex, conformance/surfaces.ex
 // (framed_fingerprint), replay/error.ex, the replay sweep port in replay.ex, and
-// error.ex for the core reasons of library replay keys, trusted key purposes and salted key identities.
+// error.ex for the core reasons of library replay keys, trusted key purposes, salted key identities and quorums.
 const supplement: Entry[] = [
   {kind: 'signature_base', reason: 'malformed', rule_id: 'signature_base/malformed'},
   {kind: 'fingerprint', reason: 'invalid_input', rule_id: 'fingerprint/invalid_input'},
   ...['late_replay', 'maintenance_undeclared', 'install_mismatch', 'maintenance_unverified', 'maintenance_overdue', 'externally_managed']
     .map(reason => ({kind: 'replay', reason, rule_id: `replay/${reason}`})),
   ...['key.algorithm_mismatch', 'key.key_issued_for_mismatch', 'key.key_identity_changed', 'replay.ambiguous_replay_scope', 'replay.replay_identity_mismatch', 'replay.limit',
-    'replay.late_replay', 'replay.maintenance_undeclared', 'replay.install_mismatch', 'replay.maintenance_unverified', 'replay.maintenance_overdue']
+    'replay.late_replay', 'replay.maintenance_undeclared', 'replay.install_mismatch', 'replay.maintenance_unverified', 'replay.maintenance_overdue',
+    'input.invalid_quorum', 'quorum.deadline', 'quorum.quorum_not_met', 'quorum.binding_unsatisfied', 'quorum.nonqualifying_signature', 'quorum.unexpected_signature', 'quorum.ambiguous_key_identity', 'negotiation.negotiation_unfulfilled']
     .map(rule => {
       const [layer, reason] = rule.split('.') as [string, string];
       return {kind: 'core', layer, reason, rule_id: `core/${rule}`};
