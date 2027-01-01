@@ -1,6 +1,8 @@
 import { ERROR_PARITY, ERROR_RETRYABLE, type ErrorKind, type Reason, type Layer } from './parity.ts';
+const profileFieldNames = ['content_digest', 'idempotency_key', 'signature_input', 'signature', 'bounded_authority_version', 'bounded_authority_installation', 'ba_grant', 'ba_proof', 'content_type', 'request_id', 'bounded_authority_provenance', 'location', 'retry_after'] as const;
+const profileFieldDetails = new Set<string>(profileFieldNames);
 /** The bounded detail vocabulary for core failures. */
-export type CoreDetail = Reason<'core'> | Reason<'signature_base'> | 'legacy_string' | 'invalid_dictionary' | 'duplicate_member' | 'invalid_member' | 'missing_member' | 'unsupported_type' | 'not_an_origin' | 'untrusted_agent' | 'source_mismatch' | 'revoked_key' | 'source_unavailable' | 'timeout' | 'TypeError' | 'RangeError' | 'URIError' | 'EvalError' | 'ReferenceError' | 'SyntaxError' | 'Error' | 'throw';
+export type CoreDetail = (typeof profileFieldNames)[number] | Reason<'core'> | Reason<'signature_base'> | 'legacy_string' | 'invalid_dictionary' | 'duplicate_member' | 'invalid_member' | 'missing_member' | 'unsupported_type' | 'not_an_origin' | 'untrusted_agent' | 'source_mismatch' | 'revoked_key' | 'source_unavailable' | 'timeout' | 'TypeError' | 'RangeError' | 'URIError' | 'EvalError' | 'ReferenceError' | 'SyntaxError' | 'Error' | 'throw';
 /** A core failure with layer, correlation, and optional bounded source. */
 export type CoreError = Readonly<{ kind: 'core'; reason: Reason<'core'>; layer: Layer<'core'>; correlation: string; retryable: boolean; detail: CoreDetail | null; message: string | null; source: CustodyError | null }>;
 /** Error families carrying only a reason. @inline */
@@ -56,7 +58,7 @@ export function faultClass(e: unknown): CoreDetail {
 export function coreError(reason: Reason<'core'>, layer: Layer<'core'>, detail: CoreDetail | null = null, source: CustodyError | null = null): CoreError {
   if (!ERROR_PARITY.some(e => e.kind === 'core' && e.layer === layer && e.reason === reason)) throw new TypeError('Unknown core error pair');
   if (source !== null && (reason !== 'signing_failed' || !isRequestSealError(source) || source.kind !== 'custody')) throw new TypeError('Invalid core source');
-  const allowed = reason === 'signature_base_failed' ? signatureDetails : reason === 'agent_unresolved' ? agentDetails : reason === 'invalid_signature_agent' ? fieldDetails : reason === 'nonqualifying_signature' ? coreReasons : reason === 'internal' ? internalDetails : new Set<string>();
+  const allowed = reason === 'invalid_header' ? profileFieldDetails : reason === 'signature_base_failed' ? signatureDetails : reason === 'agent_unresolved' ? agentDetails : reason === 'invalid_signature_agent' ? fieldDetails : reason === 'nonqualifying_signature' ? coreReasons : reason === 'internal' ? internalDetails : new Set<string>();
   return freeze({kind: 'core', reason, layer, correlation: correlation(), retryable: false, source, message: reason === 'signer_algorithm_mismatch' ? 'signer algorithm does not match signature specification' : null, detail: typeof detail === 'string' && allowed.has(detail) ? detail : null});
 }
 function simple<K extends SimpleKind>(kind: K, reason: Reason<K>): SimpleError<K> {

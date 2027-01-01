@@ -1740,6 +1740,120 @@ const entries = [
     "kind": "adapter",
     "reason": "request_not_sent",
     "rule_id": "adapter/request_not_sent"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "method_not_permitted",
+    "rule_id": "core/profile.method_not_permitted"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "target_mismatch",
+    "rule_id": "core/profile.target_mismatch"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "unexpected_label",
+    "rule_id": "core/profile.unexpected_label"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "invalid_signature_params",
+    "rule_id": "core/profile.invalid_signature_params"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "window_exceeded",
+    "rule_id": "core/profile.window_exceeded"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "idempotency_key_required",
+    "rule_id": "core/profile.idempotency_key_required"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "unexpected_idempotency_key",
+    "rule_id": "core/profile.unexpected_idempotency_key"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "invalid_idempotency_key",
+    "rule_id": "core/profile.invalid_idempotency_key"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "body_not_empty",
+    "rule_id": "core/profile.body_not_empty"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "body_required",
+    "rule_id": "core/profile.body_required"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "unexpected_grant",
+    "rule_id": "core/profile.unexpected_grant"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "incomplete_grant",
+    "rule_id": "core/profile.incomplete_grant"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "invalid_header",
+    "rule_id": "core/profile.invalid_header"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "invalid_nonce",
+    "rule_id": "core/profile.invalid_nonce"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "invalid_keyid",
+    "rule_id": "core/profile.invalid_keyid"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "invalid_related_request",
+    "rule_id": "core/profile.invalid_related_request"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "test_key_rejected",
+    "rule_id": "core/profile.test_key_rejected"
+  },
+  {
+    "kind": "core",
+    "layer": "profile",
+    "reason": "origin_mismatch",
+    "rule_id": "core/profile.origin_mismatch"
+  },
+  {
+    "kind": "core",
+    "layer": "input",
+    "reason": "body_unavailable",
+    "rule_id": "core/input.body_unavailable"
   }
 ] as const;
 
@@ -2070,6 +2184,70 @@ const retryableRules = {
       "value": false
     },
     "key_fingerprint_unknown": {
+      "kind": "constant",
+      "value": false
+    },
+    "method_not_permitted": {
+      "kind": "constant",
+      "value": false
+    },
+    "target_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "unexpected_label": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_signature_params": {
+      "kind": "constant",
+      "value": false
+    },
+    "window_exceeded": {
+      "kind": "constant",
+      "value": false
+    },
+    "idempotency_key_required": {
+      "kind": "constant",
+      "value": false
+    },
+    "unexpected_idempotency_key": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_idempotency_key": {
+      "kind": "constant",
+      "value": false
+    },
+    "body_not_empty": {
+      "kind": "constant",
+      "value": false
+    },
+    "body_required": {
+      "kind": "constant",
+      "value": false
+    },
+    "unexpected_grant": {
+      "kind": "constant",
+      "value": false
+    },
+    "incomplete_grant": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_header": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_nonce": {
+      "kind": "constant",
+      "value": false
+    },
+    "invalid_related_request": {
+      "kind": "constant",
+      "value": false
+    },
+    "origin_mismatch": {
       "kind": "constant",
       "value": false
     }

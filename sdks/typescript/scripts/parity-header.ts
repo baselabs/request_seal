@@ -56,6 +56,11 @@ const supplement: Entry[] = [
     .map(reason => ({kind: 'discovery', reason, rule_id: `discovery/${reason}`})),
   ...['single_attempt_required', 'request_not_sent']
     .map(reason => ({kind: 'adapter', reason, rule_id: `adapter/${reason}`})),
+  ...['profile.method_not_permitted', 'profile.target_mismatch', 'profile.unexpected_label', 'profile.invalid_signature_params', 'profile.window_exceeded', 'profile.idempotency_key_required', 'profile.unexpected_idempotency_key', 'profile.invalid_idempotency_key', 'profile.body_not_empty', 'profile.body_required', 'profile.unexpected_grant', 'profile.incomplete_grant', 'profile.invalid_header', 'profile.invalid_nonce', 'profile.invalid_keyid', 'profile.invalid_related_request', 'profile.test_key_rejected', 'profile.origin_mismatch', 'input.body_unavailable']
+    .map(rule => {
+      const [layer, reason] = rule.split('.') as [string, string];
+      return {kind: 'core', layer, reason, rule_id: `core/${rule}`};
+    }),
 ];
 const retryableSupplement: ReadonlySet<string> = new Set(['custody/gate_unavailable', 'jose/input.deadline_exceeded']);
 

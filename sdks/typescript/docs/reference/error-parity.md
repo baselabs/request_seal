@@ -12,7 +12,7 @@ Signature-base parsing returns `signature_base/limit` above 1,048,576 bytes.
 Other parse refusals return `signature_base/malformed`.
 The store sweep port also reports `replay/externally_managed`.
 
-Extension-profile reasons are defined by extension packages. The core layer union does not include `profile`.
+The `profile` layer includes the built-in Bounded Authority profile refusals.
 Elixir's `internal_failure` has no TypeScript counterpart: it reports a broken Erlang process lifecycle while a JWE opens.
 
 Errors are frozen plain objects, branded by a private WeakSet for their type. Fields mirror the corresponding Elixir struct, with `kind` as the discriminant. Core and Adapter generate a 16-character lowercase hex correlation; JOSE correlation is null. Other kinds carry no correlation. Core `message` is null except for `signer_algorithm_mismatch`, which uses "signer algorithm does not match signature specification". Core `source` is null except for handle `signing_failed`, where it carries a branded, bounded custody error; the outer retryable value remains false. Constructors are internal. Every constructor takes a per-kind reason literal union. An unknown runtime reason or an invalid core or JOSE (layer, reason) pair throws `TypeError`, a programmer error equivalent to Elixir's `FunctionClauseError`; it never silently substitutes another reason. This TypeScript vocabulary bounds even Elixir's open reason types to the pinned call sites.
@@ -346,3 +346,22 @@ Results are frozen on construction. `deepFreeze` returns a Result containing a s
 | discovery |  | not_cached | discovery/not_cached |
 | adapter |  | single_attempt_required | adapter/single_attempt_required |
 | adapter |  | request_not_sent | adapter/request_not_sent |
+| core | profile | method_not_permitted | core/profile.method_not_permitted |
+| core | profile | target_mismatch | core/profile.target_mismatch |
+| core | profile | unexpected_label | core/profile.unexpected_label |
+| core | profile | invalid_signature_params | core/profile.invalid_signature_params |
+| core | profile | window_exceeded | core/profile.window_exceeded |
+| core | profile | idempotency_key_required | core/profile.idempotency_key_required |
+| core | profile | unexpected_idempotency_key | core/profile.unexpected_idempotency_key |
+| core | profile | invalid_idempotency_key | core/profile.invalid_idempotency_key |
+| core | profile | body_not_empty | core/profile.body_not_empty |
+| core | profile | body_required | core/profile.body_required |
+| core | profile | unexpected_grant | core/profile.unexpected_grant |
+| core | profile | incomplete_grant | core/profile.incomplete_grant |
+| core | profile | invalid_header | core/profile.invalid_header |
+| core | profile | invalid_nonce | core/profile.invalid_nonce |
+| core | profile | invalid_keyid | core/profile.invalid_keyid |
+| core | profile | invalid_related_request | core/profile.invalid_related_request |
+| core | profile | test_key_rejected | core/profile.test_key_rejected |
+| core | profile | origin_mismatch | core/profile.origin_mismatch |
+| core | input | body_unavailable | core/input.body_unavailable |
