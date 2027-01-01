@@ -279,13 +279,14 @@ test("a matching 304 keeps absolute Expires and an unidentified 304 refetches", 
 
 test("the unconditional retry after an unidentified 304 ends on the original deadline", { timeout: 12000 }, async () => {
   const { Discovery: NodeDiscovery } = await api();
-  let lastSocketClosed = false;
+  let closed = () => {};
+  const lastSocketClosed = new Promise<void>((resolve) => { closed = resolve; });
   const p = await peer((request, response) => {
     if (request.headers["if-none-match"] !== undefined) {
       response.writeHead(304);
       response.end();
     } else {
-      request.socket.once("close", () => { lastSocketClosed = true; });
+      request.socket.once("close", () => closed());
       // Leave the real socket waiting for the unconditional response.
     }
   });
@@ -296,11 +297,9 @@ test("the unconditional retry after an unidentified 304 ends on the original dea
     refused(result, "deadline_exceeded");
     assert.equal(remainingMs(context), 0);
     assert.equal(p.requests, 2);
-    await p.close();
-    assert.equal(lastSocketClosed, true);
-  } finally {
-    if (p.server.listening) await p.close();
-  }
+    // Before the peer closes anything, so only the client can end this socket.
+    await lastSocketClosed;
+  } finally { await p.close(); }
 });
 
 test("two conditional responses use the merged fields and key expiry stays per ID", { timeout: 15000 }, async () => {

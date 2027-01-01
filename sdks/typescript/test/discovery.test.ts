@@ -476,7 +476,8 @@ test("cache directives, HTTP dates and key expiry bound snapshots independently"
       [["cache-control", "max-age=300"]],
     ),
   );
-  assert.equal(set.expiresAt, now + 20);
+  assert.equal(set.expiresAt, now + 300);
+  assert.equal(set.keys[kid]?.expiresAt, now + 20);
 });
 test("thumbprints are stable across generated public member order", async () => {
   const { Discovery } = api();
