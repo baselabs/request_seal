@@ -1,5 +1,5 @@
 /** The public package version. */
-export const VERSION = '0.6.0';
+export const VERSION = '0.7.0';
 /** The immutable public conformance corpus release and index digest. */
 export const CORPUS_PIN = Object.freeze({tag: 'baselabs_request_seal-v2.0.0', commit: '77ba2b1f9affd7d58eeb95856279fc0396afc2c3', indexSha256: 'd7d7d8d7ec6e4fb45b95dc90d384aa8447180d46746038a544c228dd086f21b3'});
 // RequestSeal.StructuredFields ceilings at v1.0.0 (511fed1).

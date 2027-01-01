@@ -25,7 +25,7 @@ the key recipe during the upgrade can make an already spent request look new.
    clock rollback. Keep admission closed if the bound is unknown.
 3. With the 0.7.0 migration helper available to your migration runner, execute the SQL from
    `cutoffDdl(table, sweptThrough)` in `@request-seal/core/replay-postgres`. A shared table can
-   use Elixir 2.0.0's `RequestSeal.Replay.Postgres.cutoff_ddl(table, last_cutoff)` for the
+   use `RequestSeal.Replay.Postgres.cutoff_ddl(table, last_cutoff)` from Elixir 2.0.1 for the
    same migration. Commit it before starting any upgraded writer. The permanent row has an
    empty namespace and key. Repeating the migration preserves the greater cutoff. Existing
    retention indexes still work. To replace a full-table index with `ddlIndex(table)`, drop
@@ -39,13 +39,13 @@ the key recipe during the upgrade can make an already spent request look new.
    claim or a zero-delete sweep into `replay/store_failed`. A fresh table uses `ddl(table)`
    from 0.7.0, which includes the cutoff row.
 
-After the cutover, start only cutoff-aware processes. Elixir 2.0.0 introduced cutoff
-support. Run RequestSeal for Elixir 2.0.1 or later on a shared table. Keep legacy writers, sweepers, and direct deletes stopped. Keep
+After the cutover, start only cutoff-aware processes. Run RequestSeal for Elixir 2.0.1 or
+later on a shared table. Keep legacy writers, sweepers, and direct deletes stopped. Keep
 admission closed until the deployment checks pass. If they fail, keep it closed and fix forward.
 
-See the [PostgreSQL replay guide](replay-protection.md#migrate-an-existing-postgresql-table)
+See the [PostgreSQL replay guide](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/guides/replay-protection.md#migrate-an-existing-postgresql-table)
 for the driver contract and the
-[Elixir upgrade guide](../../../../documentation/how-to/upgrading-to-2.0.md#migrate-replay-stores)
+[Elixir upgrade guide](https://github.com/baselabs/request_seal/blob/main/documentation/how-to/upgrading-to-2.0.md#migrate-replay-stores)
 for the Elixir side.
 
 If you replace an in-memory store, stop its writers and keep admission closed until all
@@ -59,7 +59,7 @@ at or below the cutoff also fails closed.
 For a caller-provided store, keep its stored keys and retention rules. If you later change
 the replay key form, scope, or namespace, use a separate cutover and wait for all old
 claims to reach their retention ends before admitting requests under the new recipe.
-[Changing the key form](../reference/replay.md#change-the-key-form)
+[Changing the key form](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/reference/replay.md#change-the-key-form)
 
 ## 2. Install and update the application
 
@@ -81,7 +81,7 @@ your application. Keep resolver selection and key trust checks in place.
 | Handle `signedRequest(options, input, signer)` pre-write failure as `invalid_request` at `sign`. | With the same call, handle `request_not_sent` at `transport` for the sole transport attempt that proves it wrote no HTTP bytes. | The old branch misses the new error. `classify(result)` still returns `"refused"` for this case. |
 | Pass `{ headers: { Host: host } }` to `signedFetch(url, init, signing)`. | Omit `Host` from `init.headers` and from any input `Request`. Use the URL for the authority. | Returns `adapter/invalid_options` at `attach`, even on Fetch runtimes that drop the header. |
 
-The [resolver migration example](migrating-from-http-message-signatures.md) shows a complete
+The [resolver migration example](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/guides/migrating-from-http-message-signatures.md) shows a complete
 custom custodian. The old verifier took `(algorithm, base, signature, context)`. The custodian
 takes `(algorithm, signature, base, context, request)` and returns a promise of `Result<boolean>`.
 
@@ -102,7 +102,7 @@ instead of constructing a `KeyHandle` shape. Structural assignments now require 
 `operationFamily`, `confirm`, `binding`, `mac`, `saltedIdentity`, and `wrap`. Exhaustive code
 over capabilities must handle `"wrap"`, `"mac"`, and `"derive"`. Exhaustive code over
 `CustodyAlgorithm` must handle `{ derive: "hkdf-sha256" }` and the new JWE selectors in
-`UnwrapAlgorithm`. [Custodian contract](key-custody.md)
+`UnwrapAlgorithm`. [Custodian contract](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/guides/key-custody.md)
 
 With the same HTTP resolver call, a handle for a different algorithm now returns
 `core/key.algorithm_mismatch`. An `identity` in an answer is now admitted as a trusted fact
@@ -202,7 +202,7 @@ deadline still returns `jose/crypto.deadline_exceeded`.
 A successful `JWE.decrypt` value now has required `object`. Use the returned value or add
 `object: null` to structural projections for binary content. A literal checked against a
 projection that includes this field fails if it is missing. Use `content: "object"` to
-decode authenticated plaintext as a bounded JSON object. [JOSE reference](../reference/jose.md)
+decode authenticated plaintext as a bounded JSON object. [JOSE reference](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/reference/jose.md)
 
 ### Discovery and Web Bot Auth
 
@@ -241,7 +241,7 @@ stage. Unavailable cache data, a refused clock, and discovery deadlines map to
 `key_resolver_failed`. Generic HTTP verification previously used `key_resolver_failed`
 for key misses. JOSE previously used `unknown_key` for discovery errors returned by the
 resolver. A thrown resolver failure follows the resolver error path.
-[Status mapping](signing-and-verifying.md#reason-to-http-status-recommendation)
+[Status mapping](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/guides/signing-and-verifying.md#reason-to-http-status-recommendation)
 
 Web Bot Auth samples freshness once per selected signature and uses that reading for
 the signature and discovery checks. If a published test key signed a directory, the
@@ -289,14 +289,14 @@ result at runtime. Include the `fingerprint`, `idempotency`, `journal`, and
 `verification_record` kinds, adapter stages `transport` and `scope`, scope refusals,
 `single_attempt_required`, `core/binding.scope_unbound`, `core/input.body_unavailable`,
 profile refusals and their header details, and the new key, replay, custody, discovery,
-quorum, JOSE, and signature-base reasons. [Error reference](../reference/errors.md)
+quorum, JOSE, and signature-base reasons. [Error reference](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/reference/errors.md)
 
 New telemetry events include `verifyQuorum`, `replayPair`, `idempotencyReserve`,
 `idempotencyStore`, `joseContentAuthentication`, `custodyUnwrap`, `custodyWrap`, and
 `joseDecryptMany`. Include the new outcomes `reserved`, `stored`, `in_progress`,
 `conflict`, `expired`, and `not_reserved` in `TelemetryOutcome` matches. Handle `failed`
 on the content authentication and wrap events.
-[Telemetry reference](../reference/telemetry.md)
+[Telemetry reference](https://github.com/baselabs/request_seal/blob/main/sdks/typescript/docs/reference/telemetry.md)
 
 ### Other behavior changes
 

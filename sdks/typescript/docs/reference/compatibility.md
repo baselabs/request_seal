@@ -123,10 +123,10 @@ For migration steps, see [Upgrade from 0.6.0 to 0.7.0](../guides/upgrading-to-0.
 
 | Version | Security fixes |
 | --- | --- |
-| 0.6.x | Yes; use the latest patch |
-| 0.5.x and earlier | No; upgrade to 0.6.x. Releases affected by a published advisory are deprecated on npm |
+| 0.7.x | Yes; use the latest patch |
+| 0.6.x and earlier | No; upgrade to 0.7.x. Releases affected by a published advisory are deprecated on npm |
 
-Security fixes ship in the current 0.6.x line. See the
+Security fixes ship in the current 0.7.x line. See the
 [release verification guide](../guides/verifying-releases.md) to check the published npm archive.
 
 ## Published advisories
