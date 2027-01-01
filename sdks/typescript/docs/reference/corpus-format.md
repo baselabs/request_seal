@@ -174,6 +174,10 @@ decimals use `{dec}` or `{scaled: {int}, scale: {int}}`; bytes use `{b64}`.
 A schema is a revision string for unrestricted types or an explicit object
 with `revision`, `type`, `itemTypes`, `parameterTypes`, and `innerLists`.
 `field_schemas` maps lowercase field names to explicit schemas.
+
+Every `source` has a `url` and at least one of `document`, `section` and `file`.
+A `file` is a listed path under `sources/`.
+
 Messages use the documented snake_case wire names and ordered field pairs.
 Omitted body bytes mean unavailable; an explicit `{b64: ""}` means retained
 empty content. Transport declarations default to unknown, with declared evidence.

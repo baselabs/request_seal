@@ -49,6 +49,19 @@ test('the published case exceptions are exact', async () => {
   assert.deepEqual(nodeHttpLimits(policy), plug.map((entry: {id: string}) => entry.id).sort());
 });
 
+test('a case source needs a URL and a document, a section or a listed file', {timeout: 90_000}, async () => {
+  const id = 'jwe/cross-jose-0', url = 'https://example.test/source';
+  for (const [source, reason] of [
+    [{url}, 'invalid_manifest'],
+    [{document: 'A document', section: '1'}, 'invalid_manifest'],
+    [{file: '', url}, 'invalid_manifest'],
+    [{file: 'sources/unlisted.json', url}, 'invalid_source_reference'],
+  ] as const) await copy(async root => {
+    await rewrite(root, `cases/${id}.json`, manifest => {manifest.source = source;});
+    assert.deepEqual((await runCorpus(root, {unpinned: true})).failures, [{id, reason}]);
+  });
+});
+
 test('an Elixir-only case missing from the corpus fails explicitly', {timeout: 90_000}, async () => {
   const id = 'discovery/lookup-legacy-fetch-start', file = `cases/${id}.json`;
   await copy(async root => {

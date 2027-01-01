@@ -192,12 +192,16 @@ export function surfaceRegistry(): ReadonlyMap<string, Surface> {
     Object.assign((m: CorpusCase, r: CorpusResources) => surface(m, r), {errorKinds: Object.freeze(errorKinds)})]));
 }
 function classValid(value: unknown): value is CaseClass { return value === 'byte_exact' || value === 'verify_only' || value === 'rejection'; }
+/** A source has a URL and at least one other name: its document, its section or a listed source file. */
+function sourceValid(source: Record<string, unknown>): boolean {
+  const named = ['document', 'section', 'file'].filter(key => Object.hasOwn(source, key));
+  return named.length > 0 && [...named, 'url'].every(key => typeof source[key] === 'string' && source[key] !== '');
+}
 function manifestValid(value: Record<string, unknown>): value is Record<string, unknown> & CorpusCase {
   if (value.format !== 'request-seal-conformance-case/1' || typeof value.id !== 'string' || typeof value.surface !== 'string' || !classValid(value.class) || !record(value.inputs) || !record(value.expected) || !record(value.source)) return false;
   if (value.evidence_class !== 'published_vector' && value.evidence_class !== 'reviewed_derivation') return false;
   if (value.evidence_class === 'reviewed_derivation' && (typeof value.derivation !== 'string' || !value.derivation.trim())) return false;
-  const source = value.source;
-  if (!['document', 'section', 'url'].every(k => typeof source[k] === 'string' && source[k] !== '')) return false;
+  if (!sourceValid(value.source)) return false;
   const fields = ['format', 'id', 'surface', 'class', 'evidence_class', 'source', 'inputs', 'keys', 'policy', 'now', 'nonce', 'expected', 'derivation', 'positive', 'pin'];
   if (!Object.keys(value).every(k => fields.includes(k))) return false;
   if (value.keys !== undefined && (!Array.isArray(value.keys) || !value.keys.every(k => record(k) && typeof k.name === 'string' && safePath(k.file) && k.file.startsWith('sources/') && (k.public === undefined || safePath(k.public) && k.public.startsWith('sources/'))))) return false;
@@ -264,7 +268,7 @@ export function matches(manifest: CorpusCase, result: Result<Outcome>, kindsBySu
   return 'facts' in result.value && canonicalJson(result.value.facts) === canonicalJson(manifest.expected);
 }
 function batchManifestValid(m: Record<string, unknown>): boolean {
-  return m.format === 'request-seal-conformance-batch/1' && m.class === 'mixed' && typeof m.id === 'string' && typeof m.surface === 'string' && record(m.source) && ['document','section','url'].every(k => typeof (m.source as Record<string, unknown>)[k] === 'string' && (m.source as Record<string, unknown>)[k] !== '') && (m.evidence_class === 'published_vector' || m.evidence_class === 'reviewed_derivation' && typeof m.derivation === 'string' && m.derivation.trim() !== '') && Object.keys(m).every(k => ['format','id','surface','class','evidence_class','source','batch','pins','overrides','derivation','positive'].includes(k));
+  return m.format === 'request-seal-conformance-batch/1' && m.class === 'mixed' && typeof m.id === 'string' && typeof m.surface === 'string' && record(m.source) && sourceValid(m.source) && (m.evidence_class === 'published_vector' || m.evidence_class === 'reviewed_derivation' && typeof m.derivation === 'string' && m.derivation.trim() !== '') && Object.keys(m).every(k => ['format','id','surface','class','evidence_class','source','batch','pins','overrides','derivation','positive'].includes(k));
 }
 type CorpusOptions = {unpinned?: boolean; smoke?: boolean; registry?: ReadonlyMap<string, Surface>};
 function caseLayout(id: string): boolean {
@@ -312,6 +316,7 @@ export async function runCorpus(folder: string, options: CorpusOptions = {}): Pr
       try {m = parse(raw, DISCOVERY_MAX_BYTES);} catch {failure(entry.id, 'invalid_manifest'); continue;}
       if (!(entry.class === 'mixed' ? batchManifestValid(m) : manifestValid(m)) || m.id !== entry.id || m.surface !== entry.surface || m.class !== entry.class) {failure(entry.id, 'invalid_manifest'); continue;}
       if (m.keys?.some((k: Record<string, any>) => !files.has(k.file) || k.public !== undefined && !files.has(k.public))) {failure(entry.id, 'unlisted_key'); continue;}
+      if (Object.hasOwn(m.source, 'file') && !files.has(m.source.file)) {failure(entry.id, 'invalid_source_reference'); continue;}
       if (!referencesValid(m, resources)) {failure(entry.id, 'invalid_source_reference'); continue;}
       if (!registry.has(entry.surface)) {failure(entry.id, 'unsupported_surface'); continue;}
       const extended = extendedSurfaces.get(entry.surface);
