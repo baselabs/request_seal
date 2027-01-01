@@ -42,7 +42,7 @@ export const quorumSurface: Surface = async (manifest, resources) => {
         algorithms: [algorithm], components: i.components,
         keyResolver: ({keyid}: {keyid: string}) => {
           const handle = handles.get(keyid);
-          return handle && (slot.keyid == null || keyid === slot.keyid) ? ok({algorithm, key: handle}) : {ok: false};
+          return handle && (slot.keyid == null || keyid === slot.keyid) ? ok({algorithm, key: handle}) : ok(null);
         },
         content: 'not_required',
         fieldSchemas: slot.flags_schema ? {...schemas, flags: {revision: 'rfc8941', type: slot.flags_schema, itemTypes: ['token', 'boolean']}} : schemas,

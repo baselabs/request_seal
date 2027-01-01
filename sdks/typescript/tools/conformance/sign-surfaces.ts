@@ -238,7 +238,6 @@ export async function manifestPolicy(
     p.keyResolver = async () =>
       ok({ algorithm: "ed25519", key: faulty.value });
   }
-  else if (resolver?.behavior === 'unknown') p.keyResolver = () => ({ok: false});
   else {
     let imported = await key(m, r, resolver?.key, false);
     if (!imported.ok) return imported;

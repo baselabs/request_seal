@@ -39,7 +39,11 @@ test('receipt retention drift rejects every successful corpus claim while preser
     assert.equal(successful.length, 6);
     for (const outcome of report.outcomes) assert.equal(outcome.matches, !Object.hasOwn(outcome.expected, 'retain_until'), outcome.id);
     assert.equal(report.failures.filter((f: {id: string}) => f.id.startsWith('replay/')).length, 6);
-    for (const failure of report.failures.filter((f: {id: string}) => !f.id.startsWith('replay/'))) assert.ok(['known_positive_not_executed', 'execution_count_mismatch'].includes(failure.reason), failure.reason);
+    // The quorum runner compares each receipt with its stored claim, so it also detects the drift.
+    const quorum = report.failures.filter((f: {id: string}) => f.id.startsWith('quorum/'));
+    assert.ok(quorum.length > 0);
+    assert.ok(quorum.every((f: {reason: string}) => f.reason === 'invalid_manifest'));
+    for (const failure of report.failures.filter((f: {id: string}) => !/^(?:replay|quorum)\//.test(f.id))) assert.ok(['known_positive_not_executed', 'execution_count_mismatch'].includes(failure.reason), failure.reason);
     console.log('MUTATION receipt +1: cases=11 successful claims=6 disagreements=6; sweep=4 and bound rejection=1 unchanged; exit=1');
   } finally {await rm(root, {recursive: true, force: true});}
 });
