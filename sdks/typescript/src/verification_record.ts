@@ -191,8 +191,10 @@ function directory(verification: Verification, thumbprint: string, options: Read
       ensure(!given);
       return null;
     }
-    ensure(principal.thumbprint === thumbprint);
-    established = directoryFacts(principal.origin, principal.provenance.fetchedAt);
+    if (principal.kind === 'agent') {
+      ensure(principal.thumbprint === thumbprint);
+      established = directoryFacts(principal.origin, principal.provenance.fetchedAt);
+    }
   }
   if (!given) return established;
   const resolution = options.directory;

@@ -1,3 +1,4 @@
+import {hasAtomKind} from '../bounded-authority/verification.ts';
 import {snapshotData} from '../brand.ts';
 import {encodeBase64Url} from '../bytes.ts';
 import {KEY_IDENTITY_MAX_BYTES, PROFILE_MAX_VALUE_BYTES, SIGNATURE_MAX_BYTES} from '../constants.ts';
@@ -135,9 +136,9 @@ function digestProfile(profile: ProfileFacts): Uint8Array {
   return encodeUtf8(typeof revision === 'string' && encodeUtf8(revision).length <= PROFILE_MAX_VALUE_BYTES ? base + '/' + revision : base);
 }
 /** Elixir frames nil, atoms, binaries and integers apart; booleans are atoms there. */
-function profileMember(value: unknown): Uint8Array {
+function profileMember(value: unknown, atom = false): Uint8Array {
   if (value === null || value === undefined) return Uint8Array.of(0);
-  const tag = typeof value === 'boolean' ? 1 : typeof value === 'string' ? 2 : 3;
+  const tag = atom || typeof value === 'boolean' ? 1 : typeof value === 'string' ? 2 : 3;
   return concat(Uint8Array.of(tag), encodeUtf8(String(value)));
 }
 function framedProfile(profile: ProfileFacts): Uint8Array {
@@ -145,7 +146,7 @@ function framedProfile(profile: ProfileFacts): Uint8Array {
   if (profile.name === 'web_bot_auth') return concat(encodeUtf8('web_bot_auth'), prefixed(encodeUtf8(profile.revision)));
   return concat(encodeUtf8('extension'), ...[
     encodeUtf8(profile.name[0]), encodeUtf8(profile.name[1]),
-    profileMember(Reflect.get(profile, 'kind')), profileMember(Reflect.get(profile, 'revision')),
+    profileMember(Reflect.get(profile, 'kind'), hasAtomKind(profile)), profileMember(Reflect.get(profile, 'revision')),
   ].map(prefixed));
 }
 /** Build the library replay key for authenticated facts. It verifies and claims nothing. */

@@ -36,7 +36,7 @@ export type Verification = Readonly<{
     | "not_required"
     | import("./replay-port.ts").ReplayReceipt
     | import("./replay-port.ts").ReplayPending;
-  principal: "unattributed" | import("./web-bot-auth/verification.ts").AgentPrincipal | import("./web-bot-auth/verification.ts").HeldPrincipal;
+  principal: "unattributed" | import("./web-bot-auth/verification.ts").AgentPrincipal | import("./web-bot-auth/verification.ts").HeldPrincipal | import("./bounded-authority/verification.ts").BoundedAuthorityPrincipal;
   authorization: "not_evaluated";
 }>;
 /** What a record of a verification keeps. It never appears in the verification itself. */
@@ -193,7 +193,10 @@ export function verificationFacts(value: unknown): Result<unknown> {
     replay: value.replay === "not_required" ? "not_required"
       : isReplayPending(value.replay) ? {status: "pending", retain_until: number(value.replay.retainUntil)}
       : {store: "store", retain_until: number(value.replay.retainUntil)},
-    principal: value.principal === 'unattributed' ? 'unattributed' : value.principal.kind === 'key' ? {thumbprint:value.principal.thumbprint} : {agent:value.principal.origin,source:value.principal.type,thumbprint:value.principal.thumbprint},
+    principal: value.principal === "unattributed" ? "unattributed"
+      : value.principal.kind === "key" ? {thumbprint: value.principal.thumbprint}
+      : value.principal.kind === "agent" ? {agent: value.principal.origin, source: value.principal.type, thumbprint: value.principal.thumbprint}
+      : value.principal,
     authorization: value.authorization,
   });
 }
