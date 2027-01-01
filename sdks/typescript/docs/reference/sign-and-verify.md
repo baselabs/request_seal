@@ -7,11 +7,17 @@ Result<Uint8Array>` (asynchronous results are supported) that returns 1 to 1,024
 signature bytes. Function length does not determine validity; returned Results and
 signature bytes do.
 
-Exact-input specs contain only `label`, `signatureInput`, and `algorithm`; their
+Exact-input specs contain `label`, `signatureInput`, `algorithm`, and optionally `issuedFor`; their
 options are `fieldSchemas`, `signingTimeout`, and `context`. Generated specs contain
-`label`, `components`, `algorithm`, and `expiresIn`; their options are `clock`, a fresh
+`label`, `components`, `algorithm`, `expiresIn`, and optional choices; their options are `clock`, a fresh
 32-byte `nonce`, `signingTimeout`, and `context`. `signingTimeout` accepts integer
 milliseconds from 1 through 300,000, default 5,000.
+
+`issuedFor` in either form names the [purpose](../guides/key-custody.md#give-a-key-one-purpose) of a
+KeyHandle and is null by default. A purpose that differs from the handle's, and any purpose with a
+function signer, return `issued_for_mismatch` at `input` before the signature base is signed.
+Accept-Signature fulfillment takes `issuedFor` in the callback's choice and reports every mismatch as
+`negotiation_unfulfillable`.
 
 Deadlines depend on the signer:
 
@@ -28,7 +34,7 @@ at `input` with message `"signer algorithm does not match signature specificatio
 a generated spec reports the same mismatch as `invalid_options`. Handle failures on
 both forms return `signing_failed` at `crypto`, with a bounded custody error in
 `source`. The outer error is nonretryable; `source.retryable` can be true for
-`deadline_exceeded` or `custodian_unavailable`. Empty, non-binary, or over-1,024-byte
+`deadline_exceeded`, `custodian_unavailable`, or `gate_unavailable`. Empty, non-binary, or over-1,024-byte
 handle signatures use source `invalid_signing_output`; malformed custody errors use
 `custodian_failure`. Function failures on both forms return `signer_failed` with null
 `source`. Other core errors have null `message` and `source`. A label already present
@@ -76,14 +82,14 @@ properties.
 
 | Member | Meaning |
 | --- | --- |
-| `issuedFor` | The purpose the key was issued for, or null. Only a public key can carry it, with an HTTP algorithm. It must equal the policy's `requireIssuedFor`, which defaults to null. |
+| `issuedFor` | The purpose the key was issued for, or null. A KeyHandle states its own purpose; with one, omit this member or repeat the same value. A purpose needs an HTTP algorithm and must equal the policy's `requireIssuedFor`, which defaults to null. |
 | `credentialId` | The credential that holds the key: 1 to 256 bytes, or text of that size in UTF-8. With `issuedFor`, it forms the credential scope. |
 | `identity` | The KeyIdentity you expect. It must equal the identity of the returned key. For a symmetric handle with an unknown identity, it supplies the identity. Under a [`keyIdentitySalt`](#key-identity-salt), it must be the tag for that salt. |
 | `replayScope` | `{principal}` or `{credential, purpose?}`, or null. It must agree with `credentialId` when both are present. |
 
 A purpose is a name of at most 255 characters other than `nil`, `true`, and `false`, which Elixir
 reserves. A different purpose returns `key_issued_for_mismatch` at `key`. A handle whose algorithm
-differs from the answer returns `algorithm_mismatch` at `key` when the answer has a trusted member.
+differs from the answer returns `algorithm_mismatch` at `key`.
 A malformed or contradictory member returns `key_resolver_failed`.
 
 ### Key identity salt
@@ -268,7 +274,7 @@ JSON and inspection show `profile`, `mode`, `unit`, `required`, `satisfied`, `co
 ## Per-call primitive and custody byte bounds
 
 RequestSeal for Elixir 1.0.0 exposes `max_bytes` on crypto and custody signing and verification.
-The TypeScript counterpart is an optional trailing `{maxBytes}` object:
+The TypeScript counterpart is an optional trailing options object with `maxBytes`:
 `Crypto.sign(algorithm, handle, data, options?)`,
 `Crypto.verify(algorithm, key, signature, data, options?)`,
 `handle.sign(algorithm, data, context, options?)`,
@@ -285,6 +291,11 @@ object keys are unique before the call. Input over the selected bound returns
 data size before key validity, so oversized data with an unusable key reports
 `invalid_data`. Existing octet-string and Uint8Array input shapes are preserved.
 Unwrap does not accept this option.
+
+`handle.sign` and `handle.verify` also take `issuedFor` and `operation` (`"raw"`, `"http"`, or
+`"jws"`; raw by default), and `handle.sign` takes `declaredDigest`. `Crypto.sign` and `Crypto.verify`
+with a handle are raw use, so they refuse a handle that has a purpose or an approval. See
+[key purposes](../guides/key-custody.md#give-a-key-one-purpose).
 
 Direct custodian callbacks require Uint8Array input within the ceiling before
 reading their private reference. A custodian using another handle or primitive

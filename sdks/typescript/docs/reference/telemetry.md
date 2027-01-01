@@ -66,10 +66,14 @@ Every event is a frozen object with these fields.
 | `detail` | the error's bounded detail (an exception class for `core/internal.internal`, a reason for `core/quorum.nonqualifying_signature`), or `null` |
 | `durationMs` | monotonic milliseconds covering the emitting call |
 
+A handle emits one `custodySign` event for each call, including a call that an approval refuses
+(`custody/gate_spent`). `handle.confirm`, `handle.mac`, and the possession check of an SSH agent key emit none.
+`Gate.check` uses no key and emits none. An approval's claim does not emit `replayClaim`.
+
 `replayPair` also carries `operation` (`claim` or `sweep`) and `position`
 (`destination` or `retiring`). Its duration covers the individual store call.
 
-No signature label, key ID, header name or value, URL, principal, nonce, body or base bytes, exception message, or any other attacker-controlled or high-cardinality value ever appears in an event. A rejected verification reports its bounded `reason` and `layer` exactly as returned to the caller, so resource exhaustion (`core/input.limit`) and internal faults (`core/internal.internal`) are countable without reading anything else.
+No signature label, key ID, purpose, decision identifier, header name or value, URL, principal, nonce, body or base bytes, exception message, or any other attacker-controlled or high-cardinality value ever appears in an event. A rejected verification reports its bounded `reason` and `layer` exactly as returned to the caller, so resource exhaustion (`core/input.limit`) and internal faults (`core/internal.internal`) are countable without reading anything else.
 
 ## Attachment
 

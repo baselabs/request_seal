@@ -55,6 +55,7 @@ Returned by `sign`, `verify`, `verifyQuorum`, Web Bot Auth, Accept-Signature, an
 | `core/input.invalid_profile` | A profile stamp is malformed or reserved, or generic `verify` received `profile` or `principal`. | Fix the stamp or options. |
 | `core/input.invalid_quorum` | A quorum is missing a choice, has an unknown member or a bad value, or can never be met within its limits. `verifyQuorum` also returns it for a value that `Quorum.create` did not brand. | Fix the quorum. |
 | `core/input.invalid_request` | Signing covers `content-length`, and the message's `Content-Length` disagrees with its body. | Fix the message. |
+| `core/input.issued_for_mismatch` | The spec's `issuedFor` differs from the handle's purpose, or a signer function was given a purpose. | Name the purpose of the key you sign with. |
 | `core/input.limit` | An input exceeds a size, count, or depth bound, or a quorum exceeds its checks or search steps. | Reject, or send less. |
 | `core/input.signer_algorithm_mismatch` | An exact-input spec's KeyHandle is bound to another algorithm. | Use a handle for the spec's algorithm. |
 | `core/internal.internal` | An unexpected fault inside the library; `detail` names the bounded exception class. Not marked retryable. | Report it; the same input is not retried blindly. |
@@ -62,7 +63,7 @@ Returned by `sign`, `verify`, `verifyQuorum`, Web Bot Auth, Accept-Signature, an
 | `core/key.agent_unresolved` | Web Bot Auth trust could not connect the signature to a key; `detail` says why. | See [Web Bot Auth errors](../guides/web-bot-auth.md#errors-you-will-see). |
 | `core/key.algorithm_mismatch` | The resolver answer states trusted facts, and its algorithm differs from the handle's algorithm or names a purpose for a JOSE selection. | Return the algorithm of the key you resolved. |
 | `core/key.key_identity_changed` | Under the policy's `keyIdentitySalt`, the resolver's `identity` is a tag for that salt, and the custodian computes another tag or none. | Correct the recorded identity, or the handle that the resolver returns. |
-| `core/key.key_issued_for_mismatch` | The resolved key's `issuedFor` differs from the policy's `requireIssuedFor`, or the answer states a purpose without a public key. | Reject the request, or correct the purpose in your key records. |
+| `core/key.key_issued_for_mismatch` | The key's purpose differs from the policy's `requireIssuedFor`, or the answer's `issuedFor` differs from the handle's own purpose. | Reject the request, or correct the purpose in your key records. |
 | `core/key.key_resolver_failed` | Your key resolver threw, returned an error, or returned a malformed entry, such as a function as the key; or its `identity` or `replayScope` contradicts the key or the `credentialId`. | Fix the resolver; return `ok(null)` for unknown keys. |
 | `core/key.unknown_key` | The resolver returned `ok(null)`. | Reject the request. |
 | `core/negotiation.inapplicable_component` | An Accept-Signature request names a component that cannot apply to its target. | Reject the Accept-Signature field. |
@@ -205,7 +206,7 @@ Returned by `Crypto.sign`, `Crypto.verify`, and `publicKey.verify`.
 
 ## custody
 
-Returned by `Custody.local`, KeyHandle methods, `createKeyHandle`, `createSshAgent`, and deadlines.
+Returned by `Custody.local`, `Custody.generate`, KeyHandle methods, `createKeyHandle`, `createSshAgent`, `Gate`, and deadlines. The `gate_*` reasons belong to [one-time approval](../guides/one-time-approval.md), which says what each refusal spent.
 
 | Reason | Meaning | What to do |
 | --- | --- | --- |
@@ -215,19 +216,31 @@ Returned by `Custody.local`, KeyHandle methods, `createKeyHandle`, `createSshAge
 | `custody/custodian_unavailable` | The custodian could not be reached. Retryable. | Retry later. |
 | `custody/deadline_exceeded` | The Context deadline passed or was canceled. Retryable. | Retry with a fresh deadline. |
 | `custody/decryption_failed` | Decryption failed. | Reject. |
-| `custody/invalid_data` | The data is not bytes or exceeds `maxBytes`. | Pass bytes within the bound. |
-| `custody/invalid_handle` | `createKeyHandle` received a malformed custodian or capability list. | Fix the custodian. |
+| `custody/digest_mismatch` | The bytes do not have the `declaredDigest`. | Sign the bytes you declared. |
+| `custody/gate_coverage` | The signature lacks a required component, `created`, `expires`, or `nonce`, or has another tag, key ID, or algorithm than the approval configuration. | Fix the signing spec or the configuration. |
+| `custody/gate_denied` | Your `port` denied the request. | Do not sign. Get an approval first. |
+| `custody/gate_malformed_base` | The input of an approved key is not a valid signature base. | Sign through `sign`, or build the base with `buildSignatureBase`. |
+| `custody/gate_mismatch` | The approval names another commitment or nonce. | Get an approval for this exact request. |
+| `custody/gate_spent` | The decision was already spent. | Get a new approval. |
+| `custody/gate_store_failed` | The store failed, was full, or did not answer in time. The decision may be spent. | Check the store, then get a new approval. |
+| `custody/gate_unavailable` | Your `port` reported `unavailable`, threw, or returned a malformed answer. Retryable. | Retry later; if it persists, fix the `port`. |
+| `custody/gate_unrecorded` | Your recorder failed, so the signature was withheld. The decision is spent. | Fix the recorder and get a new approval. |
+| `custody/gate_window` | A time rule failed: `created`, `expires`, the lifetime, or the approval's end, or the clock gave no valid time. | Sign and send within the approved time; check the clock. |
+| `custody/invalid_data` | The data is not bytes, exceeds `maxBytes`, or is not an input of the assigned key's protocol. | Pass bytes within the bound, of the key's own protocol. |
+| `custody/invalid_handle` | `createKeyHandle` received a malformed custodian, capability list, or purpose, or a purpose for a custodian that states no assignment; or `Gate.wrap` received no handle. | Fix the custodian. |
 | `custody/invalid_key` | The key material is invalid, or failed its health check. | Use valid key material. |
 | `custody/invalid_options` | Options are malformed. | Fix the options. |
 | `custody/invalid_signature` | A custody verification failed. | Reject. |
 | `custody/invalid_signing_output` | A handle returned empty, non-byte, or oversized signature output. | Fix the custodian. |
-| `custody/key_mismatch` | The key does not fit the algorithm. | Use a key of the right type. |
+| `custody/issued_for_mismatch` | The request names another purpose than the key has. | Use the key for its own purpose, and name that purpose. |
+| `custody/key_fingerprint_unknown` | `expectedThumbprint` was given for a symmetric key, which has none. | Remove the option. |
+| `custody/key_mismatch` | The key does not fit the algorithm, is not the expected public key, or its custodian states another algorithm or purpose than the handle. | Use the right key, and create the handle again. |
 | `custody/key_not_found` | The handle was released, or the agent no longer holds the key. | Create a new handle. |
 | `custody/limit` | Input exceeds a bound. | Send less. |
 | `custody/no_public_key` | The handle has no public key, as for HMAC. | Do not ask an HMAC handle for a public key. |
 | `custody/unsupported_algorithm` | The algorithm is not supported by this custody. | Use a supported algorithm. |
 | `custody/unsupported_format` | The key format is not supported. | Import a supported format. |
-| `custody/unsupported_operation` | The handle lacks the capability, such as `sign`, or the key has no salted identity because it is asymmetric. | Use a handle with that capability. |
+| `custody/unsupported_operation` | The handle lacks the capability, such as `sign`; an assigned or approved key was asked for raw use or another protocol; or the key has no salted identity. | Use a handle with that capability, and pass the key's `operation`. |
 
 ## discovery
 
@@ -295,6 +308,7 @@ Returned by `JWS`, `JWE`, `Nested`, and `KeyManagement`.
 | `jose/input.unsupported_header` | The header carries `jku`, `x5u`, `jwk`, or `b64`; or, during JWE encryption, a recipient wrapper returned header members other than at most `iv` and `tag` (and those only for GCM key wrapping). | Reject the token, or fix the recipient wrapper. |
 | `jose/input.unsupported_serialization` | The token uses JSON serialization. | Use compact serialization. |
 | `jose/key.algorithm_mismatch` | The resolved or signing key is bound to another algorithm. | Return a key for the token's algorithm. |
+| `jose/key.issued_for_mismatch` | The key's purpose differs from `issuedFor` when signing, or from the policy's `requireIssuedFor` when verifying. | Use a key with that purpose. |
 | `jose/key.key_resolver_failed` | Your resolver threw or returned a malformed entry. | Fix the resolver. |
 | `jose/key.unknown_key` | Your resolver returned an error. | Reject. |
 | `jose/nesting.content_type_mismatch` | The outer `cty` is not one of your `content_types`. | Reject. |

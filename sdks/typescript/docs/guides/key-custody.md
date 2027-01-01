@@ -13,6 +13,14 @@ The [threat model](../design/threat-model.md#custody-and-cryptographic-boundarie
 | Asymmetric private key | PEM text (a string), PKCS #8 DER bytes (a `Uint8Array`), or a private JWK (an object). The form follows the type you pass; the `format` option (`"pem"`, `"pkcs8"`, or `"jwk"`) overrides it. |
 | HMAC secret | `{ hmac: bytes, identity? }` with 32 to 16,384 bytes. `identity` is an optional nonsecret label you choose; it is never a hash of the secret. |
 
+| Option | Meaning |
+| --- | --- |
+| `issuedFor` | The key's [purpose](#give-a-key-one-purpose). |
+| `expectedThumbprint` | The RFC 7638 SHA-256 thumbprint the public half must have. Another key returns `key_mismatch` before it is used. An HMAC secret returns `key_fingerprint_unknown`. |
+| `admission` | A [one-time approval](one-time-approval.md) for each signature of an HTTP key. |
+| `capabilities` | Only `["mac"]`, for a [MAC-only key](#keys-that-only-compute-macs). |
+| `equivalence` | A nonsecret label that identifies an HMAC secret, in place of `identity`. |
+
 The `algorithm` is an HTTP algorithm token such as `"ed25519"`, or a JOSE selector such as `{ jws: "EdDSA" }` or `{ jwe: "RSA-OAEP-256" }`. The two registries are separate on purpose.
 
 Import checks the key before the runtime sees it: RSA moduli, exponents, and CRT parameters; matching public components for EC and OKP keys; and the PSS and OAEP restrictions a container carries. The operational key is held non-extractably. Printing, `JSON.stringify`, and `util.inspect` show public facts only, and a structured clone of a handle exposes no usable key. Releasing a handle drops its key reference, and later calls return `key_not_found`.
@@ -63,15 +71,116 @@ or public key. An encoding that does not represent a curve point returns
 
 The library overwrites the byte buffers it copies while importing. It cannot overwrite JavaScript strings, so the PEM text you passed, the Base64 body, and private JWK strings stay in memory until garbage collection. If that matters, import from a source that gives you bytes, keep the lifetime short, and prefer an external custodian.
 
+## Generate a key
+
+`Custody.generate(algorithm, options)` creates the key inside custody. The private key is non-extractable from the start, so no PEM text or JWK of it ever exists. The handle is returned only after the key passes a real sign and verify, or wrap and unwrap. Save the public key from `handle.publicKey()` if others must verify. A generated private key cannot be saved and ends with the process.
+
+It supports every HTTP and JWS signing algorithm, and `{ jwe: "RSA-OAEP" }` and `{ jwe: "RSA-OAEP-256" }`. RSA requires `bits`: 2048, 3072, or 4096. `capabilities` narrows what the handle grants, for example to `["sign"]`. `issuedFor` and `admission` work as they do for `Custody.local`. `timeoutMs` is 1 to 300,000, 5,000 by default; raise it for 4096-bit RSA keys on slow machines.
+
+## Give a key one purpose
+
+An application that holds several keys can use the wrong one. Set `issuedFor` when you create the key, and its custodian refuses each request for another purpose with `issued_for_mismatch`. A purpose is a name you choose of at most 255 characters, other than `nil`, `true`, and `false`.
+
+A key with a purpose also keeps to one protocol, which follows from its algorithm. An `ed25519` key signs and verifies only RFC 9421 signature bases, and a `{ jws: "EdDSA" }` key only compact JWS input. Ordinary bytes, as `Crypto.sign` sends them, return `unsupported_operation`.
+
+Name the purpose each time you use the key:
+
+| Call | Where |
+| --- | --- |
+| `sign`, `WebBotAuth.sign`, and the Fetch and Node HTTP adapters | `issuedFor` in the spec |
+| `AcceptSignature.fulfill` | `issuedFor` in your callback's choice |
+| `JWS.sign` and `JWS.signProtected` | `issuedFor` in the options |
+| `verify` and `JWS.verify` | `requireIssuedFor` in the policy |
+| `handle.sign` and `handle.verify` | `{ issuedFor, operation }`, where `operation` is `"http"` or `"jws"` |
+
+A handle without a purpose has `issuedFor: null` and works without these options. `handle.binding()` returns the algorithm, protocol, purpose, and public key thumbprint that the custodian states now.
+
+`handle.sign` also takes `declaredDigest`, the 32-byte SHA-256 digest of the bytes you mean to sign. Other bytes return `digest_mismatch` before the key is used.
+
+## Check the key at startup
+
+`handle.confirm(expected, context, { issuedFor })` proves that a handle holds the private half of the public key you expect. It compares the thumbprints, signs fresh random bytes, and verifies the signature. Another key returns `key_mismatch`. An HMAC key has no public half and returns `no_public_key`.
+
+## Keys that only compute MACs
+
+A MAC-only key computes an HMAC-SHA256 tag over a label and a list of fields, and does nothing else. It cannot sign, verify, or give a salted identity. Create it from an HMAC algorithm with `capabilities: ["mac"]`.
+
+`handle.mac(label, fields, context, { issuedFor })` takes 1 to 256 fields of at most 1 MiB in total. Each field is framed with its length, so `["ab", "c"]` and `["a", "bc"]` have different tags. The label separates uses. It needs a space and must not start with a quotation mark or `request-seal `, so that the input can never be read as a signature base or a JWS. To check a tag, compute it again and compare in constant time.
+
+The program uses all four features.
+
+<!-- run: bun -->
+```ts
+import assert from "node:assert/strict";
+import { timingSafeEqual } from "node:crypto";
+import { Custody, Message, Policy, ok, sign, verify, withDeadline, type Result } from "@request-seal/core";
+
+const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
+const refused = (r: Result<unknown>): string => r.ok ? "accepted" : r.error.reason;
+const context = () => must(withDeadline({ timeoutMs: 2000 }));
+
+// Two keys of one service. No private bytes ever reach this code.
+const orders = must(await Custody.generate("ed25519", { issuedFor: "orders" }));
+const refunds = must(await Custody.generate("ed25519", { issuedFor: "refunds" }));
+
+// At startup, check that the handle holds the key your partners know.
+const published = must(await orders.publicKey());
+must(await orders.confirm(published, context(), { issuedFor: "orders" }));
+assert.equal(refused(await refunds.confirm(published, context(), { issuedFor: "refunds" })), "key_mismatch");
+
+// The key for refunds cannot sign an order.
+const components = '("@method" "@target-uri")';
+const order = must(await Message.request("POST", "https://api.example.com/orders", [], ""));
+const spec = { label: "sig", algorithm: "ed25519", components, expiresIn: 60, issuedFor: "orders" } as const;
+assert.equal(refused(await sign(order, spec, refunds)), "issued_for_mismatch");
+const signed = must(await sign(order, spec, orders));
+assert.equal(refused(await orders.sign("ed25519", new TextEncoder().encode("any bytes"), context(), { issuedFor: "orders" })), "unsupported_operation");
+
+// A verifier requires the purpose that its own key records state.
+const policy = must(Policy.create({
+  algorithms: ["ed25519"], components, requireIssuedFor: "orders",
+  keyResolver: () => ok({ algorithm: "ed25519", key: published, issuedFor: "orders" }),
+  freshness: { clock: () => Math.floor(Date.now() / 1000), maxAge: 60, skew: 5, requireExpires: true },
+  content: "not_required", replay: "not_required",
+}));
+must(await verify(signed, policy, { label: "sig" }));
+
+// A MAC-only key tags framed fields and refuses everything else.
+const ledger = must(await Custody.generate("hmac-sha256", { issuedFor: "ledger", capabilities: ["mac"] }));
+const tag = (...fields: string[]) => ledger.mac("ledger entry v1", fields.map((field) => new TextEncoder().encode(field)), context(), { issuedFor: "ledger" });
+const saved = must(await tag("order A-1", "25.00"));
+assert.ok(timingSafeEqual(saved, must(await tag("order A-1", "25.00"))));
+assert.ok(!timingSafeEqual(saved, must(await tag("order A-12", "5.00"))));
+assert.equal(refused(await ledger.sign("hmac-sha256", new Uint8Array(1), context(), { issuedFor: "ledger", operation: "http" })), "unsupported_operation");
+for (const handle of [orders, refunds, ledger]) must(await handle.release());
+```
+
 ## Deadlines and cancellation
 
-Every operation on a handle takes a `Context`, which is an absolute deadline plus an abort signal. `withDeadline({ timeoutMs, signal, parent })` creates one. A deadline expiring returns `deadline_exceeded`, which is retryable, and a late result is discarded. Cancellation cannot interrupt a native operation that WebCrypto already started, so a canceled signing call may still finish in the background; its result is never returned.
+Every operation on a handle takes a `Context`, which is an absolute deadline plus an abort signal. `withDeadline({ timeoutMs, signal, parent })` creates one. A deadline expiring returns `deadline_exceeded`, which is retryable, and a late result is discarded. Cancellation cannot interrupt a native operation that WebCrypto already started, so a canceled signing call may still finish in the background; its result is never returned. Releasing a handle has the same effect on its running operations: no new step starts, and the caller gets `key_not_found`. Nothing else cancels them: a key is not tied to the code that created it.
 
 When `sign` takes a handle, the signing deadline begins just before the custody call and is capped at `signingTimeout` (5,000 ms by default, up to 300,000). A caller `Context` can only shorten it. When `sign` takes a signing function, the function runs under your `Context` if you pass one, and otherwise under `signingTimeout`.
 
 ## Hardware, vaults, and key services
 
-Anything that can sign can be a custodian: a cloud key service, a hardware module, a vault. Implement the `Custodian` interface (`sign`, `verify`, `publicKey`, `identity`, `unwrap`, `release`, and optionally `saltedIdentity`) and wrap it with `createKeyHandle(algorithm, custodian, capabilities)`, which returns a `Result` holding the handle (`invalid_handle` for a malformed custodian or capability list). The wrapper puts every call under the deadline, contains exceptions, and checks that results have the right type, so a faulty custodian cannot return garbage as a signature. `verify` returns `ok(true)` for a valid signature and `ok(false)` for a wrong one; an error means that the check could not run. Custodian code is trusted code: it must pass the `Context` along to its own network calls, and it must not log secrets. For a function-sized integration you do not need a custodian at all: `sign` accepts a function `(algorithm, base, context) => Result<Uint8Array>`, synchronous or asynchronous.
+Anything that can sign can be a custodian: a cloud key service, a hardware module, a vault. Implement the `Custodian` interface (`sign`, `verify`, `publicKey`, `identity`, `unwrap`, `release`, and the optional members below) and wrap it with `createKeyHandle(algorithm, custodian, capabilities)`, which returns a `Result` holding the handle (`invalid_handle` for a malformed custodian or capability list). The wrapper puts every call under the deadline, contains exceptions, and checks that results have the right type, so a faulty custodian cannot return garbage as a signature. `verify` returns `ok(true)` for a valid signature and `ok(false)` for a wrong one; an error means that the check could not run. Custodian code is trusted code: it must pass the `Context` along to its own network calls, and it must not log secrets. For a function-sized integration you do not need a custodian at all: `sign` accepts a function `(algorithm, base, context) => Result<Uint8Array>`, synchronous or asynchronous.
+
+| Optional member | What it adds |
+| --- | --- |
+| `binding(context)` | Returns `{ algorithm, issuedFor, publicKey }` from one reading. `publicKey` is null for a symmetric key. |
+| `signingAssignment(context)` | Returns `{ algorithm, issuedFor }` for a service that cannot read its public key in the same step. |
+| `mac(label, fields, context, request)` | Computes the framed tag for a handle created with `["mac"]`. |
+| `saltedIdentity(salt, context)` | [Identifies a shared HMAC secret](#identify-a-shared-hmac-secret). |
+
+### Enforce a purpose in your custodian
+
+`createKeyHandle(algorithm, custodian, capabilities, { issuedFor })` gives your handle a purpose. The custodian must then have `binding` or `signingAssignment`; otherwise the result is `invalid_handle`. The wrapper asks for the assignment before each use and refuses a different answer with `key_mismatch`. When both exist, it asks `binding`.
+
+The assignment can change between that question and the use of the key. `sign`, `verify`, and `mac` therefore receive a last argument, `request`, with `maxBytes`, `issuedFor`, `operation`, and, when the caller gave one, `declaredDigest`. **Compare these with your own record again in the call that uses the key**, and return an error if they differ. Only that check is atomic with the use.
+
+`operation` is `"raw"`, `"http"`, `"jws"`, or `"confirm"`. Accept `"confirm"` only for input of 69 bytes that starts with `request-seal custody confirmation v1` and a zero byte. A custodian without an assignment gets the confirmation input as `"raw"`.
+
+Some checks need the exact public key, such as a replay key with the `"key"` scope or a quorum. They take it from `binding` and verify the signature with it. A custodian that has only `signingAssignment`, or whose `binding` returns a null key, is refused there.
 
 ### Identify a shared HMAC secret
 
@@ -83,7 +192,7 @@ Local custody computes the tag for HMAC keys and returns `unsupported_operation`
 
 `@request-seal/core/custody-ssh-agent` signs through a running `ssh-agent`, so the private key stays inside the agent.
 
-`createSshAgent(algorithm, socketPath, publicKey, options)` needs three things from you: an absolute POSIX socket path of 1 to 103 UTF-8 bytes, the algorithm, and the branded `PublicKey` that you expect the agent to hold. Options are `{ context }` or `{ timeoutMs }`, not both. It reads no environment variable and starts no agent. At construction it proves the agent holds that key. Each signature opens a new connection, checks the agent's current identities, bounds every frame, and verifies the returned signature locally with the public key before it releases the bytes. A bad reply, a missing key, or a closed socket becomes a bounded error with no socket path in it.
+`createSshAgent(algorithm, socketPath, publicKey, options)` needs three things from you: an absolute POSIX socket path of 1 to 103 UTF-8 bytes, the algorithm, and the branded `PublicKey` that you expect the agent to hold. Options are `context` or `timeoutMs`, not both, and `issuedFor` and `expectedThumbprint`, which work as they do for `Custody.local`. A wrong thumbprint is refused before the agent is contacted. It reads no environment variable and starts no agent. At construction the agent must sign fresh random bytes with that key. Each signature opens a new connection, checks the agent's current identities, bounds every frame, and verifies the returned signature locally with the public key before it releases the bytes. A bad reply, a missing key, or a closed socket becomes a bounded error with no socket path in it.
 
 Supported algorithms are `ed25519`, `rsa-v1_5-sha256`, `ecdsa-p256-sha256`, and `ecdsa-p384-sha384`, plus the JOSE selectors `EdDSA`, `RS256`, `ES256`, and `ES384`. RSA-PSS and HMAC are rejected, because the agent protocol cannot produce them.
 
@@ -139,6 +248,7 @@ try {
 
 ## Where to go next
 
+- [One-time approval](one-time-approval.md) signs each approved request once.
 - [Signing and verifying](signing-and-verifying.md) passes handles to `sign`.
 - [JOSE](jose.md) uses handles bound to JOSE algorithms.
 - [Rotating keys](key-rotation.md) replaces a signing key without failed requests.

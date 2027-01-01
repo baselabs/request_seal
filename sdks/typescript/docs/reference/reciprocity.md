@@ -150,6 +150,14 @@ for three slots, both libraries report the same count, filled slots, and selecte
 
 The published `replay.commitment/v1` corpus cases are not part of this package's conformance report.
 
+## Approvals and MAC tags
+
+The same Hex release computes one signing commitment with this package for the same request. Each
+library then signs behind an approval that holds the other's commitment, and spends the decision
+through the shared replay table. Whichever library comes second refuses with `gate_spent`. The test
+compares the stored claim key and its retention end. Both libraries also compute the same framed MAC
+tags, for empty, binary, and text fields.
+
 ## Stored responses and journal entries
 
 The same Hex release shares two more PostgreSQL tables with this package. Each library creates

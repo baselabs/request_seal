@@ -8,19 +8,25 @@ or asynchronously. Function length does not determine validity; returned Results
 and signature bytes do. The selector is `{jws: algorithm}`; a KeyHandle must be
 bound to that algorithm or signing returns `algorithm_mismatch`. Function signers run under
 the operation deadline and failures become `signer_failed`. Payloads must be nonempty; an empty payload returns
-`detached_payload`.
-`JWS.verify(compact, policy, options)` requires exactly `algorithms`, `timeout`
-(milliseconds, 1 to 300,000), and `key_resolver`. Supported names are RS256, PS256,
+`detached_payload`. `options.issuedFor` names the purpose of the KeyHandle, null by default.
+A different purpose, or any purpose with a function signer, returns `issued_for_mismatch` at `key`.
+`JWS.verify(compact, policy, options)` requires `algorithms`, `timeout`
+(milliseconds, 1 to 300,000), and `key_resolver`, and accepts `requireIssuedFor`. Supported names are RS256, PS256,
 PS384, PS512, HS256, ES256, ES384, and EdDSA.
 
 The resolver receives `{algorithm, header}` and a Context. `header` is an ordered
 array of pairs containing the owned JSON nodes; numbers retain their lexemes.
-Return `ok({algorithm, key})` with a PublicKey or KeyHandle, or
-`ok({algorithm, verify})`. A verifier receives `(selector, base, signature, context)`
-and returns `Result<true>`. The selector is `{jws: algorithm}`. Resolver errors
-mean `unknown_key`; throws and malformed entries mean `key_resolver_failed`.
-An entry must have exactly two keys and must match the selected wire algorithm
-(otherwise `algorithm_mismatch`).
+Return `ok({algorithm, key})` with a PublicKey or KeyHandle. An entry must have
+exactly these two members; any other entry, including `{algorithm, verify}`, means
+`key_resolver_failed`. To verify through your own code, wrap it with
+[`createKeyHandle`](../guides/key-custody.md#hardware-vaults-and-key-services). The entry and the key must
+match the selected wire algorithm (otherwise `algorithm_mismatch`). Resolver errors
+mean `unknown_key`; throws mean `key_resolver_failed`.
+
+`requireIssuedFor` in the policy names the [purpose](../guides/key-custody.md#give-a-key-one-purpose)
+that the handle must have. It is optional and null by default. A handle with another
+purpose, and a PublicKey under a required purpose, return `issued_for_mismatch` at
+`key` before the signature is checked.
 
 `JWE.encrypt(pairs, plaintext, recipient, options)` supports RSA-OAEP,
 RSA-OAEP-256, A128GCMKW, A256GCMKW, and dir with A128GCM or A256GCM.

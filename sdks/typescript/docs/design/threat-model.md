@@ -49,6 +49,8 @@ The caller controls accepted profiles, trusted origins and proxies, trust anchor
 | Journaled request changed before it is signed again | The digest of the stored request is computed again on each load. The signer's result must keep the request and match the signer pin. | `test/journal.test.ts` and `test/stored-state-postgres.test.ts`. |
 | Discovery SSRF | Caller-configured sources only; HTTPS; manual, bounded, re-checked redirects; DNS and IP revalidation; denial of private, loopback, link-local, and other special-purpose ranges; response, decompression, key-count, and time bounds. | `test/discovery-node.test.ts` and `test/discovery-fixes.test.ts` against real TLS peers, IPv4 and IPv6 literals, redirects, oversized bodies, and cancellation. |
 | Stale or removed key acceptance | Source-bound cache expiry and fetch-time metadata; explicit removal that survives refresh; no stale resurrection. | `test/discovery-cache.test.ts` and `test/web-bot-auth-discovery.test.ts`, which rotate and remove keys on a real signed TLS directory. |
+| A key used for another purpose or protocol | The custodian compares the requested purpose, protocol, and algorithm with its own record in the call that uses the key, and an assigned key accepts only its protocol's input. | `test/custody-purpose.test.ts`, `test/custody-corpus.test.ts`, and `test/custody-ssh-agent-purpose.test.ts` with a real OpenSSH agent. |
+| An approval used twice or for another request | The approval names a digest of the covered components and values. One atomic claim spends it before the key is used, and it stays spent after a later failure. | `test/custody-gate.test.ts`, `test/custody-gate-postgres.test.ts`, and `test/replay-v2-reciprocal.test.ts`. |
 | Key exfiltration | Opaque handles; signing and unwrapping inside custody; public-only serialization; redaction; no secret fields in inspection. | `test/custody.test.ts`, `test/crypto-fixes.test.ts`, and the allocation tracker in `test/support/zeroing.ts`. |
 | Forwarded-header spoofing | An explicit trusted-proxy policy and one authoritative external origin; ingress and reconstructed facts stay separate. | `test/adapters-node-http.test.ts` and `test/adapters-node-fixes.test.ts`, and the proxy program in the [Node HTTP guide](../guides/node-http.md). |
 | Retry or redirect reuse | Every hop and attempt signs afresh with new time and nonce; a cross-origin hop needs approval and drops credential fields; responses bind to the supplied request. | `test/adapters-node-fixes.test.ts`, `test/adapters-fetch-fixes.test.ts`, and the retry program in the [Fetch guide](../guides/fetch.md). |
@@ -254,6 +256,28 @@ discarded, and late AES capabilities are released. Releasing a handle drops its 
 references and subsequent operations return `key_not_found`. Cancellation cannot interrupt a native
 operation already submitted to WebCrypto. Trusted custom custodians must propagate the context and
 avoid logging secrets; the handle wrapper bounds exceptions and validates successful result types.
+
+### Purposes and approvals
+
+A purpose is enforced by the custodian, not by the handle's visible members. The built-in custodians
+keep the purpose in private state and check it with the key. A caller's custodian states its assignment
+before each use, and that assignment can change before the key is used. The library then relies on the
+custodian to check the request again in the call that uses the key.
+
+An approval binds the covered components and their values, not the signature parameters. The approval's
+`port`, clock, store, and recorder are trusted application code. A store that is not atomic, or two
+stores that do not share their records, can spend one decision twice. Whoever holds the inner handle of
+`Gate.wrap` can sign without an approval.
+
+Release and cancellation are checked between every two steps, and the signature is withheld. Work that a
+callback, a store, an agent, or WebCrypto already received can still finish or commit. Decision
+identifiers, digests, covered values, nonces, and key IDs stay out of JSON, inspection, errors, and
+telemetry. The `port` and the recorder receive them and must protect them.
+
+A generated private key is non-extractable from its creation, so its bytes never reach JavaScript. This
+is a boundary of the engine, not hardware isolation.
+
+### Captured methods and verdicts
 
 Subtle methods are captured at module load. The library uses exact HTTP and JWS registries, fixed
 PSS salt lengths, raw ECDSA widths and scalar bounds, canonical Ed25519 S, and `subtle.verify` for

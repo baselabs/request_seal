@@ -13,6 +13,13 @@
 - Record a request before it is sent and sign it again after a crash or lost answer with `Journal.entry`, `record`, `load`, `sent`, `outcome`, `reissue`, `sweep`, and `forget`. Use `createJournalMemoryStore`, or the PostgreSQL store from `@request-seal/core/journal-postgres`. [Send journal guide](docs/guides/send-journal.md)
 - Share both PostgreSQL tables with RequestSeal for Elixir 2.0.0. The rows have the same bytes and follow the same rules.
 - Add the `idempotencyReserve` and `idempotencyStore` telemetry events.
+- Give a key one purpose with `issuedFor` in `Custody.local`, `Custody.generate`, `createKeyHandle`, and `createSshAgent`. Its custodian refuses another purpose, raw bytes, and another protocol. Both `sign` forms, Accept-Signature, Web Bot Auth, the HTTP adapters, and JWS signing take `issuedFor`; a JWS policy takes `requireIssuedFor`. [Key purposes](docs/guides/key-custody.md#give-a-key-one-purpose)
+- Sign each approved request once with `Custody.local(..., {admission})`, `Custody.generate(..., {admission})`, or `Gate.wrap`. `Gate.commitment` names the approved components, and `Gate.check` admits a signature for an external signer. Decisions are spent in any replay store and, through one PostgreSQL table, together with RequestSeal for Elixir 2.0.0. [One-time approval guide](docs/guides/one-time-approval.md)
+- Create non-extractable signing, RSA-OAEP, and MAC keys with `Custody.generate`.
+- Check that a handle holds the public key you expect with `handle.confirm` at startup, or with the `expectedThumbprint` option of `Custody.local` and `createSshAgent`.
+- Compute framed HMAC-SHA256 tags with `handle.mac` and a key that has `capabilities: ["mac"]` and grants nothing else.
+- Handles have `issuedFor`, `operationFamily`, and `binding()`. `handle.sign` and `handle.verify` take `issuedFor` and `operation`, and `handle.sign` takes `declaredDigest`.
+- A `Custodian` can have `binding`, `signingAssignment`, and `mac`. Its `sign` and `verify` receive a last argument with the requested purpose, protocol, and digest. [Enforce a purpose](docs/guides/key-custody.md#enforce-a-purpose-in-your-custodian)
 - Add `Replay.key` to build the same key from a verified message without a claim.
 - Resolver answers accept the trusted facts `issuedFor`, `credentialId`, `identity`, and `replayScope`, and policies accept `requireIssuedFor`. [Trusted key facts](docs/reference/sign-and-verify.md#trusted-key-facts)
 - Web Bot Auth accepts several selected signatures with a library replay key when they share one signer and one use. They spend one claim.
@@ -25,7 +32,12 @@
 
 ### Changed
 
-- **Breaking:** a key resolver returns a PublicKey or a KeyHandle. A function as `key` returns `core/key.key_resolver_failed`, and the `Verifier` type is removed. Wrap your verification code in a custodian and pass it to `createKeyHandle`; the [migration guide](docs/guides/migrating-from-http-message-signatures.md) has a complete program. JOSE `{algorithm, verify}` answers are unchanged.
+- **Breaking:** a key resolver returns a PublicKey or a KeyHandle. A function as `key` returns `core/key.key_resolver_failed`, and the `Verifier` type is removed. Wrap your verification code in a custodian and pass it to `createKeyHandle`; the [migration guide](docs/guides/migrating-from-http-message-signatures.md) has a complete program.
+- **Breaking:** a JWS key resolver returns exactly `{algorithm, key}`. An `{algorithm, verify}` answer returns `jose/key.key_resolver_failed`. Put your verification code in the `verify` method of a custodian, pass it to `createKeyHandle({jws: "EdDSA"}, custodian, ["verify"])`, and return that handle as `key`. JWE `{algorithm, unwrap}` answers are unchanged.
+- **Breaking type change:** `KeyHandle` requires `issuedFor`, `operationFamily`, `confirm`, `binding`, and `mac`, and `capabilities` can hold `"mac"`. Update code that builds the type or matches capabilities exhaustively. A `Custodian` you wrote keeps working without changes.
+- HTTP verification with a handle for another algorithm than the resolver's answer returns `core/key.algorithm_mismatch`. Without trusted key facts this was `core/crypto.verifier_failed`.
+- `createSshAgent` asks the agent to sign 69 fresh bytes instead of an empty message.
+- The error vocabulary adds `core/input.issued_for_mismatch`, `jose/key.issued_for_mismatch`, and the custody reasons `issued_for_mismatch`, `digest_mismatch`, `key_fingerprint_unknown`, `gate_malformed_base`, `gate_coverage`, `gate_window`, `gate_denied`, `gate_unavailable`, `gate_mismatch`, `gate_spent`, `gate_store_failed`, and `gate_unrecorded`. Only `gate_unavailable` is retryable. Update exhaustive matches; the [error reference](docs/reference/errors.md#custody) lists each one.
 - **Breaking type change:** `Freshness.clock` and the `clock` that a `DiscoveryFetch` callback receives have the type `() => ClockReading`, a number or `readonly [lower, upper]`. A clock that returns a number needs no change. If your code calls one of these clocks, handle the pair.
 - **Breaking type change:** `FreshnessFacts` requires `checked`, `Policy` requires `keyIdentitySalt`, and `Resolution` requires `notBefore`. Add the members if you build or compare these types. `serializeVerification()` omits `checked`, so its bytes do not change.
 - The error vocabulary adds `core/key.key_identity_changed`. Update exhaustive matches; the status mapping recommends 500.

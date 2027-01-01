@@ -143,7 +143,7 @@ request, `label`, `agent: {location, type}`, branded public `key`, `algorithm`,
 explicit `created`, `expires`, and `nonce` (1 to 1,024 characters, or null). A signer
 function of any arity receives `(algorithm, base, context)` and returns
 a Result containing real signature bytes, synchronously or asynchronously.
-A branded KeyHandle is also accepted. Function length is not a contract;
+A branded KeyHandle is also accepted; `issuedFor` in the spec names its purpose. Function length is not a contract;
 callback behavior is validated through its Result. Signing adds authority and the matching
 agent member to optional `components`, derives the key ID from the public key,
 and stamps protocol parameters in created, keyid, alg (HTTP only), expires,

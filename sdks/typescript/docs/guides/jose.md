@@ -10,11 +10,11 @@ Verification and decryption take a policy object with exact keys. Unknown keys a
 
 | Operation | Policy keys |
 | --- | --- |
-| `JWS.verify` | `algorithms`, `timeout` (1 to 300,000 ms), `key_resolver` |
+| `JWS.verify` | `algorithms`, `timeout` (1 to 300,000 ms), `key_resolver`, and optionally `requireIssuedFor` |
 | `JWE.decrypt` | `algorithms`, `encryption`, `max_plaintext` (1 to 1,048,576), `timeout`, `key_resolver` |
 | `Nested.decrypt` | `{ jwe, jws }` with the two policies above, and a `content_types` option |
 
-The JWS algorithms are RS256, PS256, PS384, PS512, HS256, ES256, ES384, and EdDSA. JWE supports RSA-OAEP, RSA-OAEP-256, A128GCMKW, A256GCMKW, and `dir`, with A128GCM or A256GCM content encryption. The resolver receives the algorithm and the parsed header. For JWS it returns `ok({ algorithm, key })` with a `PublicKey` or key handle, or `ok({ algorithm, verify })`; for JWE it returns `ok({ algorithm, key })` with an RSA-OAEP key handle, or `ok({ algorithm, unwrap })`. If the returned `algorithm` differs from the token's, the call fails with `algorithm_mismatch`. Return `err(...)` for an unknown key.
+The JWS algorithms are RS256, PS256, PS384, PS512, HS256, ES256, ES384, and EdDSA. JWE supports RSA-OAEP, RSA-OAEP-256, A128GCMKW, A256GCMKW, and `dir`, with A128GCM or A256GCM content encryption. The resolver receives the algorithm and the parsed header. For JWS it returns `ok({ algorithm, key })` with a `PublicKey` or key handle; for JWE it returns `ok({ algorithm, key })` with an RSA-OAEP key handle, or `ok({ algorithm, unwrap })`. If the returned `algorithm` differs from the token's, the call fails with `algorithm_mismatch`. Return `err(...)` for an unknown key.
 
 HTTP algorithm names (`ed25519`) and JOSE names (`EdDSA`) are different registries, and no alias connects them. A key handle for JOSE is bound to a JOSE algorithm when you create it: `Custody.local({ jws: "EdDSA" }, pem)` or `Custody.local({ jwe: "RSA-OAEP-256" }, pem)`.
 
@@ -102,6 +102,6 @@ must(await kek.release()); // The library never releases capabilities you own.
 
 ## Where to go next
 
-- [Key custody](key-custody.md) explains handles, deadlines, and SSH agent custody.
+- [Key custody](key-custody.md) explains handles, purposes, deadlines, and SSH agent custody.
 - [Key discovery](key-discovery.md) fetches public keys for verification.
 - [Testing](testing.md) covers the OpenSSL checks that run beside the JOSE tests.

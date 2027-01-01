@@ -21,8 +21,12 @@ Look up the HTTP, custody, verification and replay terms used in the SDK.
 | Quorum | A policy for several independent signatures on one message: slots, what to count, and one replay claim. | [Quorums](../guides/quorum.md) |
 | Slot | One place in a quorum, with its own verification policy and the principal or role it stands for. | [Quorum verification](sign-and-verify.md#quorum-verification) |
 | Profile | The contract a Verification was checked under: `rfc9421`, `web_bot_auth`, or an extension stamp. | [Extension profiles](profiles.md) |
-| KeyHandle | A custody handle that can sign, verify, or unwrap without ever returning the private key. `Custody.local`, `createKeyHandle`, and `createSshAgent` create them. | [Key custody](../guides/key-custody.md) |
+| KeyHandle | A custody handle that can sign, verify, unwrap, or compute MACs without ever returning the private key. `Custody.local`, `Custody.generate`, `createKeyHandle`, and `createSshAgent` create them. | [Key custody](../guides/key-custody.md) |
 | Custodian | Trusted code behind a KeyHandle, such as a key service or hardware module, wrapped by `createKeyHandle`. | [Key custody](../guides/key-custody.md#hardware-vaults-and-key-services) |
+| Purpose | A name, `issuedFor`, for the one use of a key. The custodian refuses a request for another purpose. | [Key custody](../guides/key-custody.md#give-a-key-one-purpose) |
+| One-time approval | A decision that lets a key sign one exact request once. `Gate` and the `admission` option put it in front of a key. | [One-time approval](../guides/one-time-approval.md) |
+| Signing commitment | The 32-byte digest of the covered components and values that an approval names. `Gate.commitment` computes it. | [One-time approval](../guides/one-time-approval.md#how-it-works) |
+| MAC-only key | An HMAC key that computes tags over labeled, framed fields and grants nothing else. | [Key custody](../guides/key-custody.md#keys-that-only-compute-macs) |
 | PublicKey | A branded, validated public key used for verification and encryption. | [Key custody](../guides/key-custody.md) |
 | Context | A deadline and cancellation signal created with `withDeadline` and passed through an operation. | [Key custody](../guides/key-custody.md#deadlines-and-cancellation) |
 | Result | Every fallible operation returns `{ ok: true, value }` or `{ ok: false, error }`. Errors carry a bounded `kind`, `reason`, and, for some kinds, `layer`. | [Error vocabulary](error-parity.md) |

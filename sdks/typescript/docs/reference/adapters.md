@@ -343,13 +343,15 @@ The references below are source observations at tag `v1.0.0`; line numbers refer
 ## SSH-agent custody
 
 Import `createSshAgent` or `SSHAgent.create` from `@request-seal/core/custody-ssh-agent`.
-`createSshAgent(algorithm, socketPath, publicKey, {context? | timeoutMs?})` requires an explicit absolute
+`createSshAgent(algorithm, socketPath, publicKey, {context? | timeoutMs?, issuedFor?, expectedThumbprint?})` requires an explicit absolute
 POSIX socket path (1 to 103 UTF-8 bytes, no NUL) and a branded PublicKey.
 
 Relative paths, unknown option keys, and passing both `context` and `timeoutMs` return invalid_options;
 an algorithm outside the list below returns unsupported_algorithm, a non-PublicKey returns invalid_key,
 and a key that does not fit the algorithm returns key_mismatch. No environment socket is read. The caller
-owns agent startup, key loading, and authorization. The adapter proves possession at construction.
+owns agent startup, key loading, and authorization. At construction the agent signs fresh random bytes, so
+two handles never ask it to sign the same input. `expectedThumbprint` is checked before that, without
+contacting the agent. `handle.binding()` asks the agent whether it still holds the key.
 
 Supported HTTP algorithms are ed25519, rsa-v1_5-sha256, ecdsa-p256-sha256, and ecdsa-p384-sha384;
 explicit JWS selectors are EdDSA, RS256, ES256, and ES384. RS256 uses OpenSSH flag 2 (rsa-sha2-256). PSS
@@ -379,7 +381,7 @@ failed connection establishment returns custodian_unavailable; malformed or inco
 custodian_protocol. Verification uses local trusted public material and does not assert continued agent
 possession.
 
-In `test/custody-ssh-agent.test.ts`, generated real OpenSSH keys exercise all eight selectors,
+`test/custody-ssh-agent-purpose.test.ts` checks purposes, confirmation, and approvals with a real agent. In `test/custody-ssh-agent.test.ts`, generated real OpenSSH keys exercise all eight selectors,
 removed/absent keys, a faulty protocol peer, deadlines, and OpenSSL verification of every algorithm's
 returned signature.
 
