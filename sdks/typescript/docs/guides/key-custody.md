@@ -91,7 +91,7 @@ Name the purpose each time you use the key:
 | `sign`, `WebBotAuth.sign`, and the Fetch and Node HTTP adapters | `issuedFor` in the spec |
 | `AcceptSignature.fulfill` | `issuedFor` in your callback's choice |
 | `JWS.sign` and `JWS.signProtected` | `issuedFor` in the options |
-| `verify` and `JWS.verify` | `requireIssuedFor` in the policy |
+| `verify`, `JWS.verify`, and `JWS.verifyDetached` | `requireIssuedFor` in the policy |
 | `handle.sign` and `handle.verify` | `{ issuedFor, operation }`, where `operation` is `"http"` or `"jws"` |
 
 A handle without a purpose has `issuedFor: null` and works without these options. `handle.binding()` returns the algorithm, protocol, purpose, and public key thumbprint that the custodian states now.

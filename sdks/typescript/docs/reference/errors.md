@@ -298,13 +298,15 @@ Returned by `JWS`, `JWE`, `Nested`, and `KeyManagement`.
 | `jose/crypto.decryption_failed` | Decryption failed. Every secret-dependent failure returns this one error. | Reject. |
 | `jose/crypto.entropy_failure` | The runtime's random generator, or a recipient wrapper, reported an entropy failure. Not marked retryable. | Treat it as a runtime fault and check the runtime. |
 | `jose/crypto.invalid_signature` | The signature does not verify, or is empty. | Reject. |
+| `jose/crypto.quorum_not_met` | Every token verifies, but fewer distinct keys signed than `mode` requires. | Reject; the missing signers sign the payload. |
 | `jose/crypto.signer_failed` | A signer or recipient function failed. | Fix the function. |
 | `jose/input.algorithm_not_permitted` | The token's algorithm is not in your policy. | Reject; require an algorithm from the configured allowlist. |
 | `jose/input.compression_unsupported` | The header carries `zip`. | Reject. |
-| `jose/input.detached_payload` | The payload is empty or detached. | Reject. |
+| `jose/input.deadline_exceeded` | `resolve_timeout` ended before the token's checks did, so the resolver was not called. Retryable. | Do not block the thread between the call and its result, or raise `resolve_timeout`. |
+| `jose/input.detached_payload` | The payload is empty or detached. | Reject. Use `JWS.verifyDetached` if the payload travels separately. |
 | `jose/input.duplicate_member` | The protected header repeats a member. | Reject. |
 | `jose/input.invalid_base64` | A segment is not canonical base64url. | Reject. |
-| `jose/input.invalid_header` | The protected header is malformed. | Reject. |
+| `jose/input.invalid_header` | The protected header is malformed, its required embedded `jwk` is missing or is not an accepted public key, or a JSON object does not decode. | Reject. |
 | `jose/input.invalid_iv` | The initialization vector is malformed. | Reject. |
 | `jose/input.invalid_options` | Options are malformed. | Fix the options. |
 | `jose/input.invalid_policy` | The policy is missing a key or has a bad value. | Fix the policy. |
@@ -313,15 +315,19 @@ Returned by `JWS`, `JWE`, `Nested`, and `KeyManagement`.
 | `jose/input.key_denied` | The `deny` set lists the signing key or the JWE recipient. | Use another key. |
 | `jose/input.key_fingerprint_unknown` | The options have a `deny` set, and the signer or recipient has no known public key. A JWE recipient must then be a PublicKey. | Pass a key whose public half is known, or omit `deny`. |
 | `jose/input.limit` | Input exceeds a size, depth, or member bound. | Reject. |
+| `jose/input.payload_mismatch` | Two tokens of one quorum carry different payloads. | Reject. |
+| `jose/input.protected_mismatch` | A member in the policy's `expected` is absent or has another value. | Reject. |
+| `jose/input.unexpected_member` | The protected header has a member that is not in `expected` or `permitted`. | Reject, or name the member in the policy if your application handles it. |
+| `jose/input.unexpected_payload` | `JWS.verifyDetached` received a token that carries a payload. | Use `JWS.verify`, or have the sender detach the payload. |
 | `jose/input.unsupported_critical_header` | The header carries `crit`. | Reject. |
-| `jose/input.unsupported_header` | The header carries `jku`, `x5u`, `jwk`, or `b64`; or, during JWE encryption, a recipient wrapper returned header members other than at most `iv` and `tag` (and those only for GCM key wrapping). | Reject the token, or fix the recipient wrapper. |
+| `jose/input.unsupported_header` | The header carries `jku`, `x5u`, or `b64`, or carries `jwk` where the policy does not require an embedded key; or, during JWE encryption, a recipient wrapper returned header members other than at most `iv` and `tag` (and those only for GCM key wrapping). | Reject the token, or fix the recipient wrapper. |
 | `jose/input.unsupported_serialization` | The token uses JSON serialization. | Use compact serialization. |
-| `jose/key.algorithm_mismatch` | The resolved or signing key is bound to another algorithm. | Return a key for the token's algorithm. |
-| `jose/key.issued_for_mismatch` | The key's purpose differs from `issuedFor` when signing, or from the policy's `requireIssuedFor` when verifying. | Use a key with that purpose. |
-| `jose/key.key_denied` | The JWS policy's `deny` set lists the resolved key. | Reject. |
+| `jose/key.algorithm_mismatch` | The resolved, pinned, embedded, or signing key does not fit the algorithm. | Return a key for the token's algorithm. |
+| `jose/key.issued_for_mismatch` | The key's purpose differs from `issuedFor` when signing, or from the policy's `requireIssuedFor` when verifying. An embedded key has no purpose. | Use a key with that purpose. |
+| `jose/key.key_denied` | The JWS policy's `deny` set lists the verification key. | Reject. |
 | `jose/key.key_fingerprint_unknown` | The JWS policy has a `deny` set, and the resolved key is symmetric or its handle cannot state a public key. | Reject. Resolve public keys when the policy has a set. |
-| `jose/key.key_resolver_failed` | Your resolver threw or returned a malformed entry. | Fix the resolver. |
-| `jose/key.unknown_key` | Your resolver returned an error. | Reject. |
+| `jose/key.key_resolver_failed` | Your resolver threw, returned a malformed entry, or did not answer a JWE within `resolve_timeout`; or it gave another key where the policy requires the embedded one, or `"embedded"` where it does not. | Fix the resolver. |
+| `jose/key.unknown_key` | Your resolver returned an error, or no quorum pin has the token's `kid`. | Reject. |
 | `jose/nesting.content_type_mismatch` | The outer `cty` is not one of your `content_types`. | Reject. |
 | `jose/nesting.nesting_depth` | The inner token is not a single compact JWS, or its `cty` declares another JOSE envelope. Ordinary payload types such as `application/json` are allowed. | Reject. |
 

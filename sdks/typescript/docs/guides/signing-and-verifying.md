@@ -239,6 +239,9 @@ assert.equal(statusFor({ kind: "adapter", reason: "request_rejected", source: { 
 assert.equal(statusFor({ kind: "discovery", reason: "connect_failed", retryable: true }), 503);
 assert.equal(statusFor({ kind: "core", layer: "replay", reason: "store_indeterminate" }), 503);
 assert.equal(statusFor({ kind: "core", layer: "replay", reason: "replayed" }), 401);
+assert.equal(statusFor({ kind: "jose", layer: "input", reason: "protected_mismatch" }), 400);
+assert.equal(statusFor({ kind: "jose", layer: "input", reason: "deadline_exceeded", retryable: true }), 503);
+assert.equal(statusFor({ kind: "jose", layer: "crypto", reason: "quorum_not_met" }), 401);
 ```
 
 Use the status inside your handler, for example `res.status(statusFor(result.error)).end()`. Send

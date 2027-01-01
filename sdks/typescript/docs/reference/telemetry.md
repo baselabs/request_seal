@@ -1,6 +1,6 @@
 # Telemetry
 
-Use `Telemetry.attach(subscriber)` to observe verification, replay, stored-response, and
+Use `Telemetry.attach(subscriber)` to observe verification, decryption, replay, stored-response, and
 custody operations. Events carry bounded, low-cardinality data. Handlers
 own storage and aggregation. An operation still returns its result if
 a subscriber throws.
@@ -13,7 +13,11 @@ import { Custody, Message, Policy, Telemetry, ok, sign, verify, withDeadline } f
 
 // At most sixteen subscribers run at once; the handle's detach() stops delivery.
 const seen: string[] = [];
-const attached = Telemetry.attach((event) => seen.push(`${event.event} ${event.outcome}${event.reason ? " " + event.reason : ""}`));
+const attached = Telemetry.attach((event) => {
+  // These two events have no reason, so narrow on the name before you read one.
+  if (event.event === "joseContentAuthentication" || event.event === "custodyUnwrap") return;
+  seen.push(`${event.event} ${event.outcome}${event.reason ? " " + event.reason : ""}`);
+});
 assert.ok(attached.ok);
 const handle = attached.value;
 
@@ -50,12 +54,15 @@ await h.value.release();
 | `replayPair` | each consulted store in `Replay.pair` | `ok`, `claimed`, `already_claimed`, `error` |
 | `idempotencyReserve` | `Idempotency.reserve` | `reserved`, `stored`, `in_progress`, `conflict`, `expired`, `error` |
 | `idempotencyStore` | `Idempotency.store` | `stored`, `not_reserved`, `error` |
+| `joseContentAuthentication` | `JWE.decrypt` and `Nested.decrypt`, when content decryption ran | `ok`, `failed` |
+| `custodyUnwrap` | a key handle that was asked for a content key | none |
 
 `Telemetry.events()` lists the names. Internal per-label work emits nothing; public verification entry points report their calls.
 
 ## Payload
 
-Every event is a frozen object with these fields.
+Every event is a frozen object. Read `event` first: the two [decryption events](#decryption-events) have
+fewer fields. The other events have these.
 
 | Field | Meaning |
 | --- | --- |
@@ -72,6 +79,22 @@ A handle emits one `custodySign` event for each call, including a call that an a
 
 `replayPair` also carries `operation` (`claim` or `sweep`) and `position`
 (`destination` or `retiring`). Its duration covers the individual store call.
+
+### Decryption events
+
+| Event | Fields |
+| --- | --- |
+| `joseContentAuthentication` | `event`, `outcome` |
+| `custodyUnwrap` | `event`, `durationMs`, `items` (always 1) |
+
+`JWE.decrypt` emits `joseContentAuthentication` once if content decryption ran. `outcome` is `ok` when
+the ciphertext authenticated, also if the plaintext then fails to decode under `content: "object"`. A
+token that is refused earlier, and a call that ends at its deadline, emit none.
+
+`custodyUnwrap` follows when a key handle was asked for the content key, and a direct `handle.unwrap`
+emits it too. It has no outcome, because an outcome would tell a wrong key from a forged tag. An
+`unwrap` function from your resolver emits none, and neither does an encrypted key of a size that the
+algorithm cannot produce.
 
 No signature label, key ID, purpose, decision identifier, header name or value, URL, principal, nonce, body or base bytes, captured evidence, deny-set entry, exception message, or any other attacker-controlled or high-cardinality value ever appears in an event. A rejected verification reports its bounded `reason` and `layer` exactly as returned to the caller, so resource exhaustion (`core/input.limit`) and internal faults (`core/internal.internal`) are countable without reading anything else.
 

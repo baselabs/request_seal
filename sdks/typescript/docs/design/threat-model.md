@@ -51,6 +51,8 @@ The caller controls accepted profiles, trusted origins and proxies, trust anchor
 | Stale or removed key acceptance | Source-bound cache expiry and fetch-time metadata; explicit removal that survives refresh; no stale resurrection. | `test/discovery-cache.test.ts` and `test/web-bot-auth-discovery.test.ts`, which rotate and remove keys on a real signed TLS directory. |
 | A leaked key used again | A deny set refuses the key by its RFC 7638 thumbprint before custody, cryptography, or a claim is used. The thumbprint comes from the public key that does the work, and a key without one is refused. In Web Bot Auth, the keys that signed the directory are checked too. | `test/deny-set.test.ts` and `test/custody-gate-postgres.test.ts`. |
 | A changed verification record | Decoding accepts one exact encoding and checks the digest, key, covered components, and signature again. | `test/verification-record.test.ts` and `test/replay-v2-reciprocal.test.ts`. |
+| Unexpected or substituted token header | The policy names each protected member a token must or may carry, and compares expected values exactly. Duplicate names are refused at every depth. | `test/jose-policy.test.ts` and `test/jose-corpus.test.ts`. |
+| One token signer counted twice | A JWS quorum pins each key by `kid`, checks every token over the same payload, and counts RFC 7638 thumbprints. | `test/jose-quorum.test.ts` and `test/replay-v2-reciprocal.test.ts`. |
 | A key used for another purpose or protocol | The custodian compares the requested purpose, protocol, and algorithm with its own record in the call that uses the key, and an assigned key accepts only its protocol's input. | `test/custody-purpose.test.ts`, `test/custody-corpus.test.ts`, and `test/custody-ssh-agent-purpose.test.ts` with a real OpenSSH agent. |
 | An approval used twice or for another request | The approval names a digest of the covered components and values. One atomic claim spends it before the key is used, and it stays spent after a later failure. | `test/custody-gate.test.ts`, `test/custody-gate-postgres.test.ts`, and `test/replay-v2-reciprocal.test.ts`. |
 | Key exfiltration | Opaque handles; signing and unwrapping inside custody; public-only serialization; redaction; no secret fields in inspection. | `test/custody.test.ts`, `test/crypto-fixes.test.ts`, and the allocation tracker in `test/support/zeroing.ts`. |
@@ -77,6 +79,8 @@ one signer scope and one use, so a stripped or recombined capture meets the same
 ## Generic JOSE threats
 
 HTTP and JOSE use separate parsers and exact algorithm registries. Protected headers and finalized ciphertext bytes stay exact. Decryption withholds plaintext until complete authenticated-encryption validation. Recipient integrity alone establishes neither origin, identity, nor request association. Caller callbacks select keys and application trust explicitly; generic JOSE cannot infer them from wire data.
+
+A policy names the protected members that a token must and may carry. Any other member is refused before the resolver runs, so a header that your code does not handle cannot pass unnoticed. A token supplies its own verification key only where the policy requires an embedded `jwk`, and the resolver must accept that key. The signature then proves possession of the key and nothing about its holder, the request, or freshness. `JWS.peek` authenticates nothing, and its result has its own type and brand.
 
 ## Failure behavior
 
@@ -355,7 +359,15 @@ authentication using the fallback. No plaintext is released before authenticatio
 check. Malformed input retains the pinned input reasons; the uniform complete error covers OAEP and
 authentication failures. Cancellation cannot interrupt an already submitted native operation.
 
-Late operation results are withheld and owned temporary plaintext buffers are overwritten.
+A JWE policy has separate time budgets for the resolver and for custody. Custody that is unfinished at
+`unwrap_timeout` counts as a failed unwrap: content decryption runs with the fallback key and returns the
+same error as a forged tag. An encrypted key of an impossible size takes that path without a call to the
+resolver. That call is visible to your resolver, and its absence can be visible in timing. The length of
+an encrypted key is public.
+
+Late operation results are withheld and owned temporary plaintext buffers are overwritten. A content key
+that a handle delivers late is released. Telemetry reports an unwrap without an outcome, so it does not
+tell a wrong key from a forged tag.
 
 `test/jose-uniform.test.ts` uses OpenSSL raw RSA operations to change the OAEP leading zero,
 masked seed, and masked data block independently. Both RSA-OAEP hash selections and a changed GCM tag

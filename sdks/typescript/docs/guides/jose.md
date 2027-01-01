@@ -10,17 +10,60 @@ Verification and decryption take a policy object with exact keys. Unknown keys a
 
 | Operation | Policy keys |
 | --- | --- |
-| `JWS.verify` | `algorithms`, `timeout` (1 to 300,000 ms), `key_resolver`, and optionally `requireIssuedFor` and `deny` |
-| `JWE.decrypt` | `algorithms`, `encryption`, `max_plaintext` (1 to 1,048,576), `timeout`, `key_resolver` |
+| `JWS.verify`, `JWS.verifyDetached` | `algorithms`, `timeout` (1 to 300,000 ms), `key_resolver`, `protected`, and optionally `requireIssuedFor` and `deny` |
+| `JWS.verifyQuorum` | `signers`, `mode`, `timeout`, `protected`, and optionally `deny` |
+| `JWE.decrypt` | `algorithms`, `encryption`, `max_plaintext` (1 to 1,048,576), `timeout`, `resolve_timeout`, `unwrap_timeout`, `key_resolver`, `protected`, and optionally `content` |
 | `Nested.decrypt` | `{ jwe, jws }` with the two policies above, and a `content_types` option |
 
-The JWS algorithms are RS256, PS256, PS384, PS512, HS256, ES256, ES384, and EdDSA. JWE supports RSA-OAEP, RSA-OAEP-256, A128GCMKW, A256GCMKW, and `dir`, with A128GCM or A256GCM content encryption. The resolver receives the algorithm and the parsed header. For JWS it returns `ok({ algorithm, key })` with a `PublicKey` or key handle; for JWE it returns `ok({ algorithm, key })` with an RSA-OAEP key handle, or `ok({ algorithm, unwrap })`. If the returned `algorithm` differs from the token's, the call fails with `algorithm_mismatch`. Return `err(...)` for an unknown key.
+The JWS algorithms are RS256, PS256, PS384, PS512, HS256, ES256, ES384, and EdDSA. JWE supports RSA-OAEP, RSA-OAEP-256, A128GCMKW, A256GCMKW, and `dir`, with A128GCM or A256GCM content encryption. The resolver receives the algorithm and the parsed header. For JWS it returns `ok({ algorithm, key })` with a `PublicKey` or key handle; for JWE it returns `ok({ algorithm, key })` with an RSA-OAEP key handle, or `ok({ algorithm, unwrap })`. If the returned `algorithm` differs from the token's, the call fails with `algorithm_mismatch`. Return `{ ok: false }` for an unknown key.
 
 HTTP algorithm names (`ed25519`) and JOSE names (`EdDSA`) are different registries, and no alias connects them. A key handle for JOSE is bound to a JOSE algorithm when you create it: `Custody.local({ jws: "EdDSA" }, pem)` or `Custody.local({ jwe: "RSA-OAEP-256" }, pem)`.
 
+## Name the protected members
+
+`protected` states which header members a token may carry. The library reads `alg`, and for a JWE also `enc` and the members of the algorithm. List every other member:
+
+- `expected` holds members that must be present with exactly that JSON value, such as `{ typ: "JWT" }`.
+- `permitted` lists names that can be present. Your code reads them from `result.header`.
+- `embedded_key` belongs to a JWS policy only. Use `"refuse"` unless tokens [carry their own key](#verify-a-token-that-carries-its-own-key).
+
+An unlisted member returns `unexpected_member`, and a missing or different expected value returns `protected_mismatch`. Both are decided before your resolver runs. A member that your application ignores can hold a rule that the sender relies on, so add a name only when you know what it means.
+
+`JWS.peek` reads the header and payload without a policy or a key, for example to choose the policy for an issuer. Its result is marked `unverified`, names the bytes `untrusted_payload`, and is not accepted by `JWS.isResult`. Verify the same token before you use anything in it.
+
+```ts
+import assert from "node:assert/strict";
+import { Custody, JWS, ok, type Result } from "@request-seal/core";
+
+const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
+const signer = must(await Custody.generate({ jws: "ES256" }));
+const key = must(await signer.publicKey());
+const payload = new TextEncoder().encode('{"order":5512}');
+const issue = async (...extra: [string, string][]) => must(await JWS.sign([["alg", "ES256"], ["typ", "order+jws"], ...extra], payload, signer));
+
+const policy = {
+  algorithms: ["ES256"], timeout: 5000, key_resolver: () => ok({ algorithm: "ES256", key }),
+  protected: { expected: { typ: "order+jws" }, permitted: ["kid"], embedded_key: "refuse" },
+};
+const token = await issue(["kid", "orders-1"]);
+
+// Nobody has checked these bytes yet. Use them only to decide how to verify the token.
+const seen = must(JWS.peek(token));
+assert.equal(seen.unverified, true);
+assert.equal(seen.header.find(([name]) => name === "kid")?.[1], "orders-1");
+assert.equal(JWS.isResult(seen), false);
+
+assert.deepEqual(must(await JWS.verify(token, policy)).payload, payload);
+const surprising = await JWS.verify(await issue(["region", "eu"]), policy);
+assert.ok(!surprising.ok && surprising.error.reason === "unexpected_member");
+const otherType = await JWS.verify(token, { ...policy, protected: { ...policy.protected, expected: { typ: "JWT" } } });
+assert.ok(!otherType.ok && otherType.error.reason === "protected_mismatch");
+must(await signer.release());
+```
+
 ## What the parser refuses
 
-Compact tokens are limited to 1,048,576 bytes and protected headers to 16,384 bytes, depth four, and 64 members per object. A protected header with a duplicate member name at any depth is refused. The headers `crit`, `zip`, `jku`, `x5u`, `jwk`, and `b64` are refused whatever their value (`unsupported_critical_header` for `crit`, `compression_unsupported` for `zip`, `unsupported_header` for the rest), so a token cannot compress its content, pick its own key, or point at a key URL. JSON serializations and detached payloads are refused. The received protected bytes are never reserialized before verification.
+Compact tokens are limited to 1,048,576 bytes and protected headers to 16,384 bytes, depth four, and 64 members per object. A protected header with a duplicate member name at any depth is refused. The headers `crit`, `zip`, `jku`, `x5u`, and `b64` are refused whatever their value (`unsupported_critical_header` for `crit`, `compression_unsupported` for `zip`, `unsupported_header` for the rest), so a token cannot compress its content or point at a key URL. `jwk` is refused too, unless a JWS policy requires it. JSON serializations are refused. A payload that is detached is accepted only by `JWS.verifyDetached`. The received protected bytes are never reserialized before verification.
 
 ## A complete example
 
@@ -29,7 +72,7 @@ The program signs and verifies a token, checks that a changed payload and a narr
 ```ts
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { Custody, JWE, JWS, Nested, PublicKey, ok, type Result } from "@request-seal/core";
+import { Custody, JWE, JWS, Nested, PublicKey, decodeJoseObject, ok, type Result } from "@request-seal/core";
 
 const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
 const text = new TextEncoder(), decode = new TextDecoder();
@@ -41,9 +84,12 @@ const verifierKey = must(await PublicKey.import(signing.publicKey.export({ forma
 const token = must(await JWS.sign([["alg", "EdDSA"], ["typ", "JWT"]], text.encode('{"sub":"ada"}'), signer));
 
 // The policy names every algorithm you accept and resolves the key. Nothing in the token chooses either.
-const jwsPolicy = { algorithms: ["EdDSA"], timeout: 5000, key_resolver: () => ok({ algorithm: "EdDSA", key: verifierKey }) };
+const jwsPolicy = {
+  algorithms: ["EdDSA"], timeout: 5000, key_resolver: () => ok({ algorithm: "EdDSA", key: verifierKey }),
+  protected: { expected: { typ: "JWT" }, permitted: [], embedded_key: "refuse" },
+};
 const verified = must(await JWS.verify(token, jwsPolicy));
-assert.equal(decode.decode(verified.payload), '{"sub":"ada"}');
+assert.equal(must(decodeJoseObject(verified.payload, { max_bytes: 1024 })).sub, "ada");
 assert.equal(verified.authorization, "not_evaluated"); // The envelope is authentic; its claims are still yours to judge.
 
 const [header, , signature] = token.split(".") as [string, string, string];
@@ -58,8 +104,11 @@ const recipient = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const sealTo = must(await PublicKey.import(recipient.publicKey.export({ format: "jwk" })));
 const owner = must(await Custody.local({ jwe: "RSA-OAEP-256" }, recipient.privateKey.export({ type: "pkcs8", format: "pem" }) as string));
 const jwePolicy = {
-  algorithms: ["RSA-OAEP-256"], encryption: ["A256GCM"], max_plaintext: 1024, timeout: 5000,
+  algorithms: ["RSA-OAEP-256"], encryption: ["A256GCM"], max_plaintext: 1024,
+  // One second to find the key, three to unwrap in custody, five for the whole call.
+  resolve_timeout: 1000, unwrap_timeout: 3000, timeout: 5000,
   key_resolver: () => ok({ algorithm: "RSA-OAEP-256", key: owner }),
+  protected: { expected: {}, permitted: ["cty"] },
 };
 const sealed = must(await JWE.encrypt([["alg", "RSA-OAEP-256"], ["enc", "A256GCM"]], text.encode("secret"), sealTo));
 assert.equal(decode.decode(must(await JWE.decrypt(sealed, jwePolicy)).plaintext), "secret");
@@ -73,9 +122,112 @@ const nested = must(await Nested.decrypt(inside, { jwe: jwePolicy, jws: jwsPolic
 assert.equal(decode.decode(nested.jws.payload), '{"sub":"ada"}');
 ```
 
+`decodeJoseObject` decodes one JSON object with the same limits as a protected header and your byte limit. It refuses floats and a repeated member at any depth, so two parsers cannot read one payload differently. Use it on a verified payload. For a JWE, set `content: "object"` in the policy and read `object` from the result.
+
+## Verify a token that carries its own key
+
+With `embedded_key: "require"`, a token must carry its public key in `jwk`, as the proofs of [RFC 9449](https://www.rfc-editor.org/rfc/rfc9449.html) do. Your resolver receives the imported key as `embedded_key`. Decide there whether you accept it, and answer with `key: "embedded"`. Any other key is refused.
+
+The signature proves that the sender holds that key and signed these bytes. This is not a DPoP check: the library reads no claims and does not check the HTTP method, the URI, the time, a token binding, a replay, or who the sender is. Your application must do all of that.
+
+```ts
+import assert from "node:assert/strict";
+import { generateKeyPairSync, sign, type KeyObject } from "node:crypto";
+import { JWS, PublicKey, ok, type Result } from "@request-seal/core";
+
+const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
+const b64 = (value: string) => Buffer.from(value).toString("base64url");
+
+// A client makes this token. `JWS.sign` refuses `jwk`, so the example signs with node:crypto.
+const prove = (client: { publicKey: KeyObject; privateKey: KeyObject }) => {
+  const { kty, crv, x } = client.publicKey.export({ format: "jwk" });
+  const input = `${b64(JSON.stringify({ typ: "proof+jws", alg: "EdDSA", jwk: { kty, crv, x } }))}.${b64('{"nonce":"n-1"}')}`;
+  return `${input}.${sign(null, Buffer.from(input), client.privateKey).toString("base64url")}`;
+};
+const client = generateKeyPairSync("ed25519"), stranger = generateKeyPairSync("ed25519");
+
+// The thumbprint that your service stored when it registered the client.
+const registered = must(await must(await PublicKey.import(client.publicKey.export({ format: "jwk" }))).thumbprint());
+const policy = {
+  algorithms: ["EdDSA"], timeout: 5000,
+  protected: { expected: { typ: "proof+jws" }, permitted: [], embedded_key: "require" },
+  key_resolver: async ({ embedded_key }: { embedded_key: PublicKey }) => {
+    const thumbprint = await embedded_key.thumbprint();
+    return thumbprint.ok && thumbprint.value === registered ? ok({ algorithm: "EdDSA", key: "embedded" }) : { ok: false };
+  },
+};
+const proof = must(await JWS.verify(prove(client), policy));
+assert.equal(new TextDecoder().decode(proof.payload), '{"nonce":"n-1"}'); // Check the nonce and the claims yourself.
+const refused = await JWS.verify(prove(stranger), policy);
+assert.ok(!refused.ok && refused.error.reason === "unknown_key");
+```
+
+## Verify a detached payload
+
+A detached JWS has an empty middle segment, and the payload travels separately, such as a file beside its signature. Pass the exact bytes to `JWS.verifyDetached`. An empty payload is allowed.
+
+```ts
+import assert from "node:assert/strict";
+import { Custody, JWS, ok, type Result } from "@request-seal/core";
+
+const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
+const signer = must(await Custody.generate({ jws: "ES256" }));
+const key = must(await signer.publicKey());
+const file = new TextEncoder().encode("release notes");
+
+// Sign as usual, then drop the payload segment. Publish the file and the signature.
+const [header, , signature] = must(await JWS.sign([["alg", "ES256"]], file, signer)).split(".");
+const detached = `${header}..${signature}`;
+
+const policy = {
+  algorithms: ["ES256"], timeout: 5000, key_resolver: () => ok({ algorithm: "ES256", key }),
+  protected: { expected: {}, permitted: [], embedded_key: "refuse" },
+};
+assert.deepEqual(must(await JWS.verifyDetached(detached, file, policy)).payload, file);
+const changed = await JWS.verifyDetached(detached, new TextEncoder().encode("release note"), policy);
+assert.ok(!changed.ok && changed.error.reason === "invalid_signature");
+must(await signer.release());
+```
+
+## Require several signers
+
+`JWS.verifyQuorum` checks that enough people signed one payload. Each signer makes an ordinary JWS with a `kid`, and the policy pins a public key to each `kid`. `mode` is `"any"`, `"all"`, or `{ threshold: n }`.
+
+Every token that you pass must verify and carry the same payload, in every mode. A key counts once, also when it signs twice or has two names. The result lists the thumbprints of the keys that signed.
+
+```ts
+import assert from "node:assert/strict";
+import { Custody, JWS, type Result } from "@request-seal/core";
+
+const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
+const release = new TextEncoder().encode('{"version":"2.4.0"}');
+const ada = must(await Custody.generate({ jws: "ES256" })), grace = must(await Custody.generate({ jws: "ES384" }));
+const byAda = must(await JWS.sign([["alg", "ES256"], ["kid", "ada"]], release, ada));
+const byGrace = must(await JWS.sign([["alg", "ES384"], ["kid", "grace"]], release, grace));
+
+const policy = {
+  signers: {
+    ada: { algorithm: "ES256", key: must(await ada.publicKey()) },
+    grace: { algorithm: "ES384", key: must(await grace.publicKey()) },
+  },
+  mode: { threshold: 2 }, timeout: 5000,
+  // The library reads `alg` and `kid`, so list neither.
+  protected: { expected: {}, permitted: [], embedded_key: "refuse" },
+};
+const approved = must(await JWS.verifyQuorum([byAda, byGrace], policy));
+assert.deepEqual(approved.payload, release);
+assert.equal(approved.signer_thumbprints.length, 2);
+
+const twice = await JWS.verifyQuorum([byAda, byAda], policy);
+assert.ok(!twice.ok && twice.error.reason === "quorum_not_met");
+for (const handle of [ada, grace]) must(await handle.release());
+```
+
 ## Decryption failures look the same
 
-Every decryption failure that depends on secret material returns the same complete error, `{ kind: "jose", reason: "decryption_failed", layer: "crypto", correlation: null, retryable: false }`. That covers a wrong key, a bad RSA-OAEP padding block, and a changed authentication tag. The library always attempts authentication with a fresh fallback key after a failed key unwrap, and it releases no plaintext until authentication succeeds. Malformed framing, headers, initialization vectors, and tags keep their specific input reasons, because those errors do not depend on the secret.
+Every decryption failure that depends on secret material returns the same complete error, `{ kind: "jose", reason: "decryption_failed", layer: "crypto", correlation: null, retryable: false }`. That covers a wrong key, a bad RSA-OAEP padding block, a changed authentication tag, and custody that did not finish within `unwrap_timeout`. The library always attempts authentication with a fresh fallback key after a failed key unwrap, and it releases no plaintext until authentication succeeds. Malformed framing, headers, initialization vectors, and tags keep their specific input reasons, because those errors do not depend on the secret.
+
+The resolver's own faults are not secret: a resolver that is not finished at `resolve_timeout` returns `key_resolver_failed`. When `timeout` itself ends, the error is `deadline_exceeded`. `resolve_timeout` and `unwrap_timeout` together must be less than `timeout`, so time remains to check the content.
 
 Equal errors do not make equal timings. The [threat model](../design/threat-model.md#jose-key-custody-and-uniform-failure) reports measured timing differences and makes no constant-time claim.
 
@@ -95,7 +247,8 @@ const kek = must(await KeyManagement.local("A256GCMKW", crypto.getRandomValues(n
 const sealed = must(await JWE.encrypt([["alg", "A256GCMKW"], ["enc", "A256GCM"]], new TextEncoder().encode("sensor calibration"),
   (algorithm: string, contentKey: Uint8Array, context: Context) => kek.wrap(algorithm, contentKey, context)));
 const opened = must(await JWE.decrypt(sealed, {
-  algorithms: ["A256GCMKW"], encryption: ["A256GCM"], max_plaintext: 1024, timeout: 5000,
+  algorithms: ["A256GCMKW"], encryption: ["A256GCM"], max_plaintext: 1024,
+  resolve_timeout: 1000, unwrap_timeout: 3000, timeout: 5000, protected: { expected: {}, permitted: [] },
   key_resolver: () => ok({ algorithm: "A256GCMKW", unwrap: (encryptedKey: Uint8Array, header: JoseProtectedHeader, context: Context) => kek.unwrap(encryptedKey, header, context) }),
 }));
 assert.equal(new TextDecoder().decode(opened.plaintext), "sensor calibration");

@@ -31,11 +31,35 @@
 - Refuse a leaked key everywhere by its RFC 7638 thumbprint with `DenySet.create` and the `deny` option of HTTP, Web Bot Auth, and JWS signing and verification, `JWE.encrypt`, `Crypto.verify`, `handle.verify`, `Custody.local`, and `createSshAgent`. The key is refused before custody, cryptography, or a replay claim is used. [Deny a leaked key](docs/guides/key-rotation.md#deny-a-leaked-key)
 - Keep proof of an accepted public-key signature with `capture: true` and `VerificationRecord.fromVerification`, `encode`, `decode`, `reverify`, and `digest`. Records have the same bytes as in RequestSeal for Elixir 2.0.0. [Verification records guide](docs/guides/verification-records.md)
 - `Profile.verifyLabel` takes a last argument `{capture?}`, so an extension profile can be recorded.
+- State which protected members a token must and may carry with `protected: {expected, permitted}` in each JOSE policy. Any other member is refused before your resolver runs. [Protected members](docs/reference/jose.md#protected-members)
+- Verify a JWS that carries its own public key with `embedded_key: "require"`. Your resolver receives the key and accepts it with `key: "embedded"`. This proves possession of the key and is not a DPoP check. [Embedded keys](docs/reference/jose.md#embedded-keys)
+- Verify a JWS whose payload travels separately with `JWS.verifyDetached`.
+- Require several pinned signers over one payload with `JWS.verifyQuorum`. Each key counts once. [Signature quorums](docs/reference/jose.md#signature-quorums)
+- Read an unverified header and payload with `JWS.peek`. Its `UnverifiedJws` result cannot pass as a verified one.
+- Decode one bounded JSON object with `decodeJoseObject`, or set `content: "object"` in a JWE policy and read `object` from the result. Duplicate members are refused at every depth.
+- Add the `joseContentAuthentication` and `custodyUnwrap` telemetry events. [Decryption events](docs/reference/telemetry.md#decryption-events)
 - A discovery `Resolution` has `proofSigners`, the thumbprints of the keys that signed its directory.
 - A discovery `Resolution` has `notBefore`. A key that starts after the fetch resolves once its time comes, without another fetch.
 
 ### Changed
 
+- **Breaking:** every JWS and JWE policy requires `protected`, also inside `Nested.decrypt`, and a JWE policy requires `resolve_timeout` and `unwrap_timeout`, which together must be less than `timeout`. A policy without them returns `jose/input.invalid_policy`. List each member that your tokens carry other than `alg`, `enc`, and the parameters of the algorithm, such as `typ`, `kid`, and `cty`; earlier versions ignored them. Put a member in `expected` if you can state its value, otherwise in `permitted`.
+
+  ```ts
+  // Before
+  const before = { algorithms: ["EdDSA"], timeout: 5000, key_resolver };
+  // After, for tokens that carry `typ` and `kid`
+  const after = {
+    algorithms: ["EdDSA"], timeout: 5000, key_resolver,
+    protected: { expected: { typ: "JWT" }, permitted: ["kid"], embedded_key: "refuse" },
+  };
+  ```
+
+- **Breaking type change:** a telemetry subscriber must check `event.event` before it reads `reason`, `layer`, `detail`, or `durationMs`, because `joseContentAuthentication` has only `outcome` and `custodyUnwrap` has only `durationMs` and `items`. `joseContentAuthentication` can have the outcome `failed`.
+- JWE key resolution that is unfinished at `resolve_timeout` returns `jose/key.key_resolver_failed`, and custody that is unfinished at `unwrap_timeout` returns `jose/crypto.decryption_failed`. Both were `jose/crypto.deadline_exceeded` at `timeout`.
+- A JOSE resolver answer without `algorithm` returns `jose/key.key_resolver_failed`. This was `jose/key.algorithm_mismatch`, which now always means a different algorithm.
+- **Breaking type change:** `JweResult` requires `object`, which is null unless the policy has `content: "object"`. Add the member if you build or compare this type.
+- The error vocabulary adds `jose/input.deadline_exceeded`, `unexpected_member`, `protected_mismatch`, `unexpected_payload`, and `payload_mismatch`, and `jose/crypto.quorum_not_met`. Only `deadline_exceeded` is retryable. Update exhaustive matches; the [error reference](docs/reference/errors.md#jose) lists each one.
 - **Breaking:** a key resolver returns a PublicKey or a KeyHandle. A function as `key` returns `core/key.key_resolver_failed`, and the `Verifier` type is removed. Wrap your verification code in a custodian and pass it to `createKeyHandle`; the [migration guide](docs/guides/migrating-from-http-message-signatures.md) has a complete program.
 - **Breaking:** a JWS key resolver returns exactly `{algorithm, key}`. An `{algorithm, verify}` answer returns `jose/key.key_resolver_failed`. Put your verification code in the `verify` method of a custodian, pass it to `createKeyHandle({jws: "EdDSA"}, custodian, ["verify"])`, and return that handle as `key`. JWE `{algorithm, unwrap}` answers are unchanged.
 - **Breaking type change:** `KeyHandle` requires `issuedFor`, `operationFamily`, `confirm`, `binding`, and `mac`, and `capabilities` can hold `"mac"`. Update code that builds the type or matches capabilities exhaustively. A `Custodian` you wrote keeps working without changes.
@@ -66,7 +90,7 @@
 - The error vocabulary adds `core/key.algorithm_mismatch`, `core/key.key_issued_for_mismatch`, `core/replay.ambiguous_replay_scope`, `core/replay.replay_identity_mismatch`, and `core/replay.limit` for library keys and trusted key facts.
 - `Claim.create` and caller stores can receive a framed key of up to 1,536 bytes. If your store column or port limits keys to 256 bytes, raise the limit before you select `encoding: "framed"`.
 - A shared namespace uses one key form. To move a `commitment` policy to a library key, stop the old verifiers and wait for their claims to end. [Steps](docs/reference/replay.md#change-the-key-form)
-- `TelemetryEvent` discriminates events by name. `replayPair` events include `operation` and `position`. Account for this event, `verifyQuorum`, `idempotencyReserve`, and `idempotencyStore` if your subscriber exhaustively handles event names. `TelemetryOutcome` adds `reserved`, `stored`, `in_progress`, `conflict`, `expired`, and `not_reserved`.
+- `TelemetryEvent` discriminates events by name. `replayPair` events include `operation` and `position`. Account for this event, `verifyQuorum`, `idempotencyReserve`, `idempotencyStore`, `joseContentAuthentication`, and `custodyUnwrap` if your subscriber exhaustively handles event names. `TelemetryOutcome` adds `reserved`, `stored`, `in_progress`, `conflict`, `expired`, and `not_reserved`.
 
 ## 0.6.0 - 2026-11-30
 

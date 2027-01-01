@@ -90,7 +90,7 @@ as an invalid option or policy. Where a `deny` is accepted:
 | `sign`, `WebBotAuth.sign`, and the signing adapters | the spec | `core` at `input` |
 | `verify`, `WebBotAuth.verify`, a quorum slot, and the verifying adapters | the policy | `core` at `key` |
 | `JWS.sign`, `JWS.signProtected`, `JWE.encrypt` | the options | `jose` at `input` |
-| `JWS.verify` | the policy | `jose` at `key` |
+| `JWS.verify`, `JWS.verifyDetached`, `JWS.verifyQuorum` | the policy | `jose` at `key` |
 | `Crypto.verify` | the options | `crypto` |
 | `handle.verify`, `Custody.local`, `createSshAgent` | the options | `custody` |
 

@@ -183,4 +183,11 @@ other, which decodes them, checks the signature, and encodes the same bytes agai
 covers Ed25519, a PSS-only RSA key with restrictions, an extension profile, and a Web Bot Auth agent
 whose directory is served over real HTTPS.
 
+## Token keys, detached payloads, and quorums
+
+The same Hex release and this package verify each other's JWS with an embedded public key, JWS with a
+detached payload, and two-signer JWS quorum, all with new Ed25519 keys. Each library signs, both verify,
+and the test compares the payload or the signer thumbprints. Both must also refuse a changed signature, a
+changed detached payload, and a quorum in which one signer appears twice, with the same rule ID.
+
 [rfc-replay]: https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2.2
