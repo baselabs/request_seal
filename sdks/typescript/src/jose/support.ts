@@ -53,6 +53,12 @@ export type JwePolicy = Common & Readonly<{
   unwrap_timeout: number;
   content: "binary" | "object";
 }>;
+/** The policy of a batch. Its `protected` expects nothing, because each item states that. */
+export type BatchPolicy = JwePolicy & Readonly<{
+  max_tokens: number;
+  max_total_input: number;
+  max_total_plaintext: number;
+}>;
 function list(input: unknown, allowed: readonly string[]): readonly string[] {
   need(
     Array.isArray(input) && input.length > 0 && input.length <= 16,
@@ -71,7 +77,7 @@ export function isTimeout(value: unknown): value is number {
 }
 const COMMON = ["algorithms", "timeout", "key_resolver", "protected"] as const;
 type CommonInput = Readonly<Partial<Record<typeof COMMON[number], unknown>>>;
-function common(p: CommonInput, allowed: readonly string[], kind: "jws" | "jwe"): Common {
+function common(p: CommonInput, allowed: readonly string[], kind: "jws" | "jwe" | "batch"): Common {
   const { timeout, key_resolver } = p;
   need(isTimeout(timeout) && typeof key_resolver === "function", "invalid_policy");
   return {
@@ -92,28 +98,43 @@ export function jwsPolicy(input: unknown): JwsPolicy {
   need(validPurpose(requireIssuedFor) && deny !== undefined, "invalid_policy");
   return Object.freeze({ ...common(p, JWS_ALGORITHMS, "jws"), requireIssuedFor, deny });
 }
+const JWE_MEMBERS = [...COMMON, "encryption", "max_plaintext", "resolve_timeout", "unwrap_timeout"] as const;
+const BATCH_MEMBERS = ["max_tokens", "max_total_input", "max_total_plaintext"] as const;
+const MAX_BATCH_TOKENS = 10_000, MAX_BATCH_BYTES = 67_108_864;
+type JweInput = Readonly<Partial<Record<typeof JWE_MEMBERS[number] | "content", unknown>>>;
+function whole(value: unknown, maximum: number): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= maximum;
+}
 /** Copy and check a JWE policy before the first await. */
 export function jwePolicy(input: unknown): JwePolicy {
-  const keys = [...COMMON, "encryption", "max_plaintext", "resolve_timeout", "unwrap_timeout"] as const;
-  const r = snapshotOptions(input, [...keys, "content"]);
+  const r = snapshotOptions(input, [...JWE_MEMBERS, "content"]);
   need(r.ok, "invalid_policy");
-  const p = r.value;
-  need(keys.every((k) => Object.hasOwn(p, k)), "invalid_policy");
-  const shared = common(p, JWE_ALGORITHMS, "jwe"), encryption = list(p.encryption, ENCRYPTION);
-  const { max_plaintext, resolve_timeout, unwrap_timeout } = p;
-  const content = Object.hasOwn(p, "content") ? p.content : "binary";
+  return Object.freeze(jweMembers(r.value, "jwe"));
+}
+/** Copy and check the policy of a batch before the first await. */
+export function batchPolicy(input: unknown): BatchPolicy {
+  const r = snapshotOptions(input, [...JWE_MEMBERS, ...BATCH_MEMBERS, "content"]);
+  need(r.ok, "invalid_policy");
+  const { max_tokens, max_total_input, max_total_plaintext } = r.value;
   need(
-    typeof max_plaintext === "number" && Number.isInteger(max_plaintext) &&
-      max_plaintext >= 1 && max_plaintext <= JOSE_MAX_PLAINTEXT_BYTES,
+    whole(max_tokens, MAX_BATCH_TOKENS) && whole(max_total_input, MAX_BATCH_BYTES) && whole(max_total_plaintext, MAX_BATCH_BYTES),
     "invalid_policy",
   );
+  return Object.freeze({ ...jweMembers(r.value, "batch"), max_tokens, max_total_input, max_total_plaintext });
+}
+function jweMembers(p: JweInput, kind: "jwe" | "batch"): JwePolicy {
+  need(JWE_MEMBERS.every((k) => Object.hasOwn(p, k)), "invalid_policy");
+  const shared = common(p, JWE_ALGORITHMS, kind), encryption = list(p.encryption, ENCRYPTION);
+  const { max_plaintext, resolve_timeout, unwrap_timeout } = p;
+  const content = Object.hasOwn(p, "content") ? p.content : "binary";
+  need(whole(max_plaintext, JOSE_MAX_PLAINTEXT_BYTES), "invalid_policy");
   // The strict sum leaves time for content decryption after both phases.
   need(
     isTimeout(resolve_timeout) && isTimeout(unwrap_timeout) && resolve_timeout + unwrap_timeout < shared.timeout,
     "invalid_policy",
   );
   need(content === "binary" || content === "object", "invalid_policy");
-  return Object.freeze({ ...shared, encryption, max_plaintext, resolve_timeout, unwrap_timeout, content });
+  return { ...shared, encryption, max_plaintext, resolve_timeout, unwrap_timeout, content };
 }
 /** The deadline, the requested key purpose, and the refused keys of one signature. */
 export function signingOptions(options: unknown): Readonly<{ context: Context; issuedFor: string | null; deny: DenySet | null }> {

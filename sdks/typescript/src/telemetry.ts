@@ -13,7 +13,8 @@ export type TelemetryEventName =
   | "idempotencyStore"
   | "joseContentAuthentication"
   | "custodyUnwrap"
-  | "custodyWrap";
+  | "custodyWrap"
+  | "joseDecryptMany";
 /** What an event reports: the operation's outcome within a closed vocabulary. */
 export type TelemetryOutcome = "ok" | "error" | "claimed" | "already_claimed" |
   "reserved" | "stored" | "in_progress" | "conflict" | "expired" | "not_reserved";
@@ -24,11 +25,12 @@ export type TelemetryEvent = Readonly<{
   layer: string | null;
   detail: string | null;
   durationMs: number;
-}> & (Readonly<{event: Exclude<TelemetryEventName, "replayPair" | "joseContentAuthentication" | "custodyUnwrap" | "custodyWrap">}> |
+}> & (Readonly<{event: Exclude<TelemetryEventName, "replayPair" | "joseContentAuthentication" | "custodyUnwrap" | "custodyWrap" | "joseDecryptMany">}> |
   Readonly<{event: "replayPair"; operation: "claim" | "sweep"; position: "destination" | "retiring"}>) |
   Readonly<{event: "joseContentAuthentication"; outcome: "ok" | "failed"}> |
   Readonly<{event: "custodyUnwrap"; durationMs: number; items: number}> |
-  Readonly<{event: "custodyWrap"; durationMs: number; outcome: "ok" | "failed"}>;
+  Readonly<{event: "custodyWrap"; durationMs: number; outcome: "ok" | "failed"}> |
+  Readonly<{event: "joseDecryptMany"; count: number; groups: number; failed: number; deadlineExceeded: number}>;
 /** A caller-owned subscriber; handlers own storage and aggregation. */
 export type TelemetrySubscriber = (event: TelemetryEvent) => void;
 /** A caller-owned attachment; `detach` stops delivery and is idempotent. */
@@ -48,6 +50,7 @@ const names: readonly TelemetryEventName[] = Object.freeze([
   "joseContentAuthentication",
   "custodyUnwrap",
   "custodyWrap",
+  "joseDecryptMany",
 ]);
 const MAX_SUBSCRIBERS = 16;
 const handles = new WeakSet<object>();
@@ -55,7 +58,7 @@ let subscribers: readonly TelemetrySubscriber[] = Object.freeze([]);
 // A captured monotonic clock: replacing the global later cannot change a duration.
 const now = performance.now.bind(performance);
 /** The events that report one operation's outcome and nothing more. */
-type OperationEvent = Exclude<TelemetryEventName, "replayPair" | "joseContentAuthentication" | "custodyUnwrap" | "custodyWrap">;
+type OperationEvent = Exclude<TelemetryEventName, "replayPair" | "joseContentAuthentication" | "custodyUnwrap" | "custodyWrap" | "joseDecryptMany">;
 /**
  * Emit one event to every attached subscriber. Telemetry is an optional path:
  * a throwing subscriber degrades silently and never fails the operation it
@@ -77,9 +80,15 @@ export function emitReplayPair(operation: 'claim' | 'sweep', position: 'destinat
 export function emitContentAuthentication(outcome: 'ok' | 'failed'): void {
   publish({event: 'joseContentAuthentication', outcome});
 }
-/** Report one unwrap. It has no outcome: that would tell a wrong key from a forged tag. */
-export function emitUnwrap(durationMs: number): void {
-  publish({event: 'custodyUnwrap', durationMs, items: 1});
+/** Report one custody call for `items` keys. It has no outcome: that would tell a wrong key from a forged tag. */
+export function emitUnwrap(durationMs: number, items = 1): void {
+  publish({event: 'custodyUnwrap', durationMs, items});
+}
+/** The counts of one batch decryption: its items, its key handles, and the items that failed. */
+export type BatchCounts = Readonly<{count: number; groups: number; failed: number; deadlineExceeded: number}>;
+/** Report one batch decryption after every event of its items. */
+export function emitDecryptMany({count, groups, failed, deadlineExceeded}: BatchCounts): void {
+  publish({event: 'joseDecryptMany', count, groups, failed, deadlineExceeded});
 }
 /** Report one wrap and whether custody gave a wrapped key. */
 export function emitWrap(durationMs: number, succeeded: boolean): void {

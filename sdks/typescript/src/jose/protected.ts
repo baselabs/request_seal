@@ -12,6 +12,8 @@ export type ProtectedPolicy = Readonly<{
 type Bounds = Readonly<{
   /** Members that the library reads itself. */
   reserved: readonly string[];
+  /** Whether the policy itself states the expected members. In a batch each item states its own. */
+  expected: boolean;
   permitted: number;
   nameBytes: number;
   depth: number;
@@ -19,17 +21,20 @@ type Bounds = Readonly<{
 }>;
 // Elixir checks the two envelopes with different validators. Only the JWE one bounds a permitted
 // name and the depth of the expected object.
+const JWE = {
+  reserved: ["alg", "enc", "iv", "tag", "epk", "apu", "apv"], expected: true, permitted: 64, nameBytes: JSON_LIMITS.maxStringBytes,
+  depth: JSON_LIMITS.maxDepth, embedded: null,
+} satisfies Bounds;
 const BOUNDS = Object.freeze({
-  jws: {reserved: ["alg", "jwk"], permitted: 64, nameBytes: Infinity, depth: Infinity, embedded: ["refuse", "require"]},
-  quorum: {reserved: ["alg", "kid", "jwk"], permitted: 2048, nameBytes: Infinity, depth: Infinity, embedded: ["refuse"]},
-  jwe: {
-    reserved: ["alg", "enc", "iv", "tag", "epk", "apu", "apv"], permitted: 64, nameBytes: JSON_LIMITS.maxStringBytes,
-    depth: JSON_LIMITS.maxDepth, embedded: null,
-  },
+  jws: {reserved: ["alg", "jwk"], expected: true, permitted: 64, nameBytes: Infinity, depth: Infinity, embedded: ["refuse", "require"]},
+  quorum: {reserved: ["alg", "kid", "jwk"], expected: true, permitted: 2048, nameBytes: Infinity, depth: Infinity, embedded: ["refuse"]},
+  jwe: JWE,
+  batch: {...JWE, expected: false},
 } satisfies Record<string, Bounds>);
 type Pending = Readonly<{value: unknown; level: number; put: (node: JsonNode) => void}>;
-/** Copy the expected object into an owned tree. The byte limit also ends a cyclic value. */
-function expectedTree(input: unknown, depth: number): JsonNode | undefined {
+type Expected = Readonly<{expected: ProtectedPolicy["expected"]; bytes: number}>;
+/** Copy the expected object into an owned tree and count its JSON bytes. The byte limit also ends a cyclic value. */
+function expectedMembers(input: unknown, {depth, reserved}: Bounds, permitted: ReadonlySet<string>): Expected {
   let size = 0;
   const spend = (count: number): void => {
     size += count;
@@ -67,7 +72,10 @@ function expectedTree(input: unknown, depth: number): JsonNode | undefined {
       source.forEach(([, member], index) => pending.push({value: member, level: level + 1, put: node => {pairs[index]![1] = node;}}));
     }
   }
-  return root[0];
+  const tree = root[0];
+  need(tree !== undefined && tree !== null && typeof tree === "object" && tree.kind === "object", "invalid_policy");
+  need(tree.pairs.every(([name]) => !reserved.includes(name) && !permitted.has(name)), "invalid_policy");
+  return {expected: new Map(tree.pairs), bytes: size};
 }
 function permittedNames(input: unknown, {permitted, nameBytes, reserved}: Bounds): ReadonlySet<string> {
   const names = snapshotList(input, permitted), copied = new Set<string>();
@@ -82,16 +90,23 @@ function permittedNames(input: unknown, {permitted, nameBytes, reserved}: Bounds
 /** Copy and check `protected` once. Every fault is `invalid_policy`. */
 export function protectedPolicy(input: unknown, kind: keyof typeof BOUNDS): ProtectedPolicy {
   const copied = safe((): ProtectedPolicy => {
-    const bounds: Bounds = BOUNDS[kind], keys = ["expected", "permitted", ...(bounds.embedded ? ["embedded_key"] : [])];
+    const bounds: Bounds = BOUNDS[kind], keys = [
+      ...(bounds.expected ? ["expected"] : []), "permitted", ...(bounds.embedded ? ["embedded_key"] : []),
+    ];
     const r = snapshotData(input, keys);
     need(r.ok && Object.keys(r.value).length === keys.length, "invalid_policy");
     const mode = r.value.embedded_key, embedded = bounds.embedded ? bounds.embedded.find(name => name === mode) : null;
     need(embedded !== undefined, "invalid_policy");
-    const permitted = permittedNames(r.value.permitted, bounds), tree = expectedTree(r.value.expected, bounds.depth);
-    need(tree !== undefined && tree !== null && typeof tree === "object" && tree.kind === "object", "invalid_policy");
-    need(tree.pairs.every(([name]) => !bounds.reserved.includes(name) && !permitted.has(name)), "invalid_policy");
-    return Object.freeze({expected: new Map(tree.pairs), permitted, embedded});
+    const permitted = permittedNames(r.value.permitted, bounds);
+    const expected = bounds.expected ? expectedMembers(r.value.expected, bounds, permitted).expected : new Map<string, JsonNode>();
+    return Object.freeze({expected, permitted, embedded});
   });
+  need(copied.ok, "invalid_policy");
+  return copied.value;
+}
+/** Copy and check the `expected` of one batch item under the batch's permitted names. */
+export function itemExpected(input: unknown, permitted: ReadonlySet<string>): Expected {
+  const copied = safe(() => expectedMembers(input, BOUNDS.batch, permitted));
   need(copied.ok, "invalid_policy");
   return copied.value;
 }
