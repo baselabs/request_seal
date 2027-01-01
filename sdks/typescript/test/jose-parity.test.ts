@@ -7,13 +7,14 @@ import {JWS, JWE, Nested, KeyManagement, Custody, ok, err, withDeadline, encodeB
 import {JoseHeader} from '../src/jose/header.ts';
 import {joseError} from '../src/errors/types.ts';
 import {value} from './support/jose-oaep.ts';
+import {jweMembers, jwsMembers} from './support/jose-policy.ts';
 const b = (s: string) => new TextEncoder().encode(s);
 function reason(r: Result<unknown>, expected: string) {
   assert.equal(r.ok, false);
   if (!r.ok) assert.equal(r.error.reason, expected);
 }
 const rsa = async () => JSON.parse(await readFile('conformance/sources/rfc7516/rfc7516.json', 'utf8')).key;
-const unknownPolicy = {algorithms: ['HS256'], timeout: 5000, key_resolver: () => err(joseError('unknown_key', 'key'))};
+const unknownPolicy = {algorithms: ['HS256'], timeout: 5000, ...jwsMembers(), key_resolver: () => err(joseError('unknown_key', 'key'))};
 
 test('key-management rejects mislabeled RSA and GCM wrapping algorithms', async () => {
   for (const [alg, label] of [['RSA-OAEP', 'RSA-OAEP-256'], ['RSA-OAEP-256', 'RSA-OAEP'], ['A128GCMKW', 'A256GCMKW'], ['A256GCMKW', 'A128GCMKW']] as const) {
@@ -78,7 +79,7 @@ test('unknown keys resolve before oversized signatures fail verification', async
 test('nested JSON-looking inner text reaches JWS serialization rejection', async () => {
   let content: Uint8Array = new Uint8Array();
   const token = value(await JWE.encrypt([['alg', 'dir'], ['enc', 'A128GCM'], ['cty', 'JWT']], b('{"a":1}.x.y'), (_alg: string, cek: Uint8Array) => {content = new Uint8Array(cek); return ok({encrypted_key: new Uint8Array(), header: []});}));
-  const jwe = {algorithms: ['dir'], encryption: ['A128GCM'], max_plaintext: 1024, timeout: 5000, key_resolver: () => ok({algorithm: 'dir', unwrap: () => ok(content)})};
+  const jwe = {algorithms: ['dir'], encryption: ['A128GCM'], max_plaintext: 1024, timeout: 5000, ...jweMembers('cty'), key_resolver: () => ok({algorithm: 'dir', unwrap: () => ok(content)})};
   try {reason(await Nested.decrypt(token, {jwe, jws: unknownPolicy}, {content_types: ['JWT']}), 'unsupported_serialization');}
   finally {content.fill(0);}
 });
@@ -123,7 +124,7 @@ test('callback content capabilities remain caller owned across decrypt calls', a
   const v = JSON.parse(await readFile('conformance/sources/rfc7520/5_6.direct_encryption_using_aes-gcm.json', 'utf8'));
   const owner = value(await KeyManagement.local('dir', value(decodeBase64Url(v.input.key.k))));
   const content = value(await owner.unwrap(new Uint8Array(), [['alg', 'dir']], value(withDeadline())));
-  const p = {algorithms: ['dir'], encryption: ['A128GCM'], max_plaintext: 1048576, timeout: 5000, key_resolver: () => ok({algorithm: 'dir', unwrap: () => ok(content)})};
+  const p = {algorithms: ['dir'], encryption: ['A128GCM'], max_plaintext: 1048576, timeout: 5000, ...jweMembers('kid'), key_resolver: () => ok({algorithm: 'dir', unwrap: () => ok(content)})};
   try {
     for (let i = 0; i < 2; i++) assert.equal((await JWE.decrypt(v.output.compact, p)).ok, true);
     await content.release(); reason(await JWE.decrypt(v.output.compact, p), 'decryption_failed');
@@ -152,7 +153,7 @@ test('arity-two function signers sign exact bytes with bounded failures', async 
     const signer = async (selector: unknown, input: Uint8Array) => {calls++; assert.deepEqual(selector, {jws: 'HS256'}); assert.deepEqual(input, b(parts[0] + '.' + parts[1])); return owner.sign(selector, input, value(withDeadline()));};
     assert.equal(value(await JWS.signProtected(value(decodeBase64Url(parts[0])), value(decodeBase64Url(parts[1])), signer)), v.compact);
     const token = value(await JWS.sign([['alg', 'HS256']], b('payload'), async (s: unknown, input: Uint8Array) => owner.sign(s, input, value(withDeadline()))));
-    assert.equal((await JWS.verify(token, {algorithms: ['HS256'], timeout: 5000, key_resolver: () => ok({algorithm: 'HS256', key: owner})})).ok, true);
+    assert.equal((await JWS.verify(token, {algorithms: ['HS256'], timeout: 5000, ...jwsMembers(), key_resolver: () => ok({algorithm: 'HS256', key: owner})})).ok, true);
     assert.equal(calls, 1);
     reason(await JWS.sign([['alg', 'HS256']], b('payload'), (_s: unknown, _b: Uint8Array) => {throw Error('private-canary');}), 'signer_failed');
     reason(await JWS.sign([['alg', 'HS256']], b('payload'), (_s: unknown, _b: Uint8Array) => ({ok: true, value: 'not bytes'})), 'signer_failed');
@@ -219,7 +220,7 @@ test('GCMKW member failures match the pinned decode and width reasons on both pa
   const kek = value(await KeyManagement.local('A128GCMKW', crypto.getRandomValues(new Uint8Array(16))));
   const wrap = (algorithm: string, cek: Uint8Array) => kek.wrap('A128GCMKW', cek, value(withDeadline()));
   const compact = value(await JWE.encrypt([['alg','A128GCMKW'],['enc','A128GCM']], b('payload'), wrap));
-  const policy = {algorithms: ['A128GCMKW'], encryption: ['A128GCM'], max_plaintext: 1048576, timeout: 5000, key_resolver: () => ok({algorithm: 'A128GCMKW', unwrap: (ek: Uint8Array, h: JoseProtectedHeader, c: Context) => kek.unwrap(ek, h, c)})};
+  const policy = {algorithms: ['A128GCMKW'], encryption: ['A128GCM'], max_plaintext: 1048576, timeout: 5000, ...jweMembers(), key_resolver: () => ok({algorithm: 'A128GCMKW', unwrap: (ek: Uint8Array, h: JoseProtectedHeader, c: Context) => kek.unwrap(ek, h, c)})};
   try {
     for (const member of ['iv','tag']) for (const content of [undefined, '!', encodeBase64Url(new Uint8Array(1))]) {
       const expected = content === undefined || content === '!' ? 'invalid_base64' : member === 'iv' ? 'invalid_iv' : 'invalid_tag';

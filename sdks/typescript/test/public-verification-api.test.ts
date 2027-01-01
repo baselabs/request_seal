@@ -11,5 +11,5 @@ test("quorum verification is exported by the package root and not by the adapter
     "core/input.invalid_quorum", "core/negotiation.negotiation_unfulfilled", "core/quorum.ambiguous_key_identity", "core/quorum.binding_unsatisfied",
     "core/quorum.deadline", "core/quorum.nonqualifying_signature", "core/quorum.quorum_not_met", "core/quorum.unexpected_signature",
   ]);
-  assert.deepEqual(Seal.Telemetry.events(), ["verify", "verifyQuorum", "webBotAuthVerify", "replayClaim", "custodySign", "replayPair", "idempotencyReserve", "idempotencyStore"]);
+  assert.deepEqual(Seal.Telemetry.events(), ["verify", "verifyQuorum", "webBotAuthVerify", "replayClaim", "custodySign", "replayPair", "idempotencyReserve", "idempotencyStore", "joseContentAuthentication", "custodyUnwrap"]);
 });

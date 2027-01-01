@@ -12,6 +12,7 @@ import {
   isRequestSealError,
 } from "../src/index.ts";
 import { oaepCases, value } from "./support/jose-oaep.ts";
+import { jweMembers } from "./support/jose-policy.ts";
 test("OAEP leading zero, masked seed, masked data block and tag corruption yield identical complete errors", async (t) => {
   for (const algorithm of ["RSA-OAEP", "RSA-OAEP-256"] as const) {
     const v = await oaepCases(algorithm, (s) => t.diagnostic(s));
@@ -75,7 +76,7 @@ test("wrong content keys and callback failures share the complete frozen error",
   const v = JSON.parse(await source.readFile('conformance/sources/rfc7520/5_6.direct_encryption_using_aes-gcm.json', 'utf8'));
   const real = value(await KeyManagement.local('dir', value(decodeBase64Url(v.input.key.k))));
   const wrong = value(await KeyManagement.local('dir', crypto.getRandomValues(new Uint8Array(16))));
-  const makePolicy = (unwrap: Function) => ({algorithms: ['dir'], encryption: ['A128GCM'], max_plaintext: 1048576, timeout: 5000, key_resolver: () => ok({algorithm: 'dir', unwrap})});
+  const makePolicy = (unwrap: Function) => ({algorithms: ['dir'], encryption: ['A128GCM'], max_plaintext: 1048576, timeout: 5000, ...jweMembers('kid'), key_resolver: () => ok({algorithm: 'dir', unwrap})});
   const expected = '{"kind":"jose","reason":"decryption_failed","layer":"crypto","correlation":null,"retryable":false}';
   const check = (r: Awaited<ReturnType<typeof JWE.decrypt>>) => {
     assert.equal(r.ok, false);

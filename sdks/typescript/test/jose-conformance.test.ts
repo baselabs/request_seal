@@ -6,6 +6,7 @@ import {
   canonicalJson,
 } from "../tools/conformance/loader.ts";
 import { itemRegistry } from "../tools/conformance/batch.ts";
+import { jweMembers, jwsMembers } from "./support/jose-policy.ts";
 test(
   "JOSE registers each declared surface and batch format and executes the pinned corpus",
   { timeout: 30000 },
@@ -37,6 +38,7 @@ test("RFC 7520 compact, detached and JSON serialization classes follow the expli
   const policy = {
     algorithms: ["RS256"],
     timeout: 5000,
+    ...jwsMembers("kid"),
     key_resolver: () =>
       key.ok ? ok({ algorithm: "RS256", key: key.value }) : key,
   };
@@ -80,6 +82,7 @@ test("RFC 7520 compact, detached and JSON serialization classes follow the expli
     encryption: [v.input.enc],
     max_plaintext: 1048576,
     timeout: 5000,
+    ...jweMembers("kid"),
     key_resolver: policy.key_resolver,
   });
   assert.equal(r.ok, false);

@@ -73,6 +73,7 @@ export function joseSurface(name: string): Surface {
       const signaturePolicy = (p: Record<string, any>, rawKey: any) => ({
         ...p,
         timeout: p.timeout === undefined ? 5000 : tagged(p.timeout),
+        protected: { expected: {}, permitted: ["kid", "typ"], embedded_key: "refuse" },
         key_resolver: async (request: { algorithm: string }) => {
           if (request.algorithm === "HS256") {
             const h = await Custody.local({ jws: request.algorithm }, rawKey);
@@ -90,6 +91,9 @@ export function joseSurface(name: string): Surface {
         ...p,
         timeout: tagged(p.timeout),
         max_plaintext: tagged(p.max_plaintext),
+        resolve_timeout: 2000,
+        unwrap_timeout: 2000,
+        protected: { expected: {}, permitted: ["kid", "cty"] },
         key_resolver: async (request: { algorithm: string }) => {
           if (request.algorithm.startsWith("RSA")) {
             const h = await Custody.local({ jwe: request.algorithm }, rawKey);

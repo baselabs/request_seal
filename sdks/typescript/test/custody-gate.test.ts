@@ -350,7 +350,7 @@ test('an HTTP signature through an approval reports its refusal once', async t =
   const again = await api.sign(a.request, spec, wrapper);
   refused(again, 'core/crypto.signing_failed');
   assert.equal(!again.ok && again.error.kind === 'core' ? again.error.source?.reason : null, 'gate_spent');
-  const signing = events.filter(event => event.event === 'custodySign');
-  assert.deepEqual(signing.map(event => [event.outcome, event.reason]), [['ok', null], ['error', 'custody/gate_spent']]);
+  const signing = events.flatMap(event => event.event === 'custodySign' ? [[event.outcome, event.reason]] : []);
+  assert.deepEqual(signing, [['ok', null], ['error', 'custody/gate_spent']]);
   assert.doesNotMatch(JSON.stringify(events), /decision-1|items|"one"|local/);
 });

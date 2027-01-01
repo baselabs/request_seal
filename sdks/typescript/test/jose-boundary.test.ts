@@ -19,6 +19,7 @@ import {
 import { joseError } from "../src/errors/types.ts";
 import { random } from "../src/jose/key-management.ts";
 import { value } from "./support/jose-oaep.ts";
+import { jweMembers, jwsMembers } from "./support/jose-policy.ts";
 const bytes = (s: string) => new TextEncoder().encode(s);
 const fault = (r: Result<unknown>, reason: string) => {
   assert.equal(r.ok, false);
@@ -36,6 +37,7 @@ test("JWS policies, resolver contracts and byte mutations return the exact bound
   const p = {
     algorithms: ["RS256"],
     timeout: 5000,
+    ...jwsMembers(),
     key_resolver: () => ok({ algorithm: "RS256", key: owner }),
   };
   try {
@@ -45,6 +47,7 @@ test("JWS policies, resolver contracts and byte mutations return the exact bound
       { ...p, algorithms: ["ES512"] },
       { ...p, algorithms: ["RS256", "RS256"] },
       { ...p, timeout: 0 },
+      { algorithms: p.algorithms, timeout: p.timeout, key_resolver: p.key_resolver },
     ])
       fault(await JWS.verify(v.compact, policy), "invalid_policy");
     fault(
@@ -165,6 +168,7 @@ test("JWE policies, IV/tag bounds, custody failures and callback deadlines stay 
     encryption: ["A128GCM"],
     timeout: 5000,
     max_plaintext: 1048576,
+    ...jweMembers("kid"),
     key_resolver: () => ok({ algorithm: "dir", unwrap }),
   };
   try {
@@ -204,17 +208,27 @@ test("JWE policies, IV/tag bounds, custody failures and callback deadlines stay 
     );
     const late = {
       ...p,
-      timeout: 2,
+      unwrap_timeout: 5,
       key_resolver: () =>
         ok({
           algorithm: "dir",
           unwrap: async (ek: unknown, h: JoseProtectedHeader, c: Context) => {
-            await new Promise((r) => setTimeout(r, 30));
+            await new Promise((r) => setTimeout(r, 200));
             return unwrap(ek, h, c);
           },
         }),
     };
-    fault(await JWE.decrypt(v.output.compact, late), "deadline_exceeded");
+    fault(await JWE.decrypt(v.output.compact, late), "decryption_failed");
+    fault(
+      await JWE.decrypt(v.output.compact, { ...late, unwrap_timeout: 2000 }, {
+        context: value(withDeadline({ timeoutMs: 20 })),
+      }),
+      "deadline_exceeded",
+    );
+    fault(
+      await JWE.decrypt(v.output.compact, { ...p, timeout: 2 }),
+      "invalid_policy",
+    );
     const opaque = value(
       await owner.unwrap(new Uint8Array(), [["alg", "dir"]], value(withDeadline())),
     );
@@ -265,6 +279,7 @@ test("an AES capability cannot authenticate under a different declared content-k
       encryption: ["A128GCM"],
       max_plaintext: 1024,
       timeout: 5000,
+      ...jweMembers(),
       key_resolver: () =>
         ok({
           algorithm: "dir",

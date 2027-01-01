@@ -9,6 +9,7 @@ import {createSshAgent} from '../src/custody/ssh-agent/index.ts';
 import {verifyCase} from './support/corpus-verify.ts';
 import {approval, context, custodian, ed25519, gateInput, generated, message, now, refused, spent, text, value, type Queries} from './support/custody.ts';
 import {agent, crawl, directory, keys, rules, trusting} from './support/directory.ts';
+import {jweMembers, jwsMembers} from './support/jose-policy.ts';
 
 const source = (file: string) => readFileSync(new URL(file, new URL('../../../', import.meta.url)), 'utf8');
 const other = 'A'.repeat(43);
@@ -258,7 +259,7 @@ test('both JWS signing forms and JWS verification screen the key', async t => {
   const signatures = () => calls.splice(0).filter(call => call === 'sign').length;
   const callback = (selector: unknown, bytes: unknown) => {calls.push('sign'); return held.sign(selector, bytes, context());};
   const verifying = (compact: string, resolved: unknown, extra: object = {}, name = 'EdDSA') =>
-    api.JWS.verify(compact, {algorithms: [name], timeout: 5000, key_resolver: () => api.ok({algorithm: name, key: resolved}), ...extra});
+    api.JWS.verify(compact, {algorithms: [name], timeout: 5000, ...jwsMembers(), key_resolver: () => api.ok({algorithm: name, key: resolved}), ...extra});
   for (const sign of [
     (signing: unknown, options: object) => api.JWS.sign([['alg', 'EdDSA']], data, signing, options),
     (signing: unknown, options: object) => api.JWS.signProtected(text('{"alg":"EdDSA"}'), data, signing, options),
@@ -295,7 +296,7 @@ test('a set of 65,536 entries screens signing and verification', async t => {
   const compact = value(await api.JWS.sign(pairs, data, held, {deny: value(api.DenySet.create(entries))}));
   const full = value(api.DenySet.create([...entries, await thumbprint(key)]));
   refused(await api.JWS.sign(pairs, data, held, {deny: full}), 'jose/input.key_denied');
-  refused(await api.JWS.verify(compact, {algorithms: ['EdDSA'], timeout: 5000, key_resolver: () => api.ok({algorithm: 'EdDSA', key}), deny: full}), 'jose/key.key_denied');
+  refused(await api.JWS.verify(compact, {algorithms: ['EdDSA'], timeout: 5000, ...jwsMembers(), key_resolver: () => api.ok({algorithm: 'EdDSA', key}), deny: full}), 'jose/key.key_denied');
 });
 
 test('JWE encryption under a set needs an allowed public key', async t => {
@@ -306,7 +307,7 @@ test('JWE encryption under a set needs an allowed public key', async t => {
   for (const options of [{}, {deny: null}, {deny: empty}]) {
     const compact = value(await api.JWE.encrypt(pairs, data, key, options));
     const opened = value(await api.JWE.decrypt(compact, {
-      algorithms: ['RSA-OAEP-256'], encryption: ['A128GCM'], timeout: 5000, max_plaintext: 1024, key_resolver: () => api.ok({algorithm: 'RSA-OAEP-256', key: handle}),
+      algorithms: ['RSA-OAEP-256'], encryption: ['A128GCM'], timeout: 5000, max_plaintext: 1024, ...jweMembers(), key_resolver: () => api.ok({algorithm: 'RSA-OAEP-256', key: handle}),
     }));
     assert.deepEqual(opened.plaintext, data);
   }

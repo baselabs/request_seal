@@ -3,11 +3,15 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import * as api from "../src/index.ts";
 import { fixture, operation, quorum, refused } from "./support/quorum.ts";
+/** Every event but the two that JWE decryption and unwrapping emit. */
+type Outcome = Extract<api.TelemetryEvent, {reason: string | null}>;
+const outcomes = (seen: readonly api.TelemetryEvent[]): Outcome[] =>
+  seen.flatMap((e) => e.event === "joseContentAuthentication" || e.event === "custodyUnwrap" ? [] : [e]);
 const value = <T>(r: api.Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
 
 test("verify emits a bounded stop event and detach stops delivery", async () => {
   assert.equal(typeof api.Telemetry, "object", "Telemetry is exported");
-  assert.deepEqual([...api.Telemetry.events()], ["verify", "verifyQuorum", "webBotAuthVerify", "replayClaim", "custodySign", "replayPair", "idempotencyReserve", "idempotencyStore"]);
+  assert.deepEqual([...api.Telemetry.events()], ["verify", "verifyQuorum", "webBotAuthVerify", "replayClaim", "custodySign", "replayPair", "idempotencyReserve", "idempotencyStore", "joseContentAuthentication", "custodyUnwrap"]);
   const seen: api.TelemetryEvent[] = [];
   const handle = value(api.Telemetry.attach((event: api.TelemetryEvent) => seen.push(event)));
   const h = value(await api.Custody.local("ed25519", execFileSync("openssl", ["genpkey", "-algorithm", "ed25519"], { encoding: "utf8" })));
@@ -55,7 +59,7 @@ test("Web Bot Auth, replay claims, and custody signing all report", async () => 
     // Web Bot Auth: an invalid policy reports without touching the message.
     const wba = await api.WebBotAuth.verify({}, {invalid: true});
     assert.equal(wba.ok, false);
-    const wbaEvent = seen.find((e) => e.event === "webBotAuthVerify");
+    const wbaEvent = outcomes(seen).find((e) => e.event === "webBotAuthVerify");
     assert.ok(wbaEvent);
     assert.equal(wbaEvent.outcome, "error");
     assert.equal(wbaEvent.reason, "core/input.invalid_policy");
@@ -84,7 +88,7 @@ test("Web Bot Auth, replay claims, and custody signing all report", async () => 
       seen.length = 0;
       const fnSigned = await api.sign(message, {label: "fn", algorithm: "ed25519", signatureInput: '("@method");nonce="fn";created=' + now + ';expires=' + (now + 60)}, (_a: api.SigningAlgorithm, _d: Uint8Array, _c: unknown) => Promise.resolve(api.ok(new Uint8Array(64))));
       assert.equal(fnSigned.ok, true, JSON.stringify(fnSigned));
-      assert.ok(seen.some((e) => (e as api.TelemetryEvent).event === "custodySign" && (e as api.TelemetryEvent).outcome === "ok"), "function signer emitted custodySign");
+      assert.ok(outcomes(seen).some((e) => e.event === "custodySign" && e.outcome === "ok"), "function signer emitted custodySign");
       // Custody signing: the shared handle path reports ok, then its bounded error.
       seen.length = 0;
       const context = value(api.withDeadline());
@@ -109,10 +113,10 @@ test("a quorum reports one event for all of its signatures", async (t) => {
   const handle = value(api.Telemetry.attach((event: api.TelemetryEvent) => seen.push(event)));
   try {
     value(await api.verifyQuorum(both, rule));
-    assert.deepEqual(seen.map((e) => [e.event, e.outcome]), [["replayClaim", "claimed"], ["verifyQuorum", "ok"]]);
+    assert.deepEqual(outcomes(seen).map((e) => [e.event, e.outcome]), [["replayClaim", "claimed"], ["verifyQuorum", "ok"]]);
     seen.length = 0;
     refused(await api.verifyQuorum(both, narrow), "nonqualifying_signature", "quorum", "unknown_key");
-    const events = seen.map(({ durationMs, ...facts }) => ({ ...facts, timed: durationMs >= 0 }));
+    const events = outcomes(seen).map(({ durationMs, ...facts }) => ({ ...facts, timed: durationMs >= 0 }));
     assert.deepEqual(events, [{
       event: "verifyQuorum", outcome: "error", reason: "core/quorum.nonqualifying_signature", layer: "quorum", detail: "unknown_key", timed: true,
     }]);

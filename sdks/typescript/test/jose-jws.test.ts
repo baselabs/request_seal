@@ -6,6 +6,7 @@ import fc from "fast-check";
 import * as API from "../src/index.ts";
 import { Custody, PublicKey, ok, type Result } from "../src/index.ts";
 import { publicMembers } from "../src/custody/jwk.ts";
+import { jwsMembers } from "./support/jose-policy.ts";
 const value = <T>(r: Result<T>): T => {
   assert.equal(r.ok, true, r.ok ? "" : JSON.stringify(r.error));
   if (!r.ok) throw Error("Rejected");
@@ -37,6 +38,7 @@ test("published HMAC and RSA protected bytes sign exactly and verify before rele
       const policy = {
         algorithms: [alg],
         timeout: 5000,
+        ...jwsMembers("typ"),
         key_resolver: () => ok({ algorithm: alg, key: h }),
       };
       const r = value(await JWS.verify(token, policy));
@@ -105,6 +107,7 @@ test("every supported JWS algorithm obeys random payload round trips", async () 
       const policy = {
         algorithms: [alg],
         timeout: 5000,
+        ...jwsMembers(),
         key_resolver: () => ok({ algorithm: alg, key }),
       };
       await fc.assert(

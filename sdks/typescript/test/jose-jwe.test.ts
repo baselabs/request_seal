@@ -5,6 +5,7 @@ import { inspect } from "node:util";
 import fc from "fast-check";
 import * as API from "../src/index.ts";
 import { Custody, ok, type Result } from "../src/index.ts";
+import { jweMembers } from "./support/jose-policy.ts";
 const value = <T>(r: Result<T>): T => {
   assert.equal(r.ok, true, r.ok ? "" : JSON.stringify(r.error));
   if (!r.ok) throw Error("Rejected");
@@ -38,6 +39,7 @@ test("published OAEP and direct GCM envelopes authenticate exact protected bytes
       encryption: [h.enc],
       timeout: 5000,
       max_plaintext: 1048576,
+      ...jweMembers("kid"),
       key_resolver: () =>
         ok(
           h.alg === "dir"
@@ -144,6 +146,7 @@ test("fresh encryption round trips random plaintext through every wrapping algor
                 encryption: [enc],
                 timeout: 5000,
                 max_plaintext: 1048576,
+                ...jweMembers(),
                 key_resolver: () =>
                   ok(
                     alg.startsWith("RSA")

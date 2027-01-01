@@ -10,6 +10,7 @@ import * as api from '../src/index.ts';
 import {SSHAgent} from '../src/custody/ssh-agent/index.ts';
 import {spawnWithEnvSync as spawnSync} from './support/child-env.ts';
 import {approval, baseOf, context, http, message, refused, spent, text, value} from './support/custody.ts';
+import {jwsMembers} from './support/jose-policy.ts';
 import {nodeAdapterTest} from './support/node-adapter-test.ts';
 
 const socketTest = nodeAdapterTest(import.meta.url);
@@ -116,7 +117,7 @@ socketTest('an assigned agent key keeps its purpose and states only a key the ag
       refused(await sign(text('not a base'), http), 'custody/invalid_data');
       refused(await sign(base, {...http, declaredDigest: new Uint8Array(32)}), 'custody/digest_mismatch');
       const compact = value(await api.JWS.sign([['alg', 'EdDSA']], text('manifest'), jws, {issuedFor: 'release'}));
-      value(await api.JWS.verify(compact, {algorithms: ['EdDSA'], timeout: 5000, requireIssuedFor: 'release', key_resolver: () => api.ok({algorithm: 'EdDSA', key: jws})}));
+      value(await api.JWS.verify(compact, {algorithms: ['EdDSA'], timeout: 5000, ...jwsMembers(), requireIssuedFor: 'release', key_resolver: () => api.ok({algorithm: 'EdDSA', key: jws})}));
       value(await plain.sign('ed25519', text('ordinary bytes'), context()));
       const spec = {label: 'sig', algorithm: 'ed25519', signatureInput: '("@method");created=1700000000'}, denied = value(api.DenySet.create([value(await key.thumbprint())]));
       value(await api.sign(await message(), {...spec, deny: value(api.DenySet.create([]))}, plain));

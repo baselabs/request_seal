@@ -10,6 +10,7 @@ import {
   type Result,
 } from "../../src/index.ts";
 import { writePem } from "../../src/custody/der.ts";
+import { jweMembers } from "./jose-policy.ts";
 export function value<T>(r: Result<T>): T {
   if (!r.ok) throw Error("Rejected: " + r.error.kind + "/" + r.error.reason);
   return r.value;
@@ -124,6 +125,7 @@ export async function oaepCases(
       encryption: ["A256GCM"],
       max_plaintext: 1048576,
       timeout: 5000,
+      ...jweMembers(),
       key_resolver: () => ok({ algorithm, key: h }),
     };
     return {

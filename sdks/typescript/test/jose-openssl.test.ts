@@ -16,6 +16,7 @@ import {
 } from "../src/index.ts";
 import { writePem } from "../src/custody/der.ts";
 import { value } from "./support/jose-oaep.ts";
+import { jweMembers } from "./support/jose-policy.ts";
 function decode(s: string | undefined) {
   return value(decodeBase64Url(s));
 }
@@ -244,7 +245,7 @@ test("OpenSSL reciprocates OAEP, GCM key wrapping and direct GCM in both directi
           command(peer, ["encrypt", join(root, "cek"), join(root, "iv"), join(root, "aad"), join(root, "plain"), join(root, "sealed")]);
           const sealed = await readFile(join(root, "sealed"));
           const token = [protectedPart, encodeBase64Url(wrapped.subarray(0, -16)), encodeBase64Url(iv), encodeBase64Url(sealed.subarray(0, -16)), encodeBase64Url(sealed.subarray(-16))].join(".");
-          const policy = {algorithms: [algorithm], encryption: [enc], max_plaintext: 1048576, timeout: 5000,
+          const policy = {algorithms: [algorithm], encryption: [enc], max_plaintext: 1048576, timeout: 5000, ...jweMembers(),
             key_resolver: () => ok({algorithm, unwrap: (ek: unknown, header: JoseProtectedHeader, c: Context) => owner.unwrap(ek, header, c)})};
           assert.deepEqual(value(await JWE.decrypt(token, policy)).plaintext, plaintext);
           cek.fill(0);
@@ -284,6 +285,7 @@ test("OpenSSL reciprocates OAEP, GCM key wrapping and direct GCM in both directi
         encryption: [enc],
         max_plaintext: 1048576,
         timeout: 5000,
+        ...jweMembers(),
         key_resolver: () =>
           ok({
             algorithm: "dir",

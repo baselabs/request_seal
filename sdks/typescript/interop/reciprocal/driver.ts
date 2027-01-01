@@ -49,7 +49,7 @@ async function verificationKey(r: Request) {
 }
 async function jwsPolicy(r: Request) {
   const k = await verificationKey({...r, family: 'jws'});
-  return {policy: {algorithms: [r.algorithm], timeout: 5000, key_resolver: () => S.ok({algorithm: r.algorithm, key: k})}, key: k};
+  return {policy: {algorithms: [r.algorithm], timeout: 5000, protected: {expected: {}, permitted: [], embedded_key: 'refuse'}, key_resolver: () => S.ok({algorithm: r.algorithm, key: k})}, key: k};
 }
 async function signedDirectory(r: Request, h: S.KeyHandle, publicKey: S.PublicKey, algorithm: S.CustodyAlgorithm) {
   if (!directory) throw new Error('directory must be started first');
@@ -104,7 +104,7 @@ export async function dispatch(r: Request): Promise<Wire> {
     const k = await verificationKey(r);
     try {
       if (r.family === 'jws') {
-        const result = await S.JWS.verify(r.compact, {algorithms: [r.algorithm], timeout: 5000, key_resolver: () => S.ok({algorithm: r.algorithm, key: k})});
+        const result = await S.JWS.verify(r.compact, {algorithms: [r.algorithm], timeout: 5000, protected: {expected: {}, permitted: [], embedded_key: 'refuse'}, key_resolver: () => S.ok({algorithm: r.algorithm, key: k})});
         return result.ok ? {accepted: true, bytes: e(result.value.payload)} : {accepted: false, rule: S.ruleId(result.error)};
       }
       const policy = v(S.Policy.create({algorithms: [r.algorithm], components, keyResolver: () => S.ok({algorithm: r.algorithm, key: k}), freshness: {clock: () => Number(r.now), maxAge: 60, skew: 0, requireExpires: true}, content: 'not_required', replay: 'not_required'}));
@@ -129,7 +129,7 @@ export async function dispatch(r: Request): Promise<Wire> {
   }
   if (r.op === 'decrypt') {
     const owner = r.algorithm.startsWith('RSA') ? recipients.get(r.keyId!)! : v(await S.KeyManagement.local(r.algorithm, b(r.secret!)));
-    const policy = {algorithms: [r.algorithm], encryption: [r.enc], max_plaintext: 1048576, timeout: 5000, key_resolver: () => S.ok(r.algorithm.startsWith('RSA') ? {algorithm: r.algorithm, key: owner} : {algorithm: r.algorithm, unwrap: (ek: unknown, h: S.JoseProtectedHeader, c: S.Context) => (owner as S.KeyManagementHandle).unwrap(ek, h, c)})};
+    const policy = {algorithms: [r.algorithm], encryption: [r.enc], max_plaintext: 1048576, timeout: 5000, resolve_timeout: 2000, unwrap_timeout: 2000, protected: {expected: {}, permitted: r.family === 'nested' ? ['cty'] : []}, key_resolver: () => S.ok(r.algorithm.startsWith('RSA') ? {algorithm: r.algorithm, key: owner} : {algorithm: r.algorithm, unwrap: (ek: unknown, h: S.JoseProtectedHeader, c: S.Context) => (owner as S.KeyManagementHandle).unwrap(ek, h, c)})};
     try {
       if (r.family === 'nested') {
         const {secret: _secret, ...innerRequest} = r;

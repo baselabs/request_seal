@@ -4,6 +4,7 @@ import {inspect} from 'node:util';
 import * as api from '../src/index.ts';
 import {decodeResponse, encodeResponse} from '../src/idempotency/response.ts';
 import {components, context, ed25519, fieldsOf, now, policy, record, refused, request, reservation, signed, value, verified, type Choices} from './support/stored-state.ts';
+type Outcome = Extract<api.TelemetryEvent, {reason: string | null}>;
 
 const {Idempotency} = api;
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex').toUpperCase();
@@ -350,7 +351,7 @@ test('a store answer that arrives after the deadline is a timeout although it wa
 });
 
 test('an undeclared store answer is a store failure with a closed telemetry reason', async t => {
-  const facts = await record(await verified(await ed25519(t))), events: api.TelemetryEvent[] = [];
+  const facts = await record(await verified(await ed25519(t))), events: Outcome[] = [];
   const handle = value(api.Telemetry.attach((event: api.TelemetryEvent) => {if (event.event === 'idempotencyReserve') events.push(event);}));
   try {
     const answers: readonly (() => unknown)[] = [
@@ -391,9 +392,9 @@ test('a store without tokens receives the record again at completion', async t =
 });
 
 test('JSON, inspection and telemetry of stored state show no request or response data', async t => {
-  const {store} = timed(), events: api.TelemetryEvent[] = [], secret = 'canary-7';
+  const {store} = timed(), events: Outcome[] = [], secret = 'canary-7';
   const facts = await record(await verified(await ed25519(t), secret, secret), {namespace: secret, principal: secret});
-  const handle = value(api.Telemetry.attach((event: api.TelemetryEvent) => events.push(event)));
+  const handle = value(api.Telemetry.attach((event: api.TelemetryEvent) => {if ('reason' in event) events.push(event);}));
   try {
     const held = reservation(await Idempotency.reserve(store, facts, context()));
     assert.ok(api.isIdempotencyReservation(held));

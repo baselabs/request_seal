@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import * as API from "../src/index.ts";
 import { Custody, PublicKey, ok, type Result } from "../src/index.ts";
 import { publicMembers } from "../src/custody/jwk.ts";
+import { jweMembers, jwsMembers } from "./support/jose-policy.ts";
 const value = <T>(r: Result<T>): T => {
   assert.equal(r.ok, true, r.ok ? "" : JSON.stringify(r.error));
   if (!r.ok) throw Error("Rejected");
@@ -29,11 +30,13 @@ test("published nesting authenticates the outer envelope and verifies one inner 
     encryption: ["A128GCM"],
     max_plaintext: 1048576,
     timeout: 5000,
+    ...jweMembers("cty"),
     key_resolver: () => ok({ algorithm: "RSA-OAEP", key: owner }),
   };
   const jws = {
     algorithms: ["PS256"],
     timeout: 5000,
+    ...jwsMembers("typ", "cty"),
     key_resolver: () => ok({ algorithm: "PS256", key: publicKey }),
   };
   try {
@@ -107,11 +110,13 @@ test('an inner cty naming ordinary typed payload content verifies while JOSE med
     encryption: ["A128GCM"],
     max_plaintext: 1048576,
     timeout: 5000,
+    ...jweMembers("cty"),
     key_resolver: () => ok({ algorithm: "RSA-OAEP", key: owner }),
   };
   const jwsPolicy = {
     algorithms: ["PS256"],
     timeout: 5000,
+    ...jwsMembers("typ", "cty"),
     key_resolver: () => ok({ algorithm: "PS256", key: publicKey }),
   };
   const payload = new TextEncoder().encode(v.sign.input.payload);

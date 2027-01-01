@@ -9,6 +9,7 @@ import {signRequest} from '../src/adapters/fetch/index.ts';
 import {signResponse} from '../src/adapters/node-http/index.ts';
 import {nodeAdapterTest} from './support/node-adapter-test.ts';
 import {baseOf, context, custodian, ed25519, generated, message, now, refused, sha256, text, value, type Queries} from './support/custody.ts';
+import {jwsMembers} from './support/jose-policy.ts';
 
 const socketTest = nodeAdapterTest(import.meta.url);
 const build = {issuedFor: 'build', operation: 'http'} as const;
@@ -115,7 +116,7 @@ test('JWS signing and verification require the exact purpose of the handle', asy
   }
   refused(await api.JWS.sign(pairs, payload, handle, {issuedFor: true}), 'jose/input.invalid_options');
   const verify = (answer: object, extra: object = {requireIssuedFor: 'build'}) => api.JWS.verify(compact, {
-    algorithms: ['EdDSA'], timeout: 5000, key_resolver: () => api.ok({algorithm: 'EdDSA', ...answer}), ...extra,
+    algorithms: ['EdDSA'], timeout: 5000, ...jwsMembers(), key_resolver: () => api.ok({algorithm: 'EdDSA', ...answer}), ...extra,
   });
   assert.deepEqual(value(await verify({key: handle})).payload, payload);
   for (const answer of [{key: plain}, {key}]) for (const extra of [{}, {requireIssuedFor: null}]) value(await verify(answer, extra));

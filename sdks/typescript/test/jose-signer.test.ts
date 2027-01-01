@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Custody, JWS, ok, withDeadline, type Context} from '../src/index.ts';
 import {value} from './support/jose-oaep.ts';
+import {jwsMembers} from './support/jose-policy.ts';
 test('a function signer may return a signature view into its operation input', async () => {
   const owner = value(await Custody.local({jws: 'HS256'}, {hmac: crypto.getRandomValues(new Uint8Array(32))}));
   const payload = new TextEncoder().encode('a payload long enough to hold an HMAC signature in its signing input');
@@ -12,7 +13,7 @@ test('a function signer may return a signature view into its operation input', a
       return ok(input.subarray(0, signature.length));
     };
     const wire = value(await JWS.sign([['alg', 'HS256']], payload, signer));
-    const verified = await JWS.verify(wire, {algorithms: ['HS256'], timeout: 5000, key_resolver: () => ok({algorithm: 'HS256', key: owner})});
+    const verified = await JWS.verify(wire, {algorithms: ['HS256'], timeout: 5000, ...jwsMembers(), key_resolver: () => ok({algorithm: 'HS256', key: owner})});
     assert.equal(verified.ok, true, 'copy the signature before clearing its aliased input');
     if (verified.ok) assert.deepEqual(verified.value.payload, payload);
   } finally {await owner.release();}
@@ -35,7 +36,7 @@ for (const algorithm of ['EdDSA', 'ES256'] as const) test(`JWS callable arities 
         await JWS.sign([['alg', algorithm]], payload, signer),
         await JWS.signProtected(new TextEncoder().encode(JSON.stringify({alg: algorithm})), payload, signer),
       ]) {
-        const verified = value(await JWS.verify(value(wire), {algorithms: [algorithm], timeout: 5000, key_resolver: () => ok({algorithm, key: owner})}));
+        const verified = value(await JWS.verify(value(wire), {algorithms: [algorithm], timeout: 5000, ...jwsMembers(), key_resolver: () => ok({algorithm, key: owner})}));
         assert.deepEqual(verified.payload, payload);
       }
     }

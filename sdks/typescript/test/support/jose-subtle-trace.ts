@@ -32,13 +32,14 @@ async function main() {
   const {JWE, KeyManagement, Custody, ok, encodeBase64Url, decodeBase64Url} = await import('../../src/index.ts');
   const {JoseHeader} = await import('../../src/jose/header.ts');
   const {value} = await import('./jose-oaep.ts');
+  const {jweMembers} = await import('./jose-policy.ts');
   const rsa = JSON.parse(await readFile('conformance/sources/rfc7516/rfc7516.json', 'utf8')).key;
   for (const alg of ['RSA-OAEP', 'RSA-OAEP-256', 'A128GCMKW', 'A256GCMKW']) {
     const owner = value(await KeyManagement.local(alg, alg.startsWith('RSA') ? rsa : crypto.getRandomValues(new Uint8Array(alg === 'A128GCMKW' ? 16 : 32))));
     const recipient = alg.startsWith('RSA') ? value(await Custody.local({jwe: alg}, rsa)) : undefined;
     try {
       const token = value(await JWE.encrypt([['alg', alg], ['enc', 'A128GCM']], new TextEncoder().encode('payload'), recipient ?? ((a: string, cek: Uint8Array) => owner.wrap(a, cek))));
-      const policy = {algorithms: [alg], encryption: ['A128GCM'], timeout: 5000, max_plaintext: 1024, key_resolver: () => ok({algorithm: alg, unwrap: (ek: unknown, h: import('../../src/jose/header.ts').Header, c: import('../../src/context.ts').Context) => owner.unwrap(ek, h, c)})};
+      const policy = {algorithms: [alg], encryption: ['A128GCM'], timeout: 5000, max_plaintext: 1024, ...jweMembers(), key_resolver: () => ok({algorithm: alg, unwrap: (ek: unknown, h: import('../../src/jose/header.ts').Header, c: import('../../src/context.ts').Context) => owner.unwrap(ek, h, c)})};
       calls.length = 0; recovered.length = 0;
       assert.equal((await JWE.decrypt(token, policy)).ok, true);
       assert.equal(recovered.length, 1, 'unwrap must return a native key');
@@ -66,7 +67,9 @@ async function main() {
         if (!result.ok) assert.equal(result.error.reason, 'decryption_failed');
         traces.push([...calls]);
       }
-      assert.deepEqual(traces[0], ['generateKey', 'unwrapKey', 'decrypt']);
+      // Custody and the fallback key are prepared together, so either may start first.
+      assert.deepEqual([...traces[0]!].sort(), ['decrypt', 'generateKey', 'unwrapKey']);
+      assert.equal(traces[0]!.at(-1), 'decrypt');
       assert.deepEqual(traces[1], traces[0]);
       console.log(alg + ' ' + JSON.stringify(traces));
     } finally {await owner.release(); await recipient?.release();}
