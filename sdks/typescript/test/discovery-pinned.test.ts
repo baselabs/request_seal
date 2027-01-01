@@ -145,7 +145,7 @@ test("pinned construction refuses accessors and snapshots entries at the call", 
   refused(await Discovery.pinned(Array<unknown>(4097).fill(valid)), "limit");
 });
 
-test("a pinned history accepts exactly 4,096 distinct public keys", { timeout: 60000 }, async () => {
+test("a pinned history accepts exactly 4,096 distinct public keys", async () => {
   const keys = [];
   for (let index = 0; index < 4096; index++) {
     const generated = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
