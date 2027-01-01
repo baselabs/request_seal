@@ -1,6 +1,6 @@
 import { ok, type Result } from "../result.ts";
 import { snapshotData, snapshotOptions } from "../brand.ts";
-import { isKeySet, algorithmList, validators, type KeySet } from "./body.ts";
+import { isKeySet, algorithmList, validators } from "./body.ts";
 import { isDiscoverySource, type DiscoverySource } from "./source.ts";
 import { isDiscoveryCache, resolveOnClock, type DiscoveryCache } from "./cache.ts";
 import { fromSnapshot } from "./snapshot.ts";
@@ -20,22 +20,22 @@ export type KeyResolver = (
 function resolver(input: unknown, opts: unknown): Result<KeyResolver> {
   try {
     const historical = isPinnedKeySet(input) ? input : undefined;
-    const a = unwrap(snapshotData(opts, ["algorithms", "clock", "at", "fetch"]), "invalid_options");
+    const set = isKeySet(input) ? input : undefined;
+    const names: readonly ("algorithms" | "at" | "clock" | "fetch")[] = historical
+      ? ["algorithms", "at"]
+      : set ? ["algorithms", "clock"] : ["algorithms", "clock", "fetch"];
+    const read = historical ? snapshotData : snapshotOptions;
+    const a = unwrap(read(opts, names), "invalid_options");
     const allowed = algorithmList(a.algorithms);
     const at = historical ? interval(a.at) : undefined;
-    ensure(historical || !Object.hasOwn(a, "at"), "invalid_options");
     // An explicit clock, usually the policy's freshness clock; system time otherwise.
-    const clock = Object.hasOwn(a, "clock") ? a.clock : undefined;
-    ensure(!Object.hasOwn(a, "clock") || !historical && typeof clock === "function", "invalid_options");
+    const clock = a.clock;
+    ensure(clock === undefined || typeof clock === "function", "invalid_options");
     const fetch = Object.hasOwn(a, "fetch") ? a.fetch : true;
     ensure(typeof fetch === "boolean", "invalid_options");
-    let set: KeySet | undefined,
-      cache: DiscoveryCache | undefined,
+    let cache: DiscoveryCache | undefined,
       source: DiscoverySource | undefined;
-    if (historical || isKeySet(input)) {
-      ensure(!Object.hasOwn(a, "fetch"), "invalid_options");
-      if (isKeySet(input)) set = input;
-    } else {
+    if (!historical && !set) {
       const tuple = unwrap(
         snapshotOptions(input, ["cache", "source"]),
         "invalid_options",
@@ -95,12 +95,10 @@ export const Discovery = Object.freeze({
   /** Return the ETag and freshness fields of a reusable representation. */
   validators,
   /**
-   * Create a resolver over a branded key set or caller-owned discovery cache.
-   * Options are `algorithms` and an optional `clock` (a Unix second or `[lower, upper]`); pass the
-   * policy's freshness clock so key freshness and signature freshness agree. Without
-   * `clock`, a key set uses system time and a cache uses its own clock. With a cache,
-   * `clock` decides only the returned key's freshness; the cache keeps its own clock for
-   * fetching and storing.
+   * Resolve against a key set, a cache, or pinned history with the supplied `algorithms`.
+   * Pinned history requires `at`, a Unix second or inclusive interval. Other resolvers
+   * accept a `clock` function. A cache uses its own clock for fetching and storing.
+   * Set `fetch: false` to restrict a cache resolver to keys already cached.
    */
   resolver: Resolver });
 export { DiscoverySource, isDiscoverySource, directoryId } from "./source.ts";

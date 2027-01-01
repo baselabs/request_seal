@@ -25,7 +25,8 @@ export function validEtag(input: unknown): input is string {
 /** An absent, malformed, or ambiguous ETag provides no validator. */
 export function responseEtag(fs: readonly Field[]): string | null {
   const tags = values(fs, "etag");
-  return tags.length === 1 && validEtag(tags[0]) ? tags[0] : null;
+  const [tag] = tags;
+  return tags.length === 1 && validEtag(tag) ? tag : null;
 }
 
 /** Store only freshness fields, using immutable HTTP byte strings. */

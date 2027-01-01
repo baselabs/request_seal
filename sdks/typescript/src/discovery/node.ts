@@ -629,7 +629,7 @@ async function conditional(
       }),
       "invalid_options",
     );
-    const result = await run(context, async () => {
+    const result = await run<KeySet | NotModified>(context, async () => {
       try {
         const url = sourceUrl(source.location);
         // A composite CIMD representation cannot be revalidated by one ETag.
@@ -642,12 +642,15 @@ async function conditional(
             ensure(sent && tag === sent.etag, "invalid_response");
             const at = clockValue(clock);
             const merged = mergeFreshness(sent.fields, freshnessFields(outer.fields));
+            const freshness = freshnessHeaders(merged);
+            // The merged list must fit the same header limit on subsequent revalidation.
+            readFreshness(freshness);
             const fresh: NotModified = {
               notModified: true,
               etag: tag,
               fetchedAt: at[1],
               expiresAt: expiry(merged, source, at, requestedAt),
-              freshness: freshnessHeaders(merged),
+              freshness,
             };
             Object.defineProperty(fresh, "address", { value: outer.address });
             remaining(context);

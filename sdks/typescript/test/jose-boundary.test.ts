@@ -15,7 +15,7 @@ import {
   type KeyManagementCustodian,
   type Result,
 } from "../src/index.ts";
-import { joseError } from "../src/errors/types.ts";
+import { discoveryError, joseError } from "../src/errors/types.ts";
 import { random } from "../src/jose/support.ts";
 import { custodian } from "./support/custody.ts";
 import { value } from "./support/jose-oaep.ts";
@@ -61,6 +61,18 @@ test("JWS policies, resolver contracts and byte mutations return the exact bound
       }),
       "unknown_key",
     );
+    for (const [reason, expected] of [
+      ["key_not_valid_at", "unknown_key"],
+      ["revoked_key", "unknown_key"],
+      ["not_cached", "key_resolver_failed"],
+      ["source_unavailable", "key_resolver_failed"],
+    ] as const)
+      fault(await JWS.verify(v.compact, {
+        ...p, key_resolver: () => err(discoveryError(reason)),
+      }), expected);
+    fault(await JWS.verify(v.compact, {
+      ...p, key_resolver: () => ({ ok: false, error: { ...discoveryError("unknown_key") } }),
+    }), "key_resolver_failed");
     fault(
       await JWS.verify(v.compact, {
         ...p,

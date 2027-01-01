@@ -24,7 +24,6 @@ import {
   resolution,
   setFacts,
   validators as storedValidators,
-  validKeys,
   type KeySet,
   type NotModified,
   type Resolution,
@@ -154,20 +153,19 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
       value: unknown,
       current: KeySet,
       validators: DiscoveryValidators | null,
-      observedAt: number,
     ): KeySet {
       const a = unwrap(snapshotData(value, ["notModified", "etag", "fetchedAt", "expiresAt", "freshness", "address"]), "source_unavailable");
       const { fetchedAt, expiresAt } = a;
       ensure(
         a.notModified === true && validators !== null && a.etag === validators.etag &&
-          validSeconds(fetchedAt) && fetchedAt >= current.fetchedAt &&
+          validSeconds(fetchedAt) &&
           typeof expiresAt === "number" && Number.isSafeInteger(expiresAt) && expiresAt >= 0,
         "source_unavailable",
       );
       const fields = readFreshness(a.freshness);
       // A custom transport supplies expiry, including its request delay. Validate the
       // merged HTTP fields here without replacing that transport's time calculation.
-      expiry(fields, current.source, [fetchedAt, fetchedAt]);
+      ensure(expiresAt <= expiry(fields, current.source, [fetchedAt, fetchedAt]), "source_unavailable");
       const reported = a.address === null || !Object.hasOwn(a, "address")
         ? null
         : parseAddress(a.address)?.canonical;
@@ -175,6 +173,9 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
       const address = current.source.addressOrder === "lowest" ? reported : null;
       const oldFacts = setFacts(current);
       const candidates = new Map<string, readonly Resolution[]>();
+      const keys = Object.create(null) as Record<string, Resolution>;
+      for (const [id, key] of Object.entries(current.keys))
+        keys[id] = resolution({ ...key, address });
       for (const [id, entries] of oldFacts.candidates)
         candidates.set(id, entries.map((entry) => resolution({ ...entry, address })));
       const facts = { ...oldFacts, candidates, freshness: freshnessHeaders(fields) };
@@ -183,7 +184,7 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
         address,
         fetchedAt,
         expiresAt: Math.min(expiresAt, ...facts.proofs.map((proof) => proof.expires)),
-        keys: validKeys(facts, current.source, [Math.min(observedAt, fetchedAt), fetchedAt]),
+        keys: Object.freeze(keys),
       }, facts);
     }
     function store(
@@ -197,7 +198,7 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
       if (result.ok && !isKeySet(result.value)) {
         try {
           ensure(e.set, "source_unavailable");
-          result = ok(revalidate(result.value, e.set, validators, lower));
+          result = ok(revalidate(result.value, e.set, validators));
         } catch {
           result = err(discoveryError("source_unavailable"));
         }
@@ -352,21 +353,8 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
             "invalid_options",
           );
           let context = a.context as Context | undefined;
-          if (Object.hasOwn(a, "timeoutMs")) {
-            ensure(
-              Number.isSafeInteger(a.timeoutMs) &&
-                (a.timeoutMs as number) >= 1 &&
-                (a.timeoutMs as number) <= 300000,
-              "invalid_options",
-            );
-            context = unwrap(
-              withDeadline({
-                timeoutMs: Math.min(a.timeoutMs as number, s.timeoutMs),
-                ...(context ? { parent: context } : {}),
-              }),
-              "invalid_options",
-            );
-          }
+          const timeout = Object.hasOwn(a, "timeoutMs") ? a.timeoutMs : s.timeoutMs;
+          ensure(typeof timeout === "number" && Number.isSafeInteger(timeout) && timeout >= 1 && timeout <= 300000, "invalid_options");
           ensure(!context || remainingMs(context) > 0, "deadline_exceeded");
           const e = fetch ? enroll(s) : enrolled.get(sourceIdentity(s));
           ensure(e, "not_cached");
@@ -380,6 +368,14 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
             e.failureUntil === undefined || upper >= e.failureUntil,
             "source_unavailable",
           );
+          if (Object.hasOwn(a, "timeoutMs"))
+            context = unwrap(
+              withDeadline({
+                timeoutMs: Math.min(timeout, s.timeoutMs),
+                ...(context ? { parent: context } : {}),
+              }),
+              "invalid_options",
+            );
           const fetched = await load(e, selectedClock as () => ClockReading, context);
           if (!fetched.ok) return fetched;
           ensure(

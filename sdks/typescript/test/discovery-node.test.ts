@@ -13,6 +13,7 @@ import {
   createCache,
   PublicKey,
   encodeBase64,
+  remainingMs,
   withDeadline,
   ok,
   type Result,
@@ -73,7 +74,7 @@ const recordingClock = () => {
 test("cache-only lookups stay independent of a live TLS refresh and negative freshness", { timeout: 20000 }, async () => {
   const { Discovery: NodeDiscovery } = await api();
   let release = () => {}, admit = () => {};
-  const entered = new Promise<void>((resolve) => { admit = resolve; });
+  const entered = new Promise<void>((resolve) => { admit = () => resolve(); });
   let fail = false;
   let now = 100;
   const p = await peer((_request, response) => {
@@ -143,6 +144,9 @@ test("lowest checks all DNS answers and records the serving peer through revalid
       assert.equal(value(await set.lookup("current", ["ed25519"], now)).address, set.address);
       assert.doesNotMatch(JSON.stringify(set), /127\.0\.0\./);
     }
+    dns.set("127.0.0.1", "::1");
+    const dualStack = config(p, { addressOrder: "lowest", keyId: "directory" });
+    assert.equal(value(await NodeDiscovery.fetch(dualStack, network)).address, "127.0.0.1");
     const beforeDenied = p.connections;
     dns.setA(["127.0.0.1", "127.0.0.3"]);
     refused(await NodeDiscovery.fetch(lowest, network), "address_denied");
@@ -287,7 +291,7 @@ test("the unconditional retry after an unidentified 304 ends on the original dea
     const source = config(p);
     const result = await NodeDiscovery.fetchWithValidators(source, { etag: '"v1"', freshness: [] }, { context });
     refused(result, "deadline_exceeded");
-    assert.equal(context.signal.aborted, true);
+    assert.equal(remainingMs(context), 0);
     assert.equal(p.requests, 2);
     await p.close();
     assert.equal(lastSocketClosed, true);
