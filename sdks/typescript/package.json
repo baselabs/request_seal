@@ -62,6 +62,7 @@
     "dist",
     "README.md",
     "CHANGELOG.md",
+    "docs/guides/upgrading-to-0.7.0.md",
     "LICENSE",
     "NOTICE",
     "IPR.md",

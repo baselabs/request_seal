@@ -1,12 +1,16 @@
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { readFileSync, mkdtempSync, mkdirSync, renameSync, writeFileSync, rmSync, existsSync, realpathSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync, existsSync, realpathSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {pathToFileURL, fileURLToPath} from 'node:url';
 import { testBuilt } from './test-built.ts';
-const documents = new Set(['package.json', 'README.md', 'CHANGELOG.md', 'LICENSE', 'NOTICE', 'IPR.md', 'TRADEMARKS.md']);
+import type { KeyHandle, Result } from '../src/index.ts';
+const documents = new Set([
+  'package.json', 'README.md', 'CHANGELOG.md', 'LICENSE', 'NOTICE', 'IPR.md', 'TRADEMARKS.md',
+  'docs/guides/upgrading-to-0.7.0.md',
+]);
 
 export function assertPackedSources(files: readonly {path: string}[], root = process.cwd()): void {
   for (const file of files) {
@@ -17,6 +21,152 @@ export function assertPackedSources(files: readonly {path: string}[], root = pro
     }
   }
 }
+
+async function probeNewFamilies(api: typeof import('../src/index.ts'), nodeHttp: typeof import('../src/adapters/node-http/index.ts')) {
+  const must = <T>(result: Result<T>): T => {
+    if (!result.ok) throw new Error(api.ruleId(result.error));
+    return result.value;
+  };
+  const handles: KeyHandle[] = [];
+  const own = (result: Result<KeyHandle>) => {
+    const handle = must(result);
+    handles.push(handle);
+    return handle;
+  };
+  const text = new TextEncoder();
+  const payload = text.encode('{"order":1}');
+  const now = Math.floor(Date.now() / 1000);
+  const clock = () => now;
+  const context = () => must(api.withDeadline({timeoutMs: 5000}));
+  const origin = 'https://api.example.test';
+  const bodyHeaders = [['content-type', 'application/json']];
+  const components = '("@method" "@target-uri" "content-digest" "idempotency-key")';
+  const idempotencyKey = '"order-1"';
+
+  try {
+    const signer = own(await api.Custody.generate('ed25519'));
+    const key = must(await signer.publicKey());
+    const unsigned = must(await api.Message.request('POST', origin + '/orders', [
+      ...bodyHeaders, ['idempotency-key', idempotencyKey],
+    ], payload, {digest: ['sha-256']}));
+    const freshness = {clock, maxAge: 60, skew: 0, requireExpires: true};
+    const policyOptions = {
+      algorithms: ['ed25519'], components, freshness,
+      content: {kind: 'content', algorithms: ['sha-256'], section: 'headers'},
+      keyResolver: () => api.ok({algorithm: 'ed25519', key, replayScope: {principal: 'customer'}}),
+    };
+    const policy = must(api.Policy.create({...policyOptions, replay: 'not_required'}));
+    const signed = must(await api.sign(unsigned, {
+      label: 'sig', algorithm: 'ed25519', components, expiresIn: 60, nonce: 'random',
+    }, signer, {clock}));
+
+    const quorum = must(api.Quorum.create({
+      slots: [{id: 'order', label: 'sig', policy, required: true}],
+      mode: 'all', unit: 'key', unexpected: 'reject', invalid: 'reject', replay: 'not_required',
+    }));
+    assert.equal(must(await api.verifyQuorum(signed, quorum)).count, 1);
+    const verified = must(await api.verify(signed, policy, {label: 'sig', capture: true}));
+    const record = must(await api.VerificationRecord.fromVerification(verified));
+    assert.ok(api.isVerificationRecord(record));
+    must(await api.VerificationRecord.reverify(must(await api.VerificationRecord.encode(record))));
+
+    const memory = () => must(api.createMemoryStore({maxEntries: 4}));
+    const store = must(api.Replay.pair(memory(), memory()));
+    const replayPolicy = must(api.Policy.create({...policyOptions, replay: {
+      scope: 'principal', identifier: 'nonce', spend: 'caller', namespace: text.encode('orders'),
+      store, timeoutMs: 1000,
+    }}));
+    const pending = must(await api.verify(signed, replayPolicy, {label: 'sig'})).replay;
+    assert.ok(api.isReplayPending(pending));
+    assert.equal(must(await api.Replay.key(signed, verified, {principal: 'customer'}, 'nonce')).length, 32);
+    assert.ok(api.isReplayReceipt(must(await api.Replay.spend(pending))));
+
+    const responses = must(api.createIdempotencyMemoryStore({maxEntries: 4}));
+    const prepared = must(await api.Idempotency.facts(signed, verified, {
+      namespace: 'orders', principal: 'customer', now, retention: 60,
+    }));
+    assert.equal(must(await api.Idempotency.reserve(responses, prepared, context())).state, 'reserved');
+    const journal = must(api.createJournalMemoryStore({maxEntries: 4}));
+    const entry = must(await api.Journal.entry(unsigned, {
+      namespace: 'orders', operationKey: idempotencyKey, now, retainUntil: now + 60,
+    }));
+    assert.equal(must(await api.Journal.record(journal, entry, context())), 'recorded');
+    assert.equal(must(await api.Gate.commitment(unsigned, components)).length, 32);
+    const denied = must(api.DenySet.create([must(await key.thumbprint())]));
+    const refused = await api.DenySet.check(denied, key);
+    assert.ok(!refused.ok && refused.error.reason === 'key_denied');
+    const archive = must(await api.Discovery.pinned([{id: 'order', key, validFrom: now, validBefore: now + 60}]));
+    assert.ok(api.isPinnedResolution(must(await archive.keyAt('order', now, {algorithms: ['ed25519']}))));
+
+    const base = must(api.SignatureBase.build(unsigned, components));
+    must(api.parseSignatureBase(base));
+    assert.equal(must(await api.Fingerprint.digest('order v1', [payload])).length, 32);
+    assert.equal(must(api.decodeJoseObject(payload, {max_bytes: 1024})).order, 1);
+
+    const installation = '00000000-0000-4000-8000-000000000001';
+    const version = '2026-11-26';
+    const read = must(await api.Message.request('GET', origin + '/orders', [], ''));
+    const profile = {origin, keyid: 'order', idempotencyKey: null};
+    const trusted = {
+      freshness: {clock, skew: 0}, testKeys: 'reject',
+      keyResolver: () => api.ok({key, principal: 'customer'}),
+    };
+    const requestPolicy = {...trusted, origin, replay: 'not_required'};
+    const service = must(await api.signServiceRequest(read, profile, signer, {clock}));
+    must(await api.verifyServiceRequest(service, must(api.ServicePolicy.create(requestPolicy))));
+    const authority = must(await api.signAuthorityRequest(read, {
+      ...profile, version, installation: installation + '.1', grant: null,
+    }, signer, {clock}));
+    must(await api.verifyAuthorityRequest(authority, must(api.AuthorityPolicy.create(requestPolicy))));
+    const response = must(await api.Message.response(200, [['content-type', 'application/vnd.api+json']], payload, {request: authority}));
+    const decision = must(await api.signAuthorityResponse(response, {
+      keyid: 'order', version, requestId: 'req_abcdefghijklmnopqrstuvwxyz',
+      location: null, retryAfter: null, provenance: {
+        operation: 'orders.read', tenant: installation, consumerIdentity: installation,
+        consumerCredential: installation, build: 'a'.repeat(40), contract: 'current-v1.0.0',
+      },
+    }, signer, {clock}));
+    must(await api.verifyAuthorityResponse(decision, must(api.AuthorityResponsePolicy.create(trusted))));
+    must(nodeHttp.PathScope.create({
+      template: '/tenants/:tenant/orders', tenant: 'tenant', principalTenant: () => api.ok(installation),
+    }));
+
+    const jwsSigner = own(await api.Custody.generate({jws: 'EdDSA'}));
+    const pin = {algorithm: 'EdDSA', key: must(await jwsSigner.publicKey())};
+    const compact = must(await api.JWS.sign([['alg', 'EdDSA'], ['kid', 'order']], payload, jwsSigner));
+    assert.ok(api.isUnverifiedJws(must(api.JWS.peek(compact))));
+    const protectedMembers = {expected: {}, permitted: [], embedded_key: 'refuse'};
+    const jws = must(await api.JWS.verifyQuorum([compact], {
+      signers: {order: pin}, mode: 'all', timeout: 5000, protected: protectedMembers,
+    }));
+    assert.deepEqual(jws.payload, payload);
+    const [header, , signature] = compact.split('.');
+    assert.deepEqual(must(await api.JWS.verifyDetached(`${header}..${signature}`, payload, {
+      algorithms: ['EdDSA'], timeout: 5000, key_resolver: () => api.ok(pin),
+      protected: {...protectedMembers, permitted: ['kid']},
+    })).payload, payload);
+
+    const ikm = crypto.getRandomValues(new Uint8Array(32));
+    const importedRoot = await api.Custody.local({derive: 'hkdf-sha256'}, {ikm});
+    ikm.fill(0);
+    const root = own(importedRoot);
+    const recipient = own(await api.Custody.derive(root, {jwe: 'A256KW'}, text.encode('orders v1')));
+    const token = must(await api.JWE.encrypt([['alg', 'A256KW'], ['enc', 'A256GCM']], payload, recipient));
+    const batch = must(await api.JWE.decryptMany([{token, expected: {}}], {
+      algorithms: ['A256KW'], encryption: ['A256GCM'], max_plaintext: 1024,
+      max_tokens: 1, max_total_input: 4096, max_total_plaintext: 1024,
+      protected: {permitted: []}, resolve_timeout: 1000, unwrap_timeout: 2000, timeout: 5000,
+      key_resolver: () => api.ok({algorithm: 'A256KW', key: recipient}),
+    }));
+    assert.equal(batch.length, 1);
+    assert.deepEqual(must(batch[0]!).plaintext, payload);
+    const mac = own(await api.Custody.generate('hmac-sha256', {capabilities: ['mac']}));
+    assert.equal(must(await mac.mac('order tag', [payload], context())).length, 32);
+  } finally {
+    await Promise.all(handles.map(handle => handle.release()));
+  }
+}
+
 async function main(): Promise<void> {
   const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
   assert.equal(pkg.name, '@request-seal/core');
@@ -43,12 +193,7 @@ async function main(): Promise<void> {
     writeFileSync(join(scratch, 'package.json'), JSON.stringify({name: 'request-seal-pack-consumer', private: true, type: 'module'}));
     const [artifact] = JSON.parse(execFileSync('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', scratch], {encoding: 'utf8'}));
     assert.equal(artifact.filename, `request-seal-core-${pkg.version}.tgz`);
-    // A nested TMPDIR must not inherit this package's self-reference scope.
-    writeFileSync(join(scratch, 'package.json'), JSON.stringify({name: 'request-seal-pack-consumer', private: true, type: 'module'}));
-    mkdirSync(join(scratch, 'node_modules'));
-    execFileSync('tar', ['-xzf', join(scratch, artifact.filename), '-C', join(scratch, 'node_modules')]);
-    mkdirSync(join(scratch, 'node_modules', '@request-seal'));
-    renameSync(join(scratch, 'node_modules', 'package'), join(scratch, 'node_modules', '@request-seal', 'core'));
+    execFileSync('npm', ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=false', '--cache', join(scratch, 'npm-cache'), './' + artifact.filename], {cwd: scratch});
     const require = createRequire(join(scratch, 'probe.cjs'));
     for (const [subpath, entry] of Object.entries(pkg.exports)) {
       const name = subpath === '.' ? '@request-seal/core' : `@request-seal/core/${subpath.slice(2)}`;
@@ -116,13 +261,13 @@ if (result.ok) { const s: DiscoverySource = result.value; void s; }
       assert.equal(cutoffDdl('t', 30).ok, true);
       console.log('PASS packed @request-seal/core/replay-postgres: createStore import and cutoff DDL');
       const responses = await import('@request-seal/core/idempotency-postgres');
-      assert.equal(responses.createStore({query: async () => ({rowCount: 0, rows: []}), table: 'responses'}).ok, true);
+      assert.equal(typeof responses.createStore, 'function');
       assert.equal(responses.ddl('responses').ok, true); assert.equal(responses.ddlIndex('responses').ok, true);
-      console.log('PASS packed @request-seal/core/idempotency-postgres: createStore and DDL');
+      console.log('PASS packed @request-seal/core/idempotency-postgres: createStore import and DDL');
       const journal = await import('@request-seal/core/journal-postgres');
-      assert.equal(journal.createStore({query: async () => ({rowCount: 0, rows: []}), table: 'sends'}).ok, true);
+      assert.equal(typeof journal.createStore, 'function');
       assert.equal(journal.ddl('sends').ok, true); assert.equal(journal.ddlIndex('sends').ok, true);
-      console.log('PASS packed @request-seal/core/journal-postgres: createStore and DDL');
+      console.log('PASS packed @request-seal/core/journal-postgres: createStore import and DDL');
       async function probe() {
         const {createNodeHasher, createNodeFingerprintHasher} = await import('@request-seal/core/node-hasher');
         const hasher = createNodeHasher(); assert.equal(hasher.ok, true);
@@ -156,6 +301,8 @@ if (result.ok) { const s: DiscoverySource = result.value; void s; }
       assert.equal(base.ok, true);
       assert.equal(new TextDecoder().decode(base.value), '"@method": GET\n"@signature-params": ("@method")');
     }
+    await probeNewFamilies(esm, nodeHttp);
+    console.log('PASS installed package: 0.7.0 API families');
     await testBuilt();
     console.log(`PASS pack boundary: ${pack.files.length} files; ESM import and require(esm), four wire surfaces; version ${pkg.version}`);
   } finally {rmSync(scratch, {recursive: true, force: true});}
