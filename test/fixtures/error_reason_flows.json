@@ -519,43 +519,43 @@
   },
   {
     "file": "lib/request_seal/jose/key_management/agreement.ex",
-    "line": 251,
+    "line": 266,
     "expression": "reason",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/key_management/agreement.ex:251: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/jose/key_management/agreement.ex:266: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/jose/key_management/agreement.ex",
-    "line": 261,
+    "line": 276,
     "expression": "reason",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/key_management/agreement.ex:261: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/jose/key_management/agreement.ex:276: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/jose/key_management/agreement.ex",
-    "line": 268,
+    "line": 283,
     "expression": "reason",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/key_management/agreement.ex:268: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/jose/key_management/agreement.ex:283: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/jose/key_management/agreement.ex",
-    "line": 271,
+    "line": 286,
     "expression": "reason",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/key_management/agreement.ex:271: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/jose/key_management/agreement.ex:286: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/jose/key_management/agreement.ex",
-    "line": 279,
+    "line": 294,
     "expression": "reason",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/key_management/agreement.ex:279: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/jose/key_management/agreement.ex:294: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/jose/support.ex",
