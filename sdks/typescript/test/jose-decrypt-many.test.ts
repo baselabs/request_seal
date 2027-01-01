@@ -418,7 +418,15 @@ test('what is unfinished at the end of the call is late, and finished items stay
   refused(await JWE.decryptMany(items, policy(using(owner)), {context: cancelled}), expired);
   const passed = JWE.decryptMany(items, policy(using(owner), {timeout: 30, resolve_timeout: 10, unwrap_timeout: 10}));
   block(100);
-  refused(await passed, expired, 'the budget ended before the list was counted');
+  assert.deepEqual(value(await passed).map(show), [expired, expired, expired], 'the items were counted before the budget ended');
+  const mixed: unknown[] = [];
+  const late = await observed(async () => {
+    const pending = JWE.decryptMany([null, ...items], policy(() => assert.fail('no resolver runs'), {timeout: 30, resolve_timeout: 10, unwrap_timeout: 10}));
+    block(100);
+    mixed.push(...value(await pending).map(show));
+  });
+  assert.deepEqual(mixed, [shape, expired, expired, expired]);
+  assert.deepEqual(late, [summary(4, 0, 4, 3)]);
 });
 
 test('a custodian without the batch method gets at most 32 unwraps at a time', async t => {

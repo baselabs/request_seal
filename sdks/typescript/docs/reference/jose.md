@@ -270,7 +270,7 @@ All three totals are checked before any resolver runs. The call itself fails, wi
 | A faulty policy or option | `invalid_policy` or `invalid_options` at `input` |
 | A value that is not a list | `invalid_serialization` at `input` |
 | A total above its limit | `limit` at `input` |
-| The context or `timeout` ended before the totals were known | `deadline_exceeded` at `crypto` |
+| The context or `timeout` ended before the items were counted | `deadline_exceeded` at `crypto` |
 
 An item of another shape has the result `invalid_serialization`, and one with a faulty `expected` has
 `invalid_policy`.

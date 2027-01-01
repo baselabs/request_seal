@@ -563,9 +563,10 @@ class Batch {
     const length = listLength(input, this.#p.max_tokens), entries: Entry[] = [];
     this.#facts.count = length;
     this.#results.length = length;
+    // From here the call answers for each item, also when it is late.
+    this.#inTime();
     let total = 0;
     for (let index = 0; index < length; index++) {
-      this.#inTime();
       const members = itemMembers(input as readonly unknown[], index), complete = members.has("token") && members.has("expected");
       const given = complete ? members.get("token") : undefined;
       total += tokenBytes(given);
@@ -729,6 +730,10 @@ class Batch {
   /** Settle each item until the total budget ends. What is unfinished then is late. */
   async finish(entries: readonly Entry[]): Promise<readonly ItemResult[]> {
     await run(this.#c, () => this.#work(entries));
+    return this.results();
+  }
+  /** The result of each item at this moment. An item without one is late. */
+  results(): readonly ItemResult[] {
     this.#closed = true;
     return Object.freeze(Array.from(this.#results, settled => settled ?? err(joseError("deadline_exceeded", "crypto"))));
   }
@@ -752,8 +757,8 @@ class Batch {
  *
  * `ok(results)` holds the result that `decrypt` gives for each token, so one bad item never changes another.
  * An item of another shape is `invalid_serialization`, and a bad `expected` is `invalid_policy`. The call itself
- * fails only for a bad policy or option, a value that is not a list, a total over its limit, or a context that
- * ends before the totals are known.
+ * fails only for a bad policy or option, a value that is not a list, a total over its limit, or a context or
+ * `timeout` that ends before the items are counted. Later, each unfinished item is `deadline_exceeded`.
  *
  * The list and its byte tokens are copied when you call it. Do not change an `expected` object before the
  * promise settles.
@@ -771,7 +776,8 @@ export async function decryptMany(
       try {
         const entries = batch.intake(items);
         const measured = await bounded(c, () => batch.measure(entries), "decryption_failed");
-        return measured.ok ? ok(await batch.finish(measured.value)) : measured;
+        if (measured.ok) return ok(await batch.finish(measured.value));
+        return measured.error.reason === "deadline_exceeded" ? ok(batch.results()) : measured;
       } finally {
         batch.close();
       }
