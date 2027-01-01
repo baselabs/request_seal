@@ -447,7 +447,7 @@ nodeHTTPTest('Node delivery accepts exactly one matching Host and replaces it on
 for (const name of ['fetch', 'node-http'] as const) {
   const test = name === 'fetch' ? nodeTest : nodeHTTPTest;
   test(`${name} sends the signed IPv6 literal authority over HTTP`, async (t) => {
-    const observed: (string | undefined)[] = [];
+    const observed: (string | string[] | undefined)[] = [];
     const server = createServer((req, res) => {
       observed.push(req.headers.host, req.headers.signature);
       res.end();
@@ -509,7 +509,7 @@ nodeHTTPTest('Node default HTTP and HTTPS ports are omitted from the admitted IP
 
 nodeHTTPTest('Node HTTPS sends the signed IPv6 Host only when the trusted certificate names the address', async (t) => {
   const key = value(await Custody.local('hmac-sha256', {hmac: crypto.getRandomValues(new Uint8Array(32))}));
-  const observed: (string | undefined)[] = [];
+  const observed: (string | string[] | undefined)[] = [];
   try {
     for (const accepted of [true, false]) {
       let tls: Awaited<ReturnType<typeof peer>>;
