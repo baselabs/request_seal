@@ -12,7 +12,7 @@ import {AgentPort, failure} from "./port.ts";
  * Caller-selected local socket and trusted public components; no environment discovery.
  *
  * The agent must sign a fresh confirmation challenge before the handle is returned. Options are
- * `context` or `timeoutMs`, `issuedFor` (the key's purpose), `deny` (a {@link DenySet} that must not
+ * `context` or `timeoutMs`, `issuedFor` (the key's purpose), `deny` (a `DenySet` that must not
  * list the public key), and `expectedThumbprint` (the RFC 7638 thumbprint that it must have). Both
  * checks run before the agent is contacted.
  */
