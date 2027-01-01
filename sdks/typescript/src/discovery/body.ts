@@ -88,6 +88,8 @@ type SetFacts = Readonly<{
   redirected: boolean;
   freshness: Headers;
 }>;
+/** What selects a key, without the HTTP facts of its response. */
+type SelectionFacts = Pick<SetFacts, "candidates" | "proofs">;
 const resolutions = new WeakSet<object>(),
   sets = new WeakMap<object, SetFacts>();
 /** Internal selection facts of a branded key set. */
@@ -198,7 +200,7 @@ function compatible(entry: Resolution, algorithm: SigningAlgorithm): boolean {
 }
 /** Select a key whose directory signatures and their signers are valid too, and narrow its window to theirs. */
 function selectProven(
-  facts: SetFacts,
+  facts: SelectionFacts,
   source: DiscoverySource,
   id: string,
   at: Interval,
@@ -223,7 +225,7 @@ function selectProven(
 }
 /** The keys a set shows: those valid at the reading that fetched it. */
 export function validKeys(
-  facts: SetFacts,
+  facts: SelectionFacts,
   source: DiscoverySource,
   at: Interval,
 ): Readonly<Record<string, Resolution>> {
@@ -467,7 +469,7 @@ export async function parseBody(
     const at = interval(now);
     const owned = new Uint8Array(bytes);
     const candidates = await bodyKeys(bodyDocument(owned, source), source, at);
-    return ok(validKeys({ candidates, proofs: [], fetchedLower: at[0] }, source, at));
+    return ok(validKeys({ candidates, proofs: [] }, source, at));
   } catch (e) {
     return failure(e);
   }

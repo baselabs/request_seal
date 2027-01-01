@@ -52,7 +52,7 @@ export async function pinned(entries: unknown): Promise<Result<PinnedKeySet>> {
     const owned = snapshotList(entries, maxEntries);
     ensure(owned && owned.length > 0, "invalid_key_set");
     const ids = new Set<string>();
-    const input = owned.map((entry) => {
+    const input = owned.map((entry): Omit<PinnedResolution, "algorithm" | "thumbprint"> => {
       const data = unwrap(snapshotData(entry, entryFields), "invalid_key_set");
       const { id, key, validFrom, validBefore } = data;
       ensure(
