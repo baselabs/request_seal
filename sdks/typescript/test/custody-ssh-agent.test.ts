@@ -333,13 +333,13 @@ socketTest('direct agent callbacks bound input before released state and verify 
   const {resolveAlgorithm} = await import('../src/crypto/algorithm.ts');
   const local = value(await Custody.local('ed25519', await readFile('test/fixtures/upstream/crypto/ed25519_private.pem', 'utf8')));
   try {
-    const port = new AgentPort('/unused', value(await local.publicKey()), value(resolveAlgorithm('ed25519')));
+    const port = new AgentPort('/unused', value(await local.publicKey()), value(resolveAlgorithm('ed25519')), null), request = {maxBytes: 16_777_216, issuedFor: null, operation: 'raw'} as const;
     const sign = Crypto.sign as (a: unknown, k: unknown, d: unknown, o?: unknown) => Promise<Result<Uint8Array<ArrayBuffer>>>;
     const data = new Uint8Array(16_777_216), sig = value(await sign('ed25519', local, data, {maxBytes: 16_777_216}));
-    value(await port.verify('ed25519', sig, data, value(withDeadline())));
+    value(await port.verify('ed25519', sig, data, value(withDeadline()), request));
     await port.release();
     for (const input of [new Uint8Array(16_777_217), 'not binary', null]) {
-      for (const r of [await port.sign('unknown', input, value(withDeadline())), await port.verify('unknown', sig, input, value(withDeadline()))]) {
+      for (const r of [await port.sign('unknown', input, value(withDeadline()), request), await port.verify('unknown', sig, input, value(withDeadline()), request)]) {
         assert.equal(r.ok, false); if (!r.ok) {assert.equal(r.error.kind, 'custody'); assert.equal(r.error.reason, 'invalid_data');}
       }
     }

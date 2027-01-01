@@ -91,15 +91,19 @@ test('all legacy crypto and custody calls retain the one MiB default', async () 
 
 test('direct local callbacks enforce the ceiling before released key access', async () => {
   const key = await crypto.subtle.importKey('raw', new Uint8Array(32).fill(7), {name: 'HMAC', hash: 'SHA-256'}, false, ['sign', 'verify']);
-  const port = new LocalPort(key, key, undefined, value(KeyIdentity.symmetric('direct-local')), value(resolveAlgorithm('hmac-sha256')));
-  const data = new Uint8Array(16_777_216), s = value(await port.sign('hmac-sha256', data, context()));
-  value(await port.verify('hmac-sha256', s, data, context()));
+  const port = new LocalPort({
+    key, verification: key, publicKey: undefined, identity: value(KeyIdentity.symmetric('direct-local')), spec: value(resolveAlgorithm('hmac-sha256')),
+    capabilities: ['sign', 'verify'], issuedFor: null, admission: undefined,
+  });
+  const request = {maxBytes: 16_777_216, issuedFor: null, operation: 'raw'} as const;
+  const data = new Uint8Array(16_777_216), s = value(await port.sign('hmac-sha256', data, context(), request));
+  value(await port.verify('hmac-sha256', s, data, context(), request));
   await port.release();
-  reason(await port.sign('hmac-sha256', new Uint8Array(1), context()), 'key_not_found');
+  reason(await port.sign('hmac-sha256', new Uint8Array(1), context(), request), 'key_not_found');
   const shadowed = new Uint8Array(16_777_217); Object.defineProperty(shadowed, 'length', {value: 0}); Object.defineProperty(shadowed, 'byteLength', {value: 0});
   for (const input of [new Uint8Array(16_777_217), shadowed, 'not binary', null]) {
-    reason(await port.sign('unknown', input, context()), 'invalid_data', 'custody');
-    reason(await port.verify('unknown', s, input, context()), 'invalid_data', 'custody');
+    reason(await port.sign('unknown', input, context(), request), 'invalid_data', 'custody');
+    reason(await port.verify('unknown', s, input, context(), request), 'invalid_data', 'custody');
   }
 });
 

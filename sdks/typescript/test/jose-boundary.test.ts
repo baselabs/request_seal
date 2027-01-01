@@ -87,18 +87,12 @@ test("JWS policies, resolver contracts and byte mutations return the exact bound
         key_resolver: () =>
           ok({
             algorithm: "RS256",
-            verify: async (
-              a: unknown,
-              base: Uint8Array,
-              sig: Uint8Array,
-              c: Context,
-            ) => {
-              await owner.verify(a, sig, base, c);
+            verify: async () => {
               throw Error("private-canary");
             },
           }),
       }),
-      "invalid_signature",
+      "key_resolver_failed",
     );
     const parts = v.compact.split(".");
     parts[0] = encodeBase64Url(bytes('{ "alg":"RS256" }'));

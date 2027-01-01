@@ -418,7 +418,7 @@ test('a required purpose is met only by the purpose of a public key', async () =
       refused(await s.run(request, answer, {}, extra), 'key_issued_for_mismatch', 'key');
     refused(await s.run(request, {algorithm: {jws: 'EdDSA'}, issuedFor: 'orders'}, {}, required), 'algorithm_mismatch', 'key');
     refused(await s.run(request, {key: s.other, credentialId: 'c'}, {}, optional), 'algorithm_mismatch', 'key');
-    refused(await s.run(request, {key: s.other}, {}, optional), 'verifier_failed', 'crypto');
+    refused(await s.run(request, {key: s.other}, {}, optional), 'algorithm_mismatch', 'key');
     for (const requireIssuedFor of ['nil', 'true', 'false', 7, undefined, 'x'.repeat(256), '\ud800'])
       refused(api.Policy.create(s.attributes({}, {}, {requireIssuedFor})), 'invalid_policy', 'input');
   } finally {await s.release();}
