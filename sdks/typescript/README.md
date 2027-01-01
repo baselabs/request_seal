@@ -82,7 +82,7 @@ assert.ok(!rejected.ok && rejected.error.kind === "core" && rejected.error.reaso
 
 - Tutorials: [sign and verify your first request](docs/guides/getting-started.md), [verify an agent request in Express or Hono](docs/guides/web-bot-auth-http.md).
 - Topics: [signing policies](docs/guides/policy-recipes.md), [replay protection](docs/guides/replay-protection.md), [stored responses](docs/guides/stored-responses.md), [signature quorums](docs/guides/quorum.md), [key custody](docs/guides/key-custody.md), [one-time approval](docs/guides/one-time-approval.md), and the [threat model](docs/design/threat-model.md).
-- How-to: [sign with Fetch](docs/guides/fetch.md), [capture with Node HTTP](docs/guides/node-http.md), [send again after a lost answer](docs/guides/send-journal.md), [rotate keys](docs/guides/key-rotation.md), [test an integration](docs/guides/testing.md), and [verify a release](docs/guides/verifying-releases.md).
+- How-to: [sign with Fetch](docs/guides/fetch.md), [capture with Node HTTP](docs/guides/node-http.md), [send again after a lost answer](docs/guides/send-journal.md), [rotate keys or deny a leaked one](docs/guides/key-rotation.md), [keep and check verification records](docs/guides/verification-records.md), [test an integration](docs/guides/testing.md), and [verify a release](docs/guides/verifying-releases.md).
 - Reference: [generated TypeDoc](https://baselabs.github.io/request_seal/), [error reasons](docs/reference/errors.md), and [wire contracts](docs/reference/wire.md).
 
 See [compatibility](docs/reference/compatibility.md) for supported runtimes, integrations, and release lines.

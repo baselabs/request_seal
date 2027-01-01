@@ -57,7 +57,7 @@ Practical notes:
 
 ## Rotate published keys
 
-When a sender publishes its keys as a JWKS or a key directory, publish both keys before switching the sender. Wait for receivers to refresh, allowing for their configured maximum cache lifetime. After switching, retain the old public key for the maximum signature acceptance window plus clock skew, then remove it. For a compromised key, revoke it immediately instead of following the overlap procedure. Each snapshot you build reflects what the publisher listed when you fetched it, so a refreshed snapshot that no longer lists a key stops resolving it. Keys in a published set are selected by RFC 7638 thumbprint.
+When a sender publishes its keys as a JWKS or a key directory, publish both keys before switching the sender. Wait for receivers to refresh, allowing for their configured maximum cache lifetime. After switching, retain the old public key for the maximum signature acceptance window plus clock skew, then remove it. For a compromised key, [deny it at once](#deny-a-leaked-key) instead of following the overlap procedure. Each snapshot you build reflects what the publisher listed when you fetched it, so a refreshed snapshot that no longer lists a key stops resolving it. Keys in a published set are selected by RFC 7638 thumbprint.
 
 ```ts
 import assert from "node:assert/strict";
@@ -89,6 +89,47 @@ assert.ok((await after.lookup(nextThumbprint, ["ed25519"], now + 1)).ok);
 ```
 
 A snapshot is served only until its effective lifetime ends. Removing a key from the publisher does not revoke snapshots receivers already hold: they may continue accepting that key until the earlier of snapshot expiry, key expiry, or an explicit local removal. Freshness is capped by source policy; when the response supplies no freshness, the source's fallback TTL applies. To stop trusting a key at once, even while the publisher still lists it, use the cache's `remove(source, thumbprint)` or the source's `revoked` option; both are described in [revoking and removing keys](key-discovery.md#revoking-and-removing-keys). A caller-owned cache also refuses an older snapshot than one it already holds, so a stale copy cannot bring a retired key back.
+
+## Deny a leaked key
+
+When a private key leaks, do not wait for an overlap period. Put its RFC 7638 thumbprint in a `DenySet` and pass the set as `deny` wherever you load, use, or accept keys. The refusal comes before the key is used and before a replay claim or an approval is spent, and it holds even if a key table or a published key set still lists the key.
+
+```ts
+import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { Custody, DenySet, Message, Policy, PublicKey, ok, sign, verify, type Result } from "@request-seal/core";
+
+const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
+const reasonOf = (r: Result<unknown>) => (r.ok ? "ok" : r.error.reason);
+
+const leaked = generateKeyPairSync("ed25519");
+const pem = leaked.privateKey.export({ type: "pkcs8", format: "pem" }) as string;
+const key = must(await PublicKey.import(leaked.publicKey.export({ format: "jwk" })));
+const signer = must(await Custody.local("ed25519", pem));
+
+// Load the thumbprints from your configuration.
+const deny = must(DenySet.create([must(await key.thumbprint())]));
+
+// Your own services stop loading the key and stop signing with it.
+const spec = { label: "sig", components: '("@method" "@authority")', algorithm: "ed25519", expiresIn: 60 } as const;
+const request = must(await Message.request("GET", "https://builds.example/artifacts", [], ""));
+assert.equal(reasonOf(await Custody.local("ed25519", pem, { deny })), "key_denied");
+assert.equal(reasonOf(await sign(request, { ...spec, deny }, signer)), "key_denied");
+
+// A receiver refuses it even though its resolver still returns the key.
+const signed = must(await sign(request, spec, signer)); // Someone else with a copy of the key.
+const policy = must(Policy.create({
+  algorithms: ["ed25519"], components: spec.components, keyResolver: () => ok({ algorithm: "ed25519", key }),
+  freshness: { clock: () => Math.floor(Date.now() / 1000), maxAge: 60, skew: 5, requireExpires: true },
+  content: "not_required", replay: "not_required", deny,
+}));
+assert.equal(reasonOf(await verify(signed, policy, { label: "sig" })), "key_denied");
+must(await signer.release());
+```
+
+A set cannot change after you create it. To add a key, create a new set and build new policies with it. A set also refuses every key without a public half, so give HMAC keys a policy without one. In Web Bot Auth, a denied key that signed an agent's directory also refuses the keys in that directory. The [deny set reference](../reference/sign-and-verify.md#deny-sets) lists every place that accepts a set and the error it returns.
+
+A deny set protects only the services that use it. Tell the other receivers of that key, and remove it from the key sets you publish.
 
 ## Where to go next
 

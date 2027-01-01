@@ -14,7 +14,8 @@ is forbidden. Optional choices are `components` (default `"()"`),
 `maxLifetime` (1 to 604,800 seconds, default 86,400), `testKeys` (`"reject"` by
 default or explicit `"allow"` for published test material), `untagged`
 (`"ignore"` by default or `"reject"`), `maxSignatures` (1 to 64, default 16),
-`fieldSchemas`, and `unresolved` (`"reject"` or `{heldKeys: resolver}`). A held-key
+`fieldSchemas`, `deny` (a [deny set](sign-and-verify.md#deny-sets)), and `unresolved` (`"reject"` or
+`{heldKeys: resolver}`). A held-key
 resolver receives `({label, keyid, tag}, context)` and returns a Result containing
 `{algorithm, key}` or null; the algorithm must equal one of the policy's algorithms,
 or the signature is `agent_unresolved` with detail `unknown_key`.
@@ -55,9 +56,16 @@ covering `@authority;req` and `content-digest`. The response proof and request
 profile use separate rules. An explicit `requireSignedDirectory: false` permits
 caller-owned unsigned snapshots. See [discovery](discovery.md).
 
+When a signed directory supplied the key, the policy also judges every key that signed that
+directory. A published test key among them returns `test_key_rejected` at `policy` unless `testKeys` is
+`"allow"`, and a listed one returns `key_denied` at `key`. A proof that does not name 1 to 64 signers
+returns `key_fingerprint_unknown` at `key`. Held keys do not replace a key refused here, and `deny`
+applies to held keys too.
+
 `WebBotAuth.verify(message, policy, options)` validates every selected label
-independently. Options are `representation`, `digestState`, `context`, and
-`timeoutMs` (1 to 300,000, default 5,000). Trust, discovery, verification, content,
+independently. Options are `representation`, `digestState`, `context`, `capture`, and
+`timeoutMs` (1 to 300,000, default 5,000). With `capture: true`, pass one entry of `signatures` to
+[`VerificationRecord.fromVerification`](verification-records.md). Trust, discovery, verification, content,
 and replay share the caller's absolute Context deadline. Agent resolution
 failures carry bounded details; URLs, key IDs, nonces, and callback diagnostics
 never enter errors. Held-key fallback returns only a thumbprint principal and
@@ -143,7 +151,8 @@ request, `label`, `agent: {location, type}`, branded public `key`, `algorithm`,
 explicit `created`, `expires`, and `nonce` (1 to 1,024 characters, or null). A signer
 function of any arity receives `(algorithm, base, context)` and returns
 a Result containing real signature bytes, synchronously or asynchronously.
-A branded KeyHandle is also accepted; `issuedFor` in the spec names its purpose. Function length is not a contract;
+A branded KeyHandle is also accepted; `issuedFor` in the spec names its purpose.
+`deny` in the spec refuses the declared `key` and then the handle's own key. Function length is not a contract;
 callback behavior is validated through its Result. Signing adds authority and the matching
 agent member to optional `components`, derives the key ID from the public key,
 and stamps protocol parameters in created, keyid, alg (HTTP only), expires,

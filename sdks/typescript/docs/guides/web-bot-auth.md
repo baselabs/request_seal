@@ -139,10 +139,11 @@ assert.ok(!refused.ok && refused.error.kind === "core" && refused.error.reason =
 | `untagged` | `"ignore"` (default) records labels that are not Web Bot Auth in `ignored`; `"reject"` refuses them. |
 | `unresolved` | `"reject"` (default), or `{ heldKeys }` to pin keys: a resolver called with `{ label, keyid, tag }` and the Context that returns `{ algorithm, key }` with an `algorithm` from `algorithms`, or `null`. The answer can add `issuedFor` and `credentialId`. |
 | `requireIssuedFor` | The purpose a held key must state. Default null. A signature that names an agent uses discovery, which states none, so a purpose refuses it. |
+| `deny` | A [set of keys to refuse](key-rotation.md#deny-a-leaked-key), or null. It applies to the agent's key, to held keys, and to every key that signed the agent's directory. |
 | `maxSignatures` | 1 to 64 signatures per message, default 16. |
 | `fieldSchemas` | Structured Fields schemas for covered fields, by lowercase name. |
 
-`WebBotAuth.verify` accepts `{ timeoutMs, context, representation, digestState }` as its third argument; the last two work as they do for generic `verify`. Time-limited work runs under one deadline: `timeoutMs` (1 to 300,000 milliseconds, default 5,000) covers trust, discovery, verification, content, and replay. A deadline during trust or discovery is `agent_unresolved` with detail `timeout`; a deadline inside signature checking is a retryable `custody/deadline_exceeded`.
+`WebBotAuth.verify` accepts `{ timeoutMs, context, representation, digestState, capture }` as its third argument; the last three work as they do for generic `verify`. Time-limited work runs under one deadline: `timeoutMs` (1 to 300,000 milliseconds, default 5,000) covers trust, discovery, verification, content, and replay. A deadline during trust or discovery is `agent_unresolved` with detail `timeout`; a deadline inside signature checking is a retryable `custody/deadline_exceeded`.
 
 ### Required replay
 
@@ -214,7 +215,8 @@ Include a fresh `nonce` whenever the site may require replay protection; a `null
 | `ambiguous_replay_scope`, `replay_identity_mismatch` | The selected signatures name different signers or different uses. |
 | `lifetime_exceeded` | `expires` minus `created` is longer than `maxLifetime`. |
 | `nested_coverage_incomplete` | An outer signature does not cover the inner signature and its components. |
-| `test_key_rejected` | The key is a published example key. |
+| `test_key_rejected` | The key, or a key that signed the agent's directory, is a published example key. |
+| `key_denied` | The policy's `deny` set lists the key, or a key that signed the agent's directory. |
 | `no_web_bot_auth_signature` | No signature carries the `web-bot-auth` tag. |
 
 See the [status mapping](signing-and-verifying.md#reason-to-http-status-recommendation) for HTTP responses.

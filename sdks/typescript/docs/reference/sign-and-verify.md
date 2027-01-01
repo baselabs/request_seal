@@ -74,6 +74,36 @@ or returns an error, a function as `key`, a malformed binding, and an unknown re
 including `verify`, return `key_resolver_failed` at `key`. Resolver errors never pass through as
 reasons.
 
+### Deny sets
+
+`DenySet.create(thumbprints)` copies an array of 0 to 65,536 RFC 7638 SHA-256 thumbprints, each 43
+characters of canonical unpadded Base64url, and returns a branded set. A repeated thumbprint is one
+key; any other input is `invalid_options` at `input`. JSON and inspection do not show the entries.
+`DenySet.check(set, key)` checks one PublicKey, and `DenySet.publishedTestKeys()` lists the published
+example keys that Web Bot Auth refuses by default.
+
+Pass the set as `deny`. Null, the default, turns the check off. A value that is not a set is refused
+as an invalid option or policy. Where a `deny` is accepted:
+
+| Entry point | Where `deny` goes | Error family and layer |
+| --- | --- | --- |
+| `sign`, `WebBotAuth.sign`, and the signing adapters | the spec | `core` at `input` |
+| `verify`, `WebBotAuth.verify`, a quorum slot, and the verifying adapters | the policy | `core` at `key` |
+| `JWS.sign`, `JWS.signProtected`, `JWE.encrypt` | the options | `jose` at `input` |
+| `JWS.verify` | the policy | `jose` at `key` |
+| `Crypto.verify` | the options | `crypto` |
+| `handle.verify`, `Custody.local`, `createSshAgent` | the options | `custody` |
+
+A listed key returns `key_denied`. Any set, also an empty one, needs a known public key: an HMAC key,
+a function signer, and a handle that cannot state its public key return `key_fingerprint_unknown`. A
+handle with only a `signingAssignment` returns `unsupported_operation`, which HTTP signing wraps in
+`signing_failed` and HTTP verification reports as `verifier_failed`.
+
+The refusal comes before the custodian signs or verifies, before the cryptography, and before a
+replay claim or an approval is spent. A wrong signature under a denied key therefore reports the
+denial. `handle.sign`, `Custody.generate`, and `AcceptSignature.fulfill` take no set. In a quorum, a
+denied signature does not qualify for that slot, and another slot can still accept it.
+
 ### Trusted key facts
 
 A resolver answer can state what your key records say about the signer. Policy decisions use these
@@ -131,10 +161,10 @@ Content is `"not_required"` or `{kind, algorithms, section}`, where kind is
 `"content"` or `"representation"`, algorithms select SHA-256/SHA-512, and section
 is `"headers"` or `"trailers"`. Optional `extraComponents` is `"allow"` (the default)
 or `"reject"`, which requires exact coverage; `maxSignatures` defaults to 16 and may be 1 through 64.
-`requireIssuedFor` is a purpose name or null, the default.
+`requireIssuedFor` is a purpose name or null, the default. `deny` is a [deny set](#deny-sets) or null.
 `fieldSchemas` supplies explicit Structured Fields schemas by lowercase field name.
 
-`verify(message, policy, {label, context?, representation?, digestState?})`
+`verify(message, policy, {label, context?, representation?, digestState?, capture?})`
 returns a frozen branded Verification only after required layers succeed.
 Without `context`, verification runs under a 5,000 ms deadline. `profile` or
 `principal` keys return `invalid_profile` at `input`. Representation and digest state
@@ -145,6 +175,13 @@ coverage of the selected digest field. Every SHA-256 or SHA-512 member the field
 carries must be one of the policy's algorithms (otherwise `digest_unsupported`), at
 least one must be present, and each is recomputed.
 Unknown algorithms are recorded but cannot establish integrity.
+
+`capture: true` keeps the verified public key, the exact signed bytes, and the signature for a
+[verification record](verification-records.md). A symmetric algorithm, and a handle whose
+`publicKey` read fails, return `invalid_options` at `input`. A handle whose custodian states no public
+key returns `verifier_failed` at `crypto`. The result and its JSON do not change. `verifyQuorum` and
+the adapters do not accept `capture`.
+
 `serializeVerification()` emits the ordered language-neutral facts documented in
 [corpus format](corpus-format.md#canonical-verification). The freshness facts omit `checked`.
 Every Verification prints and serializes to JSON as `label`, `profile`, `replay`, and `authorization` only.

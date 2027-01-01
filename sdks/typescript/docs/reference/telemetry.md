@@ -73,7 +73,7 @@ A handle emits one `custodySign` event for each call, including a call that an a
 `replayPair` also carries `operation` (`claim` or `sweep`) and `position`
 (`destination` or `retiring`). Its duration covers the individual store call.
 
-No signature label, key ID, purpose, decision identifier, header name or value, URL, principal, nonce, body or base bytes, exception message, or any other attacker-controlled or high-cardinality value ever appears in an event. A rejected verification reports its bounded `reason` and `layer` exactly as returned to the caller, so resource exhaustion (`core/input.limit`) and internal faults (`core/internal.internal`) are countable without reading anything else.
+No signature label, key ID, purpose, decision identifier, header name or value, URL, principal, nonce, body or base bytes, captured evidence, deny-set entry, exception message, or any other attacker-controlled or high-cardinality value ever appears in an event. A rejected verification reports its bounded `reason` and `layer` exactly as returned to the caller, so resource exhaustion (`core/input.limit`) and internal faults (`core/internal.internal`) are countable without reading anything else.
 
 ## Attachment
 

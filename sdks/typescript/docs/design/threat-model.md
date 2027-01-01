@@ -49,6 +49,8 @@ The caller controls accepted profiles, trusted origins and proxies, trust anchor
 | Journaled request changed before it is signed again | The digest of the stored request is computed again on each load. The signer's result must keep the request and match the signer pin. | `test/journal.test.ts` and `test/stored-state-postgres.test.ts`. |
 | Discovery SSRF | Caller-configured sources only; HTTPS; manual, bounded, re-checked redirects; DNS and IP revalidation; denial of private, loopback, link-local, and other special-purpose ranges; response, decompression, key-count, and time bounds. | `test/discovery-node.test.ts` and `test/discovery-fixes.test.ts` against real TLS peers, IPv4 and IPv6 literals, redirects, oversized bodies, and cancellation. |
 | Stale or removed key acceptance | Source-bound cache expiry and fetch-time metadata; explicit removal that survives refresh; no stale resurrection. | `test/discovery-cache.test.ts` and `test/web-bot-auth-discovery.test.ts`, which rotate and remove keys on a real signed TLS directory. |
+| A leaked key used again | A deny set refuses the key by its RFC 7638 thumbprint before custody, cryptography, or a claim is used. The thumbprint comes from the public key that does the work, and a key without one is refused. In Web Bot Auth, the keys that signed the directory are checked too. | `test/deny-set.test.ts` and `test/custody-gate-postgres.test.ts`. |
+| A changed verification record | Decoding accepts one exact encoding and checks the digest, key, covered components, and signature again. | `test/verification-record.test.ts` and `test/replay-v2-reciprocal.test.ts`. |
 | A key used for another purpose or protocol | The custodian compares the requested purpose, protocol, and algorithm with its own record in the call that uses the key, and an assigned key accepts only its protocol's input. | `test/custody-purpose.test.ts`, `test/custody-corpus.test.ts`, and `test/custody-ssh-agent-purpose.test.ts` with a real OpenSSH agent. |
 | An approval used twice or for another request | The approval names a digest of the covered components and values. One atomic claim spends it before the key is used, and it stays spent after a later failure. | `test/custody-gate.test.ts`, `test/custody-gate-postgres.test.ts`, and `test/replay-v2-reciprocal.test.ts`. |
 | Key exfiltration | Opaque handles; signing and unwrapping inside custody; public-only serialization; redaction; no secret fields in inspection. | `test/custody.test.ts`, `test/crypto-fixes.test.ts`, and the allocation tracker in `test/support/zeroing.ts`. |
@@ -91,6 +93,15 @@ retry after the lease ends then gets a new reservation. The application enforces
 where the effect commits. Both tables hold request or response bodies as plain bytes, and the
 application protects them. A writer with access to the journal table can change attempts and retention
 without detection, because the entry's digest covers only the request, operation key and signer pin.
+
+A verification record is not an authorization, and it does not prove that its key is trusted now.
+The digest inside it detects damage, not replacement: anyone who can replace both a record and its
+digest can make another consistent record with their own key. The application keeps the digest or
+the expected key where such a writer cannot reach it. A record holds the signed field values as plain
+data, so the application also limits who can read it.
+
+A deny set acts only where the application passes it. It does not stop a copy of the private key from
+signing, and a receiver without the set still accepts that key.
 
 ## TypeScript boundaries
 

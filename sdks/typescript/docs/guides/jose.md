@@ -10,7 +10,7 @@ Verification and decryption take a policy object with exact keys. Unknown keys a
 
 | Operation | Policy keys |
 | --- | --- |
-| `JWS.verify` | `algorithms`, `timeout` (1 to 300,000 ms), `key_resolver`, and optionally `requireIssuedFor` |
+| `JWS.verify` | `algorithms`, `timeout` (1 to 300,000 ms), `key_resolver`, and optionally `requireIssuedFor` and `deny` |
 | `JWE.decrypt` | `algorithms`, `encryption`, `max_plaintext` (1 to 1,048,576), `timeout`, `key_resolver` |
 | `Nested.decrypt` | `{ jwe, jws }` with the two policies above, and a `content_types` option |
 
@@ -82,6 +82,8 @@ Equal errors do not make equal timings. The [threat model](../design/threat-mode
 ## Keep keys in custody
 
 A `PublicKey` recipient encrypts. To decrypt, the resolver returns a key handle for the RSA private key, or an `unwrap` function that returns an operation-only AES capability. For `dir` and the AES key-wrapping algorithms, `KeyManagement.local` holds the key as a caller-owned capability. It is not a key handle, so you pass it through functions: its `wrap` method as the encryption recipient, and its `unwrap` method from the resolver. The library borrows capabilities you provide and never releases them, so release them yourself after use. See [key custody](key-custody.md) for handles.
+
+To refuse a key you no longer trust, pass [`deny`](key-rotation.md#deny-a-leaked-key) in the JWS policy or in the options of `JWS.sign` and `JWE.encrypt`.
 
 ```ts
 import assert from "node:assert/strict";

@@ -185,7 +185,7 @@ On Deno and Bun the HTTPS transport is not supported: the real HTTPS probe retur
 
 ## Revoking and removing keys
 
-`remove(source, thumbprint)` on a cache records a denial (at most 256 per source) that survives refresh and invalidation, so a key you pulled stays out even when the publisher still lists it. Removing a key that signed a directory also withdraws every key its signature proved. `invalidate(source)` discards freshness and keeps removals. A source's `revoked` option (at most 256 thumbprints) does the same at configuration time. The cache's `resolve` refuses a revoked or removed key with `revoked_key`; a key set's `lookup` reports it as `unknown_key`. For a planned change of keys, see [rotating keys](key-rotation.md).
+`remove(source, thumbprint)` on a cache records a denial (at most 256 per source) that survives refresh and invalidation, so a key you pulled stays out even when the publisher still lists it. Removing a key that signed a directory also withdraws every key its signature proved. `invalidate(source)` discards freshness and keeps removals. A source's `revoked` option (at most 256 thumbprints) does the same at configuration time. The cache's `resolve` refuses a revoked or removed key with `revoked_key`; a key set's `lookup` reports it as `unknown_key`. To refuse one key for every source and policy, use a [deny set](key-rotation.md#deny-a-leaked-key). For a planned change of keys, see [rotating keys](key-rotation.md).
 
 ## Where to go next
 

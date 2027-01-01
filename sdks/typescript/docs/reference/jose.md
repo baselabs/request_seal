@@ -10,8 +10,11 @@ bound to that algorithm or signing returns `algorithm_mismatch`. Function signer
 the operation deadline and failures become `signer_failed`. Payloads must be nonempty; an empty payload returns
 `detached_payload`. `options.issuedFor` names the purpose of the KeyHandle, null by default.
 A different purpose, or any purpose with a function signer, returns `issued_for_mismatch` at `key`.
+`options.deny` is a [deny set](sign-and-verify.md#deny-sets) or null, the default. A refused key, and a
+function signer under a set, report at `input` before the signer is called.
+
 `JWS.verify(compact, policy, options)` requires `algorithms`, `timeout`
-(milliseconds, 1 to 300,000), and `key_resolver`, and accepts `requireIssuedFor`. Supported names are RS256, PS256,
+(milliseconds, 1 to 300,000), and `key_resolver`, and accepts `requireIssuedFor` and `deny`. Supported names are RS256, PS256,
 PS384, PS512, HS256, ES256, ES384, and EdDSA.
 
 The resolver receives `{algorithm, header}` and a Context. `header` is an ordered
@@ -28,6 +31,8 @@ that the handle must have. It is optional and null by default. A handle with ano
 purpose, and a PublicKey under a required purpose, return `issued_for_mismatch` at
 `key` before the signature is checked.
 
+`deny` in the policy refuses a listed key with `key_denied` at `key`, before the signature is checked.
+
 `JWE.encrypt(pairs, plaintext, recipient, options)` supports RSA-OAEP,
 RSA-OAEP-256, A128GCMKW, A256GCMKW, and dir with A128GCM or A256GCM.
 A recipient is a compatible PublicKey, an RSA-OAEP handle whose public key is
@@ -37,6 +42,11 @@ GCMKW `iv` and `tag`; they follow the caller's members in name order. For dir,
 the wrapper provisions the generated key through its own custody and returns
 an empty encrypted key. The wrapper's temporary key bytes are overwritten after
 settlement; copy them explicitly when provisioning recipient custody.
+
+With `deny` in the encryption options, the recipient must be a PublicKey. A listed recipient returns
+`key_denied`, and a handle or wrapper returns `key_fingerprint_unknown`, both at `input` before a
+content key is wrapped. Decryption and `Nested.decrypt` options take no set; the `jws` policy of
+`Nested.decrypt` can have one.
 
 `KeyManagement.local(algorithm, material)` creates a separately branded,
 caller-owned custodian capability. AES material is 16 or 32 bytes; RSA material

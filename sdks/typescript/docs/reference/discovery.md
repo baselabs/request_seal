@@ -91,6 +91,10 @@ key ID, and the directory tag. A proof establishes possession; caller trust and
 authorization remain explicit. `requireSignedDirectory: false` permits an
 unsigned directory with `proof: "unsigned"`.
 
+A Resolution from a signed directory lists in `proofSigners` the sorted, distinct thumbprints of the
+keys that signed the directory. Every key of that directory has the complete list, also after a 304
+or from the cache. Without a proof the list is empty.
+
 Key sets and resolutions are frozen and separately branded. They retain source
 type, location, normalized origin, fetch/expiry times, proof status and a SHA-256
 revision over decoded key-resource bytes. `lookup()` rejects stale keys and

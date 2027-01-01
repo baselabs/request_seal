@@ -56,12 +56,16 @@ Returned by `sign`, `verify`, `verifyQuorum`, Web Bot Auth, Accept-Signature, an
 | `core/input.invalid_quorum` | A quorum is missing a choice, has an unknown member or a bad value, or can never be met within its limits. `verifyQuorum` also returns it for a value that `Quorum.create` did not brand. | Fix the quorum. |
 | `core/input.invalid_request` | Signing covers `content-length`, and the message's `Content-Length` disagrees with its body. | Fix the message. |
 | `core/input.issued_for_mismatch` | The spec's `issuedFor` differs from the handle's purpose, or a signer function was given a purpose. | Name the purpose of the key you sign with. |
+| `core/input.key_denied` | The spec's `deny` set lists the key you are signing with. | Sign with another key. |
+| `core/input.key_fingerprint_unknown` | The spec has a `deny` set, and the signer is a function, holds an HMAC key, or cannot state its public key. | Sign with a handle that states its public key, or omit `deny`. |
 | `core/input.limit` | An input exceeds a size, count, or depth bound, or a quorum exceeds its checks or search steps. | Reject, or send less. |
 | `core/input.signer_algorithm_mismatch` | An exact-input spec's KeyHandle is bound to another algorithm. | Use a handle for the spec's algorithm. |
 | `core/internal.internal` | An unexpected fault inside the library; `detail` names the bounded exception class. Not marked retryable. | Report it; the same input is not retried blindly. |
 | `core/input.unsupported_component` | Signing would cover a component it refuses (`host`, `;tr`, or `;req` on a request), or a generated base cannot be built. | Cover `@authority` instead of `host`, or fix the components. |
 | `core/key.agent_unresolved` | Web Bot Auth trust could not connect the signature to a key; `detail` says why. | See [Web Bot Auth errors](../guides/web-bot-auth.md#errors-you-will-see). |
 | `core/key.algorithm_mismatch` | The resolver answer states trusted facts, and its algorithm differs from the handle's algorithm or names a purpose for a JOSE selection. | Return the algorithm of the key you resolved. |
+| `core/key.key_denied` | The policy's `deny` set lists the key, or a key that signed the agent's directory. | Reject the request. |
+| `core/key.key_fingerprint_unknown` | The policy has a `deny` set, and the key is an HMAC key or its handle cannot state a public key. In Web Bot Auth, also a directory proof that does not name 1 to 64 signers. | Reject the request. Resolve public keys when the policy has a set. |
 | `core/key.key_identity_changed` | Under the policy's `keyIdentitySalt`, the resolver's `identity` is a tag for that salt, and the custodian computes another tag or none. | Correct the recorded identity, or the handle that the resolver returns. |
 | `core/key.key_issued_for_mismatch` | The key's purpose differs from the policy's `requireIssuedFor`, or the answer's `issuedFor` differs from the handle's own purpose. | Reject the request, or correct the purpose in your key records. |
 | `core/key.key_resolver_failed` | Your key resolver threw, returned an error, or returned a malformed entry, such as a function as the key; or its `identity` or `replayScope` contradicts the key or the `credentialId`. | Fix the resolver; return `ok(null)` for unknown keys. |
@@ -200,6 +204,8 @@ Returned by `Crypto.sign`, `Crypto.verify`, and `publicKey.verify`.
 | `crypto/invalid_key` | The key cannot be used for the operation. | Use a valid key for the algorithm. |
 | `crypto/invalid_options` | The trailing options are malformed. | Fix the options. |
 | `crypto/invalid_signature` | The signature does not verify. | Reject. |
+| `crypto/key_denied` | The `deny` set passed to `Crypto.verify` lists the key. | Reject. |
+| `crypto/key_fingerprint_unknown` | `Crypto.verify` has a `deny` set, and the key has no public half. | Use a public key, or omit `deny`. |
 | `crypto/key_mismatch` | The key does not fit the algorithm. | Use a key of the right type. |
 | `crypto/unsupported_algorithm` | The algorithm is not supported. | Use a supported algorithm. |
 | `crypto/unsupported_format` | The key format is not supported. | Import a supported format. |
@@ -233,7 +239,8 @@ Returned by `Custody.local`, `Custody.generate`, KeyHandle methods, `createKeyHa
 | `custody/invalid_signature` | A custody verification failed. | Reject. |
 | `custody/invalid_signing_output` | A handle returned empty, non-byte, or oversized signature output. | Fix the custodian. |
 | `custody/issued_for_mismatch` | The request names another purpose than the key has. | Use the key for its own purpose, and name that purpose. |
-| `custody/key_fingerprint_unknown` | `expectedThumbprint` was given for a symmetric key, which has none. | Remove the option. |
+| `custody/key_denied` | The `deny` set lists the key that you load or verify with. | Use another key. |
+| `custody/key_fingerprint_unknown` | `expectedThumbprint` or `deny` was given for a symmetric key, which has no thumbprint, or the custodian cannot state its public key. | Remove the option, or use a key with a public half. |
 | `custody/key_mismatch` | The key does not fit the algorithm, is not the expected public key, or its custodian states another algorithm or purpose than the handle. | Use the right key, and create the handle again. |
 | `custody/key_not_found` | The handle was released, or the agent no longer holds the key. | Create a new handle. |
 | `custody/limit` | Input exceeds a bound. | Send less. |
@@ -303,12 +310,16 @@ Returned by `JWS`, `JWE`, `Nested`, and `KeyManagement`.
 | `jose/input.invalid_policy` | The policy is missing a key or has a bad value. | Fix the policy. |
 | `jose/input.invalid_serialization` | The compact token has the wrong shape. | Reject. |
 | `jose/input.invalid_tag` | The authentication tag is malformed. | Reject. |
+| `jose/input.key_denied` | The `deny` set lists the signing key or the JWE recipient. | Use another key. |
+| `jose/input.key_fingerprint_unknown` | The options have a `deny` set, and the signer or recipient has no known public key. A JWE recipient must then be a PublicKey. | Pass a key whose public half is known, or omit `deny`. |
 | `jose/input.limit` | Input exceeds a size, depth, or member bound. | Reject. |
 | `jose/input.unsupported_critical_header` | The header carries `crit`. | Reject. |
 | `jose/input.unsupported_header` | The header carries `jku`, `x5u`, `jwk`, or `b64`; or, during JWE encryption, a recipient wrapper returned header members other than at most `iv` and `tag` (and those only for GCM key wrapping). | Reject the token, or fix the recipient wrapper. |
 | `jose/input.unsupported_serialization` | The token uses JSON serialization. | Use compact serialization. |
 | `jose/key.algorithm_mismatch` | The resolved or signing key is bound to another algorithm. | Return a key for the token's algorithm. |
 | `jose/key.issued_for_mismatch` | The key's purpose differs from `issuedFor` when signing, or from the policy's `requireIssuedFor` when verifying. | Use a key with that purpose. |
+| `jose/key.key_denied` | The JWS policy's `deny` set lists the resolved key. | Reject. |
+| `jose/key.key_fingerprint_unknown` | The JWS policy has a `deny` set, and the resolved key is symmetric or its handle cannot state a public key. | Reject. Resolve public keys when the policy has a set. |
 | `jose/key.key_resolver_failed` | Your resolver threw or returned a malformed entry. | Fix the resolver. |
 | `jose/key.unknown_key` | Your resolver returned an error. | Reject. |
 | `jose/nesting.content_type_mismatch` | The outer `cty` is not one of your `content_types`. | Reject. |
@@ -386,6 +397,15 @@ Returned by [`Journal`](send-journal.md) operations and its stores. Outcomes suc
 | `journal/store_indeterminate` | The store operation result was lost; it may have committed. | Load the entry and reconcile its attempts. |
 | `journal/store_timeout` | The store operation ran out of time; it may have committed. | Load the entry and reconcile its attempts. |
 | `journal/store_unavailable` | The store could not be reached, and nothing was written. | Check the database. |
+
+## verification_record
+
+Returned by `VerificationRecord`. Neither reason says which check failed. See [verification records](verification-records.md).
+
+| Reason | Meaning | What to do |
+| --- | --- | --- |
+| `verification_record/invalid_record` | The bytes are not an exact version 1 record, a relation or the signature in it is wrong, or `digest` received an unsupported value. | Do not rely on the record. |
+| `verification_record/not_accepted` | The value is not a Verification made with `capture: true`, or `directory` does not agree with it. | Verify with `capture: true` and pass that result unchanged. |
 
 ## adapter
 

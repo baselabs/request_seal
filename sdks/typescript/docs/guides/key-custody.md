@@ -17,6 +17,7 @@ The [threat model](../design/threat-model.md#custody-and-cryptographic-boundarie
 | --- | --- |
 | `issuedFor` | The key's [purpose](#give-a-key-one-purpose). |
 | `expectedThumbprint` | The RFC 7638 SHA-256 thumbprint the public half must have. Another key returns `key_mismatch` before it is used. An HMAC secret returns `key_fingerprint_unknown`. |
+| `deny` | A `DenySet` of keys to refuse. A listed key returns `key_denied` before it is used, and before `expectedThumbprint` is compared. See [deny a leaked key](key-rotation.md#deny-a-leaked-key). |
 | `admission` | A [one-time approval](one-time-approval.md) for each signature of an HTTP key. |
 | `capabilities` | Only `["mac"]`, for a [MAC-only key](#keys-that-only-compute-macs). |
 | `equivalence` | A nonsecret label that identifies an HMAC secret, in place of `identity`. |
@@ -182,6 +183,8 @@ The assignment can change between that question and the use of the key. `sign`, 
 
 Some checks need the exact public key, such as a replay key with the `"key"` scope or a quorum. They take it from `binding` and verify the signature with it. A custodian that has only `signingAssignment`, or whose `binding` returns a null key, is refused there.
 
+A [deny set](key-rotation.md#deny-a-leaked-key) and `capture: true` need the public key too. They also accept a custodian that has neither member, and read its `publicKey` once.
+
 ### Identify a shared HMAC secret
 
 Services that share an HMAC secret can recognize each other's key without exposing it. Give each service the same random 32-byte salt. `handle.saltedIdentity(salt)` then returns an identity whose tag is `HMAC-SHA256(secret, "request-seal key-identity v1" || LP(salt))`, where `LP(salt)` is the four-byte big-endian length followed by the salt. `KeyIdentity.same` matches two tags only under the same salt.
@@ -192,7 +195,7 @@ Local custody computes the tag for HMAC keys and returns `unsupported_operation`
 
 `@request-seal/core/custody-ssh-agent` signs through a running `ssh-agent`, so the private key stays inside the agent.
 
-`createSshAgent(algorithm, socketPath, publicKey, options)` needs three things from you: an absolute POSIX socket path of 1 to 103 UTF-8 bytes, the algorithm, and the branded `PublicKey` that you expect the agent to hold. Options are `context` or `timeoutMs`, not both, and `issuedFor` and `expectedThumbprint`, which work as they do for `Custody.local`. A wrong thumbprint is refused before the agent is contacted. It reads no environment variable and starts no agent. At construction the agent must sign fresh random bytes with that key. Each signature opens a new connection, checks the agent's current identities, bounds every frame, and verifies the returned signature locally with the public key before it releases the bytes. A bad reply, a missing key, or a closed socket becomes a bounded error with no socket path in it.
+`createSshAgent(algorithm, socketPath, publicKey, options)` needs three things from you: an absolute POSIX socket path of 1 to 103 UTF-8 bytes, the algorithm, and the branded `PublicKey` that you expect the agent to hold. Options are `context` or `timeoutMs`, not both, and `issuedFor`, `expectedThumbprint`, and `deny`, which work as they do for `Custody.local`. A wrong or denied key is refused before the agent is contacted. It reads no environment variable and starts no agent. At construction the agent must sign fresh random bytes with that key. Each signature opens a new connection, checks the agent's current identities, bounds every frame, and verifies the returned signature locally with the public key before it releases the bytes. A bad reply, a missing key, or a closed socket becomes a bounded error with no socket path in it.
 
 Supported algorithms are `ed25519`, `rsa-v1_5-sha256`, `ecdsa-p256-sha256`, and `ecdsa-p384-sha384`, plus the JOSE selectors `EdDSA`, `RS256`, `ES256`, and `ES384`. RSA-PSS and HMAC are rejected, because the agent protocol cannot produce them.
 

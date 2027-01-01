@@ -16,6 +16,7 @@ Look up the HTTP, custody, verification and replay terms used in the SDK.
 | Content digest, representation digest | `Content-Digest` covers the message content as sent; `Repr-Digest` covers the selected representation. They are different values and one cannot stand in for the other. | [Signing and verifying](../guides/signing-and-verifying.md#stream-large-bodies) |
 | DigestState | An incremental hash over a streamed body, passed to `verify` instead of retained body bytes. | [Signing and verifying](../guides/signing-and-verifying.md#stream-large-bodies) |
 | Verification | The frozen result of a successful `verify`: the label, signature, profile, principal, freshness, content, and replay facts, with `authorization: "not_evaluated"`. | [Signing and verification](sign-and-verify.md) |
+| Verification record | The public key, exact signed bytes, and signature of one accepted signature, in canonical JSON that can be checked without the message. | [Verification records](../guides/verification-records.md) |
 | Authentication, authorization | Authentication is what a Verification establishes: these covered bytes were signed by a key you trust, under your policy. Authorization is your decision about what that sender may do; the library never makes it. | [Threat model](../design/threat-model.md#verification-and-result-boundaries) |
 | Principal | Who a Verification attributes the signature to: `"unattributed"` for generic verification, an agent principal when a trusted Web Bot Auth source vouched for the key, or a held-key principal. | [Signing and verification](sign-and-verify.md) |
 | Quorum | A policy for several independent signatures on one message: slots, what to count, and one replay claim. | [Quorums](../guides/quorum.md) |
@@ -28,6 +29,7 @@ Look up the HTTP, custody, verification and replay terms used in the SDK.
 | Signing commitment | The 32-byte digest of the covered components and values that an approval names. `Gate.commitment` computes it. | [One-time approval](../guides/one-time-approval.md#how-it-works) |
 | MAC-only key | An HMAC key that computes tags over labeled, framed fields and grants nothing else. | [Key custody](../guides/key-custody.md#keys-that-only-compute-macs) |
 | PublicKey | A branded, validated public key used for verification and encryption. | [Key custody](../guides/key-custody.md) |
+| Deny set | Public keys to refuse, by RFC 7638 thumbprint, when you sign, verify, encrypt, or load a key. | [Deny a leaked key](../guides/key-rotation.md#deny-a-leaked-key) |
 | Context | A deadline and cancellation signal created with `withDeadline` and passed through an operation. | [Key custody](../guides/key-custody.md#deadlines-and-cancellation) |
 | Result | Every fallible operation returns `{ ok: true, value }` or `{ ok: false, error }`. Errors carry a bounded `kind`, `reason`, and, for some kinds, `layer`. | [Error vocabulary](error-parity.md) |
 | Replay claim | One atomic record in a replay store, keyed by your namespace and a library or caller key, that lets a signature be accepted once. | [Replay protection](../guides/replay-protection.md) |

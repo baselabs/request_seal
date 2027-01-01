@@ -28,6 +28,10 @@
 - `verification.freshness` has `checked`, which is false when the signature has neither `created` nor `expires`.
 - Services that share an HMAC secret can share one `"key"` replay scope without a label. Set the same 32-byte `keyIdentitySalt` in each policy; custody computes the tag. `KeyIdentity.symmetric(tag, {salt})`, `KeyHandle.saltedIdentity`, and an optional `Custodian.saltedIdentity` support your own custody. [Key identity salt](docs/reference/sign-and-verify.md#key-identity-salt)
 - A custodian's `verify` can return `ok(false)` for a wrong signature. Verification reports `invalid_signature`.
+- Refuse a leaked key everywhere by its RFC 7638 thumbprint with `DenySet.create` and the `deny` option of HTTP, Web Bot Auth, and JWS signing and verification, `JWE.encrypt`, `Crypto.verify`, `handle.verify`, `Custody.local`, and `createSshAgent`. The key is refused before custody, cryptography, or a replay claim is used. [Deny a leaked key](docs/guides/key-rotation.md#deny-a-leaked-key)
+- Keep proof of an accepted public-key signature with `capture: true` and `VerificationRecord.fromVerification`, `encode`, `decode`, `reverify`, and `digest`. Records have the same bytes as in RequestSeal for Elixir 2.0.0. [Verification records guide](docs/guides/verification-records.md)
+- `Profile.verifyLabel` takes a last argument `{capture?}`, so an extension profile can be recorded.
+- A discovery `Resolution` has `proofSigners`, the thumbprints of the keys that signed its directory.
 - A discovery `Resolution` has `notBefore`. A key that starts after the fetch resolves once its time comes, without another fetch.
 
 ### Changed
@@ -40,6 +44,10 @@
 - The error vocabulary adds `core/input.issued_for_mismatch`, `jose/key.issued_for_mismatch`, and the custody reasons `issued_for_mismatch`, `digest_mismatch`, `key_fingerprint_unknown`, `gate_malformed_base`, `gate_coverage`, `gate_window`, `gate_denied`, `gate_unavailable`, `gate_mismatch`, `gate_spent`, `gate_store_failed`, and `gate_unrecorded`. Only `gate_unavailable` is retryable. Update exhaustive matches; the [error reference](docs/reference/errors.md#custody) lists each one.
 - **Breaking type change:** `Freshness.clock` and the `clock` that a `DiscoveryFetch` callback receives have the type `() => ClockReading`, a number or `readonly [lower, upper]`. A clock that returns a number needs no change. If your code calls one of these clocks, handle the pair.
 - **Breaking type change:** `FreshnessFacts` requires `checked`, `Policy` requires `keyIdentitySalt`, and `Resolution` requires `notBefore`. Add the members if you build or compare these types. `serializeVerification()` omits `checked`, so its bytes do not change.
+- Web Bot Auth refuses a key from a signed directory when a published test key signed that directory, unless `testKeys` is `"allow"`. The agent's own key was already checked.
+- `expectedThumbprint` must be canonical Base64url. A value with nonzero unused bits returns `custody/invalid_options`; it was `custody/key_mismatch`.
+- **Breaking type change:** `Policy` and `WebBotAuthPolicy` require `deny`, and `Resolution` requires `proofSigners`. Add the members if you build or compare these types.
+- The error vocabulary adds the kind `verification_record` with `not_accepted` and `invalid_record`, and adds `key_denied` and `key_fingerprint_unknown` to `core` and `jose` (`input` and `key`) and `crypto`, and `key_denied` to `custody`. Update exhaustive matches; the [status mapping](docs/guides/signing-and-verifying.md#reason-to-http-status-recommendation) lists each one.
 - The error vocabulary adds `core/key.key_identity_changed`. Update exhaustive matches; the status mapping recommends 500.
 - The error vocabulary adds `core/input.invalid_quorum`, `core/negotiation.negotiation_unfulfilled`, and `core/quorum.ambiguous_key_identity`, `binding_unsatisfied`, `deadline`, `nonqualifying_signature`, `quorum_not_met`, and `unexpected_signature`. Update exhaustive matches; the [status mapping](docs/guides/signing-and-verifying.md#reason-to-http-status-recommendation) lists each one.
 - The error vocabulary adds the kinds `idempotency` and `journal`. Update exhaustive matches on `kind`; the [error reference](docs/reference/errors.md#idempotency) lists their reasons.

@@ -175,4 +175,12 @@ The exchange then holds a row lock in one library while the other waits for it:
 - A record that waits behind an uncommitted insert compares the committed digest.
 - Two sends at once get the numbers 1 and 2.
 
+## Verification records
+
+The same Hex release and this package check each other's [verification records](verification-records.md).
+Each library verifies a signed request with capture, encodes the record, and passes the bytes to the
+other, which decodes them, checks the signature, and encodes the same bytes again. The exchange
+covers Ed25519, a PSS-only RSA key with restrictions, an extension profile, and a Web Bot Auth agent
+whose directory is served over real HTTPS.
+
 [rfc-replay]: https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2.2

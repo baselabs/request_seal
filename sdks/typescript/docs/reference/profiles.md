@@ -61,7 +61,7 @@ skew, and requireExpires choices used by Policy. Unknown freshness keys reject.
 Components parse limits return `limit` at `input`; other components parse failures
 return `invalid_signature_input` at `fields`.
 
-`Profile.verifyLabel(message, policy, label, input, signature, stamp)` reparses under
+`Profile.verifyLabel(message, policy, label, input, signature, stamp, options?)` reparses under
 `policy.maxSignatures`, requires the supplied nodes to structurally equal that label's
 parsed entries, then uses the shared authentication pipeline. Component and parameter
 order, bare value types, and decoded signature bytes matter; parser object identity
@@ -70,8 +70,8 @@ and fractional scale against the authoritative parsed decimal's source fields.
 Without provenance, including after `structuredClone`, it compares its own
 `{scaled, scale}` against the authoritative node's own `{scaled, scale}`.
 Both fields must match; decimals from separate parses retain source-scale
-distinctions, so `1.0` and `1.00` differ. It has no representation or digest-state options. Required content checks
-use retained message body bytes. Generic `verify` retains its explicit content options.
+distinctions, so `1.0` and `1.00` differ. Its only option is `capture`, which keeps the evidence for a
+[verification record](verification-records.md). Required content checks use retained message body bytes. Generic `verify` retains its explicit content options.
 
 A stamp is a plain object with at most eight own string keys including name. Name is
 exactly `[package, kind]`, both strings. Bare string names reject. Packages
