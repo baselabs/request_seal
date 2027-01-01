@@ -86,7 +86,7 @@ test('the DDL is the shared schema and bounds the table name', () => {
   for (const [module, kind] of [[responses, 'idempotency'], [journals, 'journal']] as const) {
     const longest = 't'.repeat(46);
     assert.equal(value(module.ddlIndex(longest)), `CREATE INDEX "${longest}_retain_until_idx" ON "${longest}" (retain_until)`);
-    value(module.createStore({query, table: longest}));
+    value<unknown>(module.createStore({query, table: longest}));
     for (const table of ['', 'A', '1a', 'a.b', 'a"', 'a\n', 't'.repeat(47), 7])
       for (const result of [module.ddl(table), module.ddlIndex(table), module.createStore({query, table})]) refused(result, `${kind}/invalid_store`);
     for (const options of [null, {table: 't'}, {query: 1, table: 't'}, {query, table: 't', extra: 1}, Object.create({query, table: 't'})]) refused(module.createStore(options), `${kind}/invalid_store`);
@@ -403,7 +403,7 @@ test('a record that waits behind an uncommitted insert compares the committed di
     assert.ok(saved);
     for (const [digest, end, expected] of [[saved.digest, 'COMMIT', 'already_recorded'], [Buffer.alloc(32), 'COMMIT', 'conflict'], [Buffer.alloc(32), 'ROLLBACK', 'recorded']] as const) {
       await a.query(`DELETE FROM "${table}"`);
-      const {waiting} = await whileHeld(b, `INSERT INTO "${table}" VALUES ($1, $2, $3, $4, $5, $6)`, [saved.namespace, saved.operation_key, digest, saved.entry, saved.attempts, saved.retain_until], async () => {
+      const {waiting}: Readonly<{waiting: ReturnType<typeof Journal.record>}> = await whileHeld(b, `INSERT INTO "${table}" VALUES ($1, $2, $3, $4, $5, $6)`, [saved.namespace, saved.operation_key, digest, saved.entry, saved.attempts, saved.retain_until], async () => {
         const pending = Journal.record(store, entry, context());
         await waitingOnLock(b, table);
         return {waiting: pending};

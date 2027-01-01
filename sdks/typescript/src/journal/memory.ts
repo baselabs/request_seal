@@ -13,7 +13,7 @@ const validKey = (key: JournalKey) => identifierBytes(key.namespace) !== undefin
 const rowKey = ({namespace, operationKey}: JournalKey) => hex(namespace) + ':' + hex(operationKey);
 
 /**
- * Keep journal entries in this process. Each transition runs without a pause between its check and
+ * Keep journal entries in this process only. Each transition runs without a pause between its check and
  * its write. The entries end with the process, so a restarted client cannot load them.
  *
  * @param options - `{maxEntries}`, 1 to 10,000,000. A full store refuses new entries and never evicts one.

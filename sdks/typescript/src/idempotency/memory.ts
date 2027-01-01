@@ -21,7 +21,7 @@ type Row = Readonly<{
 const rowKey = ({namespace, principal, key}: IdempotencyRecord) => [namespace, principal, key].map(hex).join(':');
 
 /**
- * Keep reservations and responses in this process. Each transition runs without a pause between its
+ * Keep reservations and responses in this process only. Each transition runs without a pause between its
  * check and its write. State ends with the process, and no other process sees it.
  *
  * @param options - `{maxEntries, clock?}`. `maxEntries` is 1 to 10,000,000; a full store refuses new
