@@ -7,10 +7,13 @@ import {
   type Context,
 } from "../context.ts";
 import { denyOption, type DenySet } from "../deny_set.ts";
+import { JOSE_MAX_PLAINTEXT_BYTES } from "../constants.ts";
 import { joseError, isRequestSealError } from "../errors/types.ts";
+import type { PublicKey } from "../public_key.ts";
 import { err, ok, type Result } from "../result.ts";
 import { validPurpose } from "../replay/frame.ts";
 import { take, need, fail, type Header } from "./header.ts";
+import { protectedPolicy, type ProtectedPolicy } from "./protected.ts";
 export const JWS_ALGORITHMS = Object.freeze([
   "RS256",
   "PS256",
@@ -30,23 +33,30 @@ export const JWE_ALGORITHMS = Object.freeze([
 ]);
 export const ENCRYPTION = Object.freeze(["A128GCM", "A256GCM"]);
 export type Resolution = Readonly<Record<string, unknown>>;
-export type Policy = Readonly<{
+export type KeyRequest = Readonly<{
+  algorithm: string;
+  encryption?: string;
+  header: Header;
+  embedded_key?: PublicKey;
+}>;
+type Common = Readonly<{
   algorithms: readonly string[];
   timeout: number;
+  key_resolver: (request: KeyRequest, context: Context) => unknown;
+  protected: ProtectedPolicy;
+}>;
+export type JwsPolicy = Common & Readonly<{
   /** The exact purpose of the verifying handle. Null asks for a key without one. */
   requireIssuedFor: string | null;
-  /** The public keys a JWS policy refuses. */
+  /** The public keys the policy refuses. */
   deny: DenySet | null;
-  key_resolver: (
-    request: Readonly<{
-      algorithm: string;
-      encryption?: string;
-      header: Header;
-    }>,
-    context: Context,
-  ) => unknown;
-  encryption?: readonly string[];
-  max_plaintext?: number;
+}>;
+export type JwePolicy = Common & Readonly<{
+  encryption: readonly string[];
+  max_plaintext: number;
+  resolve_timeout: number;
+  unwrap_timeout: number;
+  content: "binary" | "object";
 }>;
 function list(input: unknown, allowed: readonly string[]): readonly string[] {
   need(
@@ -61,53 +71,54 @@ function list(input: unknown, allowed: readonly string[]): readonly string[] {
   );
   return Object.freeze(copied);
 }
-export function policy(input: unknown, kind: "jws" | "jwe"): Policy {
-  const keys =
-    kind === "jws"
-      ? ["algorithms", "timeout", "key_resolver"]
-      : [
-          "algorithms",
-          "encryption",
-          "max_plaintext",
-          "timeout",
-          "key_resolver",
-        ];
-  const r = snapshotOptions(input, kind === "jws" ? [...keys, "requireIssuedFor", "deny"] : keys);
+export function isTimeout(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 300000;
+}
+const COMMON = ["algorithms", "timeout", "key_resolver", "protected"] as const;
+type CommonInput = Readonly<Partial<Record<typeof COMMON[number], unknown>>>;
+function common(p: CommonInput, allowed: readonly string[], kind: "jws" | "jwe"): Common {
+  const { timeout, key_resolver } = p;
+  need(isTimeout(timeout) && typeof key_resolver === "function", "invalid_policy");
+  return {
+    algorithms: list(p.algorithms, allowed),
+    timeout,
+    key_resolver: key_resolver as Common["key_resolver"],
+    protected: protectedPolicy(p.protected, kind),
+  };
+}
+/** Copy and check a JWS policy before the first await. */
+export function jwsPolicy(input: unknown): JwsPolicy {
+  const r = snapshotOptions(input, [...COMMON, "requireIssuedFor", "deny"]);
+  need(r.ok, "invalid_policy");
+  const p = r.value;
+  need(COMMON.every((k) => Object.hasOwn(p, k)), "invalid_policy");
+  const requireIssuedFor: unknown = Object.hasOwn(p, "requireIssuedFor") ? p.requireIssuedFor : null;
+  const deny = denyOption(p);
+  need(validPurpose(requireIssuedFor) && deny !== undefined, "invalid_policy");
+  return Object.freeze({ ...common(p, JWS_ALGORITHMS, "jws"), requireIssuedFor, deny });
+}
+/** Copy and check a JWE policy before the first await. */
+export function jwePolicy(input: unknown): JwePolicy {
+  const keys = [...COMMON, "encryption", "max_plaintext", "resolve_timeout", "unwrap_timeout"] as const;
+  const r = snapshotOptions(input, [...keys, "content"]);
   need(r.ok, "invalid_policy");
   const p = r.value;
   need(keys.every((k) => Object.hasOwn(p, k)), "invalid_policy");
-  const purpose = Object.hasOwn(p, "requireIssuedFor") ? p.requireIssuedFor : null;
-  const deny = denyOption(p);
-  need(validPurpose(purpose) && deny !== undefined, "invalid_policy");
+  const shared = common(p, JWE_ALGORITHMS, "jwe"), encryption = list(p.encryption, ENCRYPTION);
+  const { max_plaintext, resolve_timeout, unwrap_timeout } = p;
+  const content = Object.hasOwn(p, "content") ? p.content : "binary";
   need(
-    Number.isInteger(p.timeout) &&
-      (p.timeout as number) >= 1 &&
-      (p.timeout as number) <= 300000 &&
-      typeof p.key_resolver === "function",
+    typeof max_plaintext === "number" && Number.isInteger(max_plaintext) &&
+      max_plaintext >= 1 && max_plaintext <= JOSE_MAX_PLAINTEXT_BYTES,
     "invalid_policy",
   );
-  const algorithms = list(
-    p.algorithms,
-    kind === "jws" ? JWS_ALGORITHMS : JWE_ALGORITHMS,
+  // The strict sum leaves time for content decryption after both phases.
+  need(
+    isTimeout(resolve_timeout) && isTimeout(unwrap_timeout) && resolve_timeout + unwrap_timeout < shared.timeout,
+    "invalid_policy",
   );
-  const out = Object.assign(Object.create(null), {
-    algorithms,
-    timeout: p.timeout,
-    requireIssuedFor: purpose,
-    deny,
-    key_resolver: p.key_resolver,
-  }) as Policy;
-  if (kind === "jwe") {
-    const encryption = list(p.encryption, ENCRYPTION);
-    need(
-      Number.isInteger(p.max_plaintext) &&
-        (p.max_plaintext as number) > 0 &&
-        (p.max_plaintext as number) <= 1048576,
-      "invalid_policy",
-    );
-    Object.assign(out, { encryption, max_plaintext: p.max_plaintext });
-  }
-  return Object.freeze(out);
+  need(content === "binary" || content === "object", "invalid_policy");
+  return Object.freeze({ ...shared, encryption, max_plaintext, resolve_timeout, unwrap_timeout, content });
 }
 /** The deadline, the requested key purpose, and the refused keys of one signature. */
 export function signingOptions(options: unknown): Readonly<{ context: Context; issuedFor: string | null; deny: DenySet | null }> {
@@ -136,13 +147,8 @@ function deadline(
   timeout: number,
 ): Context {
   if (Object.hasOwn(p, "timeout")) {
-    need(
-      Number.isInteger(p.timeout) &&
-        (p.timeout as number) >= 1 &&
-        (p.timeout as number) <= 300000,
-      "invalid_options",
-    );
-    timeout = p.timeout as number;
+    need(isTimeout(p.timeout), "invalid_options");
+    timeout = p.timeout;
   }
   if (Object.hasOwn(p, "context"))
     need(isContext(p.context), "invalid_options");
@@ -182,39 +188,31 @@ export async function bounded<T>(
 export function alive(c: Context): void {
   need(remainingMs(c) > 0, "deadline_exceeded", "crypto");
 }
+/** Read a resolver's answer once. Its algorithm must be the token's. */
+export function resolution(result: unknown, algorithm: string): Resolution {
+  const r = snapshotOptions(result, ["ok", "value", "error"]);
+  need(r.ok, "key_resolver_failed", "key");
+  if (r.value.ok === false) fail("unknown_key", "key");
+  need(r.value.ok === true && Object.hasOwn(r.value, "value"), "key_resolver_failed", "key");
+  const entry = snapshotOptions(r.value.value, ["algorithm", "key", "unwrap"]);
+  // An entry without an algorithm is malformed. A mismatch names a present, different one.
+  need(entry.ok && Object.hasOwn(entry.value, "algorithm"), "key_resolver_failed", "key");
+  need(entry.value.algorithm === algorithm, "algorithm_mismatch", "key");
+  return entry.value;
+}
 export async function resolve(
-  p: Policy,
-  request: Parameters<Policy["key_resolver"]>[0],
+  { key_resolver }: JwsPolicy,
+  request: KeyRequest,
   c: Context,
 ): Promise<Resolution> {
   let result: unknown;
   try {
-    result = await p.key_resolver(Object.freeze(request), c);
+    result = await key_resolver(Object.freeze(request), c);
   } catch {
     fail("key_resolver_failed", "key");
   }
   alive(c);
-  need(result && typeof result === "object", "key_resolver_failed", "key");
-  const r = snapshotOptions(result, ["ok", "value", "error"]);
-  need(r.ok, "key_resolver_failed", "key");
-  if (r.value.ok === false) fail("unknown_key", "key");
-  need(
-    r.value.ok === true && Object.hasOwn(r.value, "value"),
-    "key_resolver_failed",
-    "key",
-  );
-  const entry = snapshotOptions(r.value.value, [
-    "algorithm",
-    "key",
-    "unwrap",
-  ]);
-  need(entry.ok, "key_resolver_failed", "key");
-  need(
-    entry.value.algorithm === request.algorithm,
-    "algorithm_mismatch",
-    "key",
-  );
-  return entry.value;
+  return resolution(result, request.algorithm);
 }
 export async function publicSafe<T>(
   work: () => Promise<Result<T>>,

@@ -36,7 +36,7 @@ import {copySalt, identitySalt, isKeyIdentity, KeyIdentity, saltedBy} from './ke
 import {isUnwrappedKey, type UnwrappedKey} from './custody/content_key.ts';
 import {validPurpose} from './replay/frame.ts';
 import {decodeUtf8} from './runtime.ts';
-import { emit, monotonicMs, span } from "./telemetry.ts";
+import { emit, emitUnwrap, monotonicMs, span } from "./telemetry.ts";
 /** One operation that a key handle grants. */
 export type KeyCapability = 'sign' | 'verify' | 'unwrap' | 'mac';
 /** What custody retains about a handle's key. */
@@ -183,6 +183,7 @@ let heldAssignment!: (handle: KeyHandle, context: Context) => Promise<Result<Hel
 let heldSign!: (handle: KeyHandle, bytes: Uint8Array<ArrayBuffer>, context: Context, request: CustodyRequest) => Promise<Result<Uint8Array<ArrayBuffer>>>;
 let heldVerify!: (handle: KeyHandle, algorithm: unknown, signature: unknown, data: unknown, context: Context, options: unknown, capture?: boolean) => Promise<Result<PublicKey>>;
 let heldScreenedSign!: (handle: KeyHandle, algorithm: unknown, data: unknown, context: Context, options: unknown, deny: DenySet) => Promise<Result<Uint8Array<ArrayBuffer>>>;
+let heldUnwrap!: (handle: KeyHandle, algorithm: unknown, wrappedKey: unknown, context: Context, options: unknown) => Promise<Result<UnwrappedKey>>;
 let bindingOffered!: (handle: KeyHandle) => boolean;
 class ManagedHandle implements KeyHandle {
   readonly algorithm: CustodyAlgorithm;
@@ -209,6 +210,8 @@ class ManagedHandle implements KeyHandle {
     };
     heldScreenedSign = (handle, algorithm, data, context, options, deny) =>
       ManagedHandle.#signObserved(handle as ManagedHandle, algorithm, data, context, options, deny);
+    heldUnwrap = (handle, algorithm, wrappedKey, context, options) =>
+      ManagedHandle.#unwrapHeld(handle as ManagedHandle, algorithm, wrappedKey, context, options);
     bindingOffered = handle => (handle as ManagedHandle).#port?.binding !== undefined;
   }
   constructor(
@@ -624,6 +627,19 @@ class ManagedHandle implements KeyHandle {
     context: Context,
     options: unknown = {},
   ): Promise<Result<UnwrappedKey>> {
+    const start = monotonicMs();
+    const result = await ManagedHandle.#unwrapHeld(this, algorithm, wrappedKey, context, options);
+    emitUnwrap(monotonicMs() - start);
+    return result;
+  }
+  /** Unwrap without a telemetry event. A JWE and an outer handle report the one unwrap themselves. */
+  static async #unwrapHeld(
+    handle: ManagedHandle,
+    algorithm: unknown,
+    wrappedKey: unknown,
+    context: Context,
+    options: unknown,
+  ): Promise<Result<UnwrappedKey>> {
     const opts = snapshotOptions(options, ['length']);
     if (
       !opts.ok ||
@@ -633,21 +649,24 @@ class ManagedHandle implements KeyHandle {
     )
       return err(custodyError('invalid_options'));
     try {
-      if (!this.#port) return err(custodyError('key_not_found'));
+      if (!handle.#port) return err(custodyError('key_not_found'));
       if (!isContext(context)) return err(custodyError('invalid_options'));
-      if (!this.#matches(algorithm)) return err(custodyError('key_mismatch'));
-      if (!this.capabilities.includes('unwrap')) return err(custodyError('unsupported_operation'));
+      if (!handle.#matches(algorithm)) return err(custodyError('key_mismatch'));
+      if (!handle.capabilities.includes('unwrap')) return err(custodyError('unsupported_operation'));
       if (
         !boundedBinary(wrappedKey, SIGNATURE_MAX_BYTES) ||
         binaryByteLength(wrappedKey) === 0
       )
         return err(custodyError('invalid_data'));
       const copied = new Uint8Array(wrappedKey);
-      return this.#invoke(
+      let produced: UnwrappedKey | undefined;
+      const result = await handle.#invoke(
         context,
         async (p, c) => {
           try {
-            return await p.unwrap(this.algorithm, copied, c, opts.value);
+            const given = await p.unwrap(handle.algorithm, copied, c, opts.value);
+            if (given.ok && isUnwrappedKey(given.value)) produced = given.value;
+            return given;
           } finally {
             copied.fill(0);
           }
@@ -655,6 +674,9 @@ class ManagedHandle implements KeyHandle {
         isUnwrappedKey,
         'custodian_failure',
       );
+      // The deadline can also pass after the custodian's answer was accepted.
+      if (!result.ok) await produced?.release();
+      return result;
     } catch {
       return err(custodyError('invalid_data'));
     }
@@ -707,7 +729,7 @@ function handleCustodian(inner: KeyHandle): Custodian {
     publicKey: c => inner.publicKey(c),
     identity: c => inner.identity(c),
     saltedIdentity: (salt, c) => inner.saltedIdentity(salt, c),
-    unwrap: (algorithm, wrapped, c, options) => inner.unwrap(algorithm, wrapped, c, options),
+    unwrap: (algorithm, wrapped, c, options) => heldUnwrap(inner, algorithm, wrapped, c, options),
     release: () => inner.release(),
     signingAssignment: c => query(c, () => assignment),
     ...(bindingOffered(inner) ? {binding: (c: Context) => query(c, ({publicKey}) => ({...assignment, publicKey}))} : {}),
@@ -822,6 +844,8 @@ export function verifyHandle(
 }
 /** Sign under a deny set. The key is refused before the custodian signs or an approval is spent. */
 export const signScreened = (...args: Parameters<typeof heldScreenedSign>): Promise<Result<Uint8Array<ArrayBuffer>>> => heldScreenedSign(...args);
+/** Unwrap a content key without a telemetry event. The caller reports the unwrap. */
+export const unwrapHeld = (...args: Parameters<typeof heldUnwrap>): Promise<Result<UnwrappedKey>> => heldUnwrap(...args);
 /**
  * Verify in custody and with the key's exact public half, and return that public key. `deny` screens
  * it first. `capture` asks the innermost custodian for the key, as a deny set does.

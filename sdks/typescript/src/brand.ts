@@ -31,6 +31,22 @@ export function snapshotList(input: unknown, max: number): readonly unknown[] | 
     return Object.freeze(items);
   } catch { return undefined; }
 }
+/** Copy at most `max` named data members of a plain object. Accessors, symbols and class instances refuse. */
+export function snapshotMembers(input: unknown, max: number): readonly (readonly [string, unknown])[] | undefined {
+  try {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
+    const prototype = Object.getPrototypeOf(input);
+    if (prototype !== Object.prototype && prototype !== null) return undefined;
+    const names = Reflect.ownKeys(input), members: (readonly [string, unknown])[] = [];
+    if (names.length > max) return undefined;
+    for (const name of names) {
+      const member = Object.getOwnPropertyDescriptor(input, name);
+      if (typeof name !== 'string' || !member || !Object.hasOwn(member, 'value')) return undefined;
+      members.push(Object.freeze([name, member.value] as const));
+    }
+    return Object.freeze(members);
+  } catch { return undefined; }
+}
 /** Snapshot plain data, then freeze the owned structures. Uint8Array copies remain mutable:
  * JavaScript cannot freeze nonempty typed arrays; caller buffers are never retained.
  * Accessors and other object types reject without being invoked or frozen.

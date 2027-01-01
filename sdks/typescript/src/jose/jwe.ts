@@ -1,8 +1,11 @@
 import {denoInspection} from "../brand.ts";
 import { encodeJson } from "../json.ts";
-import { encodeUtf8 } from "../runtime.ts";
+import { encodeUtf8, now } from "../runtime.ts";
 import { encodeBase64Url, decodeBase64Url } from "../bytes.ts";
-import { isKeyHandle } from "../key_handle.ts";
+import { releaseContext, remainingMs, run, withDeadline, type Context } from "../context.ts";
+import { resolveAlgorithm } from "../crypto/algorithm.ts";
+import { binaryByteLength } from "../crypto/primitive.ts";
+import { isKeyHandle, unwrapHeld } from "../key_handle.ts";
 import { screened } from "../deny_set.ts";
 import { isPublicKey } from "../public_key.ts";
 import {
@@ -13,6 +16,7 @@ import {
 import { snapshotOptions } from "../brand.ts";
 import { joseError, isRequestSealError } from "../errors/types.ts";
 import type { Result } from "../result.ts";
+import { emitContentAuthentication, emitUnwrap } from "../telemetry.ts";
 import * as primitive from "../crypto/jose.ts";
 import {
   bytes,
@@ -22,15 +26,18 @@ import {
   headerValue,
   need,
   fail,
+  safe,
   type Header,
 } from "./header.ts";
+import { decodeObject, type JoseObject } from "./object.ts";
+import { admitMembers } from "./protected.ts";
 import {
   JWE_ALGORITHMS,
   ENCRYPTION,
   context,
   encryptionOptions,
-  policy,
-  resolve,
+  jwePolicy,
+  resolution,
   selected,
   bounded,
   publicSafe,
@@ -38,6 +45,8 @@ import {
   take,
   ok,
   err,
+  type JwePolicy,
+  type Resolution,
 } from "./support.ts";
 import { random, wrapPublic } from "./key-management.ts";
 const branded = new WeakSet<object>(),
@@ -56,6 +65,8 @@ export class JweResult {
   readonly origin = "unbound";
   readonly principal = "unattributed";
   readonly authorization = "not_evaluated";
+  /** The decoded plaintext under `content: "object"`, otherwise null. */
+  readonly object: JoseObject | null;
   #plaintext: Uint8Array<ArrayBuffer>;
   constructor(
     t: object,
@@ -64,12 +75,14 @@ export class JweResult {
     header: Header,
     protectedPart: string,
     plaintext: Uint8Array,
+    object: JoseObject | null,
   ) {
     if (t !== token) throw new TypeError("Invalid JWE result construction");
     this.algorithm = algorithm;
     this.encryption = encryption;
     this.header = header;
     this.protected = protectedPart;
+    this.object = object;
     this.#plaintext = new Uint8Array(plaintext);
     branded.add(this);
     Object.freeze(this);
@@ -100,24 +113,17 @@ Object.freeze(JweResult);
 function width(enc: string): number {
   return enc === "A128GCM" ? 16 : 32;
 }
-function encryptedKey(alg: string, ek: Uint8Array, h: Header): void {
-  if (alg === "dir") need(ek.length === 0, "decryption_failed", "crypto");
-  else if (alg.endsWith("GCMKW")) {
-    need(
-      ek.length === width(headerValue(h, "enc") as string),
-      "decryption_failed",
-      "crypto",
-    );
-    need(
-      take(decodeBase64Url(headerValue(h, "iv"))).length === 12,
-      "invalid_iv",
-    );
-    need(
-      take(decodeBase64Url(headerValue(h, "tag"))).length === 16,
-      "invalid_tag",
-    );
-  } else
-    need(ek.length >= 256 && ek.length <= 1024, "decryption_failed", "crypto");
+/** Check the algorithm's own header parameters and return the members it reads. */
+function parameters(alg: string, h: Header): readonly string[] {
+  if (!alg.endsWith("GCMKW")) return ["alg", "enc"];
+  need(take(decodeBase64Url(headerValue(h, "iv"))).length === 12, "invalid_iv");
+  need(take(decodeBase64Url(headerValue(h, "tag"))).length === 16, "invalid_tag");
+  return ["alg", "enc", "iv", "tag"];
+}
+/** Whether the algorithm can produce an encrypted key of this size. */
+function possibleWidth(alg: string, enc: string, ek: Uint8Array): boolean {
+  if (alg === "dir") return ek.length === 0;
+  return alg.endsWith("GCMKW") ? ek.length === width(enc) : ek.length >= 256 && ek.length <= 1024;
 }
 /**
  * Encrypt content into compact JWE using explicit key-management and content algorithms.
@@ -209,7 +215,8 @@ export async function encrypt(
           const raw = take(encodeJson({ kind: "object", pairs: combined }, {acceptNoncharacters: true})),
             protectedPart = encodeBase64Url(raw),
             h = take(parse(protectedPart));
-          encryptedKey(alg, ek, h);
+          need(possibleWidth(alg, enc, ek), "decryption_failed", "crypto");
+          parameters(alg, h);
           const contentKey = await primitive.aesImport(cek, false, ["encrypt"]);
           const sealed = await primitive.aesEncrypt(
             contentKey,
@@ -236,137 +243,190 @@ export async function encrypt(
     );
   });
 }
-/** Authenticate and decrypt compact JWE under an explicit policy. */
+type Admitted = Readonly<{
+  protected: string;
+  header: Header;
+  alg: string;
+  enc: string;
+  ek: Uint8Array<ArrayBuffer>;
+  iv: Uint8Array<ArrayBuffer>;
+  /** The ciphertext and its tag, as the content cipher takes them. */
+  sealed: Uint8Array<ArrayBuffer>;
+  possible: boolean;
+}>;
+/** Every check that needs no key, in the order of their reasons. */
+function admit(framed: Result<readonly string[]>, p: JwePolicy): Admitted {
+  const parts = take(framed),
+    protectedPart = parts[0]!,
+    h = take(parse(protectedPart)),
+    alg = selected(h, p.algorithms, p.encryption),
+    enc = headerValue(h, "enc") as string;
+  const ek = take(decodeBase64Url(parts[1])),
+    iv = take(decodeBase64Url(parts[2]));
+  need(iv.length === 12, "invalid_iv");
+  const tag = take(decodeBase64Url(parts[4]));
+  need(tag.length === 16, "invalid_tag");
+  const ciphertext = take(decodeBase64Url(parts[3]));
+  need(ciphertext.length <= p.max_plaintext, "limit");
+  admitMembers(h, p.protected, parameters(alg, h));
+  const sealed = new Uint8Array(ciphertext.length + 16);
+  sealed.set(ciphertext);
+  sealed.set(tag, ciphertext.length);
+  // An impossible width is not reported: it takes the fallback path of a wrong key.
+  return { protected: protectedPart, header: h, alg, enc, ek, iv, sealed, possible: possibleWidth(alg, enc, ek) };
+}
+/** What the telemetry events report after the operation ends. */
+type Facts = { authentication?: "ok" | "failed"; unwrapMs?: number };
+/** A content key. The operation releases one that it or a handle produced, never a caller's own. */
+type Delivery = Readonly<{ key: UnwrappedKey; owned: boolean }>;
+/** Ask the resolved holder for the content key until `by`. Refusals, faults and late answers deliver none. */
+async function deliver(entry: Resolution, t: Admitted, c: Context, by: number, facts: Facts): Promise<Delivery | undefined> {
+  const bits = width(t.enc) * 8, { key, unwrap } = entry;
+  const handle = isKeyHandle(key) ? key : isKeyHandle(unwrap) ? unwrap : undefined;
+  if (handle) {
+    const spec = resolveAlgorithm(handle.algorithm, true);
+    if (!spec.ok || spec.value.id !== "jwe:" + t.alg || !handle.capabilities.includes("unwrap")) return undefined;
+    const begun = now(), r = await unwrapHeld(handle, { jwe: t.alg }, t.ek, c, { length: bits });
+    facts.unwrapMs = now() - begun;
+    if (!r.ok) return undefined;
+    if (r.value.length === bits && now() < by) return { key: r.value, owned: true };
+    await r.value.release();
+    return undefined;
+  }
+  if (typeof unwrap !== "function") return undefined;
+  const made = { owned: false };
+  // `run` handles a late settlement, so it can neither be used nor reject unhandled.
+  const r = await run<UnwrappedKey | undefined>(c, async () => {
+    const answer: unknown = await unwrap(new Uint8Array(t.ek), t.header, c);
+    if (!answer || typeof answer !== "object" || !Object.hasOwn(answer, "ok") || !Object.hasOwn(answer, "value")) return ok(undefined);
+    const { ok: succeeded, value } = answer as Readonly<Record<"ok" | "value", unknown>>;
+    if (succeeded !== true) return ok(undefined);
+    if (isUnwrappedKey(value)) return ok(value);
+    if (!(value instanceof Uint8Array) || binaryByteLength(value) * 8 !== bits || now() >= by) return ok(undefined);
+    const copy = new Uint8Array(value);
+    try {
+      const imported = confineContentKey(await primitive.aesImport(copy, false, ["decrypt"]));
+      made.owned = true;
+      return ok(imported);
+    } finally {
+      copy.fill(0);
+    }
+  });
+  if (!r.ok || !r.value) return undefined;
+  if (r.value.length === bits && now() < by) return { key: r.value, owned: made.owned };
+  if (made.owned) await r.value.release();
+  return undefined;
+}
+/** Prepare a fresh native, non-extractable key for content that no delivered key opens. */
+async function prepareFallback(enc: string, c: Context): Promise<UnwrappedKey | undefined> {
+  const r = await run(c, async () => ok(
+    confineContentKey(await primitive.generateKey({name: "AES-GCM", length: width(enc) * 8}, false, ["decrypt"])),
+  ));
+  return r.ok ? r.value : undefined;
+}
+/**
+ * Open one token. Admission and resolution end at the resolve budget, custody at the unwrap budget
+ * that starts when resolution completes, and everything at the total. Each limit is compared with the
+ * clock after the step settles, because a step that blocks the thread is late although no timer fired.
+ */
+async function open(
+  framed: Result<readonly string[]>,
+  p: JwePolicy,
+  c: Context,
+  start: number,
+  facts: Facts,
+): Promise<Result<JweResult>> {
+  const resolveBy = start + p.resolve_timeout, end = start + p.timeout;
+  const inTime = (): void => need(now() < end && remainingMs(c) > 0, "deadline_exceeded", "crypto");
+  const phases: Context[] = [], owned: UnwrappedKey[] = [];
+  const phase = (timeoutMs: number): Context => {
+    const child = take(withDeadline({ timeoutMs, parent: c }));
+    phases.push(child);
+    return child;
+  };
+  try {
+    const resolving = phase(p.resolve_timeout);
+    // Let the caller's turn end first. Time that it blocks counts against admission.
+    await undefined;
+    const admitted = safe(() => admit(framed, p));
+    inTime();
+    need(now() < resolveBy, "deadline_exceeded");
+    const t = take(admitted);
+    let delivery: Promise<Delivery | undefined> | undefined;
+    if (t.possible) {
+      const { key_resolver } = p, request = Object.freeze({ algorithm: t.alg, encryption: t.enc, header: t.header });
+      const answered = await run<unknown>(resolving, async () => ok(await key_resolver(request, resolving)));
+      const resolved = answered.ok ? safe(() => resolution(answered.value, t.alg)) : undefined;
+      const completed = now();
+      inTime();
+      need(completed < resolveBy && resolved !== undefined, "key_resolver_failed", "key");
+      const entry = take(resolved);
+      need(
+        Object.keys(entry).length === 2 &&
+          (isKeyHandle(entry.key) || isKeyHandle(entry.unwrap) || typeof entry.unwrap === "function"),
+        "key_resolver_failed",
+        "key",
+      );
+      // Custody starts now. The fallback key is prepared beside it, not on its time.
+      delivery = deliver(entry, t, phase(p.unwrap_timeout), completed + p.unwrap_timeout, facts);
+    }
+    const fallback = await prepareFallback(t.enc, c);
+    if (fallback) owned.push(fallback);
+    const delivered = await delivery;
+    if (delivered?.owned) owned.push(delivered.key);
+    inTime();
+    need(fallback !== undefined, "entropy_failure", "crypto");
+    const r = await (delivered?.key ?? fallback).decrypt(
+      t.sealed,
+      { iv: t.iv, additionalData: encodeUtf8(t.protected), tagLength: 128 },
+      c,
+    );
+    try {
+      const plaintext = r.ok && delivered ? r.value : undefined;
+      const object = plaintext && p.content === "object" ? safe(() => decodeObject(plaintext, p.max_plaintext)) : undefined;
+      inTime();
+      facts.authentication = plaintext ? "ok" : "failed";
+      if (!plaintext) return err(joseError("decryption_failed", "crypto"));
+      if (object && !object.ok) return object;
+      return ok(new JweResult(token, t.alg, t.enc, t.header, t.protected, plaintext, object ? object.value : null));
+    } finally {
+      if (r.ok) r.value.fill(0);
+    }
+  } catch (e) {
+    return err(isRequestSealError(e) && e.kind === "jose" ? e : joseError("decryption_failed", "crypto"));
+  } finally {
+    for (const key of owned) await key.release();
+    for (const child of phases) releaseContext(child);
+  }
+}
+/**
+ * Authenticate and decrypt compact JWE under an explicit policy.
+ *
+ * The policy holds `algorithms`, `encryption`, `max_plaintext`, `key_resolver`, `protected`, and three
+ * budgets in milliseconds. `protected` is exactly `{expected, permitted}`: each received member that
+ * the algorithm does not read must be in `expected`, with an equal JSON value, or in `permitted`.
+ *
+ * `resolve_timeout` ends the checks and the resolver, `unwrap_timeout` ends custody and starts when
+ * the resolver answers, and `timeout` ends the call. The first two together must be less than
+ * `timeout`. A slow custodian, a wrong key and a forged tag give the same `decryption_failed`.
+ *
+ * Optional `content: "object"` also decodes the authenticated plaintext under the bounds of
+ * `decodeJoseObject` and returns it as `object`. A plaintext that fails there is not returned.
+ */
 export async function decrypt(
   input: unknown,
   inputPolicy: unknown,
   options: unknown = {},
 ): Promise<Result<JweResult>> {
+  const start = now();
   return publicSafe(async () => {
-    const p = policy(inputPolicy, "jwe"),
-      c = context(options, p.timeout);
-    return bounded(
-      c,
-      async () => {
-        const parts = take(compact(input, 5)),
-          protectedPart = parts[0]!,
-          h = take(parse(protectedPart)),
-          alg = selected(h, p.algorithms, p.encryption),
-          enc = headerValue(h, "enc") as string;
-        const ek = take(decodeBase64Url(parts[1])),
-          iv = take(decodeBase64Url(parts[2]));
-        need(iv.length === 12, "invalid_iv");
-        const tag = take(decodeBase64Url(parts[4]));
-        need(tag.length === 16, "invalid_tag");
-        const ciphertext = take(decodeBase64Url(parts[3]));
-        need(ciphertext.length <= p.max_plaintext!, "limit");
-        encryptedKey(alg, ek, h);
-        const entry = await resolve(
-          p,
-          { algorithm: alg, encryption: enc, header: h },
-          c,
-        );
-        need(
-          Object.keys(entry).length === 2 &&
-            (Object.hasOwn(entry, "key") || Object.hasOwn(entry, "unwrap")),
-          "key_resolver_failed",
-          "key",
-        );
-        need(
-          isKeyHandle(entry.key) ||
-            isKeyHandle(entry.unwrap) ||
-            typeof entry.unwrap === "function",
-          "key_resolver_failed",
-          "key",
-        );
-        // Every path prepares a fresh native, non-extractable fallback key.
-        let fallback: UnwrappedKey;
-        try {
-          fallback = confineContentKey(
-            await primitive.generateKey({name: "AES-GCM", length: width(enc) * 8}, false, ["decrypt"]),
-          );
-        } catch {
-          need(false, "entropy_failure", "crypto");
-        }
-        let opened: UnwrappedKey | undefined,
-          validUnwrap = false, ownedOpened = false;
-        try {
-          try {
-            const handle = isKeyHandle(entry.key)
-              ? entry.key
-              : isKeyHandle(entry.unwrap)
-                ? entry.unwrap
-                : undefined;
-            const result: unknown = handle
-              ? await handle.unwrap({ jwe: alg }, ek, c, {
-                  length: width(enc) * 8,
-                })
-              : await (entry.unwrap as Function)(new Uint8Array(ek), h, c);
-            if (
-              result &&
-              typeof result === "object" &&
-              Object.hasOwn(result, "ok") &&
-              (result as Result<unknown>).ok === true &&
-              Object.hasOwn(result, "value")
-            ) {
-              const value = (result as { value: unknown }).value;
-              if (isUnwrappedKey(value)) {
-                opened = value;
-                ownedOpened = handle !== undefined;
-                validUnwrap = value.length === width(enc) * 8;
-              } else if (
-                value instanceof Uint8Array &&
-                value.length === width(enc)
-              ) {
-                const copy = new Uint8Array(value);
-                try {
-                  opened = confineContentKey(
-                    await primitive.aesImport(copy, false, ["decrypt"]),
-                  );
-                  ownedOpened = true;
-                  validUnwrap = true;
-                } finally {
-                  copy.fill(0);
-                }
-              }
-            }
-            alive(c);
-          } catch {
-            alive(c);
-          }
-          if (opened && !validUnwrap) {
-            if (ownedOpened) await opened.release();
-            opened = undefined;
-          }
-          const sealed = new Uint8Array(ciphertext.length + 16);
-          sealed.set(ciphertext);
-          sealed.set(tag, ciphertext.length);
-          const r = await (opened ?? fallback).decrypt(
-            sealed,
-            {
-              iv,
-              additionalData: encodeUtf8(protectedPart),
-              tagLength: 128,
-            },
-            c,
-          );
-          try {
-            alive(c);
-            if (!r.ok || !validUnwrap)
-              return err(joseError("decryption_failed", "crypto"));
-            return ok(
-              new JweResult(token, alg, enc, h, protectedPart, r.value),
-            );
-          } finally {
-            if (r.ok) r.value.fill(0);
-          }
-        } finally {
-          if (ownedOpened) await opened?.release();
-          await fallback.release();
-        }
-      },
-      "decryption_failed",
-    );
+    const p = jwePolicy(inputPolicy),
+      c = context(options, p.timeout),
+      facts: Facts = {};
+    const result = await open(compact(input, 5), p, c, start, facts);
+    if (facts.authentication) emitContentAuthentication(facts.authentication);
+    if (facts.unwrapMs !== undefined) emitUnwrap(facts.unwrapMs);
+    return result;
   });
 }
 /** Compact JWE encryption and authenticated decryption operations. */

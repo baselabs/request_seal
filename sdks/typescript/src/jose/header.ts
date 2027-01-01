@@ -1,9 +1,10 @@
 import { byteString, decodeBase64Url, encodeBase64Url } from "../bytes.ts";
-import { decodeUtf8, encodeUtf8 } from "../runtime.ts";
+import { decodeUtf8, decodeUtf8Fatal, encodeUtf8 } from "../runtime.ts";
 import {
   decodeJson,
   encodeJson,
   type JsonNode,
+  type JsonNumber,
   type JsonObject,
 } from "../json.ts";
 import { deepFreeze } from "../brand.ts";
@@ -14,6 +15,8 @@ import {
   type JoseError,
 } from "../errors/types.ts";
 import { err, ok, type Result } from "../result.ts";
+/** What a header parser does with `jwk`: refuse it, or leave it for verification or inspection. */
+export type EmbeddedKey = "refuse" | "require" | "inspect";
 /** An ordered JOSE protected-header sequence of JSON members. */
 export type Header = readonly (readonly [string, JsonNode])[];
 export function fail(
@@ -68,41 +71,49 @@ function depthScan(b: Uint8Array): void {
   }
   need(depth === 0 && !quoted, "invalid_header");
 }
+function textBound(value: string): void {
+  need(encodeUtf8(value).length <= JSON_LIMITS.maxStringBytes, "limit");
+}
 function tree(node: JsonNode): void {
-  if (node !== null && typeof node === "object") {
+  if (typeof node === "string") textBound(node);
+  else if (node !== null && typeof node === "object") {
     if (node.kind === "number") {
       need(/^-?(?:0|[1-9][0-9]*)$/.test(node.lexeme), "invalid_header");
+      // A canonical integer of this size has at most 15 digits and a sign.
+      need(node.lexeme.length <= 16, "limit");
       const n = BigInt(node.lexeme);
       need(n >= -999999999999999n && n <= 999999999999999n, "limit");
     } else if (node.kind === "array") for (const v of node.items) tree(v);
-    else for (const [, v] of mapOrder(node.pairs)) tree(v);
+    else for (const [k, v] of mapOrder(node.pairs)) {textBound(k); tree(v);}
   }
 }
-function reject(h: Header): void {
+/** Decode one JSON object. Headers and JSON content share every bound except the byte limit. */
+export function object(b: Uint8Array<ArrayBuffer>, maximum: number): JsonObject {
+  need(b.length <= maximum, "limit");
+  // Malformed UTF-8 is refused before depth. The decoder throws, which `safe` reports as invalid_header.
+  decodeUtf8Fatal(b);
+  depthScan(b);
+  const decoded = take(decodeJson(b, {rejectDuplicates: true, acceptNoncharacters: true, maxBytes: maximum, maxStringBytes: maximum}));
+  const node = decoded.node;
+  need(node !== null && typeof node === "object" && node.kind === "object", "invalid_header");
+  tree(node);
+  return node;
+}
+function reject(h: Header, embedded: EmbeddedKey): void {
   const has = (k: string) => h.some((p) => p[0] === k);
   need(!has("zip"), "compression_unsupported");
   need(!has("crit"), "unsupported_critical_header");
-  need(!["jku", "x5u", "jwk", "b64"].some(has), "unsupported_header");
+  need(!["jku", "x5u", "b64"].some(has) && (embedded !== "refuse" || !has("jwk")), "unsupported_header");
   need(typeof headerValue(h, "alg") === "string", "invalid_header");
 }
-export function json(input: unknown): Result<Header> {
+export function json(input: unknown, embedded: EmbeddedKey = "refuse"): Result<Header> {
   return safe(() => {
-    const b = bytes(input);
-    need(b.length <= JSON_LIMITS.maxBytes, "limit");
-    depthScan(b);
-    const decoded = take(decodeJson(b, {rejectDuplicates: true, acceptNoncharacters: true}));
-    need(decoded.duplicates.length === 0, "duplicate_member");
-    const node = decoded.node;
-    need(
-      node !== null && typeof node === "object" && node.kind === "object",
-      "invalid_header",
-    );
-    tree(node);
-    reject(node.pairs);
-    return take(deepFreeze(node.pairs));
+    const { pairs } = object(bytes(input), JSON_LIMITS.maxBytes);
+    reject(pairs, embedded);
+    return take(deepFreeze(pairs));
   });
 }
-export function parse(segment: unknown): Result<Header> {
+export function parse(segment: unknown, embedded: EmbeddedKey = "refuse"): Result<Header> {
   return safe(() => {
     need(typeof segment === "string", "invalid_base64");
     need(segment.length <= 21846, "limit");
@@ -110,7 +121,7 @@ export function parse(segment: unknown): Result<Header> {
     // for the limit before the base64url decoder rejects their alphabet.
     if (/[^\u0000-\u00ff]/u.test(segment))
       need(encodeUtf8(segment).length <= 21846, "limit");
-    return take(json(take(decodeBase64Url(segment))));
+    return take(json(take(decodeBase64Url(segment)), embedded));
   });
 }
 // Snapshot structure independently of value validation so depth takes precedence.
@@ -130,19 +141,18 @@ function structure(value: unknown, depth: number): unknown {
   }
   return copy;
 }
+/** One exact integer within the header's range. */
+export function integer(value: number | bigint): JsonNumber {
+  need(typeof value !== "number" || Number.isInteger(value), "invalid_header");
+  need(typeof value === "bigint" || Number.isSafeInteger(value), "limit");
+  need(value >= -999999999999999n && value <= 999999999999999n, "limit");
+  return { kind: "number", lexeme: String(value) };
+}
 /** Caller pairs use the owned ordered JSON tree; plain nested objects are snapshotted. */
 function node(value: unknown, depth: number): JsonNode {
   if (value === null || typeof value === "boolean" || typeof value === "string")
     return value;
-  if (typeof value === "number" || typeof value === "bigint") {
-    need(typeof value !== "number" || Number.isInteger(value), "invalid_header");
-    need(
-      typeof value === "bigint" || Number.isSafeInteger(value),
-      "limit",
-    );
-    need(value >= -999999999999999n && value <= 999999999999999n, "limit");
-    return { kind: "number", lexeme: String(value) };
-  }
+  if (typeof value === "number" || typeof value === "bigint") return integer(value);
   need(value !== null && typeof value === "object", "invalid_header");
   need(depth < 4, "limit");
   if (Array.isArray(value)) {

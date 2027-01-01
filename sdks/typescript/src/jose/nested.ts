@@ -2,10 +2,10 @@ import { snapshotOptions } from "../brand.ts";
 import { encodeUtf8 } from "../runtime.ts";
 import {err, type Result } from "../result.ts";
 import { JWE, type JweResult } from "./jwe.ts";
-import { JWS, type JwsResult } from "./jws.ts";
-import { compact, headerValue, need, take } from "./header.ts";
+import { verifyOwned, type JwsResult } from "./jws.ts";
+import { compact, headerValue, need, safe, take } from "./header.ts";
 import {joseError} from "../errors/types.ts";
-import { publicSafe, ok } from "./support.ts";
+import { jwsPolicy, publicSafe, ok } from "./support.ts";
 const branded = new WeakSet<object>();
 /** A branded pair of authenticated outer JWE and verified inner JWS results. */
 export type NestedResult = Readonly<{ jwe: JweResult; jws: JwsResult }>;
@@ -38,7 +38,14 @@ function nestingCty(cty: unknown): boolean {
     "application/jwt",
   ].includes(expanded.toLowerCase());
 }
-/** Authenticate an outer JWE and verify its inner compact JWS. */
+/**
+ * Authenticate an outer JWE and verify its inner compact JWS.
+ *
+ * `policy` is exactly `{jwe, jws}`, and each holds its own `protected` member policy. Both are copied
+ * at the call, so the outer resolver cannot change the inner one. A fault in the inner policy is
+ * reported after the outer token opens. `content_types` lists the outer `cty` values you accept;
+ * `cty` must also be expected or permitted by the JWE policy.
+ */
 export async function decrypt(
   input: unknown,
   policy: unknown,
@@ -67,6 +74,7 @@ export async function decrypt(
     const snapshot = snapshotOptions(policy, ["jwe", "jws"]);
     need(snapshot.ok && Object.keys(snapshot.value).length === 2, "invalid_policy");
     const p = snapshot.value;
+    const innerPolicy = safe(() => jwsPolicy(p.jws));
     const stageOptions = Object.hasOwn(o, "context")
       ? { context: o.context }
       : {};
@@ -80,7 +88,7 @@ export async function decrypt(
         "nesting",
       );
       take(innerCompact(plaintext));
-      const inner = await JWS.verify(plaintext, p.jws, stageOptions);
+      const inner = await verifyOwned(plaintext, "attached", take(innerPolicy), stageOptions);
       if (!inner.ok) return inner;
       need(
         !nestingCty(headerValue(inner.value.header, "cty")),
