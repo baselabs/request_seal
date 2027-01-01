@@ -312,11 +312,8 @@ decoded body as the wire content.
 
 ## Reference divergences
 
-The following adapter choices differ from, or are not decided by, the Elixir
-v1.0.0 framework boundaries:
-
-The references below are source observations at tag `v1.0.0`; line numbers refer to files under
-`lib/request_seal/`.
+The following adapter choices describe the Elixir 2.0.1 framework boundary.
+Source references are relative to `lib/request_seal/` at that release.
 
 - GET or HEAD body signing is refused here. The Finch and Req translations pass
   retained bodies through. Fetch ingress that hides a declared nonempty body is
@@ -334,20 +331,20 @@ The references below are source observations at tag `v1.0.0`; line numbers refer
   `plug/capture.ex:197-200`; no CONNECT handling difference remains.
 - Node `signResponse` can sign without a captured request when no request-related
   components are selected. Plug requires capture even for status-only signing
-  and returns `not_captured` (`plug/sign_response.ex:232-235`).
+  and returns `not_captured` (`plug/sign_response.ex`).
 - Node response signing always sets Date from the sampled clock, replacing an
   existing Date even when it is not covered. Plug adds Date only when covered
-  and absent (`plug/sign_response.ex:244-254`).
+  and absent (`plug/sign_response.ex`).
 - On response-signing failure before headers are sent, Node restores the
   caller's header snapshot, including Date and Content-Length, and leaves
   delivery to the caller. Plug replaces delivery with its `on_failure` status
   and an empty unsigned body, removing delivery and signature fields
-  (`plug/sign_response.ex:288-317`).
+  (`plug/sign_response.ex`).
 - Node and Fetch clients retry only 5xx responses, subject to `maxRetries`;
   transport errors, 408, and 429 do not retry. A 3xx without Location returns
   `invalid_request` while redirects remain. The reference defers whether another
-  attempt runs to Req's retry and redirect steps (`req.ex:25-43`), with adapter
-  verification ahead of those steps when selected (`req.ex:301-312`).
+  attempt runs to Req's retry and redirect steps, with adapter verification ahead
+  of those steps when selected (`req.ex`).
 
 ## SSH-agent custody
 
@@ -380,9 +377,9 @@ pass through.
 
 The live test discovers the agent's acceptance boundary with bounded real signing calls, checks both
 refusal surfaces, and verifies that the next sign succeeds. No specific boundary count is required. See
-[the v1.0.0
-custodian](https://github.com/baselabs/request_seal/blob/v1.0.0/lib/request_seal/custody/ssh_agent.ex).
-The corpus and reciprocal peer pin the same release.
+[the Elixir 2.0.1 custodian](https://github.com/baselabs/request_seal/blob/baselabs_request_seal-v2.0.1/lib/request_seal/custody/ssh_agent.ex).
+The [reciprocal peer](reciprocity.md#pins-and-ci) uses that release. The
+vendored corpus and public error vocabulary pin Elixir 2.0.0.
 
 A public key the agent does not hold at construction, an agent failure reply, or a returned signature
 that fails local verification returns custodian_rejected; removed operational keys return key_not_found;

@@ -102,17 +102,22 @@ caller-built message under an explicit policy independently of the Fetch adapter
 | PostgreSQL replay store, with `pg` 8.23.1 | `@request-seal/core/replay-postgres` | A real PostgreSQL 18 server in CI. |
 | PostgreSQL stored-response and journal stores, with `pg` 8.23.1 | `@request-seal/core/idempotency-postgres`, `@request-seal/core/journal-postgres` | A real PostgreSQL 18 server in CI. |
 | OpenSSH agent custody | `@request-seal/core/custody-ssh-agent` | A real `ssh-agent`, with signatures checked by OpenSSL. |
-| RequestSeal for Elixir 1.0.0 | HTTP and JWS algorithms, Web Bot Auth directories, replay claims | A [two-way exchange](../reference/reciprocity.md) in CI. |
-| RequestSeal for Elixir 2.0.0 | Shared PostgreSQL replay table and library replay keys | [Table creation, claims, sweeps, signed requests, and quorums](reciprocity.md#shared-replay-table) in both directions. |
-| RequestSeal for Elixir 2.0.0 | One-time approvals, signing commitments, and framed MAC tags | [Decisions spent through one table](reciprocity.md#approvals-and-mac-tags) in both directions. |
-| RequestSeal for Elixir 2.0.0 | Shared PostgreSQL tables for stored responses and journal entries | [Reservations, responses, entries, and attempts](reciprocity.md#stored-responses-and-journal-entries) in both directions. |
-| RequestSeal for Elixir 2.0.0 | Version 1 verification records | [Records made by one library and checked by the other](reciprocity.md#verification-records) in both directions. |
-| RequestSeal for Elixir 2.0.0 | Embedded keys, detached payloads, and JWS quorums | [Tokens signed by one library and verified by both](reciprocity.md#token-keys-detached-payloads-and-quorums) in both directions. |
-| RequestSeal for Elixir 2.0.0 | Every JWE encryption algorithm, and nested tokens | [Messages encrypted by one library and opened by the other](reciprocity.md#encrypted-tokens) in both directions. |
-| RequestSeal for Elixir 2.0.0 | Derived keys, and batch decryption | [Keys derived from one root by both, and lists decrypted in one call](reciprocity.md#derived-keys-and-batches) in both directions. |
+| RequestSeal for Elixir 2.0.1 | HTTP and JWS algorithms, Web Bot Auth directories, replay claims | A [two-way exchange](../reference/reciprocity.md) in CI. |
+| RequestSeal for Elixir 2.0.1 | Shared PostgreSQL replay table and library replay keys | [Table creation, claims, sweeps, signed requests, and quorums](reciprocity.md#shared-replay-table) in both directions. |
+| RequestSeal for Elixir 2.0.1 | One-time approvals, signing commitments, and framed MAC tags | [Decisions spent through one table](reciprocity.md#approvals-and-mac-tags) in both directions. |
+| RequestSeal for Elixir 2.0.1 | Shared PostgreSQL tables for stored responses and journal entries | [Reservations, responses, entries, and attempts](reciprocity.md#stored-responses-and-journal-entries) in both directions. |
+| RequestSeal for Elixir 2.0.1 | Version 1 verification records | [Records made by one library and checked by the other](reciprocity.md#verification-records) in both directions. |
+| RequestSeal for Elixir 2.0.1 | Embedded keys, detached payloads, and JWS quorums | [Tokens signed by one library and verified by both](reciprocity.md#token-keys-detached-payloads-and-quorums) in both directions. |
+| RequestSeal for Elixir 2.0.1 | Every JWE encryption algorithm, and nested tokens | [Messages encrypted by one library and opened by the other](reciprocity.md#encrypted-tokens) in both directions. |
+| RequestSeal for Elixir 2.0.1 | Derived keys, and batch decryption | [Keys derived from one root by both, and lists decrypted in one call](reciprocity.md#derived-keys-and-batches) in both directions. |
 | `http-message-signatures` 1.0.6 | RFC 9421 wire format | The [migration guide](../guides/migrating-from-http-message-signatures.md) tests. |
 
 Importing a public key from a certificate path is available in RequestSeal for Elixir only.
+
+The corpus and error vocabulary use the Elixir 2.0.0 pins. The reciprocal peers
+use Elixir 2.0.1. See the [exchange and pins](reciprocity.md#pins-and-ci).
+
+For migration steps, see [Upgrade from 0.6.0 to 0.7.0](../guides/upgrading-to-0.7.0.md).
 
 ## Supported versions
 
@@ -131,5 +136,5 @@ Security fixes ship in the current 0.6.x line. See the
 | [GHSA-wqp2-3rvg-936p](https://github.com/baselabs/request-seal-typescript/security/advisories/GHSA-wqp2-3rvg-936p) | 0.4.0 and earlier | 0.5.0 | Web Bot Auth required replay could accept a captured request again after relabeling, removing or recombining its signatures. Generic `verify` is not affected. Earlier releases are deprecated on npm. |
 
 The [Bounded Authority profiles](profiles.md#bounded-authority) use the same
-request and response wire format as RequestSeal for Elixir 2.0.0. The Node adapter
+request and response wire format as RequestSeal for Elixir 2.0.1. The Node adapter
 preserves a bare query delimiter when the incoming target provides it.

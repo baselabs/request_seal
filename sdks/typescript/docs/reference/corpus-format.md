@@ -278,7 +278,9 @@ observed outcome or an unlisted divergence fails as `outcome_mismatch`. A listed
 item removed or made not applicable also fails as stale. The CLI and crypto tests
 use this same policy. The complete tie-out is
 `executed + not_applicable + runtime_limited + elixir_only == listed`.
-The Elixir 2.0.0 index contains 531 cases and 36 batches. It lists 5,760
+The vendored corpus and public error vocabulary are pinned to Elixir 2.0.0.
+The [live reciprocal exchange](reciprocity.md#pins-and-ci) uses the published
+Hex 2.0.1 package. The Elixir 2.0.0 index contains 531 cases and 36 batches. It lists 5,760
 outcomes, including 117 inapplicable batch items.
 
 On Node, the signed-path cases use real HTTP requests through the adapter.

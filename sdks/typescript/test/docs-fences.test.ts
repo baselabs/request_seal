@@ -24,6 +24,9 @@ test("Web Bot Auth HTTP verification excerpts match their complete programs", as
 });
 test("documentation fences are assigned to their declared runtime", t => {
   assert.ok(fences.some(fence => fence.file === "README.md"), "README must contain TypeScript programs");
+  assert.ok(fences.some(fence => fence.file === "docs/guides/upgrading-to-0.7.0.md" &&
+    fence.runtime === "node" && !fence.excerpt && fence.source.includes("JWS.verify") && fence.source.includes("JWE.decrypt")),
+    "the upgrade guide's JWS and JWE migration program runs on Node");
   for (const declared of ["node", "deno", "bun"]) assert.ok(fences.some(f => f.runtime === declared), `${declared} must execute examples`);
   t.diagnostic(`${runtime}: ${selected.length} TypeScript fences`);
 });

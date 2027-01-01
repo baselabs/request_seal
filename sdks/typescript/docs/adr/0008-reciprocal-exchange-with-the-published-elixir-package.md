@@ -11,10 +11,11 @@ still disagree on what the other produces.
 
 ## Decision
 
-The exchange uses the published Hex `request_seal == 1.0.0` peer with its locked checksum,
-Node 24.21.0, Erlang/OTP 29.0.3, and Elixir 1.20.3.
-Each direction runs 32 rounds for every HTTP and shared JWS algorithm, every supported
-JWE algorithm/content-cipher pair, and nested JWE with an EdDSA JWS.
+Both Elixir workspaces use the published Hex `request_seal == 2.0.1` peer with
+locked checksums. The corpus and error vocabulary have separate 2.0.0 pins.
+Each direction runs 32 rounds for every HTTP and shared JWS algorithm. The
+same Hex version serves the shared replay and JOSE exchange, including every
+supported JWE algorithm/content-cipher pair and nested JWE with an EdDSA JWS.
 Web Bot Auth serves real signed directories over loopback TLS with explicit CA trust
 and hostname checks. Replay claims share a PostgreSQL table; barrier-controlled and
 delayed rounds require one winner per nonce and a win for each peer, without claiming fairness.

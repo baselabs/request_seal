@@ -2,7 +2,8 @@
 
 Use this reference to compare the TypeScript error vocabulary with the pinned
 Elixir `v2.0.0` vocabulary (commit 77ba2b1f9affd7d58eeb95856279fc0396afc2c3). The corpus has its own
-pin to the same release. See [ADR 0005](../adr/0005-shared-corpus-and-separate-pins.md).
+pin to the same release. The [live reciprocal peers](reciprocity.md#pins-and-ci)
+run Hex 2.0.1. See [ADR 0005](../adr/0005-shared-corpus-and-separate-pins.md).
 
 Signature-base parsing returns `signature_base/limit` above 1,048,576 bytes.
 Other parse refusals return `signature_base/malformed`.

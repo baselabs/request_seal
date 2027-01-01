@@ -43,7 +43,6 @@ npm ci --prefix interop/reciprocal --ignore-scripts
 mix local.hex --force
 mix local.rebar --force
 npm run setup --prefix interop/reciprocal
-(cd interop/replay && mix deps.get --check-locked && mix compile --warnings-as-errors)
 (cd interop/replay-v2 && mix deps.get --check-locked && mix compile --warnings-as-errors)
 ```
 
@@ -112,20 +111,20 @@ rounds, cases, rejections, and disagreements per family and direction.
 
 ## Pins and CI
 
-The peer is Hex `request_seal == 1.0.0`, checksum
-`b2c9746349be720d7052d209b697a62829e1c2dd89467562633a2f60d9c56285`, in both interop projects.
-The corpus and public error vocabulary pin release commit
-`511fed142044ccea28bdcbb317c091cb2c8a515d`. The published corpus archive SHA-256 is
-`7be50afc500fad4148cbb8368181796858396cd40bb44dd5ad3575bf95c26ea0`;
-its index SHA-256 is `34dcdcae8af03d45d7bf222d46cd368a683b365ae2f470756dd1d461c9ecd798`.
+Both interop projects use Hex `request_seal == 2.0.1`. The
+[HTTP and JWS peer lockfile](../../interop/elixir/mix.lock) and the
+[replay and JOSE peer lockfile](../../interop/replay-v2/mix.lock) pin the same
+package and checksums.
+The [vendored corpus](corpus-format.md) and [public error vocabulary](error-parity.md)
+pin the Elixir 2.0.0 release commit `77ba2b1f9affd7d58eeb95856279fc0396afc2c3`.
+See the [Elixir changelog](../../../../CHANGELOG.md#201---2027-01-01) for
+the supplied X25519 key, directory key selection, and Ash scope type fixes in 2.0.1.
 CI runs the full exchange with locked peers and PostgreSQL and retains its sanitized JSONL artifact.
 Peer or registry failures fail qualification.
 
 ## Shared replay table
 
-A separate exchange uses Hex `request_seal == 2.0.0`, checksum
-`df2cb240e5fbd05810c8e01b650b1d51851b87dd64ffad7a204662ee49de7012`.
-It creates a PostgreSQL table with each library's DDL, exchanges byte-identical
+The replay peer creates a PostgreSQL table with each library's DDL, exchanges byte-identical
 claim inputs, contends for one claim per nonce, and checks that each library
 refuses replays after the other's sweep. See [RFC 9421 §7.2.2][rfc-replay].
 
@@ -141,7 +140,7 @@ Quorums cross in the same way. A request with two signers meets a quorum in one 
 without the optional signature and with another label stays `replayed`. With four valid signatures
 for three slots, both libraries report the same count, filled slots, and selected labels.
 
-The published `replay.commitment/v1` corpus cases are not part of this package's conformance report.
+The conformance report also includes the published `replay.commitment/v1` cases.
 
 ## Approvals and MAC tags
 

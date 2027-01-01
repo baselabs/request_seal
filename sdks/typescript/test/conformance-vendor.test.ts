@@ -374,24 +374,41 @@ test('release vendoring compares extracted index bytes with the resolved commit'
 });
 function assertLatestRelease(changelog: string, version: string): void {
   const entries = changelog.split(/^## /m).slice(1);
-  if (/^Unreleased(?: \d+\.\d+\.\d+)?\n/.test(entries[0] ?? '')) entries.shift();
+  const unreleased = entries[0] ?? '';
+  if (/^Unreleased(?: \d+\.\d+\.\d+)?\n/.test(unreleased)) {
+    entries.shift();
+    const pending = unreleased.slice(unreleased.indexOf('\n') + 1).trim();
+    if (pending) assertReleaseBody(pending);
+  }
   const latest = entries[0];
   assert.ok(latest, 'the changelog has a release entry');
   const headingEnd = latest.indexOf('\n');
   assert.ok(headingEnd > 0, 'the release entry has a heading and body');
   assert.ok(latest.slice(0, headingEnd).startsWith(`${version} - `), 'the first release entry matches the package version');
-  const body = latest.slice(headingEnd + 1).trim();
-  assert.match(body, /^- /);
-  assert.doesNotMatch(body, /\n\n-/);
+  assertReleaseBody(latest.slice(headingEnd + 1).trim());
+}
+function assertReleaseBody(body: string): void {
+  const sections = body.split(/^### .+\n/m);
+  const groups = sections.length === 1 ? sections : sections.slice(1);
+  if (sections.length > 1) assert.equal(sections[0], '', 'grouped changes start with a heading');
+  for (const group of groups) {
+    const items = group.trim();
+    assert.match(items, /^- /);
+    assert.doesNotMatch(items, /\n\n-/);
+  }
 }
 test('format documentation accepts an optional unreleased section and rejects invalid release entries', () => {
   const release = '## 1.2.3 - 2026-01-01\n\n- Released change.\n';
   for (const prefix of ['', '## Unreleased\n\n- Pending change.\n\n', '## Unreleased 1.3.0\n\n- Pending change.\n\n'])
     assert.doesNotThrow(() => assertLatestRelease('# Changelog\n\n' + prefix + release, '1.2.3'));
+  const groups = '### Breaking\n\n- A change.\n\n### Added\n\n- An addition.\n\n### Fixed\n\n- A fix.\n';
+  assert.doesNotThrow(() => assertLatestRelease('## Unreleased 1.3.0\n\n' + groups + '\n' + release, '1.2.3'));
+  assert.doesNotThrow(() => assertLatestRelease(release.replace('- Released change.\n', groups), '1.2.3'));
   for (const changelog of ['# Changelog\n', '## Unreleased\n\n- Pending change.\n',
     release.replace('1.2.3', '1.2.2'), release.replace('- Released change.', 'Unlisted change.'),
     release + '\n- Second change.\n', '## Unknown\n\n- Change.\n\n' + release,
-    '## Unreleased\n\n## Unreleased\n\n' + release])
+    '## Unreleased\n\n## Unreleased\n\n' + release,
+    release.replace('- Released change.\n', groups.replace('- An addition.\n', ''))])
     assert.throws(() => assertLatestRelease(changelog, '1.2.3'));
 });
 test('release tags identify the version stored in the corpus index', () => {

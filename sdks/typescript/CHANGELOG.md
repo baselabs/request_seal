@@ -2,12 +2,48 @@
 
 ## Unreleased 0.7.0
 
+### Breaking
+
+- Existing PostgreSQL replay tables need a permanent cutoff row shared with RequestSeal for Elixir, starting in 2.0.0. Run Elixir 2.0.1 or later on a shared table. Stop legacy writers and sweepers, initialize the row with `cutoffDdl`, and have the READ COMMITTED autocommit `Query` return the number of selected rows on follow-up reads. [Upgrade guide](docs/guides/upgrading-to-0.7.0.md)
+- Memory stores refuse claims whose retention ends at or below a completed sweep, including a sweep that removes zero claims. Use a freshly authenticated request with a retention end after the cutoff.
+- HTTP resolvers accept a `PublicKey` or `KeyHandle` as `key`. A function as `key` returns `core/key.key_resolver_failed`. Use a custodian for delegated verification. The `Verifier` type is removed.
+- JWS resolvers return exactly `{algorithm, key}`. An `{algorithm, verify}` answer returns `jose/key.key_resolver_failed`. Use a public key or a handle such as `createKeyHandle({jws: "EdDSA"}, custodian, ["verify"])`.
+- JWE resolvers return exactly `{algorithm, key}` with an unwrap handle. The old `{algorithm, unwrap}` answer returns `jose/key.key_resolver_failed`. Put delegated unwrap code in a custodian.
+- Remove `KeyManagement`, `KeyManagementHandle`, `isKeyManagementHandle`, and `WrapResult`. Use `Custody.local`, `KeyHandle`, `isKeyHandle`, and `WrappedKey`. The old `decrypt` method returned raw content-key bytes. Use `handle.unwrap` for a confined key or `JWE.decrypt` for authenticated plaintext. AES-KW `handle.wrap` takes a `{jwe}` selector and returns `{encrypted_key, params}`.
+- JWE encryption takes a `PublicKey` for RSA-OAEP and ECDH-ES, or a matching custody handle for A128KW or A256KW. With a supported encryption algorithm and no deny list, a recipient function returns `jose/input.invalid_options` and an RSA-OAEP handle returns `jose/key.algorithm_mismatch`. Encrypt to its public key.
+- A128GCMKW, A256GCMKW, and `dir` are decrypt-only. Encryption with them returns `jose/input.algorithm_not_permitted`. Coordinate an AES-KW algorithm with the recipient for new symmetric encryption.
+- JWS and JWE policies require `protected`, including both policies in `Nested.decrypt`. Specify `expected`, `permitted`, and, for JWS, `embedded_key`. JWE requires `resolve_timeout` and `unwrap_timeout` whose sum is less than `timeout`. Missing required members return `jose/input.invalid_policy`. [Protected members](docs/reference/jose.md#protected-members)
+- Direct `Custodian.sign`, `verify`, and `unwrap` calls require a final request argument. The sign and verify request carries bounds, purpose, operation, and any declared digest. The unwrap request carries length and algorithm parameters. `Custodian.verify` returns `Result<boolean>` within its promise. Implementations can omit unused trailing parameters.
+- Structural `KeyHandle` values require `issuedFor`, `operationFamily`, `confirm`, `binding`, `mac`, `saltedIdentity`, and `wrap`. Capabilities add `wrap`, `mac`, and `derive`. `CustodyAlgorithm` adds `{derive: "hkdf-sha256"}` and the JWE selectors added to `UnwrapAlgorithm`.
+- `Discovery.fetchWithValidators(source, etag, storedLifetime, options)` becomes `Discovery.fetchWithValidators(source, validators, options)`. Get `{etag, freshness}` or null from `Discovery.validators(keySet)`. Calls to a `DiscoveryFetch` callback must supply `options.validators`, even when it is null. A custom `NotModified` must supply merged `freshness` header pairs and may supply `address`.
+- `Freshness.clock` and the `clock` passed to a `DiscoveryFetch` callback return `ClockReading`. Match a Unix second or a readonly `[lower, upper]` pair at call sites. A clock implementation that returns a number still works.
+- `DiscoverySource` requires `addressOrder`. `KeySet`, `Resolution`, and `AgentPrincipal.provenance` require a nullable `address`. `Resolution` also requires `notBefore` and `proofSigners`.
+- Structural `FreshnessFacts` require `checked`. `Policy` requires `keyIdentitySalt`, `requireIssuedFor`, and `deny`. `WebBotAuthPolicy` requires `requireIssuedFor` and `deny`. The new policy fields default to null in the constructors. `serializeVerification()` still omits `checked`.
+- `Policy.replay` and `WebBotAuthPolicy.replay` can contain a `ReplayKeyPolicy`. Narrow with `"commitment" in policy.replay` after excluding `"not_required"`. Existing callback policies keep their keys, facts, and retention.
+- `Verification.replay` and `WebBotAuthVerification.replay` can contain `ReplayPending`. Narrow with `isReplayPending` before reading a receipt's `store`. If the caller owns the spend, require `Replay.spend` to succeed before admission.
+- `Verification.principal` includes `BoundedAuthorityPrincipal` with a tuple `kind`. Update exhaustive matches. Node `VerifiedRequest` requires `message`, the exact verified message.
+- `ReplayStoreFailure` adds `indeterminate` and maintenance outcomes. A direct `ReplayStore.sweep` call returns `ReplaySweepResult` and can report `externally_managed`. Verification surfaces `core/replay.store_indeterminate`, `late_replay`, `maintenance_undeclared`, `install_mismatch`, `maintenance_unverified`, and `maintenance_overdue` from claim failures. The maintenance failures previously fell through to `core/replay.store_failed`.
+- `JweResult` requires `object`, which is null unless the policy has `content: "object"`.
+- Narrow `TelemetryEvent` by `event.event` before reading `reason`, `layer`, `detail`, or `durationMs`. `joseContentAuthentication` reports `outcome`, `custodyUnwrap` reports `durationMs` and `items`, `custodyWrap` reports `durationMs` and `outcome`, and `joseDecryptMany` reports counts. `replayPair` reports `operation` and `position`. `TelemetryOutcome` adds `reserved`, `stored`, `in_progress`, `conflict`, `expired`, and `not_reserved`. Content authentication and wrap can report `failed`.
+- `signedRequest` reports `request_not_sent` at `transport` when its sole transport attempt proves it wrote no HTTP bytes. It previously returned `invalid_request` at `sign`. Delivery still classifies as `refused`.
+- `signedFetch` now classifies transport failures as `unknown` on every runtime. Node Fetch can resend after a 421 and expose only the later connection error. Use `signedRequest` if the caller needs evidence of a pre-write failure.
+- `signedFetch` refuses `Host` in `init.headers` with `adapter/invalid_options` at `attach`, before the browser's Request constructor can discard it.
+- `parseSignatureBase` now checks compatibility of covered values. An invalid wire base returns `signature_base/malformed` in place of `signature_base/invalid_signature_parameters`. Oversized inputs still return `signature_base/limit`.
+- Exhaustive error matches must include the `fingerprint`, `verification_record`, `idempotency`, and `journal` kinds, adapter stages `transport` and `scope`, signed-path refusals, `single_attempt_required`, core `binding.scope_unbound` and `input.body_unavailable`, profile refusals, and additional `CoreDetail` values. [Error reference](docs/reference/errors.md)
+- The error vocabulary adds `core/input.issued_for_mismatch`, `jose/key.issued_for_mismatch`, and the custody reasons `issued_for_mismatch`, `digest_mismatch`, `key_fingerprint_unknown`, `gate_malformed_base`, `gate_coverage`, `gate_window`, `gate_denied`, `gate_unavailable`, `gate_mismatch`, `gate_spent`, `gate_store_failed`, `gate_unrecorded`, and `unavailable`. Only `gate_unavailable` is retryable. Update exhaustive matches. The [error reference](docs/reference/errors.md#custody) lists each one.
+- The error vocabulary adds the kind `verification_record` with `not_accepted` and `invalid_record`, and adds `key_denied` and `key_fingerprint_unknown` to `core` and `jose` (`input` and `key`) and `crypto`, and `key_denied` to `custody`. Update exhaustive matches. The [status mapping](docs/guides/signing-and-verifying.md#reason-to-http-status-recommendation) lists each one.
+- The error vocabulary adds `core/key.key_identity_changed`. Update exhaustive matches. The status mapping recommends 500.
+- The error vocabulary adds `core/input.invalid_quorum`, `core/negotiation.negotiation_unfulfilled`, and `core/quorum.ambiguous_key_identity`, `binding_unsatisfied`, `deadline`, `nonqualifying_signature`, `quorum_not_met`, and `unexpected_signature`. Update exhaustive matches. The [status mapping](docs/guides/signing-and-verifying.md#reason-to-http-status-recommendation) lists each one.
+- The error vocabulary adds the kinds `idempotency` and `journal`. Update exhaustive matches on `kind`. [Stored-response errors](docs/reference/errors.md#idempotency), [send-journal errors](docs/reference/errors.md#journal)
+- The error vocabulary adds `core/key.algorithm_mismatch`, `core/key.key_issued_for_mismatch`, `core/replay.ambiguous_replay_scope`, `core/replay.replay_identity_mismatch`, and `core/replay.limit` for library keys and trusted key facts.
+- The error vocabulary adds `jose/input.deadline_exceeded`, `unexpected_member`, `protected_mismatch`, `unexpected_payload`, and `payload_mismatch`, and `jose/crypto.quorum_not_met`. Only `deadline_exceeded` is retryable. Update exhaustive matches. The [error reference](docs/reference/errors.md#jose) lists each one.
+
 ### Added
 
 - Run the 531-case Elixir 2.0.0 corpus with one conformance command. The report counts Elixir-only cases and runtime limitations separately from executed outcomes.
+- Run the reciprocal exchanges against the published RequestSeal for Elixir 2.0.1 package. [Reciprocity](docs/reference/reciprocity.md)
 - Sign and verify Bounded Authority management requests, decision requests, and request-bound decision responses. The Node adapter admits either request profile with replay keys and retention shared with RequestSeal for Elixir. Use `VerifiedRequest.message` to link a response. [Bounded Authority guide](docs/guides/bounded-authority.md)
 - Bind a verified Node request to the tenant in its signed path with `PathScope.create` and `scopeRequest`. Read the binding or refusal with `requestScope`. [Node HTTP guide](docs/guides/node-http.md#bind-the-tenant-from-the-signed-path)
-
 - Record or approve the final signed request before delivery with `onSigned(message, context)` on `signedFetch` and `signedRequest`. Return `ok(true)` to send with retries and redirects disabled.
 - Pass `{unknownStatuses}` to either adapter's `classify` to mark additional HTTP statuses as unknown.
 - Send through `signedRequest` to IPv6 literals over HTTP and HTTPS. A caller-supplied `Host` can match the signed authority exactly, and a redirect to another authority replaces it.
@@ -16,30 +52,30 @@
 - Build replay keys in the library. A replay policy with `scope` (`"key"`, `"principal"`, or `"credential"`) and `identifier` (`"nonce"` or `{operation: [...]}`) needs no `commitment` and claims the key bytes that RequestSeal for Elixir 2.0.0 builds. `encoding` selects a 32-byte digest or a framed key; `retainUntil` fixes the retention end. [Key bytes and rules](docs/reference/replay.md#library-keys)
 - Verify several independent signatures on one message with `Quorum.create` and `verifyQuorum`. A quorum counts distinct keys, principals, or roles, binds signatures to each other, checks `Accept-Signature` requests, and spends one replay claim with the key bytes that RequestSeal for Elixir 2.0.0 builds. Set `retainUntil` when different signers can approve one operation. [Quorum guide](docs/guides/quorum.md)
 - Add the `verifyQuorum` telemetry event, one for each call.
-- Return the stored first response to a client that retries a signed operation with `Idempotency.prepare`, `facts`, `reserve`, `store`, and `sweep`. Use `createIdempotencyMemoryStore`, or the PostgreSQL store from `@request-seal/core/idempotency-postgres`. This does not make an effect happen once. [Stored responses guide](docs/guides/stored-responses.md)
+- Return the stored first response to a client that retries a signed operation with `Idempotency.prepare`, `facts`, `reserve`, `store`, and `sweep`. Use `createIdempotencyMemoryStore`, or the PostgreSQL store from `@request-seal/core/idempotency-postgres`. The application remains responsible for its effect. [Stored responses guide](docs/guides/stored-responses.md)
 - Record a request before it is sent and sign it again after a crash or lost answer with `Journal.entry`, `record`, `load`, `sent`, `outcome`, `reissue`, `sweep`, and `forget`. Use `createJournalMemoryStore`, or the PostgreSQL store from `@request-seal/core/journal-postgres`. [Send journal guide](docs/guides/send-journal.md)
-- Share both PostgreSQL tables with RequestSeal for Elixir 2.0.0. The rows have the same bytes and follow the same rules.
+- Share the stored-response and send-journal PostgreSQL tables with RequestSeal for Elixir 2.0.0. Both libraries use the same stored record format.
 - Add the `idempotencyReserve` and `idempotencyStore` telemetry events.
 - Give a key one purpose with `issuedFor` in `Custody.local`, `Custody.generate`, `createKeyHandle`, and `createSshAgent`. Its custodian refuses another purpose, raw bytes, and another protocol. Both `sign` forms, Accept-Signature, Web Bot Auth, the HTTP adapters, and JWS signing take `issuedFor`; a JWS policy takes `requireIssuedFor`. [Key purposes](docs/guides/key-custody.md#give-a-key-one-purpose)
 - Sign each approved request once with `Custody.local(..., {admission})`, `Custody.generate(..., {admission})`, or `Gate.wrap`. `Gate.commitment` names the approved components, and `Gate.check` admits a signature for an external signer. Decisions are spent in any replay store and, through one PostgreSQL table, together with RequestSeal for Elixir 2.0.0. [One-time approval guide](docs/guides/one-time-approval.md)
-- Create non-extractable signing, RSA-OAEP, AES key wrap, ECDH-ES, and MAC keys with `Custody.generate`. An ECDH-ES key requires `curve`: `P-256`, `P-384`, or `X25519`.
+- Create non-extractable signing, RSA-OAEP, AES key wrap, ECDH-ES, and MAC keys with `Custody.generate`. An ECDH-ES key requires a `curve` of `P-256`, `P-384`, or `X25519`.
 - Check that a handle holds the public key you expect with `handle.confirm` at startup, or with the `expectedThumbprint` option of `Custody.local` and `createSshAgent`.
 - Compute framed HMAC-SHA256 tags with `handle.mac` and a key that has `capabilities: ["mac"]` and grants nothing else.
 - Handles have `issuedFor`, `operationFamily`, and `binding()`. `handle.sign` and `handle.verify` take `issuedFor` and `operation`, and `handle.sign` takes `declaredDigest`.
-- A `Custodian` can have `binding`, `signingAssignment`, and `mac`. Its `sign` and `verify` receive a last argument with the requested purpose, protocol, and digest. [Enforce a purpose](docs/guides/key-custody.md#enforce-a-purpose-in-your-custodian)
+- A `Custodian` can supply `binding`, `signingAssignment`, and `mac`. [Enforce a purpose](docs/guides/key-custody.md#enforce-a-purpose-in-your-custodian)
 - Add `Replay.key` to build the same key from a verified message without a claim.
 - Resolver answers accept the trusted facts `issuedFor`, `credentialId`, `identity`, and `replayScope`, and policies accept `requireIssuedFor`. [Trusted key facts](docs/reference/sign-and-verify.md#trusted-key-facts)
 - Web Bot Auth accepts several selected signatures with a library replay key when they share one signer and one use. They spend one claim.
-- Add `Replay.pair` to migrate a replay policy between two stores under one deadline. A `replayPair` event reports each consulted store by position. Sweep callbacks can report `externally_managed`.
-- A verification clock can return `[lower, upper]` instead of one Unix second when the time source has a known error. Generic verification, Web Bot Auth, the HTTP adapters, `Replay.spend`, and discovery accept it. Freshness rules use the upper bound. [Clock readings](docs/reference/sign-and-verify.md#policy-and-verification-bounds)
+- Add `Replay.pair` to migrate a replay policy between two stores under one deadline. A `replayPair` event reports each consulted store by position.
+- Generic verification, Web Bot Auth, the HTTP adapters, `Replay.spend`, and discovery accept bounded clock readings. Signature freshness uses the upper bound. Discovery checks key and proof validity across the interval. [Clock readings](docs/reference/sign-and-verify.md#policy-and-verification-bounds)
 - `verification.freshness` has `checked`, which is false when the signature has neither `created` nor `expires`.
-- Services that share an HMAC secret can share one `"key"` replay scope without a label. Set the same 32-byte `keyIdentitySalt` in each policy; custody computes the tag. `KeyIdentity.symmetric(tag, {salt})`, `KeyHandle.saltedIdentity`, and an optional `Custodian.saltedIdentity` support your own custody. [Key identity salt](docs/reference/sign-and-verify.md#key-identity-salt)
+- Services that share an HMAC secret can share one `"key"` replay scope without a label. Set the same 32-byte `keyIdentitySalt` in each policy so custody computes the same tag. `KeyIdentity.symmetric(tag, {salt})`, `KeyHandle.saltedIdentity`, and an optional `Custodian.saltedIdentity` support your own custody. [Key identity salt](docs/reference/sign-and-verify.md#key-identity-salt)
 - A custodian's `verify` can return `ok(false)` for a wrong signature. Verification reports `invalid_signature`.
-- Refuse a leaked key everywhere by its RFC 7638 thumbprint with `DenySet.create` and the `deny` option of HTTP, Web Bot Auth, and JWS signing and verification, `JWE.encrypt`, `Crypto.verify`, `handle.verify`, `Custody.local`, and `createSshAgent`. The key is refused before custody, cryptography, or a replay claim is used. [Deny a leaked key](docs/guides/key-rotation.md#deny-a-leaked-key)
+- Refuse a listed public key by its RFC 7638 thumbprint with `DenySet.create` and the `deny` option of HTTP, Web Bot Auth, and JWS signing and verification, `JWE.encrypt`, `Crypto.verify`, `handle.verify`, `Custody.local`, and `createSshAgent`. These paths check the key before use or a replay claim. [Deny a leaked key](docs/guides/key-rotation.md#deny-a-leaked-key)
 - Keep proof of an accepted public-key signature with `capture: true` and `VerificationRecord.fromVerification`, `encode`, `decode`, `reverify`, and `digest`. Records have the same bytes as in RequestSeal for Elixir 2.0.0. [Verification records guide](docs/guides/verification-records.md)
 - `Profile.verifyLabel` takes a last argument `{capture?}`, so an extension profile can be recorded.
-- State which protected members a token must and may carry with `protected: {expected, permitted}` in each JOSE policy. Any other member is refused before your resolver runs. [Protected members](docs/reference/jose.md#protected-members)
-- Verify a JWS that carries its own public key with `embedded_key: "require"`. Your resolver receives the key and accepts it with `key: "embedded"`. This proves possession of the key and is not a DPoP check. [Embedded keys](docs/reference/jose.md#embedded-keys)
+- Declare required and allowed JOSE protected members. The verifier refuses unexpected members before resolution. For `JWE.decryptMany`, each item supplies `expected` and the batch policy supplies `protected.permitted`. [Protected members](docs/reference/jose.md#protected-members)
+- Verify a JWS that carries its own public key with `embedded_key: "require"`. Your resolver receives the key and accepts it with `key: "embedded"`. This verifies possession of the key. A caller that uses DPoP still supplies its own DPoP checks. [Embedded keys](docs/reference/jose.md#embedded-keys)
 - Verify a JWS whose payload travels separately with `JWS.verifyDetached`.
 - Require several pinned signers over one payload with `JWS.verifyQuorum`. Each key counts once. [Signature quorums](docs/reference/jose.md#signature-quorums)
 - Read an unverified header and payload with `JWS.peek`. Its `UnverifiedJws` result cannot pass as a verified one.
@@ -55,110 +91,36 @@
 - Export the types `KeyManagementCustodian`, `UnwrapRequest`, `UnwrapParams`, `GcmKeyWrapParams`, `KeyAgreementParams`, and `WrappedKey`.
 - Derive a separate key for each tenant or purpose from one root key with `Custody.local({derive: "hkdf-sha256"}, {ikm})` and `Custody.derive`. Targets are Ed25519, HMAC-SHA256, A128KW, A256KW, and ECDH-ES on P-256, P-384, and X25519. The same root, algorithm, and domain give the same key as in RequestSeal for Elixir 2.0.0. [Derive keys from one root](docs/guides/key-custody.md#derive-keys-from-one-root)
 - A failed `Custody.derive` has `cleanup` when a key service may have kept the key. Call `cleanup.release()` until it returns `ok(true)`. `isDerivationCleanup` checks the value.
-- Decrypt up to 10,000 JWEs in one call with `JWE.decryptMany`. The list has one time limit and limits on its total size, custody gets one call for each key handle, and each message has its own result. [Batch decryption](docs/reference/jose.md#batch-decryption)
+- Decrypt up to 10,000 JWEs with `JWE.decryptMany`. One deadline and aggregate size limits bound the batch. Results are per item. Each handle gets one batch request, and a custodian without `unwrapMany` gets one `unwrap` call per item. [Batch decryption](docs/reference/jose.md#batch-decryption)
 - A custodian can have `derive`, which answers an uncommitted key and its `commit`, and `unwrapMany`, which unwraps the keys of a batch in one call. [Key services](docs/guides/key-custody.md#unwrap-many-keys-in-one-call)
 - Add the `joseDecryptMany` telemetry event, one for each batch. `custodyUnwrap.items` is the number of keys that a batch asked a handle for.
 - Export the types `DerivationAlgorithm`, `DerivationResult`, `DerivationCleanup`, `DerivationCustodian`, `DeriveRequest`, `DerivedCandidate`, and `UnwrapItem`.
 - A discovery `Resolution` has `proofSigners`, the thumbprints of the keys that signed its directory.
-- A discovery `Resolution` has `notBefore`. A key that starts after the fetch resolves once its time comes, without another fetch.
+- A discovery `Resolution` has `notBefore`. A cached key can resolve once its validity starts while the snapshot is still fresh.
 - Check literal addresses with `Discovery.checkAddress`, using the same policy as the Node transport.
 - Verify an archived signature offline with `Discovery.pinned`, `PinnedKeySet.keyAt`, and `Discovery.resolver(pinned, {algorithms, at})`. The resolution preserves the caller's validity window and key restrictions. The new nonretryable discovery errors are `key_not_valid_at` and `embedded_key_mismatch`.
 - Resolve from an existing cache entry with `fetch: false` on `cache.resolve` or its resolver bridge. If a fetch would be required, the result is nonretryable `not_cached`.
 - A discovery source can select `addressOrder: "lowest"` and record the selected peer on the key set, resolutions, and 304 outcomes. Web Bot Auth exposes that address in agent provenance.
 
-### Changed
+### Fixed
 
-- **Breaking:** when the only `signedRequest` transport call proves it wrote no HTTP bytes, its error is now `request_not_sent` at `transport`. It previously returned `invalid_request` at `sign`. The delivery result remains `"refused"`.
-- `signedFetch` transport failures now classify as `"unknown"` on every runtime. Node Fetch can resend after a 421 and return only the later connection error. Use `signedRequest` when the caller needs evidence of a pre-write transport failure.
-- `signedFetch` rejects `Host` in `init.headers` before browser Request construction can discard it.
-- **Breaking:** replace `Discovery.fetchWithValidators(source, etag, storedLifetime, options)` with `Discovery.fetchWithValidators(source, validators, options)`. Obtain the frozen `{etag, freshness}` or null from `Discovery.validators(set)` or the cache callback's `options.validators`. A custom `NotModified` now supplies merged `freshness` header pairs and may supply `address`.
-- Discovery verification maps branded `unknown_key`, `revoked_key`, and `key_not_valid_at` errors to `unknown_key` at the key stage. These previously surfaced as `key_resolver_failed` in `verify`. Unavailable cache data, bad clocks, and resolver deadlines surface as `key_resolver_failed`. JOSE verification and decryption reported these as `unknown_key`. The [status guide](docs/guides/signing-and-verifying.md#reason-to-http-status-recommendation) maps key misses to 401 and resolver failures to 503.
+- JWE reports an over-budget resolver as `jose/key.key_resolver_failed` and over-budget custody as `jose/crypto.decryption_failed` while the overall deadline still has time. Input checks that exhaust the resolution budget return `jose/input.deadline_exceeded`. The overall deadline continues to return `jose/crypto.deadline_exceeded`.
+- JOSE resolver answers without `algorithm` now return `jose/key.key_resolver_failed`. A different algorithm in an otherwise admissible answer returns `jose/key.algorithm_mismatch`.
+- An HTTP resolver that returns a handle for a different algorithm now gets `core/key.algorithm_mismatch`. Previously, without trusted key facts, this was `core/crypto.verifier_failed`.
+- HTTP verification accepts a branded `identity` in resolver answers and checks it where used. Return the matching identity or omit the member.
+- A branded discovery `unknown_key`, `revoked_key`, or `key_not_valid_at` now maps to `unknown_key` at the verification key stage. Unavailable data, invalid clocks, and discovery deadlines map to `key_resolver_failed`. Generic HTTP verification formerly mapped key misses to `key_resolver_failed`. JOSE formerly mapped returned discovery errors to `unknown_key`. The status guide recommends 401 for key misses and 503 for resolver failures. [Status mapping](docs/guides/signing-and-verifying.md#reason-to-http-status-recommendation)
 - Discovery set freshness follows HTTP, with caps for the source, outer CIMD document, and directory proof. Each key's expiry applies to its own lookups.
 - Conditional discovery keeps a validator with the URL that supplied it and reuses only valid RFC 9110 entity tags. A matching 304 merges freshness fields by name. A 304 without a usable ETag refetches unconditionally under the same deadline.
-
-- **Breaking:** every JWS and JWE policy requires `protected`, also inside `Nested.decrypt`, and a JWE policy requires `resolve_timeout` and `unwrap_timeout`, which together must be less than `timeout`. A policy without them returns `jose/input.invalid_policy`. List each member that your tokens carry other than `alg`, `enc`, and the parameters of the algorithm, such as `typ`, `kid`, and `cty`; earlier versions ignored them. Put a member in `expected` if you can state its value, otherwise in `permitted`.
-
-  ```ts
-  // Before
-  const before = { algorithms: ["EdDSA"], timeout: 5000, key_resolver };
-  // After, for tokens that carry `typ` and `kid`
-  const after = {
-    algorithms: ["EdDSA"], timeout: 5000, key_resolver,
-    protected: { expected: { typ: "JWT" }, permitted: ["kid"], embedded_key: "refuse" },
-  };
-  ```
-
-- **Breaking type change:** a telemetry subscriber must check `event.event` before it reads `reason`, `layer`, `detail`, or `durationMs`, because `joseContentAuthentication` has only `outcome`, `custodyUnwrap` has only `durationMs` and `items`, `custodyWrap` has only `durationMs` and `outcome`, and `joseDecryptMany` has only counts. `joseContentAuthentication` can have the outcome `failed`.
-- JWE key resolution that is unfinished at `resolve_timeout` returns `jose/key.key_resolver_failed`, and custody that is unfinished at `unwrap_timeout` returns `jose/crypto.decryption_failed`. Both were `jose/crypto.deadline_exceeded` at `timeout`.
-- A JOSE resolver answer without `algorithm` returns `jose/key.key_resolver_failed`. This was `jose/key.algorithm_mismatch`, which now always means a different algorithm.
-- **Breaking type change:** `JweResult` requires `object`, which is null unless the policy has `content: "object"`. Add the member if you build or compare this type.
-- The error vocabulary adds `jose/input.deadline_exceeded`, `unexpected_member`, `protected_mismatch`, `unexpected_payload`, and `payload_mismatch`, and `jose/crypto.quorum_not_met`. Only `deadline_exceeded` is retryable. Update exhaustive matches; the [error reference](docs/reference/errors.md#jose) lists each one.
-- **Breaking:** a key resolver returns a PublicKey or a KeyHandle. A function as `key` returns `core/key.key_resolver_failed`, and the `Verifier` type is removed. Wrap your verification code in a custodian and pass it to `createKeyHandle`; the [migration guide](docs/guides/migrating-from-http-message-signatures.md) has a complete program.
-- **Breaking:** a JWS key resolver returns exactly `{algorithm, key}`. An `{algorithm, verify}` answer returns `jose/key.key_resolver_failed`. Put your verification code in the `verify` method of a custodian, pass it to `createKeyHandle({jws: "EdDSA"}, custodian, ["verify"])`, and return that handle as `key`.
-- **Breaking:** every JWE key is a `PublicKey` or a custody handle. `KeyManagement`, `KeyManagementHandle`, `isKeyManagementHandle`, and `WrapResult` are removed. Use `Custody.local`, `KeyHandle`, `isKeyHandle`, and `WrappedKey`.
-
-  ```ts
-  // Before
-  const opened = await KeyManagement.local("A256GCMKW", bytes); // Result<KeyManagementHandle>
-  if (isKeyManagementHandle(key)) await key.wrap("A256GCMKW", contentKey, context); // Result<WrapResult>, {encrypted_key, header}
-  // After, to decrypt the tokens of that key
-  const opened = await Custody.local({ jwe: "A256GCMKW" }, { aes: bytes }); // Result<KeyHandle>
-  // After, to wrap with an AES key wrap key
-  if (isKeyHandle(key)) await key.wrap({ jwe: "A256KW" }, contentKey, context); // Result<WrappedKey>, {encrypted_key, params}
-  ```
-
-- **Breaking:** a function as the recipient of `JWE.encrypt` returns `jose/input.invalid_options`. For RSA-OAEP, pass the `PublicKey`. For a shared AES key in your key service, put the code in the `wrap` method of a custodian and use A128KW or A256KW.
-
-  ```ts
-  // Before
-  await JWE.encrypt([["alg", "A256GCMKW"], ["enc", "A256GCM"]], plaintext, (algorithm, contentKey, context) => service.gcmWrap(contentKey));
-  // After
-  const key = createKeyHandle({ jwe: "A256KW" }, custodian, ["wrap"]); // custodian.wrap answers {encrypted_key, params: {}}
-  if (key.ok) await JWE.encrypt([["alg", "A256KW"], ["enc", "A256GCM"]], plaintext, key.value);
-  ```
-
-- **Breaking:** a JWE key resolver returns exactly `{algorithm, key}`. An `{algorithm, unwrap}` answer returns `jose/key.key_resolver_failed`. Put the code in the `unwrap` method of a custodian.
-
-  ```ts
-  // Before
-  const before = () => ok({ algorithm: "RSA-OAEP-256", unwrap: async (encryptedKey, header, context) => ok(await service.unwrap(encryptedKey)) });
-  // After
-  const key = createKeyHandle({ jwe: "RSA-OAEP-256" }, custodian, ["unwrap"]); // custodian.unwrap can answer raw bytes
-  const after = () => key.ok ? ok({ algorithm: "RSA-OAEP-256", key: key.value }) : key;
-  ```
-
-- **Breaking:** encryption with A128GCMKW, A256GCMKW, and `dir` is removed without a replacement and returns `jose/input.algorithm_not_permitted`. Decryption of these tokens stays. Move senders to A128KW or A256KW. The raw content-key bytes that `KeyManagementHandle.decrypt` returned have no replacement either; `handle.unwrap` returns a confined key.
-- **Breaking:** an RSA-OAEP handle is no longer a recipient of `JWE.encrypt` and returns `jose/key.algorithm_mismatch`. Encrypt to its `PublicKey`.
-- **Breaking type change:** `KeyHandle` requires `issuedFor`, `operationFamily`, `confirm`, `binding`, `mac`, and `wrap`, `capabilities` can hold `"mac"`, `"wrap"`, and `"derive"`, and `algorithm` can be `{derive: "hkdf-sha256"}`. Update code that builds the type or matches capabilities or algorithms exhaustively. A `Custodian` you wrote keeps working without changes.
-- HTTP verification with a handle for another algorithm than the resolver's answer returns `core/key.algorithm_mismatch`. Without trusted key facts this was `core/crypto.verifier_failed`.
 - `createSshAgent` asks the agent to sign 69 fresh bytes instead of an empty message.
-- The error vocabulary adds `core/input.issued_for_mismatch`, `jose/key.issued_for_mismatch`, and the custody reasons `issued_for_mismatch`, `digest_mismatch`, `key_fingerprint_unknown`, `gate_malformed_base`, `gate_coverage`, `gate_window`, `gate_denied`, `gate_unavailable`, `gate_mismatch`, `gate_spent`, `gate_store_failed`, `gate_unrecorded`, and `unavailable`. Only `gate_unavailable` is retryable. Update exhaustive matches; the [error reference](docs/reference/errors.md#custody) lists each one.
-- **Breaking type change:** `Freshness.clock` and the `clock` that a `DiscoveryFetch` callback receives have the type `() => ClockReading`, a number or `readonly [lower, upper]`. A clock that returns a number needs no change. If your code calls one of these clocks, handle the pair.
-- **Breaking type change:** `FreshnessFacts` requires `checked`, `Policy` requires `keyIdentitySalt`, and `Resolution` requires `notBefore`. Add the members if you build or compare these types. `serializeVerification()` omits `checked`, so its bytes do not change.
 - Web Bot Auth refuses a key from a signed directory when a published test key signed that directory, unless `testKeys` is `"allow"`. The agent's own key was already checked.
-- **Breaking type change:** `Policy` and `WebBotAuthPolicy` require `deny`, and `Resolution` requires `proofSigners`. Add the members if you build or compare these types.
-- The error vocabulary adds the kind `verification_record` with `not_accepted` and `invalid_record`, and adds `key_denied` and `key_fingerprint_unknown` to `core` and `jose` (`input` and `key`) and `crypto`, and `key_denied` to `custody`. Update exhaustive matches; the [status mapping](docs/guides/signing-and-verifying.md#reason-to-http-status-recommendation) lists each one.
-- The error vocabulary adds `core/key.key_identity_changed`. Update exhaustive matches; the status mapping recommends 500.
-- The error vocabulary adds `core/input.invalid_quorum`, `core/negotiation.negotiation_unfulfilled`, and `core/quorum.ambiguous_key_identity`, `binding_unsatisfied`, `deadline`, `nonqualifying_signature`, `quorum_not_met`, and `unexpected_signature`. Update exhaustive matches; the [status mapping](docs/guides/signing-and-verifying.md#reason-to-http-status-recommendation) lists each one.
-- The error vocabulary adds the kinds `idempotency` and `journal`. Update exhaustive matches on `kind`; the [error reference](docs/reference/errors.md#idempotency) lists their reasons.
 - JSON and inspection of a `Policy` show only `algorithms`, `extraComponents`, and `maxSignatures`. Read the other members from the policy itself.
 - Web Bot Auth reads the freshness clock once for each selected signature. The times, the agent's key, and the signature are judged at that reading, so an advancing clock no longer rejects a signature during verification.
 - A key set's `keys` shows the keys valid at the fetch, and `lookup` can also find a key that has started since. Use `lookup` to select a key.
 - After a 304 response, the lifetime of a cached key set counts from the request, so the set can expire a few seconds earlier. A CIMD key set records the time of its nested JWKS response as `fetchedAt`.
 - Removing a key that signed a cached directory also withdraws the keys that its signature proved.
-- PostgreSQL replay stores use a permanent cutoff row shared with RequestSeal for Elixir 2.0.0. Stop legacy writers and sweepers, migrate existing tables with `cutoffDdl`, and return the number of rows selected by follow-up reads from your autocommit `Query` function. [Migration steps](docs/guides/replay-protection.md#migrate-an-existing-postgresql-table)
 - PostgreSQL replay stores report `store_timeout` when a server `lock_timeout` ends a statement (SQLSTATE `55P03`), as RequestSeal for Elixir does. This was `store_failed`.
-- Memory stores refuse retention ends at or below any successful sweep, including a sweep that removed zero claims. Use a fresh authenticated request with a retention end later than the cutoff.
-- `parseSignatureBase` checks covered values and their compatibility and reports `signature_base/malformed` for invalid wire input. Update matches for the previous parse reason. Oversized inputs still return `signature_base/limit`.
-- `Policy.replay` and `WebBotAuthPolicy.replay` are a union of the callback policy and `ReplayKeyPolicy`. If you read a branded policy's `commitment`, check `"commitment" in policy.replay` first. Existing callback policies keep their keys, facts, and retention.
-- `Policy` has a `requireIssuedFor` member, null by default. Add it if you compare or build that type.
-- Resolver answers with `identity` are checked instead of refused as an unknown member. Return a KeyIdentity that equals the key's identity, or omit it.
-- Verification reports `core/replay.late_replay`, `maintenance_undeclared`, `install_mismatch`, `maintenance_unverified`, and `maintenance_overdue` when a store returns them. These were `core/replay.store_failed`. Update handlers and exhaustive matches; the [status mapping](docs/guides/signing-and-verifying.md#reason-to-http-status-recommendation) lists each one.
-- The error vocabulary adds `core/key.algorithm_mismatch`, `core/key.key_issued_for_mismatch`, `core/replay.ambiguous_replay_scope`, `core/replay.replay_identity_mismatch`, and `core/replay.limit` for library keys and trusted key facts.
-- `Claim.create` and caller stores can receive a framed key of up to 1,536 bytes. If your store column or port limits keys to 256 bytes, raise the limit before you select `encoding: "framed"`.
-- A shared namespace uses one key form. To move a `commitment` policy to a library key, stop the old verifiers and wait for their claims to end. [Steps](docs/reference/replay.md#change-the-key-form)
-- `TelemetryEvent` discriminates events by name. `replayPair` events include `operation` and `position`. Account for this event, `verifyQuorum`, `idempotencyReserve`, `idempotencyStore`, `joseContentAuthentication`, `custodyUnwrap`, `custodyWrap`, and `joseDecryptMany` if your subscriber exhaustively handles event names. `TelemetryOutcome` adds `reserved`, `stored`, `in_progress`, `conflict`, `expired`, and `not_reserved`.
-- `Custody.generate` and ECDH-ES encryption try again when the engine cannot make an Ed25519 or X25519 key. WebKit 27.2 on Linux refused about one key in 256.
+- `Claim.create` and caller stores can accept a valid framed library key up to 1,536 bytes. Raise a smaller storage limit before selecting `encoding: "framed"`. A shared namespace uses one key form. To switch from a `commitment` callback, stop the old verifiers and let their claims reach their retention ends. [Change the key form](docs/reference/replay.md#change-the-key-form)
+- `Custody.generate` and ECDH-ES encryption retry Web Crypto key generation after an `OperationError`, up to four attempts. This handles an intermittent Ed25519 and X25519 generation failure observed in WebKit 27.2 on Linux.
 - Parallel operations under one `Context` share one abort listener. Node 22.12.0 reported `MaxListenersExceededWarning` for more than ten of them.
 
 ## 0.6.0 - 2026-11-30

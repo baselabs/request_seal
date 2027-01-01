@@ -82,6 +82,10 @@ key; any other input is `invalid_options` at `input`. JSON and inspection do not
 `DenySet.check(set, key)` checks one PublicKey, and `DenySet.publishedTestKeys()` lists the published
 example keys that Web Bot Auth refuses by default.
 
+TypeScript and RequestSeal for Elixir 2.0.1 or later cover every encoding of a
+denied X25519 key supplied for encryption. Both refuse noncanonical supplied keys
+and check the thumbprint of the canonical key.
+
 Pass the set as `deny`. Null, the default, turns the check off. A value that is not a set is refused
 as an invalid option or policy. Where a `deny` is accepted:
 
@@ -314,7 +318,7 @@ JSON and inspection show `profile`, `mode`, `unit`, `required`, `satisfied`, `co
 
 ## Per-call primitive and custody byte bounds
 
-RequestSeal for Elixir 1.0.0 exposes `max_bytes` on crypto and custody signing and verification.
+RequestSeal for Elixir 2.0.1 exposes `max_bytes` on crypto and custody signing and verification.
 The TypeScript counterpart is an optional trailing options object with `maxBytes`:
 `Crypto.sign(algorithm, handle, data, options?)`,
 `Crypto.verify(algorithm, key, signature, data, options?)`,
@@ -344,7 +348,8 @@ must explicitly pass the ceiling after the managed boundary has checked the
 caller's bound. A Body defaults to 1 MiB and its `maxBytes` can raise that; message
 fields, JWS, adapters, and SignatureBase keep their fixed limits.
 
-Source: [RequestSeal for Elixir 1.0.0 crypto](https://github.com/baselabs/request_seal/blob/v1.0.0/lib/request_seal/crypto.ex)
-and [custody](https://github.com/baselabs/request_seal/blob/v1.0.0/lib/request_seal/custody.ex).
-The error vocabulary and corpus pin the same release; see
-[error parity](error-parity.md) and [the corpus pin](../../CONTRIBUTING.md).
+See the Elixir 2.0.1 [crypto](https://github.com/baselabs/request_seal/blob/baselabs_request_seal-v2.0.1/lib/request_seal/crypto.ex)
+and [custody](https://github.com/baselabs/request_seal/blob/baselabs_request_seal-v2.0.1/lib/request_seal/custody.ex)
+source. The [reciprocal peers](reciprocity.md#pins-and-ci) run Elixir 2.0.1.
+The [error vocabulary](error-parity.md) and [corpus](corpus-format.md) pin
+Elixir 2.0.0.
