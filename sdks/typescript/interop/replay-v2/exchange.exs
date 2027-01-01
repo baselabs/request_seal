@@ -10,11 +10,12 @@ Code.require_file("../replay/connection.exs", __DIR__)
 store = Postgres.store(conn, table: table)
 
 defmodule SignedExchange do
-  alias RequestSeal.{Custody, Message, Policy, Profile, WebBotAuth}
+  alias RequestSeal.{Custody, Message, Policy, Profile, Quorum, WebBotAuth}
 
   @now 1_735_689_600
   @components ~s[("@method" "@authority" "x-note")]
   @operation [~s["@method"], ~s["x-note"]]
+  @slots %{"editor" => :editor, "gateway" => :gateway, "reviewer" => :reviewer}
 
   # Published RFC 9421 Appendix B.1.4 and B.1.5 test keys. The shared secret has no stated identity.
   def signers do
@@ -47,7 +48,8 @@ defmodule SignedExchange do
   def sign(input, signers) do
     {handle, _} = Map.fetch!(signers, algorithm(input))
     parameters = ~s[;created=#{@now};expires=#{@now + 60};nonce="#{input["nonce"]}"]
-    spec = %{label: "s", algorithm: algorithm(input), signature_input: @components <> parameters}
+    label = Map.get(input, "label", "s")
+    spec = %{label: label, algorithm: algorithm(input), signature_input: @components <> parameters}
     {:ok, signed} = RequestSeal.sign(message(input), spec, handle)
     fields(signed)
   end
@@ -59,6 +61,57 @@ defmodule SignedExchange do
       {:ok, _} -> "accepted"
       {:error, %{reason: reason}} -> Atom.to_string(reason)
     end
+  end
+
+  def verify_quorum(input, signers, store) do
+    {:ok, quorum} =
+      Quorum.new(%{
+        slots: Enum.map(input["slots"], &slot(&1, signers)),
+        mode: if(input["mode"] == "all", do: :all, else: {:threshold, input["mode"]}),
+        unit: Map.fetch!(%{"key" => :key, "principal" => :principal}, input["unit"]),
+        unexpected: :reject,
+        invalid: :reject,
+        key_identity_salt: Base.decode16!(input["salt"], case: :lower),
+        replay: quorum_replay(input["replay"], store)
+      })
+
+    case RequestSeal.verify_quorum(message(input), quorum, []) do
+      {:ok, verdict} ->
+        labels = Enum.map(verdict.qualifying, &[&1.slot, &1.label])
+        %{count: verdict.count, satisfied: verdict.satisfied, labels: labels}
+
+      {:error, %{reason: reason}} ->
+        Atom.to_string(reason)
+    end
+  end
+
+  defp slot(slot, signers) do
+    algorithm = slot["algorithm"]
+    {_, key} = Map.fetch!(signers, algorithm)
+
+    {:ok, policy} =
+      Policy.new(%{
+        algorithms: [algorithm],
+        components: @components,
+        key_resolver: fn _ -> {:ok, %{algorithm: algorithm, key: key}} end,
+        freshness: %{clock: fn -> @now end, max_age: 60, skew: 0, require_expires: true},
+        content: :not_required,
+        replay: :not_required
+      })
+
+    %{
+      id: Map.fetch!(@slots, slot["id"]),
+      required: slot["required"],
+      principal: slot["principal"],
+      policy: policy
+    }
+  end
+
+  defp quorum_replay("not_required", _), do: :not_required
+
+  defp quorum_replay(input, store) do
+    scope = Map.fetch!(%{"namespace" => :namespace, "principals" => :principals}, input["scope"])
+    replay(input, scope, {:nonce, :shared}, store)
   end
 
   defp verified("rfc9421", message, attrs, _) do
@@ -111,20 +164,24 @@ defmodule SignedExchange do
       require_issued_for: purpose,
       freshness: %{clock: fn -> reading(input) end, max_age: 60, skew: 0, require_expires: true},
       content: :not_required,
-      replay: %{
-        identifier: if(input["identifier"] == "nonce", do: :nonce, else: {:operation, @operation}),
-        scope: scope,
-        encoding: if(input["encoding"] == "framed", do: :framed, else: :digest),
-        namespace: Base.decode16!(input["namespace"], case: :lower),
-        store: store,
-        timeout: 5_000
-      }
+      replay: replay(input, scope, :nonce, store)
     }
 
     case input do
       %{"salt" => salt} -> Map.put(attrs, :key_identity_salt, Base.decode16!(salt, case: :lower))
       _ -> attrs
     end
+  end
+
+  defp replay(input, scope, nonce, store) do
+    %{
+      identifier: if(input["identifier"] == "nonce", do: nonce, else: {:operation, @operation}),
+      scope: scope,
+      encoding: if(input["encoding"] == "framed", do: :framed, else: :digest),
+      namespace: Base.decode16!(input["namespace"], case: :lower),
+      store: store,
+      timeout: 5_000
+    }
   end
 
   defp reading(%{"clock" => [lower, upper]}), do: {lower, upper}
@@ -183,6 +240,9 @@ try do
 
         %{"operation" => "verify"} = input ->
           with_barrier.(input, fn -> SignedExchange.verify(input, signers, store) end)
+
+        %{"operation" => "quorum"} = input ->
+          SignedExchange.verify_quorum(input, signers, store)
 
         %{"operation" => "sweep", "now" => now} ->
           context = %Context{owner: self(), deadline: System.monotonic_time(:millisecond) + 5_000}

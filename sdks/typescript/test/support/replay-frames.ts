@@ -20,6 +20,8 @@ export const framedKey = (namespace: Part, profile: Part, scope: Part, identity:
   join(text('request-seal replay framed v1'), lp(namespace), lp(profile), lp(scope), lp(identity));
 
 export const principal = (id: Part): Uint8Array => join(text('principal'), lp(id));
+/** The scope of a quorum claim: every configured principal, in the byte order that the caller writes here. */
+export const principals = (...ids: readonly Part[]): Uint8Array => join(text('principals'), ...ids.map(lp));
 export const credential = (id: Part, purpose: string | null = null): Uint8Array =>
   join(text('credential'), lp(purpose === null ? Uint8Array.of(0) : join(Uint8Array.of(1), text(purpose))), lp(id));
 export const symmetric = (id: Part): Uint8Array => join(text('key'), lp('symmetric'), lp(id));

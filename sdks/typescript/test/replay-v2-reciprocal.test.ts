@@ -4,11 +4,11 @@ import {createHmac} from 'node:crypto';
 import {resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {readFile} from 'node:fs/promises';
-import {Claim, Custody, Message, Policy, Profile, PublicKey, Replay, WebBotAuth, ok, sign, verify, withDeadline, type Message as HttpMessage, type ReplayClaim, type ReplayStore, type Result} from '../src/index.ts';
+import {Claim, Custody, Message, Policy, Profile, PublicKey, Quorum, Replay, WebBotAuth, ok, sign, verify, verifyQuorum, withDeadline, type Message as HttpMessage, type ReplayClaim, type ReplayStore, type Result} from '../src/index.ts';
 import {createStore, ddl, ddlIndex} from '../src/replay/postgres.ts';
 import {cleanupReplay} from './support/replay-cleanup.ts';
 import {requireHex, spawnPeer} from './support/peer-process.ts';
-import {digestKey, framedKey, join, lp, nonce as nonceIdentity, principal, salted, text} from './support/replay-frames.ts';
+import {digestKey, framedKey, join, lp, nonce as nonceIdentity, operationDigest, operationFramed, principal, principals, salted, text} from './support/replay-frames.ts';
 
 function value<T>(result: Result<T>): T {assert.ok(result.ok, JSON.stringify(result)); return result.value;}
 const context = () => value(withDeadline({timeoutMs: 10000}));
@@ -102,6 +102,11 @@ type Selection = Readonly<{
   identifier: 'nonce' | 'operation'; encoding: 'digest' | 'framed'; namespace: Uint8Array; revision?: string | number;
   algorithm?: Algorithm; salt?: Uint8Array; clock?: readonly [lower: number, upper: number];
 }>;
+type QuorumSelection = Readonly<{
+  slots: readonly Readonly<{id: 'editor' | 'gateway' | 'reviewer'; algorithm: Algorithm; required: boolean; principal: string}>[];
+  mode: 'all' | number; unit: 'key' | 'principal'; salt: Uint8Array;
+  replay: 'not_required' | Readonly<{scope: 'namespace' | 'principals'; identifier: 'nonce' | 'operation'; encoding: 'digest' | 'framed'; namespace: Uint8Array}>;
+}>;
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex');
 const requestWith = async (fields: Fields) => value(await Message.request('GET', 'https://example.com/orders', fields, ''));
 const fieldsOf = (message: HttpMessage): Fields => message.fields.map(field => [field.name, Buffer.from(field.value).toString('latin1')] as const);
@@ -117,12 +122,12 @@ async function signedPeer() {
   const shared = value(await Custody.local('hmac-sha256', {hmac: await sharedSecret()}));
   return {
     release: async () => {await handle.release(); await shared.release();},
-    async sign(profile: Selection['profile'], fields: Fields, nonce: string, algorithm: Algorithm = 'ed25519'): Promise<Fields> {
+    async sign(profile: Selection['profile'], fields: Fields, nonce: string, algorithm: Algorithm = 'ed25519', label = 's'): Promise<Fields> {
       const message = await requestWith(fields);
       return fieldsOf(value(profile === 'web_bot_auth'
         ? await WebBotAuth.sign(message, {label: 's', agent: {location: 'https://signature-agent.test', type: 'directory'}, key,
           algorithm: 'ed25519', created: now, expires: now + 60, nonce, components}, handle)
-        : await sign(message, {label: 's', algorithm, signatureInput: `${components};created=${now};expires=${now + 60};nonce="${nonce}"`},
+        : await sign(message, {label, algorithm, signatureInput: `${components};created=${now};expires=${now + 60};nonce="${nonce}"`},
           algorithm === 'ed25519' ? handle : shared)));
     },
     async verify(selection: Selection, fields: Fields, store: ReplayStore): Promise<string> {
@@ -151,6 +156,23 @@ async function signedPeer() {
         }
       }
       return result.ok ? 'accepted' : result.error.reason;
+    },
+    async verifyQuorum({slots, mode, unit, salt, replay}: QuorumSelection, fields: Fields, store: ReplayStore): Promise<unknown> {
+      const clock = () => now;
+      const quorum = value(Quorum.create({
+        mode: mode === 'all' ? mode : {threshold: mode}, unit, unexpected: 'reject', invalid: 'reject', keyIdentitySalt: salt,
+        slots: slots.map(({id, algorithm, required, principal}) => ({id, required, principal, policy: value(Policy.create({
+          algorithms: [algorithm], components, content: 'not_required', replay: 'not_required',
+          keyResolver: () => ok({algorithm, key: algorithm === 'ed25519' ? key : shared}),
+          freshness: {clock, maxAge: 60, skew: 0, requireExpires: true},
+        }))})),
+        replay: replay === 'not_required' ? replay
+          : {...replay, identifier: replay.identifier === 'nonce' ? 'nonce' : {operation}, store, timeoutMs: 5000},
+      }));
+      const result = await verifyQuorum(await requestWith(fields), quorum);
+      if (!result.ok) return result.error.reason;
+      const {count, satisfied, qualifying} = result.value;
+      return {count, satisfied, labels: qualifying.map(({slot, label}) => [slot, label])};
     },
   };
 }
@@ -189,8 +211,8 @@ test('signed requests spend one claim across TypeScript and Elixir 2.0.0', {time
       // The long value makes every framed operation key longer than a caller key.
       unsigned: [['X-Note', `${sequence} ${'n'.repeat(256)}`]] as const,
     });
-    const signedBy = async (signer: 'typescript' | 'elixir', profile: Selection['profile'], unsigned: Fields, nonce: string, algorithm: Algorithm = 'ed25519') =>
-      signer === 'typescript' ? typescript.sign(profile, unsigned, nonce, algorithm) : await send({operation: 'sign', profile, nonce, algorithm, fields: unsigned}) as Fields;
+    const signedBy = async (signer: 'typescript' | 'elixir', profile: Selection['profile'], unsigned: Fields, nonce: string, algorithm: Algorithm = 'ed25519', label = 's'): Promise<Fields> =>
+      signer === 'typescript' ? typescript.sign(profile, unsigned, nonce, algorithm, label) : await send({operation: 'sign', profile, nonce, algorithm, label, fields: unsigned}) as Fields;
 
     for (const profile of ['rfc9421', 'web_bot_auth', 'extension'] as const)
       for (const scope of ['key', 'principal', 'credential'] as const)
@@ -249,6 +271,57 @@ test('signed requests spend one claim across TypeScript and Elixir 2.0.0', {time
         keys.push(expected);
         // A new salt adds a row; the first claim stays.
         assert.deepEqual((await rows(namespace)).map(row => row.key), [...keys].sort(), name);
+      }
+    }
+
+    // Two signers share one claim. Three slots hold two keys, so the configured principals repeat one value.
+    const elixirQuorum = ({salt, replay, ...rest}: QuorumSelection, fields: Fields) => send({operation: 'quorum', ...rest, fields, salt: hex(salt),
+      replay: replay === 'not_required' ? replay : {...replay, namespace: hex(replay.namespace)}});
+    const signedByAll = async (signer: 'typescript' | 'elixir', unsigned: Fields, nonce: string, labels: readonly (readonly [string, Algorithm])[]) => {
+      let fields = unsigned;
+      for (const [label, algorithm] of labels) fields = await signedBy(signer, 'rfc9421', fields, nonce, algorithm, label);
+      return fields;
+    };
+    const slots = (required: boolean): QuorumSelection['slots'] => [
+      {id: 'editor', algorithm: 'ed25519', required, principal: 'z'},
+      {id: 'gateway', algorithm: 'hmac-sha256', required: false, principal: 'a'},
+      {id: 'reviewer', algorithm: 'ed25519', required: false, principal: 'a'},
+    ];
+    const quorumSalt = crypto.getRandomValues(new Uint8Array(32));
+    for (const scope of ['namespace', 'principals'] as const) for (const identifier of ['nonce', 'operation'] as const)
+      for (const encoding of ['digest', 'framed'] as const) for (const signer of ['typescript', 'elixir'] as const) {
+        const {nonce, namespace, unsigned} = fresh(), name = ['quorum', scope, identifier, encoding, signer].join(' ');
+        const selection: QuorumSelection = {slots: slots(true), mode: 'all', unit: 'key', salt: quorumSalt, replay: {scope, identifier, encoding, namespace}};
+        const fields = await signedByAll(signer, unsigned, nonce, [['first', 'ed25519'], ['second', 'hmac-sha256']]);
+        // The same operation without the optional signature, under another label.
+        const changed = await signedByAll(signer, unsigned, nonce, [['renamed', 'ed25519']]);
+        claims.length = 0;
+        const outcomes = signer === 'typescript'
+          ? [await elixirQuorum(selection, fields), await typescript.verifyQuorum(selection, fields, store)]
+          : [await typescript.verifyQuorum(selection, fields, store), await elixirQuorum(selection, fields)];
+        const met = {count: 2, satisfied: ['editor', 'gateway'], labels: [['editor', 'first'], ['gateway', 'second']]};
+        assert.deepEqual(outcomes, [met, 'replayed'], name);
+        assert.equal(await elixirQuorum(selection, changed), 'replayed', name);
+        assert.equal(await typescript.verifyQuorum(selection, changed, store), 'replayed', name);
+        const lines = [['"@method"', 'GET'], ['"x-note"', unsigned[0][1]]] as const;
+        const claimScope = scope === 'namespace' ? text('namespace') : principals('a', 'a', 'z');
+        const expected = hex(encoding === 'digest'
+          ? await digestKey('rfc9421', claimScope, identifier === 'nonce' ? nonceIdentity(nonce) : operationDigest(lines))
+          : framedKey(namespace, 'rfc9421', claimScope, identifier === 'nonce' ? nonceIdentity(nonce) : operationFramed(lines)));
+        assert.deepEqual(claims.map(claim => hex(claim.key)), [expected, expected], name);
+        assert.deepEqual(await rows(namespace), [{namespace: hex(namespace), key: expected, end: String(claims[0]!.retainUntil)}], name);
+      }
+
+    // Four valid signatures compete for three slots. Both libraries select the same ones.
+    for (const signer of ['typescript', 'elixir'] as const) {
+      const {nonce, unsigned} = fresh();
+      const fields = await signedByAll(signer, unsigned, nonce, [['delta', 'hmac-sha256'], ['beta', 'ed25519'], ['alpha', 'ed25519'], ['gamma', 'hmac-sha256']]);
+      for (const mode of ['all', 2] as const) for (const unit of ['key', 'principal'] as const) {
+        const selection: QuorumSelection = {slots: slots(mode === 'all'), mode, unit, salt: quorumSalt, replay: 'not_required'};
+        const verdict = await typescript.verifyQuorum(selection, fields, store), name = ['selection', signer, mode, unit].join(' ');
+        assert.ok(typeof verdict === 'object' && verdict !== null && 'count' in verdict, name);
+        assert.equal(verdict.count, 2, name);
+        assert.deepEqual(await elixirQuorum(selection, fields), verdict, name);
       }
     }
 
