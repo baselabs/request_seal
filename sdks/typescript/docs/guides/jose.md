@@ -20,6 +20,32 @@ The JWS algorithms are RS256, PS256, PS384, PS512, HS256, ES256, ES384, and EdDS
 
 HTTP algorithm names (`ed25519`) and JOSE names (`EdDSA`) are different registries, and no alias connects them. A key handle for JOSE is bound to a JOSE algorithm when you create it: `Custody.local({ jws: "EdDSA" }, pem)` or `Custody.local({ jwe: "RSA-OAEP-256" }, pem)`.
 
+## Convert a standalone ECDSA signature from DER
+
+JWS ES256 and ES384 signatures use fixed-width `r || s`. A peer can supply a standalone DER
+signature, as in [WebAuthn Level 3 §6.5.5](https://www.w3.org/TR/webauthn-3/#sctn-signature-attestation-types).
+State the encoding in [`Crypto.convertEcdsaSignature`](../reference/sign-and-verify.md#convert-ecdsa-signature-bytes).
+Verify the converted bytes separately with the exact signed message and a trusted key.
+
+```ts
+import assert from "node:assert/strict";
+import { generateKeyPairSync, sign } from "node:crypto";
+import { Crypto, PublicKey } from "@request-seal/core";
+
+const message = new TextEncoder().encode("exact signed bytes");
+const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+const receivedDer = sign("sha256", message, { key: privateKey, dsaEncoding: "der" });
+const trustedKey = await PublicKey.import(publicKey.export({ format: "jwk" }));
+assert.ok(trustedKey.ok);
+
+const fixed = Crypto.convertEcdsaSignature("P-256", receivedDer, "der", "p1363");
+assert.ok(fixed.ok);
+assert.ok((await Crypto.verify("ecdsa-p256-sha256", trustedKey.value, fixed.value, message)).ok);
+const der = Crypto.convertEcdsaSignature("P-256", fixed.value, "p1363", "der");
+assert.ok(der.ok);
+assert.deepEqual(der.value, new Uint8Array(receivedDer));
+```
+
 ## Name the protected members
 
 `protected` states which header members a token may carry. The library reads `alg`, and for a JWE also `enc` and the members of the algorithm. List every other member:

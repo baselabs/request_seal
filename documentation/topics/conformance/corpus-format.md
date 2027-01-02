@@ -141,6 +141,7 @@ replies. No network discovery or PostgreSQL service is required by the corpus.
 | `accept_signature.parse` | Raw field bytes, explicit target kind | Canonical `bytes` |
 | `digest.content` | Exact body bytes, selected algorithms and field kind | Canonical digest `bytes` |
 | `crypto.verify` | Algorithm, public source key, data and signature bytes | `valid` |
+| `crypto.convert_ecdsa_signature/v1` | `curve` (`P-256` or `P-384`), `signature` byte tag or source reference, and explicit `from` and `to` (`der`, `p1363`) | Exact converted `bytes` or a crypto rule ID |
 | `hpke.derive_key_pair/v1` | Tagged `kem_id` (16, 17, 32), `ikm` byte tag | `sk` and `pk` byte tags from the internal RFC 9180 stage; not a public key-export operation |
 | `custody.purpose/v1` | RFC 9421 B.2.6 key-file and base references, assigned and required purposes, presented handle purpose and family, and requested operation | Signature byte tag |
 | `custody.admission_commitment/v1` | HTTP method and URL, ordered serialized identifiers, complete Signature-Input Inner List, decision clock and expiry as tagged integers, and approved digest as a byte tag | Commitment byte tag or a custody rule ID |

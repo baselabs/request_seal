@@ -316,6 +316,24 @@ Without a receipt, treat the claim as possibly spent.
 JSON and inspection show `profile`, `mode`, `unit`, `required`, `satisfied`, `count`, `replay`,
 `principal`, and `authorization` only. A Quorum shows `mode`, `unit`, and `maxSignatures`.
 
+## Convert ECDSA signature bytes
+
+`Crypto.convertEcdsaSignature(curve, signature, from, to)` synchronously returns a
+`Result<Uint8Array>`. Pass a `Uint8Array`, either `"P-256"` or `"P-384"`, and opposite `"der"`
+and `"p1363"` selectors. A successful result owns its bytes and retains both scalar values.
+
+| Curve | P1363 bytes | DER bytes |
+| --- | --- | --- |
+| `P-256` | 64 | 8 to 72 |
+| `P-384` | 96 | 8 to 104 |
+
+DER requires one short-length SEQUENCE with two minimal positive INTEGERs. Either encoding
+requires each scalar to be smaller than the curve order. Unsupported curves return
+`unsupported_algorithm`. Unknown or identical selectors return `invalid_options`. Malformed or
+out-of-range signatures return `invalid_signature`.
+Use the [JOSE guide example](../guides/jose.md#convert-a-standalone-ecdsa-signature-from-der) to
+convert a signature and verify it in a separate call.
+
 ## Per-call primitive and custody byte bounds
 
 RequestSeal for Elixir 2.0.1 exposes `max_bytes` on crypto and custody signing and verification.

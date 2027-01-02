@@ -114,6 +114,7 @@ function convertEcdsaSignature(
   const maximum = 2 * width + (fromDer ? 8 : 0);
   if (!boundedBinary(signature, maximum)) return err(cryptoError('invalid_signature'));
   try {
+    // A length-tracking shared view can grow after the first bound check.
     const length = binaryByteLength(signature);
     if (length > maximum) return err(cryptoError('invalid_signature'));
     const bytes = new Uint8Array(length);

@@ -34,6 +34,7 @@ defmodule RequestSeal.MixProject do
     "documentation/topics/security/quorum.md",
     "documentation/topics/security/key-discovery.md",
     "documentation/tutorials/jose.md",
+    "documentation/how-to/converting-ecdsa-signatures.md",
     "documentation/how-to/verifying-jwts.md",
     "documentation/how-to/oauth-assertions.md",
     "documentation/topics/security/key-custody.md",
@@ -141,8 +142,9 @@ defmodule RequestSeal.MixProject do
             RequestSeal.VerificationRecord,
             RequestSeal.DecisionEvidence,
             RequestSeal.Fingerprint,
-            ~r/^RequestSeal\.(StructuredFields|Digest|Crypto|AcceptSignature)(\.|$)/
+            ~r/^RequestSeal\.(StructuredFields|Digest|AcceptSignature)(\.|$)/
           ],
+          Cryptography: ~r/^RequestSeal\.Crypto(\.|$)/,
           "Keys and custody": [
             RequestSeal.PublicKey,
             RequestSeal.KeyHandle,

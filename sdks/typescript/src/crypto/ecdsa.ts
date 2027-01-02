@@ -1,11 +1,9 @@
 import {unsigned} from '../bytes.ts';
 import {CURVE_ORDERS} from './algorithm.ts';
 
-export function validScalars(curve: string, r: Uint8Array, s: Uint8Array): boolean {
+export function validScalars(curve: string, r: bigint, s: bigint): boolean {
   const order = CURVE_ORDERS[curve]!;
-  const first = unsigned(r);
-  const second = unsigned(s);
-  return first > 0n && first < order && second > 0n && second < order;
+  return r > 0n && r < order && s > 0n && s < order;
 }
 
 function readInteger(bytes: Uint8Array, offset: number, width: number) {
@@ -22,13 +20,17 @@ function readInteger(bytes: Uint8Array, offset: number, width: number) {
   return {magnitude, end};
 }
 
-export function derToP1363(curve: string, bytes: Uint8Array, width: number): Uint8Array<ArrayBuffer> | undefined {
+export function derToP1363(
+  curve: string,
+  bytes: Uint8Array,
+  width: number,
+): Uint8Array<ArrayBuffer> | undefined {
   if (bytes.length < 8 || bytes[0] !== 0x30 || bytes[1] !== bytes.length - 2) return undefined;
   const r = readInteger(bytes, 2, width);
   if (r === undefined) return undefined;
   const s = readInteger(bytes, r.end, width);
-  if (s === undefined || s.end !== bytes.length || !validScalars(curve, r.magnitude, s.magnitude))
-    return undefined;
+  if (s === undefined || s.end !== bytes.length) return undefined;
+  if (!validScalars(curve, unsigned(r.magnitude), unsigned(s.magnitude))) return undefined;
   const fixed = new Uint8Array(2 * width);
   fixed.set(r.magnitude, width - r.magnitude.length);
   fixed.set(s.magnitude, 2 * width - s.magnitude.length);
@@ -46,11 +48,15 @@ function writeInteger(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   return integer;
 }
 
-export function p1363ToDer(curve: string, bytes: Uint8Array, width: number): Uint8Array<ArrayBuffer> | undefined {
+export function p1363ToDer(
+  curve: string,
+  bytes: Uint8Array,
+  width: number,
+): Uint8Array<ArrayBuffer> | undefined {
   if (bytes.length !== 2 * width) return undefined;
   const r = bytes.subarray(0, width);
   const s = bytes.subarray(width);
-  if (!validScalars(curve, r, s)) return undefined;
+  if (!validScalars(curve, unsigned(r), unsigned(s))) return undefined;
   const first = writeInteger(r);
   const second = writeInteger(s);
   const length = first.length + second.length;

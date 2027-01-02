@@ -16,6 +16,7 @@ const index = JSON.parse(indexBytes.toString()) as {
 };
 const entries = index.cases.filter(entry => entry.surface === surface);
 const digests = new Map(index.files.map(file => [file.path, file.sha256]));
+const adapter = surfaceRegistry().get(surface);
 const read = (path: string) => {
   const bytes = readFileSync(new URL(path, root));
   assert.equal(hash(bytes), digests.get(path), path);
@@ -38,7 +39,6 @@ for (const entry of entries) {
     assert.deepEqual([manifest.id, manifest.surface, manifest.class], [entry.id, surface, entry.class]);
     const source = manifest.source.file;
     const resources = resourcesFor(new Map(typeof source === 'string' ? [[source, read(source)]] : []));
-    const adapter = surfaceRegistry().get(surface);
     assert.ok(adapter);
     const result = await adapter(manifest, resources);
     assert.ok(!('loaderReason' in result) && matches(manifest, result), JSON.stringify(result));

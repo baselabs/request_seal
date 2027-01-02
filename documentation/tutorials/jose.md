@@ -42,6 +42,10 @@ result.payload
 
 HTTP and JOSE algorithm tokens are separate; `{:jws, "EdDSA"}` binds this handle to JOSE. `JWS.sign_protected/4` accepts your serialized protected JSON when exact protected bytes matter. The resolver selects trusted key material; `kid` and `x5c` alone confer no trust.
 
+JWS ES256 and ES384 signatures use fixed-width `r || s`. For a peer that sends a detached
+ECDSA signature in DER, use `RequestSeal.Crypto.convert_ecdsa_signature/4` before passing the
+signature bytes to the verifier. See [convert and verify a DER signature](../how-to/converting-ecdsa-signatures.md).
+
 ## 2. Encrypt the signed envelope and verify the inner signature
 
 ```elixir

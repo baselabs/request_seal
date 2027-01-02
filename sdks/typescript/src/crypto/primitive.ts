@@ -64,8 +64,11 @@ function signatureValid(
   const size = binaryByteLength(bytes);
   if (size !== width || size > SIGNATURE_MAX_BYTES)
     return false;
-  if (spec.family === 'ec')
-    return validScalars(spec.curve!, bytes.subarray(0, width / 2), bytes.subarray(width / 2));
+  if (spec.family === 'ec') {
+    const r = unsigned(bytes.subarray(0, width / 2));
+    const s = unsigned(bytes.subarray(width / 2));
+    return validScalars(spec.curve!, r, s);
+  }
   if (spec.family === 'ed25519')
     return unsigned(bytes.subarray(32), true) < ED25519_ORDER;
   return true;

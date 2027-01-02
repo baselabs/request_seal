@@ -14,6 +14,7 @@
       "documentation/how-to/ash-hooks.md",
       "documentation/how-to/ash.md",
       "documentation/how-to/bounded-authority.md",
+      "documentation/how-to/converting-ecdsa-signatures.md",
       "documentation/how-to/credential-proxy.md",
       "documentation/how-to/decision-hook.md",
       "documentation/how-to/journaled-requests.md",

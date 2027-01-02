@@ -79,8 +79,8 @@ defmodule RequestSeal.Crypto do
   DER stores two minimally encoded positive INTEGERs in one SEQUENCE.
   Both scalars must be in `1..order-1`. The conversion preserves the value of `s`.
 
-  The library never guesses the encoding. Conversion does not verify the signature.
-  Call `verify/5` with the P1363 result, message and key to verify it.
+  The library uses only the supplied encoding. Verification is a separate call to
+  `verify/5` with the P1363 result, message and key.
 
   Returns `{:ok, bytes}` or a `RequestSeal.Crypto.Error` with reason
   `:unsupported_algorithm`, `:invalid_options`, or `:invalid_signature`.
