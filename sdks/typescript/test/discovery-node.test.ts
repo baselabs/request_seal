@@ -2089,5 +2089,5 @@ test("JWT TLS lookup, verification and replay share the caller deadline", async 
   assert.equal(f.pub.requests, 1);
   assert.equal(deadline, context.deadline);
   assert.equal(result.ok ? "accepted" : result.error.reason, "store_timeout");
-  assert.equal(!result.ok && result.error.retryable, false);
+  assert.ok(!result.ok && result.error.kind === "replay" && !result.error.retryable);
 });
