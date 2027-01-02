@@ -639,8 +639,13 @@ defmodule RequestSeal.Test.JWETeardownGate do
               _ -> nil
             end)
 
-          if Runtime.info(s.preflight, :message_queue_len) < 2 or Bounds.now() >= d - 1_000 do
-            :retry
+          # One scheduler starts one worker, so preflight reads :worker, then :workers_done.
+          # It may read :worker before the suspension; the handoff starts only after
+          # :workers_done, the last message, leaves the queue.
+          queued = Runtime.info(s.preflight, :message_queue_len)
+
+          if queued in [0, nil] or Bounds.now() >= d - 1_000 do
+            {:retry, {:handoff_not_placed, queued}}
           else
             worker_diagnostics = JWEWorkerDiagnostics.start(s)
 
