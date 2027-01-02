@@ -6,6 +6,7 @@ defmodule RequestSeal.JWT.SigningPolicy do
   its exact `:algorithm`, a `:kid` or `:absent`, and `:purpose` as
   `{:exact, value}` or `:unassigned`. The signer remains in the caller's custody.
   """
+  alias RequestSeal.DenySet
   alias RequestSeal.JOSE.{Error, Support}
   alias RequestSeal.JWT.Policy
   import Support, only: [ensure: 2]
@@ -13,7 +14,20 @@ defmodule RequestSeal.JWT.SigningPolicy do
   @enforce_keys ~w(profile issuer audience typ algorithms time subject jti timeout deny signer)a
   @derive {Inspect, only: [:profile]}
   defstruct @enforce_keys
-  @opaque t :: %__MODULE__{}
+
+  @type t :: %__MODULE__{
+          profile: :jwt,
+          issuer: binary(),
+          audience: {:member | :sole, binary()} | :absent,
+          typ: {:exact, binary()} | :absent,
+          algorithms: [binary(), ...],
+          time: map(),
+          subject: {:exact, binary()} | :required | :not_required,
+          jti: :required | :not_required,
+          timeout: 1..300_000,
+          deny: DenySet.t() | :none,
+          signer: map()
+        }
 
   @doc "Validate an issuance policy without using the signing key."
   @spec new(map()) :: {:ok, t()} | {:error, Error.t()}

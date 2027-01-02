@@ -31,7 +31,20 @@ defmodule RequestSeal.JWT.Policy do
   @enforce_keys @common ++ [:key_source]
   @derive {Inspect, only: [:profile]}
   defstruct @enforce_keys
-  @opaque t :: %__MODULE__{}
+
+  @type t :: %__MODULE__{
+          profile: :jwt,
+          issuer: binary(),
+          audience: {:member | :sole, binary()} | :absent,
+          typ: {:exact, binary()} | :absent,
+          algorithms: [binary(), ...],
+          time: map(),
+          subject: {:exact, binary()} | :required | :not_required,
+          jti: :required | :not_required,
+          timeout: 1..300_000,
+          deny: DenySet.t() | :none,
+          key_source: {:single, map()} | {:pinned, map()}
+        }
 
   @doc "Validate a verification policy without resolving or using a key."
   @spec new(map()) :: {:ok, t()} | {:error, Error.t()}
