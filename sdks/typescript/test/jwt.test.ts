@@ -238,7 +238,10 @@ test('the signature cap admits a real 8192-bit RSA signature and refuses one byt
   const base = b64(protectedJSON) + '.' + b64(JSON.stringify(claims));
   const signature = cryptoSign('sha256', encode(base), rsa.privateKey);
   assert.equal(signature.length, 1024);
-  value(await api.JWT.verify(base + '.' + b64(signature), enrolled));
+  const verified = await api.JWT.verify(base + '.' + b64(signature), enrolled);
+  // Deno's crypto refuses RSA public keys above 4,096 bits; the runtime matrix records the exact outcome.
+  if (process.versions.deno) refused(verified, 'jose/crypto.invalid_signature');
+  else value(verified);
   refused(await api.JWT.verify(base + '.' + b64(Buffer.concat([signature, Buffer.of(0)])), enrolled),
     'jose/input.limit');
   const pin = {algorithm: 'RS256', key, purpose: 'unassigned'};
