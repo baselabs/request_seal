@@ -172,10 +172,12 @@ test('JWKS alg assertions accept both registry spellings normalized once at impo
 test('out-of-registry alg and unsupported kty or curve skip the key, keeping the set',async()=>{
   const encryption={...rsa,alg:'RSA-OAEP',use:'enc'};
   const unsupported={...jwk,alg:'ES512'};
+  // RFC 8032 §7.1, test 2 uses a different key from the accepted entry.
+  const joseOnly={kty:'OKP',crv:'Ed25519',x:'PUAXw-hDiVqStwqnTRt-vJyYLM8uxJaMwM1V8Sr0Zgw',alg:'Ed25519'};
   // RFC 8037 Appendix A.3 public bytes on the wrong curve: well-formed,
   // unsupported for signature work (RFC 7517 Section 5).
   const x25519={kty:'OKP',crv:'X25519',x:jwk.x};
-  const set=value(await snapshotKeys(source(),[encryption,unsupported,x25519,jwk]));
+  const set=value(await snapshotKeys(source(),[encryption,unsupported,x25519,joseOnly,jwk]));
   assert.deepEqual(Object.keys(set.keys),[kid]);
   assert.equal(set.keys[kid]!.assertedAlgorithm,null);
   value(await set.lookup(kid,['ed25519'],101));

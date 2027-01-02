@@ -23,7 +23,9 @@ defmodule RequestSeal.JWT.Policy do
   requires `:unassigned`; a custody handle requires `{:exact, purpose}` or
   `:unassigned`. The single entry also contains `:kid`. To use a configured
   JWKS, select `{:discovery, %{cache: cache, source: source, fetch: fetch?}}`
-  and allow exactly one asymmetric algorithm.
+  and allow exactly one asymmetric algorithm supported by discovery. A policy
+  using configured JWKS with `"Ed25519"` returns `:invalid_policy`. Use a single
+  key or pins for that name.
   """
 
   alias RequestSeal.{Crypto, Custody, DenySet, KeyHandle, PublicKey}
@@ -212,7 +214,7 @@ defmodule RequestSeal.JWT.Policy do
     end)
   end
 
-  defp source!({:discovery, source}, [algorithm]) when algorithm != "HS256" do
+  defp source!({:discovery, source}, [algorithm]) when algorithm not in ["HS256", "Ed25519"] do
     KeySource.validate!(source)
   end
 
@@ -220,7 +222,7 @@ defmodule RequestSeal.JWT.Policy do
 
   defp pin!(%{algorithm: alg, key: %PublicKey{} = key, purpose: :unassigned}, algorithms) do
     ensure(alg in algorithms, :invalid_policy)
-    material = PublicKey.bind!(key, Crypto.Algorithm.resolve({:jws, alg}))
+    material = PublicKey.bind!(key, Crypto.Algorithm.resolve_jose({:jws, alg}))
 
     case material do
       {:rsa_pss, n, e} -> {:rsa, n, e}

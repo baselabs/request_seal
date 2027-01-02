@@ -13,10 +13,14 @@ import type {Reason} from './errors/parity.ts';
 import {ok, err, type Result} from './result.ts';
 import {
   resolveCustodyAlgorithm,
-  selection,
+  ED25519_SELECTOR,
+  heldSelection,
+  isEd25519Selector,
   signs,
   type CustodyAlgorithm,
   type DerivationAlgorithm,
+  type Ed25519Selector,
+  type HeldAlgorithm,
   type Spec,
   type UnwrapAlgorithm,
 } from './crypto/algorithm.ts';
@@ -218,6 +222,33 @@ export type Custodian = Pick<
   /** Read the algorithm and purpose when the custodian cannot read its public key in the same answer. */
   signingAssignment?: (context: Context) => Promise<Result<SigningAssignment>>;
 }>;
+/** A custody handle bound to the exact RFC 9864 JWS selector. */
+export type Ed25519KeyHandle = Omit<KeyHandle, 'algorithm' | 'binding'> & Readonly<{
+  /** The exact selector for this handle. */
+  algorithm: Ed25519Selector;
+  /** Read the retained selector, purpose and public key thumbprint. */
+  binding: (context?: Context) => Promise<Result<Omit<KeyBinding, 'algorithm'> & Readonly<{algorithm: Ed25519Selector}>>>;
+}>;
+/** A caller-owned signing port for the exact RFC 9864 JWS selector. */
+export type Ed25519Custodian = Pick<Custodian, 'publicKey' | 'identity' | 'release' | 'saltedIdentity'> & Readonly<{
+  /** Sign the exact request after checking the retained assignment. */
+  sign: (algorithm: Ed25519Selector, data: Uint8Array<ArrayBuffer>, context: Context, request: CustodyRequest) => Promise<Result<Uint8Array<ArrayBuffer>>>;
+  /** Check the retained assignment and verify the signature. */
+  verify: (algorithm: Ed25519Selector, signature: Uint8Array<ArrayBuffer>, data: Uint8Array<ArrayBuffer>, context: Context, request: CustodyRequest) => Promise<Result<boolean>>;
+  /** Read the selector, purpose and public key in one answer. */
+  binding?: (context: Context) => Promise<Result<Omit<CustodyBinding, 'algorithm'> & Readonly<{algorithm: Ed25519Selector}>>>;
+  /** Read the selector and purpose if the port has no binding query. */
+  signingAssignment?: (context: Context) => Promise<Result<Omit<SigningAssignment, 'algorithm'> & Readonly<{algorithm: Ed25519Selector}>>>;
+}>;
+export type AnyKeyHandle = KeyHandle | Ed25519KeyHandle;
+type HeldBinding = Omit<KeyBinding, 'algorithm'> & Readonly<{algorithm: HeldAlgorithm}>;
+type HeldPort = Omit<Custodian, 'sign' | 'verify' | 'binding' | 'signingAssignment'> & Readonly<{
+  sign: (algorithm: HeldAlgorithm, ...args: Tail<Parameters<Custodian['sign']>>) => ReturnType<Custodian['sign']>;
+  verify: (algorithm: HeldAlgorithm, ...args: Tail<Parameters<Custodian['verify']>>) => ReturnType<Custodian['verify']>;
+  binding?: (context: Context) => Promise<Result<Omit<CustodyBinding, 'algorithm'> & Readonly<{algorithm: HeldAlgorithm}>>>;
+  signingAssignment?: (context: Context) => Promise<Result<Omit<SigningAssignment, 'algorithm'> & Readonly<{algorithm: HeldAlgorithm}>>>;
+}>;
+type Tail<T extends readonly unknown[]> = T extends readonly [unknown, ...infer Rest] ? Rest : never;
 /**
  * The custodian of a JWE key. It needs `wrap` or `unwrap` only when its handle grants that operation,
  * and it never signs.
@@ -235,6 +266,13 @@ const MAC_MAX_BYTES = 1_048_576;
 const TAG_BYTES = 32;
 /** Check the private brand of a custody handle. */
 export function isKeyHandle(value: unknown): value is KeyHandle {
+  return isAnyKeyHandle(value) && !isEd25519Selector(value.algorithm);
+}
+/** Check the private brand and the exact RFC 9864 JWS selector. */
+export function isEd25519KeyHandle(value: unknown): value is Ed25519KeyHandle {
+  return isAnyKeyHandle(value) && isEd25519Selector(value.algorithm);
+}
+export function isAnyKeyHandle(value: unknown): value is AnyKeyHandle {
   return typeof value === 'object' && value !== null && handles.has(value);
 }
 type Use = CustodyRequest & Readonly<{operation: SigningOperation; deny: DenySet | null}>;
@@ -305,7 +343,7 @@ function readCandidate(value: unknown): DerivedCandidate | undefined {
   if (!read.ok) return undefined;
   const {custodian, commit} = read.value;
   // A handle forgets its custodian at the first release, so it could never confirm one that failed.
-  if (typeof commit !== 'function' || typeof custodian !== 'object' || custodian === null || isKeyHandle(custodian)) return undefined;
+  if (typeof commit !== 'function' || typeof custodian !== 'object' || custodian === null || isAnyKeyHandle(custodian)) return undefined;
   return Object.freeze({custodian: custodian as DerivedCandidate['custodian'], commit: commit.bind(value) as DerivedCandidate['commit']});
 }
 /** Ask for the end of a candidate that was not committed. It also ends by itself, so nothing waits for the answer. */
@@ -317,28 +355,28 @@ const validSignature = (v: unknown): v is Uint8Array<ArrayBuffer> =>
 /** What a custodian stated about its key. `stated` is false when it offers neither query. */
 type Held = Readonly<{publicKey: PublicKey | null; stated: boolean}>;
 /** `inner` is the existing handle behind a gate or a wrapper. It answers for the key. */
-type Construction = Readonly<{issuedFor: string | null; holder: boolean; gated: boolean; inner?: KeyHandle | undefined}>;
+type Construction = Readonly<{issuedFor: string | null; holder: boolean; gated: boolean; inner?: AnyKeyHandle | undefined}>;
 /** Why the library asks for the exact key: to screen it, to record it, or to identify the signer. */
 type ExactUse = Readonly<{deny: DenySet | null; capture: boolean}>;
-let heldAssignment!: (handle: KeyHandle, context: Context) => Promise<Result<Held>>;
-let heldSign!: (handle: KeyHandle, bytes: Uint8Array<ArrayBuffer>, context: Context, request: CustodyRequest) => Promise<Result<Uint8Array<ArrayBuffer>>>;
-let heldVerify!: (handle: KeyHandle, algorithm: unknown, signature: unknown, data: unknown, context: Context, options: unknown, capture?: boolean) => Promise<Result<PublicKey>>;
-let heldScreenedSign!: (handle: KeyHandle, algorithm: unknown, data: unknown, context: Context, options: unknown, deny: DenySet) => Promise<Result<Uint8Array<ArrayBuffer>>>;
-let heldWrap!: (handle: KeyHandle, algorithm: unknown, contentKey: unknown, context: Context) => Promise<Result<WrappedKey>>;
-let heldUnwrap!: (handle: KeyHandle, algorithm: unknown, wrappedKey: unknown, context: Context, options: unknown) => Promise<Result<UnwrappedKey>>;
-let heldUnwrapMany!: (handle: KeyHandle, algorithm: unknown, items: readonly UnwrapItem[], context: Context, deliver: Delivery) => Promise<Result<true>>;
-let heldDerive!: (handle: KeyHandle, request: DeriveRequest, context: Context) => Promise<Result<DerivedCandidate>>;
-let bindingOffered!: (handle: KeyHandle) => boolean;
-class ManagedHandle implements KeyHandle {
-  readonly algorithm: CustodyAlgorithm;
+let heldAssignment!: (handle: AnyKeyHandle, context: Context) => Promise<Result<Held>>;
+let heldSign!: (handle: AnyKeyHandle, bytes: Uint8Array<ArrayBuffer>, context: Context, request: CustodyRequest) => Promise<Result<Uint8Array<ArrayBuffer>>>;
+let heldVerify!: (handle: AnyKeyHandle, algorithm: unknown, signature: unknown, data: unknown, context: Context, options: unknown, capture?: boolean) => Promise<Result<PublicKey>>;
+let heldScreenedSign!: (handle: AnyKeyHandle, algorithm: unknown, data: unknown, context: Context, options: unknown, deny: DenySet) => Promise<Result<Uint8Array<ArrayBuffer>>>;
+let heldWrap!: (handle: AnyKeyHandle, algorithm: unknown, contentKey: unknown, context: Context) => Promise<Result<WrappedKey>>;
+let heldUnwrap!: (handle: AnyKeyHandle, algorithm: unknown, wrappedKey: unknown, context: Context, options: unknown) => Promise<Result<UnwrappedKey>>;
+let heldUnwrapMany!: (handle: AnyKeyHandle, algorithm: unknown, items: readonly UnwrapItem[], context: Context, deliver: Delivery) => Promise<Result<true>>;
+let heldDerive!: (handle: AnyKeyHandle, request: DeriveRequest, context: Context) => Promise<Result<DerivedCandidate>>;
+let bindingOffered!: (handle: AnyKeyHandle) => boolean;
+class ManagedHandle {
+  readonly algorithm: HeldAlgorithm;
   readonly capabilities: readonly KeyCapability[];
   readonly issuedFor: string | null;
   readonly operationFamily: OperationFamily;
-  #port: Custodian | undefined;
+  #port: HeldPort | undefined;
   #spec: Spec;
   #holder: boolean;
   #gated: boolean;
-  #inner: KeyHandle | undefined;
+  #inner: AnyKeyHandle | undefined;
   static {
     heldAssignment = (handle, context) => {
       const own = handle as ManagedHandle;
@@ -366,12 +404,12 @@ class ManagedHandle implements KeyHandle {
   constructor(
     t: object,
     spec: Spec,
-    port: Custodian,
+    port: HeldPort,
     capabilities: KeyHandle['capabilities'],
     {issuedFor, holder, gated, inner}: Construction,
   ) {
     if (t !== token) throw new TypeError('Invalid handle construction');
-    this.algorithm = selection(spec);
+    this.algorithm = heldSelection(spec);
     this.capabilities = Object.freeze([...capabilities]);
     this.issuedFor = issuedFor;
     this.operationFamily = familyOf(spec);
@@ -393,7 +431,7 @@ class ManagedHandle implements KeyHandle {
   }
   async #invoke<T>(
     context: Context | undefined,
-    work: (port: Custodian, c: Context) => Promise<Result<unknown>>,
+    work: (port: HeldPort, c: Context) => Promise<Result<unknown>>,
     valid: (v: unknown) => v is T,
     malformed: Reason<'custody'>,
   ): Promise<Result<T>> {
@@ -424,7 +462,7 @@ class ManagedHandle implements KeyHandle {
     });
   }
   /** Read the retained assignment and compare it with this handle. */
-  async #assignment(port: Custodian, c: Context): Promise<Result<Held>> {
+  async #assignment(port: HeldPort, c: Context): Promise<Result<Held>> {
     const {binding, signingAssignment} = port;
     if (!binding && !signingAssignment)
       return this.issuedFor === null ? ok({publicKey: null, stated: false}) : err(custodyError('unsupported_operation'));
@@ -433,7 +471,7 @@ class ManagedHandle implements KeyHandle {
     const members = binding ? ['algorithm', 'issuedFor', 'publicKey'] as const : ['algorithm', 'issuedFor'] as const;
     const r = snapshotData<'algorithm' | 'issuedFor' | 'publicKey'>(stated.value, members);
     if (!r.ok || Object.keys(r.value).length !== members.length) return err(custodyError('custodian_failure'));
-    const spec = resolveCustodyAlgorithm(r.value.algorithm), purpose = r.value.issuedFor;
+    const spec = resolveCustodyAlgorithm(r.value.algorithm, isEd25519Selector(this.algorithm)), purpose = r.value.issuedFor;
     const publicKey = binding ? r.value.publicKey : null;
     if (!spec.ok || !validPurpose(purpose) || publicKey !== null && !isPublicKey(publicKey)) return err(custodyError('custodian_failure'));
     if (spec.value.id !== this.#spec.id || purpose !== this.issuedFor) return err(custodyError('key_mismatch'));
@@ -444,7 +482,7 @@ class ManagedHandle implements KeyHandle {
    * has none. A gate or a wrapper passes the question to the handle behind it, because its own
    * answers hide whether the innermost custodian states its key. No approval is asked or spent.
    */
-  async #statedKey(port: Custodian, c: Context, capability: 'sign' | 'verify', request: CustodyRequest): Promise<Result<PublicKey | null>> {
+  async #statedKey(port: HeldPort, c: Context, capability: 'sign' | 'verify', request: CustodyRequest): Promise<Result<PublicKey | null>> {
     if (this.#inner) {
       const inner = this.#inner as ManagedHandle;
       if (inner.#spec.id !== this.#spec.id) return err(custodyError('key_mismatch'));
@@ -469,14 +507,14 @@ class ManagedHandle implements KeyHandle {
     return isPublicKey(key) ? ok(key) : err(custodyError('key_fingerprint_unknown'));
   }
   /** Read the stated key and refuse it if the set does. */
-  async #screenedKey(port: Custodian, c: Context, capability: 'sign' | 'verify', request: CustodyRequest, deny: DenySet): Promise<Result<PublicKey>> {
+  async #screenedKey(port: HeldPort, c: Context, capability: 'sign' | 'verify', request: CustodyRequest, deny: DenySet): Promise<Result<PublicKey>> {
     const stated = await this.#statedKey(port, c, capability, request);
     if (!stated.ok) return stated;
     const denial = await screened(deny, stated.value);
     return denial || !stated.value ? err(custodyError(denial ?? 'key_fingerprint_unknown')) : ok(stated.value);
   }
   /** Check a caller's custodian before it uses the key. Built-in custodians check their own state in that call. */
-  async #refusal(port: Custodian, c: Context, request: CustodyRequest, bytes?: Uint8Array, deny: DenySet | null = null): Promise<Result<true>> {
+  async #refusal(port: HeldPort, c: Context, request: CustodyRequest, bytes?: Uint8Array, deny: DenySet | null = null): Promise<Result<true>> {
     if (this.#holder && !deny) return ok(true);
     if (!this.#holder && bytes && !await digestMatches(bytes, request)) return err(custodyError('digest_mismatch'));
     const before = this.#ended(c);
@@ -493,7 +531,7 @@ class ManagedHandle implements KeyHandle {
     return this.capabilities.includes(capability) ? undefined : 'unsupported_operation';
   }
   #matches(algorithm: unknown): boolean {
-    const resolved = resolveCustodyAlgorithm(algorithm);
+    const resolved = resolveCustodyAlgorithm(algorithm, isEd25519Selector(this.algorithm));
     return resolved.ok && resolved.value.id === this.#spec.id;
   }
   async sign(
@@ -578,7 +616,7 @@ class ManagedHandle implements KeyHandle {
     return ok({signature: new Uint8Array(signature), data: bytes.value});
   }
   /** Ask the custodian for its verdict. Wrong is `invalid_signature`. */
-  async #verdict(port: Custodian, signature: Uint8Array<ArrayBuffer>, data: Uint8Array<ArrayBuffer>, c: Context, request: CustodyRequest): Promise<Result<true>> {
+  async #verdict(port: HeldPort, signature: Uint8Array<ArrayBuffer>, data: Uint8Array<ArrayBuffer>, c: Context, request: CustodyRequest): Promise<Result<true>> {
     const verdict = answer(await port.verify(this.algorithm, signature, data, c, request));
     if (!verdict.ok) return verdict;
     return verdict.value === true ? ok(true) : err(custodyError(verdict.value === false ? 'invalid_signature' : 'custodian_failure'));
@@ -703,7 +741,7 @@ class ManagedHandle implements KeyHandle {
       return proof.ok ? verifyPublicKey(proof.value, this.algorithm, signature, challenge) : proof;
     }, (v): v is true => v === true, 'custodian_failure');
   }
-  async binding(context?: Context): Promise<Result<KeyBinding>> {
+  async binding(context?: Context): Promise<Result<HeldBinding>> {
     return this.#invoke(context, async (p, c) => {
       if (!p.binding) return err(custodyError('unsupported_operation'));
       const held = await this.#assignment(p, c);
@@ -713,7 +751,7 @@ class ManagedHandle implements KeyHandle {
       return ok(Object.freeze({
         algorithm: this.algorithm, operationFamily: this.operationFamily, issuedFor: this.issuedFor, thumbprint: thumbprint.value,
       }));
-    }, (v): v is KeyBinding => v !== undefined, 'custodian_failure');
+    }, (v): v is HeldBinding => v !== undefined, 'custodian_failure');
   }
   async mac(label: unknown, fields: unknown, context: Context, options: unknown = {}): Promise<Result<Uint8Array<ArrayBuffer>>> {
     const use = readUse(options, ['issuedFor']);
@@ -784,12 +822,13 @@ class ManagedHandle implements KeyHandle {
       if (!isContext(context)) return err(custodyError('invalid_options'));
       if (!handle.#matches(algorithm)) return err(custodyError('key_mismatch'));
       const wrap = port.wrap;
-      if (!wrap || !handle.capabilities.includes('wrap')) return err(custodyError('unsupported_operation'));
+      const selected = handle.algorithm;
+      if (isEd25519Selector(selected) || !wrap || !handle.capabilities.includes('wrap')) return err(custodyError('unsupported_operation'));
       if (!boundedBinary(contentKey, 32) || ![16, 32].includes(binaryByteLength(contentKey))) return err(custodyError('invalid_data'));
       const copied = new Uint8Array(contentKey);
       return await handle.#invoke(context, async (_p, c) => {
         try {
-          const given = answer(await wrap(handle.algorithm, copied, c));
+          const given = answer(await wrap(selected, copied, c));
           return given.ok ? ok(wrappedKey(given.value)) : given;
         } finally {
           copied.fill(0);
@@ -826,7 +865,8 @@ class ManagedHandle implements KeyHandle {
       if (!handle.#port) return err(custodyError('key_not_found'));
       if (!isContext(context)) return err(custodyError('invalid_options'));
       if (!handle.#matches(algorithm)) return err(custodyError('key_mismatch'));
-      if (!handle.capabilities.includes('unwrap')) return err(custodyError('unsupported_operation'));
+      const selected = handle.algorithm;
+      if (isEd25519Selector(selected) || !handle.capabilities.includes('unwrap')) return err(custodyError('unsupported_operation'));
       if (!boundedBinary(wrappedKey, SIGNATURE_MAX_BYTES)) return err(custodyError('invalid_data'));
       const params = unwrapParams(handle.#spec, opts.value.params, length);
       if (params === undefined) return err(custodyError('invalid_data'));
@@ -837,7 +877,7 @@ class ManagedHandle implements KeyHandle {
         context,
         async (p, c) => {
           try {
-            const given = answer(await p.unwrap(handle.algorithm, copied, c, request));
+            const given = answer(await p.unwrap(selected, copied, c, request));
             if (!given.ok) return given;
             const raw = given.value;
             if (isUnwrappedKey(raw)) produced = raw;
@@ -867,7 +907,8 @@ class ManagedHandle implements KeyHandle {
   ): Promise<Result<true>> {
     if (!handle.#port) return err(custodyError('key_not_found'));
     if (!handle.#matches(algorithm)) return err(custodyError('key_mismatch'));
-    if (!handle.capabilities.includes('unwrap')) return err(custodyError('unsupported_operation'));
+    const selected = handle.algorithm;
+    if (isEd25519Selector(selected) || !handle.capabilities.includes('unwrap')) return err(custodyError('unsupported_operation'));
     let open = true;
     const pass: Delivery = (index, key) => {
       if (open && !handle.#ended(context)) deliver(index, key);
@@ -875,7 +916,7 @@ class ManagedHandle implements KeyHandle {
     };
     return handle.#invoke(context, async (p, c) => {
       try {
-        return await (p.unwrapMany ? p.unwrapMany(handle.algorithm, items, c, pass) : unwrapEach(p, handle.algorithm, items, c, pass));
+        return await (p.unwrapMany ? p.unwrapMany(selected, items, c, pass) : unwrapEach(p, selected, items, c, pass));
       } finally {
         open = false;
       }
@@ -914,7 +955,7 @@ class ManagedHandle implements KeyHandle {
   }
   toJSON(): Readonly<{
     kind: string;
-    algorithm: CustodyAlgorithm;
+    algorithm: HeldAlgorithm;
     capabilities: KeyHandle['capabilities'];
   }> {
     return Object.freeze({
@@ -931,7 +972,7 @@ class ManagedHandle implements KeyHandle {
   }
 }
 /** The custodian behind an existing handle. Its own checks stay in force. */
-function handleCustodian(inner: KeyHandle): Custodian {
+function handleCustodian(inner: AnyKeyHandle): HeldPort {
   const query = async <T>(c: Context, view: (held: Held) => T): Promise<Result<T>> => {
     const held = await heldAssignment(inner, c);
     return held.ok ? ok(view(held.value)) : held;
@@ -957,8 +998,8 @@ function handleCustodian(inner: KeyHandle): Custodian {
   };
 }
 const COMMON_METHODS = ['publicKey', 'identity', 'release'] as const;
-const SIGNING_METHODS = [...COMMON_METHODS, 'sign', 'verify', 'unwrap'] as const;
-const METHODS = [...SIGNING_METHODS, 'wrap', 'unwrapMany', 'derive', 'saltedIdentity', 'mac', 'binding', 'signingAssignment'] as const;
+const SIGNING_METHODS = [...COMMON_METHODS, 'sign', 'verify'] as const;
+const METHODS = [...SIGNING_METHODS, 'unwrap', 'wrap', 'unwrapMany', 'derive', 'saltedIdentity', 'mac', 'binding', 'signingAssignment'] as const;
 /** Every capability that a handle of this algorithm can grant. */
 function grantable(spec: Spec): KeyHandle['capabilities'] {
   if (spec.family === 'hkdf') return ['derive'];
@@ -966,14 +1007,12 @@ function grantable(spec: Spec): KeyHandle['capabilities'] {
   return spec.family === 'hmac' ? ['sign', 'verify', 'mac'] : ['sign', 'verify'];
 }
 function construct(
-  algorithm: unknown,
-  port: Custodian | KeyManagementCustodian | DerivationCustodian,
+  spec: Spec,
+  port: Custodian | KeyManagementCustodian | DerivationCustodian | Ed25519Custodian | HeldPort,
   capabilities: unknown,
   construction: Construction,
-): Result<KeyHandle> {
-  const resolved = resolveCustodyAlgorithm(algorithm);
-  if (!resolved.ok) return err(custodyError('unsupported_algorithm'));
-  const spec = resolved.value, signing = signs(spec), allowed = grantable(spec);
+): Result<AnyKeyHandle> {
+  const signing = signs(spec), allowed = grantable(spec);
   const input = capabilities ?? (signing ? ['sign', 'verify'] : allowed);
   if (!Array.isArray(input)) return err(custodyError('invalid_handle'));
   const length = input.length;
@@ -987,8 +1026,9 @@ function construct(
     selected.push(known);
   }
   // A capability that is not granted is refused before its method is used, so a key that never signs needs no other method.
-  const captured = Object.create(null) as Custodian, methods: Partial<Custodian> = port;
-  const required: readonly string[] = signing ? SIGNING_METHODS : [...COMMON_METHODS, ...selected];
+  const captured = Object.create(null) as HeldPort, methods: Partial<HeldPort> = port as Partial<HeldPort>;
+  const required: readonly string[] = !signing ? [...COMMON_METHODS, ...selected]
+    : isEd25519Selector(heldSelection(spec)) ? SIGNING_METHODS : [...SIGNING_METHODS, 'unwrap'];
   for (const name of METHODS) {
     const method: unknown = methods[name];
     if (method === undefined && !required.includes(name)) continue;
@@ -999,7 +1039,8 @@ function construct(
   if (selected.includes('mac') && (selected.length !== 1 || !captured.mac)) return err(custodyError('invalid_handle'));
   if (construction.issuedFor !== null && (!signing || !captured.binding && !captured.signingAssignment))
     return err(custodyError('invalid_handle'));
-  return ok(new ManagedHandle(token, spec, Object.freeze(captured), selected, construction));
+  // The handle reports the same selector directly and through its binding query.
+  return ok(new ManagedHandle(token, spec, Object.freeze(captured), selected, construction) as AnyKeyHandle);
 }
 /**
  * Wrap trusted custodian code under deadline, result validation, and fault containment.
@@ -1044,16 +1085,41 @@ export function createKeyHandle(
   capabilities?: KeyHandle['capabilities'],
   options: unknown = {},
 ): Result<KeyHandle> {
+  return legacyHandle(wrapHandle(algorithm, port, capabilities, options, false));
+}
+/** Wrap a custodian or existing handle bound to the RFC 9864 JWS selector. */
+export function createEd25519KeyHandle(
+  port: Ed25519Custodian | Ed25519KeyHandle,
+  capabilities?: KeyHandle['capabilities'],
+  options: unknown = {},
+): Result<Ed25519KeyHandle> {
+  return ed25519Handle(wrapHandle(ED25519_SELECTOR, port, capabilities, options, true));
+}
+function wrapHandle(
+  algorithm: unknown,
+  port: Custodian | KeyManagementCustodian | DerivationCustodian | Ed25519Custodian | AnyKeyHandle,
+  capabilities: unknown,
+  options: unknown,
+  ed25519: boolean,
+): Result<AnyKeyHandle> {
   try {
     const attrs = snapshotOptions(options, ['issuedFor']);
     const issuedFor: unknown = attrs.ok && Object.hasOwn(attrs.value, 'issuedFor') ? attrs.value.issuedFor : null;
     if (!attrs.ok || !validPurpose(issuedFor)) return err(custodyError('invalid_handle'));
-    return isKeyHandle(port)
-      ? construct(algorithm, handleCustodian(port), capabilities, {issuedFor, holder: false, gated: false, inner: port})
-      : construct(algorithm, port, capabilities, {issuedFor, holder: false, gated: false});
+    const spec = resolveCustodyAlgorithm(algorithm, ed25519);
+    if (!spec.ok) return err(custodyError('unsupported_algorithm'));
+    if (!isAnyKeyHandle(port)) return construct(spec.value, port, capabilities, {issuedFor, holder: false, gated: false});
+    if (ed25519 !== isEd25519KeyHandle(port)) return err(custodyError('invalid_handle'));
+    return construct(spec.value, handleCustodian(port), capabilities, {issuedFor, holder: false, gated: false, inner: port});
   } catch {
     return err(custodyError('invalid_handle'));
   }
+}
+export function legacyHandle(result: Result<AnyKeyHandle>): Result<KeyHandle> {
+  return !result.ok ? result : isKeyHandle(result.value) ? ok(result.value) : err(custodyError('invalid_handle'));
+}
+export function ed25519Handle(result: Result<AnyKeyHandle>): Result<Ed25519KeyHandle> {
+  return !result.ok ? result : isEd25519KeyHandle(result.value) ? ok(result.value) : err(custodyError('invalid_handle'));
 }
 /**
  * Wrap a built-in custodian, which checks each request against its own state in the call that uses the key.
@@ -1062,14 +1128,19 @@ export function createKeyHandle(
 export function createHolderHandle(
   spec: Spec, port: Custodian, capabilities: KeyHandle['capabilities'], issuedFor: string | null, gated = false, gatedKey?: KeyHandle,
 ): Result<KeyHandle> {
-  return construct(selection(spec), port, capabilities, {issuedFor, holder: true, gated, inner: gatedKey});
+  return legacyHandle(construct(spec, port, capabilities, {issuedFor, holder: true, gated, inner: gatedKey}));
+}
+export function createLocalHolder(
+  spec: Spec, port: HeldPort, capabilities: KeyHandle['capabilities'], issuedFor: string | null, gated: boolean,
+): Result<AnyKeyHandle> {
+  return construct(spec, port, capabilities, {issuedFor, holder: true, gated});
 }
 
 Object.freeze(ManagedHandle.prototype);
 Object.freeze(ManagedHandle);
 const managedVerify = Function.prototype.call.bind(ManagedHandle.prototype.verify);
 export function verifyHandle(
-  key: KeyHandle,
+  key: AnyKeyHandle,
   algorithm: unknown,
   signature: unknown,
   data: unknown,
@@ -1117,7 +1188,9 @@ export const deriveHeld = (...args: Parameters<typeof heldDerive>): Promise<Resu
 /** Make the handle of a derived key. It checks the custodian's methods as `createKeyHandle` does. */
 export function derivedHandle({custodian}: DerivedCandidate, {algorithm, capabilities}: DeriveRequest): Result<KeyHandle> {
   try {
-    return construct(algorithm, custodian, capabilities, {issuedFor: null, holder: false, gated: false});
+    const spec = resolveCustodyAlgorithm(algorithm);
+    if (!spec.ok) return err(custodyError('unsupported_algorithm'));
+    return legacyHandle(construct(spec.value, custodian, capabilities, {issuedFor: null, holder: false, gated: false}));
   } catch {
     return err(custodyError('invalid_handle'));
   }

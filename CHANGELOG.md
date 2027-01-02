@@ -4,6 +4,7 @@
 
 ### Added
 
+- Sign and verify JWS and pinned-key JWTs using the exact JWS algorithm name `Ed25519` from RFC 9864.
 - Convert P-256 and P-384 ECDSA signatures between DER and fixed-width `r || s` with `RequestSeal.Crypto.convert_ecdsa_signature/4`.
 - Sign and verify RFC 7523 client assertions and authorization grants with RFC 10070 audience rules. Support the signed, separately authenticated client subset of ID-JAG draft -06.
 - Sign and verify flattened and General JWS JSON, including detached payloads. General verification requires every configured signature.

@@ -14,7 +14,7 @@ const ed = {jws: 'EdDSA'} as const;
 const cryptoRule = (reason: string) => 'jose/crypto.' + reason;
 const inputRule = (reason: string) => 'jose/input.' + reason;
 
-test('every indexed root JWS JSON case has matching bytes and passes in TypeScript', async () => {
+test('root JWS JSON cases and exact-name JOSE vectors have matching digests and pass in TypeScript', async () => {
   const bytes = readFileSync(new URL('index.json', root));
   const pin = readFileSync(new URL('../test/support/conformance_pin.ex', root), 'utf8');
   assert.equal(hash(bytes), /def sha256, do: "([a-f0-9]{64})"/.exec(pin)?.[1]);
@@ -41,10 +41,17 @@ test('every indexed root JWS JSON case has matching bytes and passes in TypeScri
   };
   const sources = [
     'sources/rfc7515/rfc7515.json', 'sources/rfc7520/4_5.signature_with_detached_content.json',
+    'sources/rfc8037/rfc8037.json',
   ];
   const resources = resourcesFor(new Map(sources.map(name => [name, read(name)])));
   const surfaces = surfaceRegistry();
-  for (const {id, manifest, surface, class: classification} of entries) {
+  const exactNames = index.cases.filter(({id, surface}) =>
+    (['jws.sign', 'jws.verify'].includes(surface) && /^jws\/(?:ed25519-|eddsa-|sign-rfc(?:8037|9864)-)/.test(id)) ||
+    (surface === 'crypto.verify' && id.startsWith('crypto/rfc8032-jws-ed25519-')));
+  assert.equal(exactNames.filter(({id}) => id.startsWith('crypto/')).length, 3);
+  assert.ok(exactNames.some(({id}) => id === 'jws/sign-rfc8037-EdDSA'));
+  assert.ok(exactNames.some(({id}) => id === 'jws/sign-rfc9864-Ed25519'));
+  for (const {id, manifest, surface, class: classification} of [...entries, ...exactNames]) {
     assert.equal(manifest, `cases/${id}.json`);
     const m = JSON.parse(read(manifest).toString()) as CorpusCase;
     assert.deepEqual([m.id, m.surface, m.class], [id, surface, classification]);
@@ -347,4 +354,169 @@ test('configured policy and producer slot counts have independent caps', async t
   assert.equal(value(await api.JWS.verifyJson(wire, {timeout: 5000, signatures: slots}, general)).signatures.length, 32);
   refused(await api.JWS.signJson(payload, [...signers, signer], general), inputRule('limit'));
   refused(await api.JWS.verifyJson(wire, {timeout: 5000, signatures: [...slots, slot]}, general), inputRule('invalid_policy'));
+});
+
+test('Ed25519 and EdDSA select the exact handle in compact and JSON JWS', async t => {
+  const jwk = JSON.parse(readFileSync(new URL('sources/rfc8037/rfc8037.json', root), 'utf8')) as object;
+  const modern = value(await api.Custody.ed25519.local(jwk));
+  const legacy = value(await api.Custody.local(ed, jwk));
+  t.after(async () => {await modern.release(); await legacy.release();});
+  assert.ok(api.isEd25519KeyHandle(modern));
+  assert.ok(api.isKeyHandle(legacy));
+  assert.equal(api.isKeyHandle(modern), false);
+  assert.equal(api.isEd25519KeyHandle(legacy), false);
+  const key = value(await modern.publicKey());
+  const payload = text.encode('bound payload');
+
+  for (const [alg, handle, other, opposite] of [['Ed25519', modern, 'EdDSA', legacy], ['EdDSA', legacy, 'Ed25519', modern]] as const) {
+    const pairs = [['alg', alg]];
+    const signer = {protected: {pairs}, key: handle};
+    const p = {...policy(key), timeout: 5000, algorithms: [alg], key_resolver: () => api.ok({algorithm: alg, key})};
+    const compact = value(await api.JWS.sign(pairs, payload, handle));
+    const json = value(await api.JWS.signJson(payload, [signer], flat));
+    assert.deepEqual(value(api.JWS.peek(compact)).header, pairs);
+    assert.equal(value(await api.JWS.verify(compact, p)).algorithm, alg);
+    assert.equal(value(await api.JWS.verifyJson(json, p, flat)).signatures[0]?.algorithm, alg);
+    const mismatch = 'jose/key.algorithm_mismatch';
+    refused(await api.JWS.sign(pairs, payload, opposite), mismatch, alg);
+    refused(await api.JWS.signJson(payload, [{...signer, key: opposite}], flat), mismatch, alg);
+    const otherHandle = {...p, key_resolver: () => api.ok({algorithm: alg, key: opposite})};
+    refused(await api.JWS.verify(compact, otherHandle), mismatch, alg);
+    refused(await api.JWS.verifyJson(json, otherHandle, flat), mismatch, alg);
+    const otherAnswer = {...p, key_resolver: () => api.ok({algorithm: other, key})};
+    refused(await api.JWS.verify(compact, otherAnswer), mismatch, alg);
+    refused(await api.JWS.verifyJson(json, otherAnswer, flat), mismatch, alg);
+  }
+});
+
+test('Ed25519 preserves embedded-key admission in compact and JSON JWS', async t => {
+  const handle = value(await api.Custody.ed25519.generate());
+  t.after(() => handle.release());
+  const key = value(await handle.publicKey());
+  const {kty, crv, x} = value(key.jwk());
+  refused(await api.PublicKey.import({kty, crv, x, use: 'enc', key_ops: ['verify']}), 'crypto/invalid_key');
+  const ec = await generated(t, {jws: 'ES256'});
+  const ecJwk = value(value(await ec.publicKey()).jwk());
+  const p = {
+    algorithms: ['Ed25519'], timeout: 5000,
+    protected: {expected: {}, permitted: [], embedded_key: 'require'},
+    key_resolver: () => api.ok({algorithm: 'Ed25519', key: 'embedded'}),
+  };
+  const payload = api.encodeBase64Url(text.encode('payload'));
+  for (const [jwk, refusal] of [
+    [{kty, crv, x}, null],
+    [{kty, crv, x, alg: 'EdDSA'}, inputRule('invalid_header')],
+    [ecJwk, 'jose/key.algorithm_mismatch'],
+  ] as const) {
+    const protectedPart = api.encodeBase64Url(text.encode(JSON.stringify({alg: 'Ed25519', jwk})));
+    const base = protectedPart + '.' + payload;
+    const signature = api.encodeBase64Url(value(await api.Crypto.sign(handle.algorithm, handle, text.encode(base))));
+    const checked = await api.JWS.verify(base + '.' + signature, p);
+    const checkedJson = await api.JWS.verifyJson(JSON.stringify({protected: protectedPart, payload, signature}), p, flat);
+    if (refusal) {
+      refused(checked, refusal);
+      refused(checkedJson, refusal);
+    } else {
+      value(checked);
+      value(checkedJson);
+    }
+  }
+});
+
+test('Ed25519 custody produces the RFC 8032 section 7.1 signatures', async () => {
+  const vectors = JSON.parse(readFileSync(new URL('sources/rfc8032/rfc8032.json', root), 'utf8')) as {
+    'SECRET KEY:': string; 'PUBLIC KEY:': string; MESSAGE: string; 'SIGNATURE:': string;
+  }[];
+  for (const vector of vectors) {
+    const handle = value(await api.Custody.ed25519.local({
+      kty: 'OKP', crv: 'Ed25519', alg: 'Ed25519',
+      x: Buffer.from(vector['PUBLIC KEY:'], 'hex').toString('base64url'),
+      d: Buffer.from(vector['SECRET KEY:'], 'hex').toString('base64url'),
+    }));
+    try {
+      const bytes = new Uint8Array(Buffer.from(vector.MESSAGE, 'hex'));
+      const signature = value(await api.Crypto.sign(handle.algorithm, handle, bytes));
+      assert.equal(Buffer.from(signature).toString('hex'), vector['SIGNATURE:']);
+    } finally {
+      await handle.release();
+    }
+  }
+});
+
+test('Ed25519 supports purpose, deny screening, detached verification and quorum', async t => {
+  const handle = value(await api.Custody.ed25519.generate({issuedFor: 'release'}));
+  t.after(() => handle.release());
+  const wrapped = value(api.Custody.ed25519.createKeyHandle(handle, undefined, {issuedFor: 'release'}));
+  t.after(() => wrapped.release());
+  const key = value(await wrapped.publicKey());
+  const denied = value(api.DenySet.create([value(await key.thumbprint())]));
+  const c = value(api.withDeadline());
+  assert.deepEqual(value(await wrapped.binding(c)).algorithm, {jws: 'Ed25519'});
+  value(await wrapped.confirm(key, c, {issuedFor: 'release'}));
+  const payload = text.encode('release payload');
+  const pairs = [['alg', 'Ed25519'], ['kid', 'release']];
+  const signer = {key: wrapped, protected: {pairs}, issuedFor: 'release'};
+  const options = {issuedFor: 'release'};
+  const protectedMembers = {expected: {}, permitted: ['kid'], embedded_key: 'refuse'};
+  const p = {
+    algorithms: ['Ed25519'], timeout: 5000, protected: protectedMembers,
+    key_resolver: () => api.ok({algorithm: 'Ed25519', key: wrapped}), requireIssuedFor: 'release',
+  };
+  const compact = value(await api.JWS.sign(pairs, payload, wrapped, options));
+  const json = value(await api.JWS.signJson(payload, [signer], flat));
+  const [header, , signature] = compact.split('.');
+  for (const checked of [
+    await api.JWS.verify(compact, p),
+    await api.JWS.verifyDetached(header + '..' + signature, payload, p),
+    await api.JWS.verifyJson(json, p, flat),
+  ]) assert.deepEqual(value<api.JwsResult | api.JwsJsonResult>(checked).payload, payload);
+  refused(await api.JWS.sign(pairs, payload, wrapped), 'jose/key.issued_for_mismatch');
+  refused(await api.JWS.signJson(payload, [{...signer, issuedFor: 'other'}], flat), 'jose/key.issued_for_mismatch');
+  refused(await api.JWS.sign(pairs, payload, wrapped, {...options, deny: denied}), inputRule('key_denied'));
+  refused(await api.JWS.signJson(payload, [signer], {...flat, deny: denied}), inputRule('key_denied'));
+  refused(await api.JWS.verify(compact, {...p, deny: denied}), 'jose/key.key_denied');
+  refused(await api.JWS.verifyJson(json, {...p, deny: denied}, flat), 'jose/key.key_denied');
+  const pin = {algorithm: 'Ed25519', key};
+  const quorum = {mode: 'all', timeout: 5000, protected: {...protectedMembers, permitted: []}};
+  assert.deepEqual(value(await api.JWS.verifyQuorum([compact], {...quorum, signers: {release: pin}})).payload, payload);
+  const wrongKey = value(await api.PublicKey.import({...value(key.jwk()), alg: 'EdDSA'}));
+  refused(await api.JWS.verifyQuorum([compact], {...quorum, signers: {release: {...pin, key: wrongKey}}}), inputRule('invalid_policy'));
+  await wrapped.release();
+  refused(await wrapped.binding(), 'custody/key_not_found');
+});
+
+test('legacy selectors stay closed to the Ed25519 JOSE name', async t => {
+  const selector: unknown = {jws: 'Ed25519'};
+  const material = JSON.parse(readFileSync(new URL('sources/rfc8037/rfc8037.json', root), 'utf8')) as object;
+  const handle = await generated(t, ed);
+  refused(await api.Custody.local(selector, material), 'custody/unsupported_algorithm');
+  refused(await api.Custody.generate(selector), 'custody/unsupported_algorithm');
+  refused(api.createKeyHandle(selector, handle), 'custody/unsupported_algorithm');
+  const rootKey = value(await api.Custody.local({derive: 'hkdf-sha256'}, {ikm: new Uint8Array(32).fill(1)}));
+  t.after(() => rootKey.release());
+  const derivation = await api.Custody.derive(rootKey, selector, text.encode('JOSE test'));
+  assert.ok(!derivation.ok && derivation.error.reason === 'unsupported_algorithm');
+});
+
+test('Ed25519 remote custody checks the exact retained request before use', async t => {
+  const local = value(await api.Custody.ed25519.generate());
+  t.after(() => local.release());
+  const key = value(await local.publicKey());
+  let binding: unknown = local.algorithm;
+  const port: api.Ed25519Custodian = {
+    sign: (algorithm, data, c, request) => local.sign(algorithm, data, c, request),
+    verify: (algorithm, signature, data, c, request) => local.verify(algorithm, signature, data, c, request),
+    binding: async () => api.ok({algorithm: binding as api.Ed25519Selector, issuedFor: null, publicKey: key}),
+    publicKey: c => local.publicKey(c),
+    identity: c => local.identity(c),
+    release: () => local.release(),
+  };
+  const remote = value(api.Custody.ed25519.createKeyHandle(port));
+  t.after(() => remote.release());
+  const payload = text.encode('remote request'), c = value(api.withDeadline());
+  const signature = value(await remote.sign(local.algorithm, payload, c));
+  value(await remote.verify(local.algorithm, signature, payload, c));
+  binding = {jws: 'EdDSA'};
+  refused(await remote.sign(local.algorithm, payload, c), 'custody/key_mismatch');
+  refused(await remote.verify(local.algorithm, signature, payload, c), 'custody/key_mismatch');
 });

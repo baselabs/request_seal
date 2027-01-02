@@ -366,8 +366,12 @@ result; a host map's iteration order is not wire order.
 
 This reference governs the format. Verification objects use RFC 8785 sorted keys; semantic arrays
 remain ordered. Batch counts use `{"int":"..."}` rather than bare integers. The source origin for
-public HTTP examples is `local-http`. Deterministic HTTP signing (HMAC, Ed25519, RSA v1.5) and JWS
-signing (HS256, EdDSA, RS256) compare exact output bytes; ECDSA and RSA-PSS use verification only.
+public HTTP examples is `local-http`. Deterministic HTTP signing (HMAC, Ed25519, RSA v1.5) and
+published deterministic JWS signing (HS256, EdDSA, RS256) compare exact output bytes. Ed25519 JSON
+production also compares independently derived output bytes. Compact JWS fixtures can store the protected header, payload
+and signature as separate byte tags under `compact`. The loader base64url-encodes them and joins
+them in wire order. For cryptographic verification, `{"jws":"Ed25519"}` selects the RFC 9864 name.
+ECDSA and RSA-PSS signing use verification-only cases.
 Positive key imports include the RFC 7638 public thumbprint. A manifest states per-item overrides
 and non-applicable counts explicitly.
 

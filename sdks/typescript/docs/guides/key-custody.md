@@ -26,6 +26,12 @@ The [threat model](../design/threat-model.md#custody-and-cryptographic-boundarie
 
 The `algorithm` is an HTTP algorithm token such as `"ed25519"`, a JOSE selector such as `{ jws: "EdDSA" }` or `{ jwe: "ECDH-ES+A256KW" }`, or `{ derive: "hkdf-sha256" }` for a root key. The HTTP and JOSE registries are separate on purpose. The [JOSE reference](../reference/jose.md#jwe-keys) lists the material of each JWE algorithm.
 
+Use `Custody.ed25519.local` or `Custody.ed25519.generate` for the RFC 9864 JWS name
+`Ed25519`. Use `Custody.ed25519.createKeyHandle` for a caller-owned port. Each returns an
+`Ed25519KeyHandle` on success. Check that handle with `isEd25519KeyHandle` and pass it to JWS or
+JWT. The existing `Custody.local`, `Custody.generate` and `createKeyHandle` accept the legacy
+`{jws: "EdDSA"}` selector.
+
 Import checks the key before the runtime sees it: RSA moduli, exponents, and CRT parameters; matching public components for EC and OKP keys; and the PSS and OAEP restrictions a container carries. The operational key is held non-extractably. Printing, `JSON.stringify`, and `util.inspect` show public facts only, and a structured clone of a handle exposes no usable key. Releasing a handle drops its key reference, and later calls return `key_not_found`.
 
 The program below imports a key, signs under a deadline, checks that nothing secret appears in the handle's printed forms, applies a per-call byte bound, and releases the handle.

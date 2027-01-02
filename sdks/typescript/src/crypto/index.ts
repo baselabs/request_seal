@@ -3,10 +3,10 @@ import {screened} from '../deny_set.ts';
 import {CRYPTO_MAX_BYTES_CEILING, SIGNATURE_MAX_BYTES} from '../constants.ts';
 import {err, ok, type Result} from '../result.ts';
 import {cryptoError} from '../errors/types.ts';
-import {isKeyHandle, verifyHandle} from '../key_handle.ts';
+import {isAnyKeyHandle, verifyHandle} from '../key_handle.ts';
 import {isPublicKey, verifyPublicKey, bindPublicKey} from '../public_key.ts';
 import {withDeadline} from '../context.ts';
-import {resolveAlgorithm, algorithms} from './algorithm.ts';
+import {resolveJoseAlgorithm, algorithms} from './algorithm.ts';
 import {dataBytes, boundedData, boundedBinary, binaryByteLength} from './primitive.ts';
 import {derToP1363, p1363ToDer} from './ecdsa.ts';
 function normalize<T>(r: Result<T>): Result<T> {
@@ -41,10 +41,10 @@ export async function sign(
 ): Promise<Result<Uint8Array<ArrayBuffer>>> {
   const maximum = byteLimit(options);
   if (!maximum.ok) return maximum;
-  const spec = resolveAlgorithm(algorithm);
+  const spec = resolveJoseAlgorithm(algorithm);
   if (!spec.ok) return spec;
   if (!boundedData(data, maximum.value)) return err(cryptoError('invalid_data'));
-  if (!isKeyHandle(key)) return err(cryptoError('invalid_key'));
+  if (!isAnyKeyHandle(key)) return err(cryptoError('invalid_key'));
   const c = withDeadline();
   if (!c.ok) return err(cryptoError('invalid_key'));
   return normalize(await key.sign(algorithm, data, c.value, {maxBytes: maximum.value}));
@@ -65,7 +65,7 @@ export async function verify(
   const limits = screenedLimit(options);
   if (!limits.ok) return limits;
   const {maxBytes, deny} = limits.value;
-  const spec = resolveAlgorithm(algorithm);
+  const spec = resolveJoseAlgorithm(algorithm);
   if (!spec.ok) return spec;
   const bytes = dataBytes(data, maxBytes);
   if (!bytes.ok) return bytes;
@@ -75,8 +75,8 @@ export async function verify(
       if (!bound.ok) return bound;
       const denial = await screened(deny, key);
       if (denial) return err(cryptoError(denial));
-    } else if (isKeyHandle(key)) {
-      const bound = resolveAlgorithm(key.algorithm);
+    } else if (isAnyKeyHandle(key)) {
+      const bound = resolveJoseAlgorithm(key.algorithm);
       if (!bound.ok || bound.value.id !== spec.value.id)
         return err(cryptoError('key_mismatch'));
     } else return err(cryptoError('invalid_key'));

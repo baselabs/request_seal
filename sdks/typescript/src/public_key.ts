@@ -7,6 +7,7 @@ import {cryptoError} from './errors/types.ts';
 import {decodeBase64Url, encodeBase64Url} from './bytes.ts';
 import {
   resolveAlgorithm,
+  resolveJoseAlgorithm,
   importParameters,
   type Spec,
 } from './crypto/algorithm.ts';
@@ -181,7 +182,7 @@ export class PublicKey {
    * the ECDH-ES algorithms. An X25519 key binds to no signature algorithm.
    */
   bind(algorithm: unknown): Result<true> {
-    const resolved = resolveAlgorithm(algorithm, true);
+    const resolved = resolveJoseAlgorithm(algorithm, true);
     if (!resolved.ok) return resolved;
     const spec = resolved.value;
     const operations = !spec.unwrap ? ['verify'] : spec.family === 'ecdh' ? ['deriveKey', 'deriveBits'] : ['encrypt', 'wrapKey'];
@@ -201,7 +202,7 @@ export class PublicKey {
     data: unknown,
     maximum: number,
   ): Promise<Result<true>> {
-    const resolved = resolveAlgorithm(algorithm);
+    const resolved = resolveJoseAlgorithm(algorithm);
     if (!resolved.ok) return resolved;
     const spec: Spec = resolved.value;
     // Same order as Crypto.verify: options, algorithm, data bound, then key compatibility.

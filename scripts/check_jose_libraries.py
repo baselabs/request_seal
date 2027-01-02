@@ -81,22 +81,30 @@ def exchange_jwt(temp, node, erlang, env, vector):
     print(f"PASS {vector['profile']} signed JWT wire exchange with both JOSE peers", flush=True)
 
 
-def check_jws_json(temp, node, env):
+def check_jws_json(temp, node, env, ed25519=False):
     vectors = json.loads(RFC7515.read_bytes())
+    first = {"key": vectors["A.2"]["key"], "algorithm": "RS256"}
+    if ed25519:
+        key = json.loads((ROOT / "corpus/sources/rfc8037/rfc8037.json").read_bytes())
+        first = {"key": key, "algorithm": "Ed25519"}
     fixture = temp / "jws-json-input.json"
     fixture.write_text(json.dumps({
         "payload": base64.urlsafe_b64encode(b"peer JWS JSON\x00\xff").decode().rstrip("="),
+        "peer_count": 1 if ed25519 else 2,
         "signers": [
-            {"key": vectors["A.2"]["key"], "algorithm": "RS256"},
+            first,
             {"key": vectors["A.3"]["key"], "algorithm": "ES256"},
         ],
     }))
     erlang = ["mix", "run", ROOT / "scripts/jose_libraries/erlang_jws_json.exs"]
     npm_signed, erl_signed = temp / "jws-json-npm.json", temp / "jws-json-erlang.json"
     run(node + ["jws-json-make", fixture, npm_signed], env=env, timeout=60)
-    run(erlang + ["jws-json-make", fixture, erl_signed], env=env, cwd=temp, timeout=60)
+    peer_rows = json.loads(npm_signed.read_bytes())
+    if not ed25519:
+        run(erlang + ["jws-json-make", fixture, erl_signed], env=env, cwd=temp, timeout=60)
+        peer_rows += json.loads(erl_signed.read_bytes())
     combined = temp / "jws-json-peers.json"
-    combined.write_text(json.dumps(json.loads(npm_signed.read_bytes()) + json.loads(erl_signed.read_bytes())))
+    combined.write_text(json.dumps(peer_rows))
     elixir_signed, typescript_signed = temp / "jws-json-elixir.json", temp / "jws-json-typescript.json"
     run(["mix", "run", "--no-start", ROOT / "scripts/jose_libraries/request_seal_jws_json.exs",
          fixture, combined, elixir_signed], env=env, timeout=60)
@@ -105,8 +113,11 @@ def check_jws_json(temp, node, env):
          fixture, combined, typescript_signed], env=env, timeout=60)
     combined.write_text(json.dumps(json.loads(elixir_signed.read_bytes()) + json.loads(typescript_signed.read_bytes())))
     run(node + ["jws-json-verify", fixture, combined], env=env, timeout=60)
-    run(erlang + ["jws-json-verify", fixture, combined], env=env, cwd=temp, timeout=60)
-    print("PASS flattened and General JWS JSON exchange with both pinned JOSE peers", flush=True)
+    if ed25519:
+        print("PASS flattened and General Ed25519 JWS JSON exchange with pinned npm jose", flush=True)
+    else:
+        run(erlang + ["jws-json-verify", fixture, combined], env=env, cwd=temp, timeout=60)
+        print("PASS flattened and General JWS JSON exchange with both pinned JOSE peers", flush=True)
 
 
 def check_jwe_json(temp, node, env):
@@ -174,6 +185,7 @@ def main():
         run(erlang + ["verify", produced, "-"], env=env, cwd=temp, timeout=300)
         check_jwt(temp, node, erlang, env)
         check_jws_json(temp, node, env)
+        check_jws_json(temp, node, env, ed25519=True)
         check_jwe_json(temp, node, env)
         print("PASS both directions: npm jose 6.2.17 and Erlang jose 1.11.13; isolated tools removed", flush=True)
 

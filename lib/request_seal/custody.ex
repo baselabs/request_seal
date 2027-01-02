@@ -1066,7 +1066,7 @@ defmodule RequestSeal.Custody do
           :invalid_handle
         )
 
-        RequestSeal.Crypto.Algorithm.resolve(handle.algorithm)
+        RequestSeal.Crypto.Algorithm.resolve_jose(handle.algorithm)
     end
   end
 

@@ -9,11 +9,11 @@ import {
   err,
   ok,
   isRequestSealError,
-  type KeyHandle,
 } from "../../src/index.ts";
+import type { AnyKeyHandle } from "../../src/key_handle.ts";
 import { resolveAlgorithm } from "../../src/crypto/algorithm.ts";
 import { recover, type Target } from "../../src/crypto/key-management.ts";
-import { publicMembers, symmetricWidth } from "../../src/custody/jwk.ts";
+import { publicMetadata, symmetricWidth } from "../../src/custody/jwk.ts";
 import { joseError, ruleId } from "../../src/errors/types.ts";
 import { recipientParameters } from "../../src/jose/jwe.ts";
 import { sourcePlain } from "./wire.ts";
@@ -57,7 +57,7 @@ export function joseSurface(name: string): Surface {
   return async (m, r) => {
     if (name === "jws.verify" && Object.hasOwn(m.inputs, "resolver"))
       return extraJoseSurface(name)(m, r);
-    const owners: KeyHandle[] = [];
+    const owners: AnyKeyHandle[] = [];
     try {
       if (!m.policy) return invalid();
       if (
@@ -85,7 +85,7 @@ export function joseSurface(name: string): Surface {
             owners.push(h.value);
             return ok({ algorithm: request.algorithm, key: h.value });
           }
-          const pub = await PublicKey.import(publicMembers(rawKey));
+          const pub = await PublicKey.import(publicMetadata(rawKey));
           return pub.ok
             ? ok({ algorithm: request.algorithm, key: pub.value })
             : pub;
@@ -116,7 +116,9 @@ export function joseSurface(name: string): Surface {
         )
           return invalid();
         const algorithm = m.policy.algorithms[0];
-        const h = await Custody.local({ jws: algorithm }, key);
+        const h = algorithm === "Ed25519"
+          ? await Custody.ed25519.local(key)
+          : await Custody.local({ jws: algorithm }, key);
         if (!h.ok) return h;
         owners.push(h.value);
         const signed = await JWS.signProtected(
@@ -141,8 +143,12 @@ export function joseSurface(name: string): Surface {
           : verified;
       }
       if (name === "jws.verify") {
+        const value = m.inputs.compact;
+        const compact = record(value) && Object.hasOwn(value, "protected")
+          ? [value.protected, value.payload, value.signature].map(part => encodeBase64Url(material(part, r))).join(".")
+          : material(value, r);
         const verified = await JWS.verify(
-          material(m.inputs.compact, r),
+          compact,
           signaturePolicy(m.policy, key),
         );
         return verified.ok

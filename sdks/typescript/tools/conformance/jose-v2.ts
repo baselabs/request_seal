@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import {createECDH} from 'node:crypto';
+import type {AnyKeyHandle} from '../../src/key_handle.ts';
 import * as api from '../../src/index.ts';
 import {resolveAlgorithm, type Spec} from '../../src/crypto/algorithm.ts';
 import {agreementKey, type AgreementCurve} from '../../src/crypto/curve.ts';
 import {derivePrivateKey, privateContainer, type Kem} from '../../src/crypto/derivation.ts';
 import {agreedIdentity, agreeTo, concatKdf, recover, sharedSecret, wrapBytes, wrappingKey, type Target} from '../../src/crypto/key-management.ts';
-import {publicMembers, symmetricWidth, type Jwk} from '../../src/custody/jwk.ts';
+import {publicMembers, publicMetadata, symmetricWidth, type Jwk} from '../../src/custody/jwk.ts';
 import {joseError} from '../../src/errors/types.ts';
 import {parse} from '../../src/jose/header.ts';
 import {decoded, resolve} from './wire.ts';
@@ -26,9 +27,10 @@ const isObject = (input: unknown): input is Json => typeof input === 'object' &&
 const only = (input: Json, name: string): boolean => Object.keys(input).join() === name;
 const pairs = (input: unknown, resources: CorpusResources): Json => Object.fromEntries(decoded(input, resources));
 const b64 = (bytes: Uint8Array) => ({b64: api.encodeBase64Url(bytes)});
-const publicKey = async (jwk: unknown) => value(await PublicKey.import(publicMembers(jwk as Json)));
-async function local(t: Cleanup, algorithm: unknown, jwk: unknown): Promise<api.KeyHandle> {
-  const handle = value(await api.Custody.local({jws: algorithm}, jwk));
+const publicKey = async (jwk: unknown) => value(await PublicKey.import(publicMetadata(jwk as Json)));
+async function local(t: Cleanup, algorithm: unknown, jwk: unknown): Promise<AnyKeyHandle> {
+  const imported = algorithm === 'Ed25519' ? await api.Custody.ed25519.local(jwk) : await api.Custody.local({jws: algorithm}, jwk);
+  const handle = value<AnyKeyHandle>(imported);
   t.after(() => handle.release());
   return handle;
 }

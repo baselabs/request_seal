@@ -1,10 +1,10 @@
 import {snapshotData, snapshotList, snapshotMembers, viewed} from '../brand.ts';
-import {resolveAlgorithm} from '../crypto/algorithm.ts';
+import {resolveJoseAlgorithm} from '../crypto/algorithm.ts';
 import {isDenySet, type DenySet} from '../deny_set.ts';
 import {joseError, isRequestSealError} from '../errors/types.ts';
 import {need} from '../jose/header.ts';
 import {isTimeout, JWS_ALGORITHMS} from '../jose/support.ts';
-import {isKeyHandle, type KeyHandle} from '../key_handle.ts';
+import {isAnyKeyHandle, type AnyKeyHandle} from '../key_handle.ts';
 import {bindPublicKey, isPublicKey, type PublicKey} from '../public_key.ts';
 import {validPurpose} from '../replay/frame.ts';
 import {err, ok, type Result} from '../result.ts';
@@ -21,10 +21,10 @@ type Audience = 'absent' | Selection<'member' | 'sole'>;
 type Typ = 'absent' | Selection<'exact'>;
 type Subject = 'required' | 'not_required' | Selection<'exact'>;
 type RequiredChoice = 'required' | 'not_required';
-type Entry = Readonly<{algorithm: string; key: PublicKey | KeyHandle; purpose: string | null}>;
+type Entry = Readonly<{algorithm: string; key: PublicKey | AnyKeyHandle; purpose: string | null}>;
 type Single = Readonly<{mode: 'single'; kid: string | null; entry: Entry}>;
 type Keys = Single | Readonly<{mode: 'pinned'; entries: ReadonlyMap<string, Entry>}> | DiscoveryKeys;
-type Signer = Readonly<{algorithm: string; handle: KeyHandle; kid: string | null; purpose: string | null}>;
+type Signer = Readonly<{algorithm: string; handle: AnyKeyHandle; kid: string | null; purpose: string | null}>;
 type Common = Readonly<{
   profile: JwtPolicy['profile'];
   issuer: string;
@@ -168,9 +168,9 @@ function assigned(input: unknown): string | null {
   return value;
 }
 
-function custody(handle: unknown, algorithm: string, purpose: string | null, capability: 'sign' | 'verify'): handle is KeyHandle {
-  if (!isKeyHandle(handle) || !handle.capabilities.includes(capability) || handle.issuedFor !== purpose) return false;
-  const spec = resolveAlgorithm(handle.algorithm);
+function custody(handle: unknown, algorithm: string, purpose: string | null, capability: 'sign' | 'verify'): handle is AnyKeyHandle {
+  if (!isAnyKeyHandle(handle) || !handle.capabilities.includes(capability) || handle.issuedFor !== purpose) return false;
+  const spec = resolveJoseAlgorithm(handle.algorithm);
   return spec.ok && spec.value.id === 'jws:' + algorithm;
 }
 
@@ -180,7 +180,7 @@ function entry(input: Readonly<Record<'key' | 'algorithm' | 'purpose', unknown>>
   const admitted = isPublicKey(key)
     ? purpose === null && bindPublicKey(key, {jws: algorithm}).ok
     : algorithms.length === 1 && custody(key, algorithm, purpose, 'verify');
-  need(admitted && (isPublicKey(key) || isKeyHandle(key)), 'invalid_policy');
+  need(admitted && (isPublicKey(key) || isAnyKeyHandle(key)), 'invalid_policy');
   return Object.freeze({algorithm, key, purpose});
 }
 

@@ -9,13 +9,13 @@ export {withDeadline, run, remainingMs, isContext, type Context} from './context
 export { deepFreeze, snapshotOptions } from './brand.ts';
 export * from './constants.ts';
 export {Crypto} from './crypto/index.ts';
-export type {HttpAlgorithm,JwsAlgorithm,SigningAlgorithm,UnwrapAlgorithm,DerivationAlgorithm,CustodyAlgorithm} from './crypto/algorithm.ts';
+export type {HttpAlgorithm,JwsAlgorithm,SigningAlgorithm,UnwrapAlgorithm,DerivationAlgorithm,CustodyAlgorithm,Ed25519Selector,JoseSigningAlgorithm} from './crypto/algorithm.ts';
 export {Custody} from './custody/index.ts';
 export {isDerivationCleanup,type DerivationCleanup,type DerivationResult} from './custody/derive.ts';
 export {Gate} from './custody/gate.ts';
 export type {GateAdmission,GateAdmitted,GateAnswer,GateConfig,GateLines,GateRequest,GateSigned} from './custody/gate.ts';
 export type {CustodyBinding,CustodyRequest,OperationFamily,SigningAssignment,SigningOperation} from './custody/support.ts';
-export {isKeyHandle,createKeyHandle,type KeyBinding,type KeyCapability,type KeyHandle,type Custodian,type KeyManagementCustodian,type DerivationCustodian,type DeriveRequest,type DerivedCandidate,type UnwrapItem,type UnwrapRequest,type WrappedKey} from './key_handle.ts';
+export {isKeyHandle,isEd25519KeyHandle,createKeyHandle,type Ed25519KeyHandle,type Ed25519Custodian,type KeyBinding,type KeyCapability,type KeyHandle,type Custodian,type KeyManagementCustodian,type DerivationCustodian,type DeriveRequest,type DerivedCandidate,type UnwrapItem,type UnwrapRequest,type WrappedKey} from './key_handle.ts';
 export type {GcmKeyWrapParams,KeyAgreementParams,UnwrapParams} from './crypto/key-management.ts';
 export {PublicKey,isPublicKey} from './public_key.ts';
 export {KeyIdentity,isKeyIdentity} from './key_identity.ts';

@@ -4,7 +4,7 @@ import type {webcrypto} from 'node:crypto';
 import {createInterface} from 'node:readline';
 import * as S from '../../src/index.ts';
 import {Discovery} from '../../src/discovery/node.ts';
-import {resolveAlgorithm, importParameters} from '../../src/crypto/algorithm.ts';
+import {resolveJoseAlgorithm, importParameters} from '../../src/crypto/algorithm.ts';
 import {peer, type Peer} from '../../test/support/discovery-peer.ts';
 
 export type Request = {
@@ -21,7 +21,9 @@ const selections = (r: Request): S.SigningAlgorithm => r.algorithm.startsWith('j
 let directory: Peer | undefined;
 let reply: {body: Uint8Array; fields: [string, string][]} | undefined;
 async function key(r: Request) {
-  const selected = selections(r), spec = v(resolveAlgorithm(selected));
+  const newName = r.family === 'jws' && r.algorithm === 'Ed25519';
+  const selected = newName ? {jws: 'Ed25519'} : selections(r);
+  const spec = v(resolveJoseAlgorithm(selected));
   if (spec.family === 'hmac') {
     const secret = crypto.getRandomValues(new Uint8Array(32));
     return {handle: v(await S.Custody.local(selected, {hmac: secret})), secret: e(secret)};
@@ -36,7 +38,10 @@ async function key(r: Request) {
   delete privateJwk.alg; delete publicJwk.alg;
   const directoryAlgorithm: S.HttpAlgorithm = spec.family === 'rsa' ? 'rsa-pss-sha512' : spec.family === 'ec' ? spec.curve === 'P-256' ? 'ecdsa-p256-sha256' : 'ecdsa-p384-sha384' : 'ed25519';
   const directoryHandle = r.algorithm.startsWith('jws:') ? v(await S.Custody.local(directoryAlgorithm, privateJwk)) : undefined;
-  return {handle: v(await S.Custody.local(selected, privateJwk)), jwk: publicJwk, directoryHandle, directoryAlgorithm};
+  const handle = newName
+    ? v(await S.Custody.ed25519.local(privateJwk))
+    : v(await S.Custody.local(selected, privateJwk));
+  return {handle, jwk: publicJwk, directoryHandle, directoryAlgorithm};
 }
 async function message(r: Request) {
   return v(await S.Message.request(r.method, r.url, r.fields.map(([n, x]) => [n, b(x)]), b(r.bytes)));
@@ -79,6 +84,7 @@ export async function dispatch(r: Request): Promise<Wire> {
       if (r.family === 'jws') return {...k.secret ? {secret: k.secret} : {jwk: k.jwk}, compact: v(await S.JWS.sign([['alg', r.algorithm]], b(r.bytes), k.handle))};
       const m = await message(r);
       if (r.family === 'web_bot_auth') {
+        if (!S.isKeyHandle(k.handle)) throw new Error('Invalid Web Bot selector');
         const pub = v(await S.PublicKey.import(k.jwk));
         await signedDirectory({...r, jwk: k.jwk!}, k.directoryHandle ?? k.handle, pub, k.directoryHandle ? k.directoryAlgorithm! : selections(r));
         const signed = v(await S.WebBotAuth.sign(m, {label: 'agent', key: pub, algorithm: selections(r), agent: {location: r.location, type: 'directory'}, created: Number(r.now), expires: Number(r.now) + 60, nonce: r.nonce, components}, k.handle));

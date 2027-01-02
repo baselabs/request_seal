@@ -426,4 +426,176 @@ defmodule RequestSeal.JOSE.JWSJsonTest do
     assert_received {^ref, deadline}
     assert_received {^ref, ^deadline}
   end
+
+  test "Ed25519 and EdDSA select the exact handle in compact and JSON JWS" do
+    {_, seed} = :crypto.generate_key(:eddsa, :ed25519)
+    {:ok, modern} = Local.new({:jws, "Ed25519"}, {:ed25519, seed})
+    {:ok, legacy} = Local.new(@alg, {:ed25519, seed})
+    {:ok, public} = Custody.public_key(modern)
+    payload = "bound payload"
+
+    for {alg, handle, other, opposite} <- [
+          {"Ed25519", modern, "EdDSA", legacy},
+          {"EdDSA", legacy, "Ed25519", modern}
+        ] do
+      pairs = [{"alg", alg}]
+      signer = %{protected: {:pairs, pairs}, key: handle}
+      p = named_policy(alg, public)
+      {:ok, compact} = JWS.sign(pairs, payload, handle)
+      {:ok, json} = JWS.sign_json(payload, [signer], @flat)
+
+      assert {:unverified, %{header: %{"alg" => ^alg}}} = JWS.peek(compact)
+      assert {:ok, %{algorithm: ^alg}} = JWS.verify(compact, p)
+      assert {:ok, %{signatures: [%{algorithm: ^alg}]}} = JWS.verify_json(json, p, @flat)
+
+      assert {:error, %Error{reason: :algorithm_mismatch, layer: :key}} =
+               JWS.sign(pairs, payload, opposite)
+
+      assert {:error, %Error{reason: :algorithm_mismatch, layer: :key}} =
+               JWS.sign_json(payload, [%{signer | key: opposite}], @flat)
+
+      for resolver <- [
+            fn _ -> {:ok, %{algorithm: alg, key: opposite}} end,
+            fn _ -> {:ok, %{algorithm: other, key: public}} end
+          ] do
+        probe = %{p | key_resolver: resolver}
+
+        assert {:error, %Error{reason: :algorithm_mismatch, layer: :key}} =
+                 JWS.verify(compact, probe)
+
+        assert {:error, %Error{reason: :algorithm_mismatch, layer: :key}} =
+                 JWS.verify_json(json, probe, @flat)
+      end
+    end
+  end
+
+  test "Ed25519 preserves embedded-key admission in compact and JSON JWS" do
+    selector = {:jws, "Ed25519"}
+    {:ok, handle} = Local.generate(selector, [])
+    {:ok, public} = Custody.public_key(handle)
+    {:ok, jwk} = PublicKey.export(public, :jwk)
+    conflict = Map.merge(jwk, %{"use" => "enc", "key_ops" => ["verify"]})
+    assert {:error, %{reason: :invalid_key}} = PublicKey.import(conflict, :jwk)
+    {:ok, ec} = Local.generate({:jws, "ES256"}, [])
+    {:ok, ec_public} = Custody.public_key(ec)
+    {:ok, ec_jwk} = PublicKey.export(ec_public, :jwk)
+    p = named_policy("Ed25519", :embedded)
+    p = put_in(p.protected.embedded_key, :require)
+    payload = enc("payload")
+
+    for {embedded, reason, layer} <- [
+          {jwk, nil, nil},
+          {Map.put(jwk, "alg", "EdDSA"), :invalid_header, :input},
+          {ec_jwk, :algorithm_mismatch, :key}
+        ] do
+      protected = enc(wire(%{"alg" => "Ed25519", "jwk" => embedded}))
+      base = protected <> "." <> payload
+      {:ok, signature} = Custody.sign(handle, base, [])
+      signature = enc(signature)
+      token = base <> "." <> signature
+      json = wire(%{"protected" => protected, "payload" => payload, "signature" => signature})
+
+      for result <- [JWS.verify(token, p), JWS.verify_json(json, p, @flat)] do
+        case reason do
+          nil -> assert {:ok, %{payload: "payload"}} = result
+          _ -> assert {:error, %Error{reason: ^reason, layer: ^layer}} = result
+        end
+      end
+    end
+  end
+
+  test "Ed25519 custody produces the RFC 8032 section 7.1 signatures" do
+    vectors = File.read!("corpus/sources/rfc8032/rfc8032.json") |> :json.decode()
+
+    for vector <- vectors do
+      material = %{
+        "kty" => "OKP",
+        "crv" => "Ed25519",
+        "alg" => "Ed25519",
+        "x" => enc(Base.decode16!(vector["PUBLIC KEY:"], case: :mixed)),
+        "d" => enc(Base.decode16!(vector["SECRET KEY:"], case: :mixed))
+      }
+
+      {:ok, handle} = Local.import({:jws, "Ed25519"}, material, :jwk)
+
+      try do
+        expected = Base.decode16!(vector["SIGNATURE:"], case: :mixed)
+        bytes = Base.decode16!(vector["MESSAGE"], case: :mixed)
+        assert {:ok, ^expected} = Custody.sign(handle, bytes)
+      after
+        :ok = Custody.release(handle)
+      end
+    end
+  end
+
+  test "Ed25519 supports purpose, deny screening, detached verification and quorum" do
+    alg = "Ed25519"
+    {:ok, handle} = Local.generate({:jws, alg}, issued_for: :release)
+    {:ok, key} = Custody.public_key(handle)
+    {:ok, thumbprint} = PublicKey.thumbprint(key)
+    {:ok, deny} = RequestSeal.DenySet.new([thumbprint])
+    assert :ok = Custody.confirm(handle, key, issued_for: :release)
+    payload = "release payload"
+    pairs = [{"alg", alg}, {"kid", "release"}]
+    signer = %{key: handle, protected: {:pairs, pairs}, issued_for: :release}
+    opts = [issued_for: :release]
+    p = Map.put(named_policy(alg, handle), :require_issued_for, :release)
+    p = put_in(p.protected.permitted, ["kid"])
+    {:ok, compact} = JWS.sign(pairs, payload, handle, opts)
+    {:ok, json} = JWS.sign_json(payload, [signer], @flat)
+    [protected, _, signature] = String.split(compact, ".")
+
+    assert {:ok, %{payload: ^payload}} = JWS.verify(compact, p)
+
+    assert {:ok, %{payload: ^payload}} =
+             JWS.verify_detached(protected <> ".." <> signature, payload, p)
+
+    assert {:ok, %{payload: ^payload}} = JWS.verify_json(json, p, @flat)
+
+    assert {:error, %Error{reason: :issued_for_mismatch}} =
+             JWS.sign(pairs, payload, handle)
+
+    assert {:error, %Error{reason: :issued_for_mismatch}} =
+             JWS.sign_json(payload, [%{signer | issued_for: :other}], @flat)
+
+    assert {:error, %Error{reason: :key_denied}} =
+             JWS.sign(pairs, payload, handle, Keyword.put(opts, :deny, deny))
+
+    assert {:error, %Error{reason: :key_denied}} =
+             JWS.sign_json(payload, [signer], Keyword.put(@flat, :deny, deny))
+
+    assert {:error, %Error{reason: :key_denied, layer: :key}} =
+             JWS.verify(compact, Map.put(p, :deny, deny))
+
+    assert {:error, %Error{reason: :key_denied, layer: :key}} =
+             JWS.verify_json(json, Map.put(p, :deny, deny), @flat)
+
+    pin = %{algorithm: alg, key: key}
+
+    quorum = %{
+      mode: :all,
+      timeout: 5_000,
+      protected: %{p.protected | permitted: []},
+      signers: %{"release" => pin}
+    }
+
+    assert {:ok, %{payload: ^payload}} = JWS.verify_quorum([compact], quorum)
+    {:ok, jwk} = PublicKey.export(key, :jwk)
+    {:ok, other} = PublicKey.import(Map.put(jwk, "alg", "EdDSA"), :jwk)
+
+    assert {:error, %Error{reason: :invalid_policy}} =
+             JWS.verify_quorum([compact], put_in(quorum.signers["release"].key, other))
+
+    assert :ok = Custody.release(handle)
+    assert {:error, %{reason: :key_not_found}} = Custody.binding(handle)
+  end
+
+  defp named_policy(algorithm, key) do
+    %{
+      algorithms: [algorithm],
+      timeout: 5_000,
+      protected: %{expected: %{}, permitted: [], embedded_key: :refuse},
+      key_resolver: fn _ -> {:ok, %{algorithm: algorithm, key: key}} end
+    }
+  end
 end

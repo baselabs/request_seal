@@ -25,6 +25,10 @@ widths. Optional `:capabilities` narrows that family's defaults, and optional `:
 5,000 ms) bounds startup and generation; give RSA-4096 a longer one. GCMKW, `dir`, and derivation
 parents cannot be generated.
 
+For an RFC 9864 JWS key, pass `{:jws, "Ed25519"}` to local generation or import.
+The handle retains that exact name. Pass `{:jws, "EdDSA"}` for a partner using the legacy
+name. Both selectors use the same native Ed25519 primitive.
+
 For deterministic children, `Local.new/3` accepts `{:derive, "hkdf-sha256"}` with `{:ikm, bytes}` of
 32 to 64 bytes and `[:derive]`. `Custody.derive/4` takes the target algorithm, 1 to 255 domain
 bytes and a required `timeout:`; ECDH-ES targets also require `:curve`. Only acknowledged atomic

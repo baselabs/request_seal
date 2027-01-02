@@ -15,6 +15,11 @@ defmodule RequestSeal.Crypto.Algorithm do
   @mapping Enum.zip(@http, ~w(PS512 RS256 HS256 ES256 ES384 EdDSA)) |> Map.new()
   def http, do: @http
   def jose_names, do: Map.keys(@jws)
+  def jose_signing_names, do: ["Ed25519" | jose_names()]
+
+  def resolve_jose({:jws, "Ed25519"}), do: {"Ed25519", Map.fetch!(@jws, "EdDSA")}
+  def resolve_jose(algorithm), do: resolve(algorithm)
+
   def resolve({:jws, name}) when is_map_key(@jws, name), do: {name, Map.fetch!(@jws, name)}
 
   def resolve(name) when is_map_key(@mapping, name),
@@ -33,7 +38,7 @@ defmodule RequestSeal.Crypto.Algorithm do
   # The resolve/1 argument for any valid identifier spelling, including bare
   # JOSE names (internal: source-asserted algorithms normalize to them).
   @doc false
-  def reference({:jws, _} = tuple), do: tuple
+  def reference({:jws, name} = tuple) when is_map_key(@jws, name), do: tuple
   def reference(name) when is_map_key(@mapping, name), do: {:jws, Map.fetch!(@mapping, name)}
   def reference(name) when is_map_key(@jws, name), do: {:jws, name}
   def reference(_), do: fail(:unsupported_algorithm)

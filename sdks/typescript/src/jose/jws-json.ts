@@ -2,11 +2,11 @@ import { decodeBase64Url, encodeBase64Url } from "../bytes.ts";
 import { denoInspection, snapshotData, snapshotList } from "../brand.ts";
 import { JSON_LIMITS, JOSE_MAX_COMPACT_BYTES } from "../constants.ts";
 import { isContext, releaseContext } from "../context.ts";
-import { resolveAlgorithm } from "../crypto/algorithm.ts";
+import { resolveJoseAlgorithm } from "../crypto/algorithm.ts";
 import { binaryByteLength } from "../crypto/primitive.ts";
 import { denyOption } from "../deny_set.ts";
 import type { JsonNode, JsonObject } from "../json.ts";
-import { isKeyHandle, type KeyHandle } from "../key_handle.ts";
+import { isAnyKeyHandle, type AnyKeyHandle } from "../key_handle.ts";
 import { rsaSignatureWidth, type PublicKey } from "../public_key.ts";
 import { validPurpose } from "../replay/frame.ts";
 import type { Result } from "../result.ts";
@@ -70,7 +70,7 @@ type Signer = Readonly<{
   protected: string;
   header?: string;
   algorithm: string;
-  key: KeyHandle;
+  key: AnyKeyHandle;
   issuedFor: string | null;
   width: number | undefined;
 }>;
@@ -90,7 +90,7 @@ function checkPlacement(protectedMembers: Header, unprotected: Header, embedded:
 
 function signer(input: unknown, payloadWire: string): Signer {
   const result = snapshotData(input, ["protected", "header", "key", "issuedFor"]);
-  need(result.ok && isKeyHandle(result.value.key), "invalid_options");
+  need(result.ok && isAnyKeyHandle(result.value.key), "invalid_options");
   const row = result.value, key = result.value.key;
   const purpose = Object.hasOwn(row, "issuedFor") ? row.issuedFor : null;
   need(validPurpose(purpose), "invalid_options");
@@ -104,7 +104,7 @@ function signer(input: unknown, payloadWire: string): Signer {
   need(part.length + 1 + payloadWire.length <= JOSE_MAX_COMPACT_BYTES, "limit");
   const unprotected = Object.hasOwn(row, "header") ? snapshotHeader(row.header, "unprotected") : undefined;
   checkPlacement(h.header, unprotected?.header ?? [], false);
-  const alg = selected(h.header, JWS_ALGORITHMS), spec = resolveAlgorithm(key.algorithm);
+  const alg = selected(h.header, JWS_ALGORITHMS), spec = resolveJoseAlgorithm(key.algorithm);
   need(spec.ok && spec.value.id === "jws:" + alg, "algorithm_mismatch", "key");
   need(key.capabilities.includes("sign"), "signer_failed", "crypto");
   return {
@@ -245,7 +245,7 @@ function admit(row: Row, policy: JwsPolicy, payloadWire: string) {
   }
   checkPlacement(h, unprotected, policy.protected.embedded === "require");
   const algorithm = admitVerification(h, policy);
-  const spec = take(resolveAlgorithm({jws: algorithm}));
+  const spec = take(resolveJoseAlgorithm({jws: algorithm}));
   const signature = segment(row.signature, 1366);
   validWidth(spec.width || undefined, signature);
   return {evidence: Object.freeze({algorithm, header: h, protected: row.protected}), signature, policy};

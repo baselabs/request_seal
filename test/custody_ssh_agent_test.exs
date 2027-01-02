@@ -154,6 +154,7 @@ defmodule RequestSeal.CustodySSHAgentTest do
 
     assert_error(Custody.binding(bound), :key_not_found)
 
+    assert_error(SSHAgent.new({:jws, "Ed25519"}, ctx.socket, key), :unsupported_algorithm)
     assert_error(SSHAgent.new("hmac-sha256", ctx.socket, key), :unsupported_algorithm)
     assert_error(SSHAgent.new("rsa-pss-sha512", ctx.socket, key), :unsupported_algorithm)
     assert_error(SSHAgent.new("ed25519", ctx.socket, key, timeout: :infinity), :invalid_options)

@@ -1,9 +1,9 @@
 import { encodeUtf8 } from "../runtime.ts";
 import type { Context } from "../context.ts";
 import { screened, type DenySet } from "../deny_set.ts";
-import { isKeyHandle, signScreened, type KeyHandle } from "../key_handle.ts";
+import { isAnyKeyHandle, signScreened, type AnyKeyHandle } from "../key_handle.ts";
 import { bindPublicKey, isPublicKey, PublicKey, rsaSignatureWidth, verifyPublicKey } from "../public_key.ts";
-import { resolveAlgorithm } from "../crypto/algorithm.ts";
+import { resolveJoseAlgorithm } from "../crypto/algorithm.ts";
 import { snapshotOptions } from "../brand.ts";
 import { CUSTODY_SIGNATURE_MAX_BYTES, JOSE_MAX_COMPACT_BYTES } from "../constants.ts";
 import { joseError, isRequestSealError } from "../errors/types.ts";
@@ -17,7 +17,7 @@ export function signingInput(protectedPart: string, payload: string): string {
   return protectedPart + "." + payload;
 }
 
-export async function heldRsaWidth(handle: KeyHandle, c: Context): Promise<number | undefined> {
+export async function heldRsaWidth(handle: AnyKeyHandle, c: Context): Promise<number | undefined> {
   const read = await handle.publicKey(c);
   alive(c);
   return read.ok ? rsaSignatureWidth(read.value) : undefined;
@@ -40,7 +40,7 @@ export function signInput(
       try {
         let result: unknown;
         try {
-          result = isKeyHandle(handle)
+          result = isAnyKeyHandle(handle)
             ? await (deny
               ? signScreened(handle, { jws: alg }, input, c, { issuedFor, operation: "jws" }, deny)
               : handle.sign({ jws: alg }, input, c, { issuedFor, operation: "jws" }))
@@ -136,10 +136,10 @@ export async function verifyInput(
   const key: unknown = embedded ?? entry.key,
     purpose = entry.purpose;
   // Only a handle states a purpose, so a public key never meets a required one.
-  need(purpose === null || (isKeyHandle(key) && key.issuedFor === purpose), "issued_for_mismatch", "key");
+  need(purpose === null || (isAnyKeyHandle(key) && key.issuedFor === purpose), "issued_for_mismatch", "key");
   const base = encodeUtf8(signingInput(protectedPart, payloadWire));
-  if (isKeyHandle(key)) {
-    const spec = resolveAlgorithm(key.algorithm, true);
+  if (isAnyKeyHandle(key)) {
+    const spec = resolveJoseAlgorithm(key.algorithm, true);
     need(spec.ok && spec.value.id === "jws:" + alg, "algorithm_mismatch", "key");
     need(key.issuedFor === purpose, "issued_for_mismatch", "key");
     if (json && spec.value.family === "rsa") {

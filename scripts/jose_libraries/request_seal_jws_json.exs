@@ -2,7 +2,9 @@ alias RequestSeal.{Custody, JOSE.JWS}
 alias RequestSeal.Custody.Local
 
 [input, peer, output] = System.argv()
-%{"payload" => payload, "signers" => signers} = :json.decode(File.read!(input))
+%{"payload" => payload, "signers" => signers, "peer_count" => peer_count} =
+  :json.decode(File.read!(input))
+
 payload = Base.url_decode64!(payload, padding: false)
 
 keys =
@@ -28,7 +30,7 @@ try do
   }
 
   rows = :json.decode(File.read!(peer))
-  8 = length(rows)
+  true = length(rows) == 4 * peer_count
 
   for %{"serialization" => form, "detached" => detached, "wire" => token} <- rows do
     form = String.to_existing_atom(form)

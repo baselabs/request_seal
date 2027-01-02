@@ -15,7 +15,8 @@ defmodule RequestSeal.Crypto do
 
   Select an exact identifier from `algorithms/0`, or explicitly select a supported
   RFC 9421 Section 3.3.7 extension as `{:jws, name}`. Extensions are `RS256`,
-  `PS256`, `PS384`, `PS512`, `HS256`, `ES256`, `ES384`, and Ed25519-only `EdDSA`.
+  `PS256`, `PS384`, `PS512`, `HS256`, `ES256`, `ES384`, `EdDSA`, and `Ed25519`.
+  The last two names use the Ed25519 primitive and preserve the selected wire name.
   Unknown, case-altered, `none`, and encryption identifiers reject. JWS names never
   alias HTTP `alg` parameters: callers using JWS must omit the HTTP `alg` parameter
   and select the extension through trusted configuration/key metadata. These
@@ -158,7 +159,7 @@ defmodule RequestSeal.Crypto do
   def sign(algorithm, bytes, material, opts \\ []) do
     Support.safe(:invalid_key, fn ->
       max = max_bytes(opts)
-      {_, spec} = Algorithm.resolve(algorithm)
+      {_, spec} = Algorithm.resolve_jose(algorithm)
       ensure(bounded_binary?(bytes, 0, max), :invalid_data)
       {:ok, sign_bytes(spec, bytes, material)}
     end)
@@ -232,7 +233,7 @@ defmodule RequestSeal.Crypto do
       {deny, opts} = Keyword.pop(opts, :deny)
       ensure(DenySet.valid?(deny), :invalid_options)
       max = max_bytes(opts)
-      resolved = {_, spec} = Algorithm.resolve(algorithm)
+      resolved = {_, spec} = Algorithm.resolve_jose(algorithm)
       ensure(bounded_binary?(bytes, 0, max), :invalid_data)
 
       material =

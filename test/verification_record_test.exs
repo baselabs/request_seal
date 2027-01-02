@@ -394,6 +394,33 @@ defmodule RequestSeal.VerificationRecordTest do
     end
   end
 
+  test "HTTP policy and verification records refuse the JOSE Ed25519 selector" do
+    c = manifest("verification_record", "reverify-directory")
+    bytes = Conformance.bytes(c["inputs"]["record"])
+    {:ok, record} = VerificationRecord.decode(bytes)
+    {data, _} = VerificationRecord.parts(record)
+    {:ok, key} = PublicKey.import(data["key"], :jwk)
+
+    config = %{
+      algorithms: ["ed25519"],
+      components: "()",
+      key_resolver: fn _ -> {:ok, %{algorithm: "ed25519", key: key}} end,
+      content: :not_required,
+      freshness: :not_evaluated,
+      replay: :not_required
+    }
+
+    assert {:ok, _} = RequestSeal.Policy.new(config)
+
+    assert {:error, %{reason: :invalid_policy}} =
+             RequestSeal.Policy.new(%{config | algorithms: [{:jws, "Ed25519"}]})
+
+    data = Map.put(data, "algorithm", ["jws", "Ed25519"])
+    envelope = %{"record" => data, "digest" => VerificationRecord.digest(data)}
+    changed = VerificationRecord.JSON.encode(envelope)
+    assert {:error, :invalid_record} = VerificationRecord.decode(changed)
+  end
+
   test "valid record mutations reject duplicate and unknown members at every object boundary" do
     positive = manifest("verification_record", "reverify-directory")
     bytes = Conformance.bytes(positive["inputs"]["record"])

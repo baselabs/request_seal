@@ -1,9 +1,10 @@
 import {createHmac, createPublicKey, timingSafeEqual, verify as verifyBytes} from 'node:crypto';
 import {
   Custody, DenySet, Discovery, DiscoverySource, JWT, PublicKey, createCache,
-  createMemoryStore, createReplayStore, ok, type KeyHandle, type ReplayClaim,
+  createMemoryStore, createReplayStore, ok, type ReplayClaim,
 } from '../../src/index.ts';
-import {publicMembers, type Jwk} from '../../src/custody/jwk.ts';
+import type {AnyKeyHandle} from '../../src/key_handle.ts';
+import {publicMetadata, type Jwk} from '../../src/custody/jwk.ts';
 import type {JoseValue} from '../../src/jose/object.ts';
 import {sourcePlain} from './wire.ts';
 import type {CorpusCase, CorpusResources, SurfaceResult} from './loader.ts';
@@ -76,18 +77,18 @@ function policy(manifest: CorpusCase) {
 }
 
 async function run(mode: 'sign' | 'verify' | 'replay', m: CorpusCase, resources: CorpusResources): Promise<SurfaceResult> {
-  let handle: KeyHandle | undefined;
+  let handle: AnyKeyHandle | undefined;
   try {
     const {base, algorithm, kid} = policy(m);
     const material = resources.reference(m.inputs.key);
     if (!material.ok) return invalid;
     const jwk = sourcePlain(material.value) as Jwk;
     if (mode === 'verify' && m.policy?.discovery) {
-      const key = await PublicKey.import(publicMembers(jwk));
+      const key = await PublicKey.import(publicMetadata(jwk));
       return key.ok ? await discover(m, compact(m.inputs.compact, resources), base, key.value) : key;
     }
-    if (algorithm === 'HS256' || (mode === 'sign' && algorithm === 'RS256')) {
-      const local = await Custody.local({jws: algorithm}, jwk);
+    if (algorithm === 'HS256' || (mode === 'sign' && ['RS256', 'Ed25519'].includes(algorithm))) {
+      const local = algorithm === 'Ed25519' ? await Custody.ed25519.local(jwk) : await Custody.local({jws: algorithm}, jwk);
       if (!local.ok) return local;
       handle = local.value;
     }
@@ -107,7 +108,7 @@ async function run(mode: 'sign' | 'verify' | 'replay', m: CorpusCase, resources:
         valid_signature: signatureValid(algorithm, jwk, header + '.' + payload, observed),
       }});
     }
-    const key = handle ? ok(handle) : await PublicKey.import(publicMembers(jwk));
+    const key = handle ? ok(handle) : await PublicKey.import(publicMetadata(jwk));
     if (!key.ok) return key;
     const token = compact(m.inputs.compact, resources);
     const direct = {...base, keySource: {mode: 'single', ...fields, key: key.value}};
@@ -130,6 +131,10 @@ function signatureValid(algorithm: string, jwk: Jwk, input: string, signature: B
   if (algorithm === 'RS256' && typeof jwk.n === 'string' && typeof jwk.e === 'string') {
     const key = createPublicKey({key: {kty: 'RSA', n: jwk.n, e: jwk.e}, format: 'jwk'});
     return verifyBytes('sha256', Buffer.from(input), key, signature);
+  }
+  if (algorithm === 'Ed25519' && typeof jwk.x === 'string') {
+    const key = createPublicKey({key: {kty: 'OKP', crv: 'Ed25519', x: jwk.x}, format: 'jwk'});
+    return verifyBytes(null, Buffer.from(input), key, signature);
   }
   return false;
 }

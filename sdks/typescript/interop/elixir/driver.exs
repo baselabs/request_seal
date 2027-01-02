@@ -32,7 +32,7 @@ defmodule Reciprocal do
     alg = String.replace_prefix(r["algorithm"], "jws:", "")
     material = cond do
       alg in ["hmac-sha256", "HS256"] -> {:hmac, :crypto.strong_rand_bytes(32)}
-      alg in ["ed25519", "EdDSA"] -> {_, seed} = :crypto.generate_key(:eddsa, :ed25519); {:ed25519, seed}
+      alg in ["ed25519", "EdDSA", "Ed25519"] -> {_, seed} = :crypto.generate_key(:eddsa, :ed25519); {:ed25519, seed}
       alg in ["ecdsa-p256-sha256", "ES256", "ecdsa-p384-sha384", "ES384"] ->
         curve = if alg in ["ES256", "ecdsa-p256-sha256"], do: "P-256", else: "P-384"
         {_, scalar} = :crypto.generate_key(:ecdh, if(curve == "P-256", do: :secp256r1, else: :secp384r1))

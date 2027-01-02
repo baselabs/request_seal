@@ -2,11 +2,11 @@ import { encodeBase64Url, decodeBase64Url } from "../bytes.ts";
 import { encodeUtf8 } from "../runtime.ts";
 import type { Context } from "../context.ts";
 import { denyOption, type DenySet } from "../deny_set.ts";
-import { isKeyHandle } from "../key_handle.ts";
+import { isAnyKeyHandle } from "../key_handle.ts";
 import { validSigner } from "../signer.ts";
 import { bindPublicKey, isPublicKey, type PublicKey } from "../public_key.ts";
 import { sameBytes } from "../replay/frame.ts";
-import { resolveAlgorithm } from "../crypto/algorithm.ts";
+import { resolveJoseAlgorithm } from "../crypto/algorithm.ts";
 import { binaryByteLength } from "../crypto/primitive.ts";
 import { denoInspection, snapshotData, snapshotMembers, snapshotOptions } from "../brand.ts";
 import { JOSE_MAX_COMPACT_BYTES, JSON_LIMITS } from "../constants.ts";
@@ -186,13 +186,13 @@ async function signing(
     need(data.length !== 0, "detached_payload");
     const alg = selected(h, JWS_ALGORITHMS);
     const base = signingInput(protectedPart, encodeBase64Url(data));
-    need(validSigner(handle), "invalid_options");
-    if (isKeyHandle(handle)) {
-      const spec = resolveAlgorithm(handle.algorithm);
+    need(isAnyKeyHandle(handle) || validSigner(handle), "invalid_options");
+    if (isAnyKeyHandle(handle)) {
+      const spec = resolveJoseAlgorithm(handle.algorithm);
       need(spec.ok && spec.value.id === "jws:" + alg, "algorithm_mismatch", "key");
     }
     // A callback names no public key, so a set cannot pass it.
-    need(!deny || isKeyHandle(handle), "key_fingerprint_unknown");
+    need(!deny || isAnyKeyHandle(handle), "key_fingerprint_unknown");
     return await signInput(base, alg, handle, c, issuedFor, deny, signature => {
       need(signatureLimit === undefined || signature.length <= signatureLimit, "limit");
       const output = base + "." + encodeBase64Url(signature);
@@ -217,7 +217,7 @@ export async function sign(
 ): Promise<Result<string>> {
   return publicSafe(async () => {
     const { context: c, issuedFor, deny } = signingOptions(options);
-    need(issuedFor === (isKeyHandle(handle) ? handle.issuedFor : null), "issued_for_mismatch", "key");
+    need(issuedFor === (isAnyKeyHandle(handle) ? handle.issuedFor : null), "issued_for_mismatch", "key");
     const data = bytes(payload);
     try {
       need(data.length !== 0, "detached_payload");
@@ -248,7 +248,7 @@ export async function signProtected(
 ): Promise<Result<string>> {
   return publicSafe(async () => {
     const { context: c, issuedFor, deny } = signingOptions(options);
-    need(issuedFor === (isKeyHandle(handle) ? handle.issuedFor : null), "issued_for_mismatch", "key");
+    need(issuedFor === (isAnyKeyHandle(handle) ? handle.issuedFor : null), "issued_for_mismatch", "key");
     const data = bytes(payload);
     try {
       need(data.length !== 0, "detached_payload");

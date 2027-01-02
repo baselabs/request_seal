@@ -17,6 +17,11 @@ Install RequestSeal from the [README](../../README.md#installation), then run th
 
 ## 1. Sign and verify JWS
 
+Match the partner's exact protected `alg`. For `Ed25519`, generate or import custody with
+`{:jws, "Ed25519"}` and set the signing header, policy allowlist and resolver answer to
+`"Ed25519"`. The example uses `EdDSA` for a partner that still requires it. A handle and its
+policy accept only their configured spelling. See [RFC 9864, Section 2.2](https://www.rfc-editor.org/rfc/rfc9864.html#section-2.2).
+
 ```elixir
 {:ok, jose_handle} = RequestSeal.Custody.Local.generate({:jws, "EdDSA"}, [])
 {:ok, jose_key} = RequestSeal.Custody.public_key(jose_handle)

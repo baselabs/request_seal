@@ -1,5 +1,6 @@
 import {derive, isDerivationCleanup} from './derive.ts';
-import {generate, local} from './local.ts';
+import {generate, generateEd25519, local, localEd25519} from './local.ts';
+import {createEd25519KeyHandle} from '../key_handle.ts';
 /** Caller-owned local cryptographic custody constructors. */
 export const Custody = Object.freeze({
   /**
@@ -18,6 +19,15 @@ export const Custody = Object.freeze({
    * are `capabilities`, `issuedFor`, `admission`, and `timeoutMs`.
    */
   generate,
+  /** Select the exact `Ed25519` JOSE name for an owned or remote key. */
+  ed25519: Object.freeze({
+    /** Import local key material with the `Ed25519` selector. */
+    local: localEd25519,
+    /** Generate a non-extractable key with the `Ed25519` selector. */
+    generate: generateEd25519,
+    /** Wrap a caller-owned port or handle with the `Ed25519` selector. */
+    createKeyHandle: createEd25519KeyHandle,
+  }),
   /**
    * Derive a key from a root key inside custody. The same root, algorithm and domain give the same key on
    * every machine.

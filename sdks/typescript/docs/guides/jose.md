@@ -16,9 +16,12 @@ Verification and decryption take a policy object with exact keys. Unknown keys a
 | `JWE.decryptMany` | The keys of `JWE.decrypt`, with `protected: { permitted }`, and `max_tokens` (1 to 10,000), `max_total_input`, and `max_total_plaintext` (1 to 67,108,864) |
 | `Nested.decrypt` | `{ jwe, jws }` with the two policies above, and a `content_types` option |
 
-The JWS algorithms are RS256, PS256, PS384, PS512, HS256, ES256, ES384, and EdDSA. JWE encrypts with RSA-OAEP, RSA-OAEP-256, A128KW, A256KW, ECDH-ES, ECDH-ES+A128KW, and ECDH-ES+A256KW, and it decrypts these and A128GCMKW, A256GCMKW, and `dir`. The content encryption is A128GCM or A256GCM. The resolver receives the algorithm and the parsed header. It returns `ok({ algorithm, key })`, where `key` is a `PublicKey` or key handle for JWS and a key handle for JWE. If the returned `algorithm` differs from the token's, the call fails with `algorithm_mismatch`. Return `{ ok: false }` for an unknown key.
+The JWS algorithms are RS256, PS256, PS384, PS512, HS256, ES256, ES384, EdDSA, and Ed25519. JWE encrypts with RSA-OAEP, RSA-OAEP-256, A128KW, A256KW, ECDH-ES, ECDH-ES+A128KW, and ECDH-ES+A256KW, and it decrypts these and A128GCMKW, A256GCMKW, and `dir`. The content encryption is A128GCM or A256GCM. The resolver receives the algorithm and the parsed header. It returns `ok({ algorithm, key })`, where `key` is a `PublicKey` or key handle for JWS and a key handle for JWE. If the returned `algorithm` differs from the token's, the call fails with `algorithm_mismatch`. Return `{ ok: false }` for an unknown key.
 
-HTTP algorithm names (`ed25519`) and JOSE names (`EdDSA`) are different registries, and no alias connects them. A key handle for JOSE is bound to a JOSE algorithm when you create it: `Custody.local({ jws: "EdDSA" }, pem)` or `Custody.local({ jwe: "RSA-OAEP-256" }, pem)`.
+For an Ed25519 signing key, match the partner's exact protected `alg`. Use
+`Custody.ed25519.generate` or `Custody.ed25519.local` for `Ed25519`, and the
+existing `{jws: "EdDSA"}` selector for `EdDSA`. A handle and a policy enforce their configured
+spelling. The HTTP name `ed25519` belongs to HTTP message signatures. See [RFC 9864, Section 2.2](https://www.rfc-editor.org/rfc/rfc9864.html#section-2.2).
 
 ## Convert a standalone ECDSA signature from DER
 

@@ -269,7 +269,7 @@ defmodule RequestSeal.Custody.Local do
   defp generated_material(_, :ed25519, _), do: {:ed25519, :crypto.strong_rand_bytes(32)}
 
   defp generated_material(algorithm, :ec, _) do
-    {_, {:ec, _, curve, _}} = Algorithm.resolve(algorithm)
+    {_, {:ec, _, curve, _}} = Algorithm.resolve_jose(algorithm)
     generated_ec(curve)
   end
 
@@ -507,7 +507,7 @@ defmodule RequestSeal.Custody.Local do
   defp selection({:jwe, "dir"}), do: {"dir", :cek, [:unwrap]}
 
   defp selection(algorithm) do
-    {jose, {family, _, _, _}} = Algorithm.resolve(algorithm)
+    {jose, {family, _, _, _}} = Algorithm.resolve_jose(algorithm)
     {jose, family, [:sign, :verify]}
   end
 

@@ -126,6 +126,18 @@ test('a new digest does not hide a changed relation', async t => {
   invalid(await VerificationRecord.decode(await sealed(missing)), 'missing member');
 });
 
+test('HTTP policy and verification records refuse the JOSE Ed25519 selector', async t => {
+  const {record} = parsed((await published(t)).bytes);
+  const key = value(await api.PublicKey.import(record.key));
+  const config = {
+    components: '("@method")', freshness: 'not_evaluated', content: 'not_required',
+    replay: 'not_required', keyResolver: () => api.ok({algorithm: 'ed25519', key}),
+  };
+  value(api.Policy.create({...config, algorithms: ['ed25519']}));
+  refused(api.Policy.create({...config, algorithms: [{jws: 'Ed25519'}]}), 'core/input.invalid_policy');
+  invalid(await VerificationRecord.decode(await sealed({...record, algorithm: ['jws', 'Ed25519']})));
+});
+
 test('directory facts keep their exact spelling and a normalized origin', async t => {
   const {record} = parsed((await published(t)).bytes);
   const located = (origin: unknown, fetched_at: unknown = 0) => sealed({...record, directory: {origin, fetched_at}});

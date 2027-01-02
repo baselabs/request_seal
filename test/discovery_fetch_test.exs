@@ -82,13 +82,21 @@ defmodule RequestSeal.DiscoveryFetchTest do
     }
 
     unsupported = Map.put(Peer.public_jwk(), "alg", "ES512")
+    # RFC 8032 §7.1, test 2. Its thumbprint differs from the usable key.
+    jose_only = %{
+      "kty" => "OKP",
+      "crv" => "Ed25519",
+      "x" => "PUAXw-hDiVqStwqnTRt-vJyYLM8uxJaMwM1V8Sr0Zgw",
+      "alg" => "Ed25519"
+    }
+
     usable = Peer.public_jwk()
     {:ok, usable_public} = PublicKey.import(usable, :jwk)
     {:ok, usable_kid} = PublicKey.thumbprint(usable_public)
 
     p =
       peer(fn socket, _ ->
-        Peer.reply(socket, Peer.directory([encryption_key, unsupported, usable]), [
+        Peer.reply(socket, Peer.directory([encryption_key, unsupported, jose_only, usable]), [
           {"Content-Type", "application/http-message-signatures-directory+json"}
         ])
       end)

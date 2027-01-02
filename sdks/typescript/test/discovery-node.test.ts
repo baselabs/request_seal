@@ -2018,6 +2018,15 @@ test("JWT policy cannot enroll discovery with a symmetric algorithm", async t =>
   assert.equal(f.pub.requests, 0);
 });
 
+test("JWT policy refuses Ed25519 with a configured JWKS before lookup", async t => {
+  const f = await jwtPeer();
+  t.after(() => f.close());
+  value(JWT.policy(f.attrs));
+  const result = JWT.policy({...f.attrs, algorithms: ["Ed25519"]});
+  assert.equal(result.ok ? "accepted" : result.error.reason, "invalid_policy");
+  assert.equal(f.pub.requests, 0);
+});
+
 test("JWT maps an explicitly revoked discovery thumbprint to key_denied", async t => {
   const f = await jwtPeer({revoked: true});
   t.after(() => f.close());

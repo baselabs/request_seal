@@ -11,12 +11,13 @@ const [, , input, peer, output] = process.argv;
 assert.ok(input && peer && output);
 type Row = {serialization: 'flattened' | 'general'; detached: boolean; wire: object};
 const fixture = JSON.parse(readFileSync(input, 'utf8')) as {
-  payload: string; signers: {key: unknown; algorithm: string}[];
+  payload: string; peer_count: number; signers: {key: unknown; algorithm: string}[];
 };
 const payload = new Uint8Array(Buffer.from(fixture.payload, 'base64url'));
-const keys = await Promise.all(fixture.signers.map(async ({algorithm, key}) => ({
-  algorithm, handle: value(await Custody.local({jws: algorithm}, key)),
-})));
+const keys = await Promise.all(fixture.signers.map(async ({algorithm, key}) => {
+  const imported = algorithm === 'Ed25519' ? await Custody.ed25519.local(key) : await Custody.local({jws: algorithm}, key);
+  return {algorithm, handle: value<import('../../sdks/typescript/src/key_handle.ts').AnyKeyHandle>(imported)};
+}));
 try {
   const slots = await Promise.all(keys.map(async ({algorithm, handle}) => {
     const key = value(await handle.publicKey());
@@ -24,7 +25,7 @@ try {
       key_resolver: () => ok({algorithm, key})};
   }));
   const rows = JSON.parse(readFileSync(peer, 'utf8')) as Row[];
-  assert.equal(rows.length, 8);
+  assert.equal(rows.length, 4 * fixture.peer_count);
   for (const {serialization, detached, wire} of rows) {
     const policy = serialization === 'flattened' ? {...slots[0], timeout: 5000} : {timeout: 5000, signatures: slots};
     const result = value(await JWS.verifyJson(JSON.stringify(wire), policy, {

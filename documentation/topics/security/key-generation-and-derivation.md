@@ -42,7 +42,7 @@ Select the algorithm and its required options explicitly:
 | `"rsa-pss-sha512"`, `"rsa-v1_5-sha256"`, `{:jws, "RS256"}`, `{:jws, "PS256"}`, `{:jws, "PS384"}`, `{:jws, "PS512"}` | `bits: 2048`, `3072`, or `4096` | `[:sign, :verify]` |
 | `"ecdsa-p256-sha256"`, `{:jws, "ES256"}` | None; P-256 | `[:sign, :verify]` |
 | `"ecdsa-p384-sha384"`, `{:jws, "ES384"}` | None; P-384 | `[:sign, :verify]` |
-| `"ed25519"`, `{:jws, "EdDSA"}` | None; Ed25519 | `[:sign, :verify]` |
+| `"ed25519"`, `{:jws, "EdDSA"}`, `{:jws, "Ed25519"}` | None; Ed25519 | `[:sign, :verify]` |
 | `"hmac-sha256"`, `{:jws, "HS256"}` | None; 32 bytes | `[:sign, :verify]` |
 | `{:jwe, "RSA-OAEP"}`, `{:jwe, "RSA-OAEP-256"}` | `bits: 2048`, `3072`, or `4096` | `[:unwrap]` |
 | `{:jwe, "A128KW"}`, `{:jwe, "A256KW"}` | None; 16 or 32 bytes | `[:wrap, :unwrap]` |

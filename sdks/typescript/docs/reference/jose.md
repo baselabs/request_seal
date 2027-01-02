@@ -140,6 +140,11 @@ the store may have committed. A new attempt needs a newly issued token with a ne
 
 ### Use keys from a configured JWKS
 
+JWT signing, single-key and pinned verification accept the exact names `Ed25519` and `EdDSA`,
+including the RFC 7523 and ID-JAG profiles. A JWK with `alg: "Ed25519"` verifies an
+`Ed25519` token under a policy that lists it. A configured JWKS policy with `Ed25519`
+returns `invalid_policy`. Choose a single key or pins for a partner using that name.
+
 Use a [caller-owned discovery cache](../guides/key-discovery.md) and a `DiscoverySource` of type
 `"jwks_uri"`. Select one asymmetric JWS algorithm. When the publisher assigns its own key IDs,
 set `keyId: "directory"` on the source. The token must carry its ID in the protected header.
@@ -219,7 +224,7 @@ function signer under a set, report at `input` before the signer is called.
 `JWS.verify(compact, policy, options)` requires `algorithms`, `timeout`
 (milliseconds, 1 to 300,000), `key_resolver`, and [`protected`](#protected-members), and accepts
 `requireIssuedFor` and `deny`. Supported names are RS256, PS256,
-PS384, PS512, HS256, ES256, ES384, and EdDSA.
+PS384, PS512, HS256, ES256, ES384, EdDSA, and Ed25519.
 
 The resolver receives `{algorithm, header}` and a Context. `header` is an ordered
 array of pairs containing the owned JSON nodes; numbers retain their lexemes.

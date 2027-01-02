@@ -55,7 +55,7 @@ defmodule RequestSeal.JOSE.JWS do
     * `header` - `t:RequestSeal.JOSE.header/0`, at most 64 pairs, nesting depth at
       most four, serialized size at most 16,384 bytes. `"alg"` is required and
       must be one of `"RS256"`, `"PS256"`, `"PS384"`, `"PS512"`, `"HS256"`,
-      `"ES256"`, `"ES384"`, or `"EdDSA"`. `"crit"`, `"zip"`, `"jku"`, `"x5u"`,
+      `"ES256"`, `"ES384"`, `"EdDSA"`, or `"Ed25519"`. `"crit"`, `"zip"`, `"jku"`, `"x5u"`,
       `"jwk"`, and `"b64"` reject regardless of their values.
     * `payload` - nonempty binary. The signing input and the compact result are
       each bounded to 1,048,576 bytes.
@@ -264,7 +264,7 @@ defmodule RequestSeal.JOSE.JWS do
     * `policy` - a map containing these required atom keys and optional `:require_issued_for`:
       * `:algorithms` - nonempty unique list selected from `"RS256"`,
         `"PS256"`, `"PS384"`, `"PS512"`, `"HS256"`, `"ES256"`, `"ES384"`, and
-        `"EdDSA"`. The received `alg` must be in this list.
+        `"EdDSA"` or `"Ed25519"`. The received `alg` must be in this list.
       * `:timeout` - integer milliseconds, 1 to 300,000, shared by key
         resolution and verification.
       * `:protected` - exactly `%{expected: map, permitted: names,
@@ -678,7 +678,7 @@ defmodule RequestSeal.JOSE.JWS do
 
   defp bind_public(key, alg) do
     RequestSeal.Crypto.Support.safe(:key_mismatch, fn ->
-      PublicKey.bind!(key, Crypto.Algorithm.resolve({:jws, alg}))
+      PublicKey.bind!(key, Crypto.Algorithm.resolve_jose({:jws, alg}))
       :ok
     end)
   end

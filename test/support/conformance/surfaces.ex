@@ -993,8 +993,14 @@ defmodule RequestSeal.Conformance.Surfaces do
         _ -> PublicKey.import(descriptor, :jwk)
       end
 
+    algorithm =
+      case i["algorithm"] do
+        %{"jws" => name} -> {:jws, name}
+        name -> name
+      end
+
     with {:ok, key} <- key,
-         :ok <- Crypto.verify(i["algorithm"], C.bytes(i["data"]), C.bytes(i["signature"]), key),
+         :ok <- Crypto.verify(algorithm, C.bytes(i["data"]), C.bytes(i["signature"]), key),
          do: {:ok, %{"valid" => true}}
   end
 
@@ -1271,6 +1277,10 @@ defmodule RequestSeal.Conformance.Surfaces do
     :public_key.verify(input, :sha256, signature, public)
   end
 
+  defp jwt_signature?("Ed25519", %{"x" => public}, input, signature) do
+    :crypto.verify(:eddsa, :none, input, signature, [V.b64(public), :ed25519])
+  end
+
   defp jwt_policy(policy) do
     time = policy["time"]
     now = jwt_clock(time["clock"])
@@ -1439,7 +1449,7 @@ defmodule RequestSeal.Conformance.Surfaces do
           end
         }
 
-        with {:ok, result} <- JWS.verify(C.bytes(i["compact"]), policy),
+        with {:ok, result} <- JWS.verify(jws_compact(i["compact"]), policy),
              do: {:ok, %{"valid" => true, "payload" => C.b64(result.payload)}}
       after
         if handle, do: RequestSeal.Custody.release(handle)
@@ -1448,10 +1458,13 @@ defmodule RequestSeal.Conformance.Surfaces do
       base = V.jws_policy(C.load(root, i["key"]), hd(p["algorithms"]))
       policy = %{base | algorithms: p["algorithms"], timeout: C.int(p["timeout"])}
 
-      with {:ok, result} <- JWS.verify(C.bytes(i["compact"]), policy),
+      with {:ok, result} <- JWS.verify(jws_compact(i["compact"]), policy),
            do: {:ok, %{"valid" => true, "payload" => C.b64(result.payload)}}
     end
   end
+
+  defp jws_compact(%{"b64" => _} = input), do: C.bytes(input)
+  defp jws_compact(input), do: jwt_compact(input)
 
   def jws_verify_detached(root, %{"inputs" => inputs, "policy" => policy}) do
     key = C.load(root, inputs["key"])
@@ -1672,7 +1685,7 @@ defmodule RequestSeal.Conformance.Surfaces do
                       do: {{"jwe", name}, {:jwe, name}}
                     ) ++
                       for(
-                        name <- ~w(RS256 PS256 PS384 PS512 HS256 ES256 ES384 EdDSA),
+                        name <- ~w(RS256 PS256 PS384 PS512 HS256 ES256 ES384 EdDSA Ed25519),
                         do: {{"jws", name}, {:jws, name}}
                       ) ++
                       for(

@@ -40,6 +40,14 @@ defmodule RequestSeal.JWTDiscoveryTest do
              JWT.verify(jwt, policy(fixture, cache, source))
   end
 
+  test "JWT policy refuses Ed25519 with a configured JWKS before lookup", fixture do
+    {cache, source} = cache(fixture)
+    p = attrs(fixture, cache, source)
+    assert {:ok, _} = JWT.Policy.new(p)
+    assert {:error, %{reason: :invalid_policy}} = JWT.Policy.new(%{p | algorithms: ["Ed25519"]})
+    refute_received :published_jwks
+  end
+
   test "cache-only JWT cannot fetch a missing snapshot", fixture do
     {cache, source} = cache(fixture)
     jwt = compact(fixture.handle, fixture.kid)

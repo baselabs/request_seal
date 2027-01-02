@@ -9,13 +9,16 @@ import {macInput} from '../fingerprint.ts';
 import {err, ok, type Result} from '../result.ts';
 import {withDeadline, remainingMs, run, type Context} from '../context.ts';
 import {
-  createHolderHandle,
+  createLocalHolder,
+  ed25519Handle,
+  legacyHandle,
+  type AnyKeyHandle,
+  type Ed25519KeyHandle,
   unwrapEach,
   type DerivedCandidate,
   type DeriveRequest,
   type KeyCapability,
   type KeyHandle,
-  type Custodian,
   type UnwrapItem,
   type UnwrapRequest,
   type WrappedKey,
@@ -23,11 +26,14 @@ import {
 import {copySalt, KeyIdentity} from '../key_identity.ts';
 import {PublicKey} from '../public_key.ts';
 import {
+  ED25519_SELECTOR,
+  heldSelection,
   resolveCustodyAlgorithm,
   selection,
   signs,
   importParameters,
   type CustodyAlgorithm,
+  type HeldAlgorithm,
   type Spec,
 } from '../crypto/algorithm.ts';
 import {isAgreementCurve, type AgreementCurve} from '../crypto/curve.ts';
@@ -60,7 +66,8 @@ type Keys = Readonly<{
   publicKey: PublicKey | undefined;
 }>;
 /** What a local holder keeps about its key. */
-type Retained = Keys & Readonly<{
+type Retained<A extends HeldAlgorithm> = Keys & Readonly<{
+  algorithm: A;
   identity: KeyIdentity;
   spec: Spec;
   capabilities: KeyHandle['capabilities'];
@@ -68,15 +75,15 @@ type Retained = Keys & Readonly<{
   admission: GateRules | undefined;
 }>;
 /** @internal Direct custodian implementation; use the public factory for handles. */
-export class LocalPort implements Custodian {
+export class LocalPort<A extends HeldAlgorithm> {
   #key: CryptoKey | undefined;
   #verify: CryptoKey | undefined;
   #public: PublicKey | undefined;
   /** The keys of a derived key until its commit. No operation reads them here. */
   #withheld: Keys | undefined;
   readonly #lifetime = new Lifetime();
-  readonly #retained: Omit<Retained, keyof Keys>;
-  constructor({key, verification, publicKey, ...retained}: Retained) {
+  readonly #retained: Omit<Retained<A>, keyof Keys>;
+  constructor({key, verification, publicKey, ...retained}: Retained<A> {
     this.#key = key;
     this.#verify = verification;
     this.#public = publicKey;
@@ -87,7 +94,7 @@ export class LocalPort implements Custodian {
    * Put a derived key behind its commit. Without one it ends at the deadline. The timer does that also when
    * the library no longer waits for this candidate.
    */
-  static candidate(retained: Retained, context: Context): DerivedCandidate {
+  static candidate(retained: Retained<CustodyAlgorithm>, context: Context): DerivedCandidate {
     const port = new LocalPort(retained);
     port.#withhold();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -131,7 +138,7 @@ export class LocalPort implements Custodian {
   /** Compare the request with the retained state in the call that uses the key. */
   #refusal(algorithm: unknown, capability: 'sign' | 'verify', request: CustodyRequest): Reason<'custody'> | undefined {
     const {spec, capabilities, issuedFor, admission} = this.#retained;
-    const requested = resolveCustodyAlgorithm(algorithm);
+    const requested = resolveCustodyAlgorithm(algorithm, true);
     if (!requested.ok || requested.value.id !== spec.id) return 'key_mismatch';
     if (!capabilities.includes(capability)) return 'unsupported_operation';
     return refusedUse(spec, issuedFor, request, admission !== undefined);
@@ -184,10 +191,10 @@ export class LocalPort implements Custodian {
       input.fill(0);
     }
   }
-  async binding(): Promise<Result<CustodyBinding>> {
-    const {spec, issuedFor} = this.#retained;
+  async binding(): Promise<Result<Omit<CustodyBinding, 'algorithm'> & Readonly<{algorithm: A}>>> {
+    const {algorithm, issuedFor} = this.#retained;
     return this.#key
-      ? ok(Object.freeze({algorithm: selection(spec), issuedFor, publicKey: this.#public ?? null}))
+      ? ok(Object.freeze({algorithm, issuedFor, publicKey: this.#public ?? null}))
       : this.#absent();
   }
   async publicKey(): Promise<Result<PublicKey>> {
@@ -246,7 +253,7 @@ export class LocalPort implements Custodian {
     if (!spec.ok) return err(custodyError('unsupported_algorithm'));
     const keys = await derivedKeys(this.#key, spec.value, curve, domain);
     if (!keys.ok) return keys;
-    return ok(LocalPort.candidate({...keys.value, spec: spec.value, capabilities, issuedFor: null, admission: undefined}, context));
+    return ok(LocalPort.candidate({...keys.value, algorithm: selection(spec.value), spec: spec.value, capabilities, issuedFor: null, admission: undefined}, context));
   }
   async release(): Promise<Result<true>> {
     this.#lifetime.end();
@@ -410,9 +417,9 @@ async function derivedKeys(
 const engineRefusal = (e: unknown): Result<never> =>
   err(custodyError(e instanceof DOMException && e.name === 'NotSupportedError' ? 'unsupported_algorithm' : 'invalid_key'));
 
-function held(retained: Retained): Result<KeyHandle> {
+function held(retained: Omit<Retained<HeldAlgorithm>, 'algorithm'>): Result<AnyKeyHandle> {
   const {spec, capabilities, issuedFor, admission} = retained;
-  return createHolderHandle(spec, new LocalPort(retained), capabilities, issuedFor, admission !== undefined);
+  return createLocalHolder(spec, new LocalPort({...retained, algorithm: heldSelection(spec)}), capabilities, issuedFor, admission !== undefined);
 }
 /** Import explicitly owned material. All persistent CryptoKey references stay in private fields. */
 export async function local(
@@ -420,7 +427,14 @@ export async function local(
   material: unknown,
   options: unknown = {},
 ): Promise<Result<KeyHandle>> {
-  const resolved = resolveCustodyAlgorithm(algorithm);
+  return legacyHandle(await importLocal(algorithm, material, options, false));
+}
+/** Import caller-owned material for the RFC 9864 JWS selector. */
+export async function localEd25519(material: unknown, options: unknown = {}): Promise<Result<Ed25519KeyHandle>> {
+  return ed25519Handle(await importLocal(ED25519_SELECTOR, material, options, true));
+}
+async function importLocal(algorithm: unknown, material: unknown, options: unknown, ed25519: boolean): Promise<Result<AnyKeyHandle>> {
+  const resolved = resolveCustodyAlgorithm(algorithm, ed25519);
   if (!resolved.ok) return err(custodyError('unsupported_algorithm'));
   const spec = resolved.value, signing = signs(spec);
   const opts = snapshotOptions(options, ['format', 'equivalence', 'issuedFor', 'admission', 'expectedThumbprint', 'deny', 'capabilities']);
@@ -589,7 +603,14 @@ function generation(spec: Spec, bits: unknown, curve: string | undefined): Param
  *   `timeoutMs` is 1 through 300,000 (default 5,000).
  */
 export async function generate(algorithm: unknown, options: unknown = {}): Promise<Result<KeyHandle>> {
-  const resolved = resolveCustodyAlgorithm(algorithm);
+  return legacyHandle(await generateLocal(algorithm, options, false));
+}
+/** Generate a non-extractable key for the RFC 9864 JWS selector. */
+export async function generateEd25519(options: unknown = {}): Promise<Result<Ed25519KeyHandle>> {
+  return ed25519Handle(await generateLocal(ED25519_SELECTOR, options, true));
+}
+async function generateLocal(algorithm: unknown, options: unknown, ed25519: boolean): Promise<Result<AnyKeyHandle>> {
+  const resolved = resolveCustodyAlgorithm(algorithm, ed25519);
   if (!resolved.ok) return err(custodyError('unsupported_algorithm'));
   const spec = resolved.value, rsa = spec.family === 'rsa', agrees = spec.family === 'ecdh';
   // No new AES-GCM key-wrapping or direct key is made: the library only decrypts with them. A root key comes from

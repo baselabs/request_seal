@@ -4,6 +4,7 @@
 
 ### Added
 
+- Use `Custody.ed25519` to sign and verify JWS and pinned-key JWTs with the exact `Ed25519` name from RFC 9864.
 - Convert P-256 and P-384 ECDSA signatures between DER and fixed-width `r || s` with `Crypto.convertEcdsaSignature`.
 - Sign and verify RFC 7523 client assertions and authorization grants with RFC 10070 audience rules. Support the signed, separately authenticated client subset of ID-JAG draft -06.
 - Sign and verify flattened and General JWS JSON with `JWS.signJson` and `JWS.verifyJson`. Both forms support detached payloads.

@@ -65,6 +65,38 @@ defmodule RequestSeal.JWTTest do
     refute inspect(signing) =~ "enrolled"
   end
 
+  test "Ed25519 signs JWTs and binds single and named pins to the exact wire name" do
+    alg = "Ed25519"
+    {:ok, handle} = Local.generate({:jws, alg}, [])
+    {:ok, key} = Custody.public_key(handle)
+    {:ok, jwk} = PublicKey.export(key, :jwk)
+    {:ok, exact} = PublicKey.import(Map.put(jwk, "alg", alg), :jwk)
+    {:ok, other} = PublicKey.import(Map.put(jwk, "alg", "EdDSA"), :jwk)
+    attrs = policy_attrs(exact, alg)
+    signing = signing_attrs(attrs, handle)
+    assert {:ok, signing} = JWT.SigningPolicy.new(put_in(signing.signer.algorithm, alg))
+    assert {:ok, token} = JWT.sign(@claims, signing)
+    assert {:ok, %{algorithm: ^alg}} = JWT.verify(token, policy(attrs))
+
+    {:single, entry} = attrs.key_source
+    pin = Map.delete(entry, :kid)
+    aliases = %{"enrolled" => pin}
+    all = ~w(RS256 PS256 PS384 PS512 ES256 ES384 EdDSA Ed25519)
+    pinned = %{attrs | algorithms: all, key_source: {:pinned, aliases}}
+    assert {:ok, %{algorithm: ^alg}} = JWT.verify(token, policy(pinned))
+
+    assert {:error, %{reason: :invalid_policy}} =
+             JWT.Policy.new(%{attrs | key_source: {:single, %{entry | key: other}}})
+
+    same = %{
+      "enrolled" => %{pin | key: key},
+      "other" => %{pin | key: key, algorithm: "EdDSA"}
+    }
+
+    assert {:error, %{reason: :invalid_policy}} =
+             JWT.Policy.new(%{pinned | key_source: {:pinned, same}})
+  end
+
   test "a pinned kid shared by two issuers never selects the other issuer's key", %{
     handle: a,
     attrs: a_attrs

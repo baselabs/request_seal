@@ -68,7 +68,6 @@ test("published HMAC and RSA protected bytes sign exactly and verify before rele
   }
 });
 test("every supported JWS algorithm obeys random payload round trips", async () => {
-  assert.ok("JWS" in API, "all eight JWS algorithms are available");
   const { JWS } = await import("../src/jose/jws.ts");
   const rsa = (await source("rfc7515/rfc7515.json"))["A.2"].key;
   const ec = (await source("rfc7515/rfc7515.json"))["A.3"].key;
@@ -87,6 +86,7 @@ test("every supported JWS algorithm obeys random payload round trips", async () 
     "ES256",
     "ES384",
     "EdDSA",
+    "Ed25519",
   ] as const) {
     const material =
       alg === "HS256"
@@ -95,10 +95,12 @@ test("every supported JWS algorithm obeys random payload round trips", async () 
           ? ec
           : alg === "ES384"
             ? await crypto.subtle.exportKey("jwk", p384.privateKey)
-            : alg === "EdDSA"
+            : alg === "EdDSA" || alg === "Ed25519"
               ? ed
               : rsa;
-    const h = value(await Custody.local({ jws: alg }, material));
+    const h = alg === "Ed25519"
+      ? value(await Custody.ed25519.local(material))
+      : value(await Custody.local({ jws: alg }, material));
     try {
       const key =
         alg === "HS256"

@@ -7,7 +7,7 @@ import {
   run,
   type Context,
 } from "../context.ts";
-import { JWE_ALGORITHMS } from "../crypto/algorithm.ts";
+import { JWE_ALGORITHMS, JWS_ALGORITHMS } from "../crypto/algorithm.ts";
 import { random as randomBytes } from "../crypto/jose.ts";
 import { denyOption, type DenySet } from "../deny_set.ts";
 import { JOSE_MAX_PLAINTEXT_BYTES } from "../constants.ts";
@@ -17,16 +17,7 @@ import { err, ok, type Result } from "../result.ts";
 import { validPurpose } from "../replay/frame.ts";
 import { take, need, fail, type Header } from "./header.ts";
 import { protectedPolicy, type ProtectedPolicy } from "./protected.ts";
-export const JWS_ALGORITHMS = Object.freeze([
-  "RS256",
-  "PS256",
-  "PS384",
-  "PS512",
-  "HS256",
-  "ES256",
-  "ES384",
-  "EdDSA",
-]);
+export { JWS_ALGORITHMS };
 export const ENCRYPTION = Object.freeze(["A128GCM", "A256GCM"]);
 export type Resolution = Readonly<Record<string, unknown>>;
 export type KeyRequest = Readonly<{

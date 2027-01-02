@@ -270,7 +270,7 @@ defmodule RequestSeal.JOSE.JWS.JSON do
   def rsa_public_key(_, _, _), do: nil
 
   defp width(alg) do
-    case RequestSeal.Crypto.Algorithm.resolve({:jws, alg}) do
+    case RequestSeal.Crypto.Algorithm.resolve_jose({:jws, alg}) do
       {_, {:rsa, _, _, _}} -> nil
       {_, {:ec, _, _, width}} -> 2 * width
       {_, {_, _, _, width}} -> width

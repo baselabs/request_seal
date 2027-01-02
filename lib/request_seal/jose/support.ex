@@ -1,8 +1,8 @@
 defmodule RequestSeal.JOSE.Support do
   @moduledoc false
   alias RequestSeal.{Custody, KeyHandle}
+  alias RequestSeal.Crypto.Algorithm
   alias RequestSeal.JOSE.Error
-  @jws ~w(RS256 PS256 PS384 PS512 HS256 ES256 ES384 EdDSA)
   @wrap ~w(RSA-OAEP-256 RSA-OAEP A128KW A256KW)
   @encrypt @wrap ++ ~w(ECDH-ES ECDH-ES+A128KW ECDH-ES+A256KW)
   @jwe @encrypt ++ ~w(A128GCMKW A256GCMKW dir)
@@ -112,7 +112,7 @@ defmodule RequestSeal.JOSE.Support do
       :invalid_policy
     )
 
-    list(p.algorithms, if(kind == :jws, do: @jws, else: @jwe))
+    list(p.algorithms, algorithms(if(kind == :jws, do: :jws, else: :jwe)))
     protected_policy!(p.protected, kind)
 
     if kind != :jws do
@@ -243,7 +243,7 @@ defmodule RequestSeal.JOSE.Support do
 
   def selected(header, kind, algorithms, encryption \\ nil) do
     ensure(header["alg"] in algorithms, :algorithm_not_permitted)
-    ensure(header["alg"] in if(kind == :jws, do: @jws, else: @jwe), :algorithm_not_permitted)
+    ensure(header["alg"] in algorithms(kind), :algorithm_not_permitted)
 
     if kind == :jwe do
       ensure(header["enc"] in @enc and header["enc"] in encryption, :algorithm_not_permitted)
@@ -252,7 +252,7 @@ defmodule RequestSeal.JOSE.Support do
     header["alg"]
   end
 
-  def algorithms(:jws), do: @jws
+  def algorithms(:jws), do: Algorithm.jose_signing_names()
   def algorithms(:jwe), do: @jwe
   def algorithms(:jwe_encrypt), do: @encrypt
   def algorithms(:jwe_wrap), do: @wrap

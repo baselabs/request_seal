@@ -9,7 +9,7 @@ export type HttpAlgorithm =
   | 'ecdsa-p256-sha256'
   | 'ecdsa-p384-sha384'
   | 'ed25519';
-/** Supported JOSE signing algorithm identifiers. */
+/** JOSE signing names accepted by the legacy selector types. */
 export type JwsAlgorithm =
   | 'RS256'
   | 'PS256'
@@ -21,6 +21,10 @@ export type JwsAlgorithm =
   | 'EdDSA';
 /** An HTTP algorithm token or an explicit JWS algorithm selector. */
 export type SigningAlgorithm = HttpAlgorithm | Readonly<{jws: JwsAlgorithm}>;
+/** The explicit selector for the RFC 9864 JOSE name. */
+export type Ed25519Selector = Readonly<{jws: 'Ed25519'}>;
+/** A JOSE signing wire name, including the RFC 9864 name. */
+export type JoseSigningAlgorithm = JwsAlgorithm | Ed25519Selector['jws'];
 /** An explicit selector of a JWE key-management algorithm. */
 export type UnwrapAlgorithm = Readonly<{jwe:
   | 'RSA-OAEP'
@@ -38,6 +42,7 @@ export type DerivationAlgorithm = Readonly<{derive: 'hkdf-sha256'}>;
 type JweAlgorithm = UnwrapAlgorithm['jwe'];
 /** The algorithm selector of a key in custody: signing, JWE key management, or key derivation. */
 export type CustodyAlgorithm = SigningAlgorithm | UnwrapAlgorithm | DerivationAlgorithm;
+export type HeldAlgorithm = CustodyAlgorithm | Ed25519Selector;
 export type Spec = Readonly<{
   id: string;
   jose: string;
@@ -131,6 +136,14 @@ const jws: Readonly<Record<JwsAlgorithm, Spec>> = Object.freeze({
     unwrap: false,
   }),
 });
+const ed25519: Spec = Object.freeze({...jws.EdDSA, id: 'jws:Ed25519', jose: 'Ed25519'});
+export const ED25519_SELECTOR: Ed25519Selector = Object.freeze({jws: 'Ed25519'});
+export const LEGACY_JWS_ALGORITHMS: readonly string[] = Object.freeze(Object.keys(jws));
+export const JWS_ALGORITHMS: readonly string[] = Object.freeze([...LEGACY_JWS_ALGORITHMS, ed25519.jose]);
+
+export function isEd25519Selector(value: HeldAlgorithm): value is Ed25519Selector {
+  return typeof value === 'object' && 'jws' in value && value.jws === 'Ed25519';
+}
 const management = (jose: JweAlgorithm, family: Spec['family'], name: string, width = 0, hash?: string): Spec =>
   Object.freeze({id: 'jwe:' + jose, jose, family, name, width, unwrap: true, ...(hash === undefined ? {} : {hash})});
 const jwe: Readonly<Record<JweAlgorithm, Spec>> = Object.freeze({
@@ -185,6 +198,13 @@ export function resolveAlgorithm(
   value: unknown,
   allowUnwrap = false,
 ): Result<Spec> {
+  return resolve(value, allowUnwrap, false);
+}
+/** Resolve a signing selector for JOSE or a signing primitive. */
+export function resolveJoseAlgorithm(value: unknown, allowUnwrap = false): Result<Spec> {
+  return resolve(value, allowUnwrap, true);
+}
+function resolve(value: unknown, allowUnwrap: boolean, allowEd25519: boolean): Result<Spec> {
   const invalid = () => err<Spec>(cryptoError('unsupported_algorithm'));
   try {
     if (typeof value === 'string')
@@ -194,6 +214,7 @@ export function resolveAlgorithm(
     const r = snapshotOptions(value, allowUnwrap ? ['jws', 'jwe'] : ['jws']);
     if (!r.ok || Object.keys(r.value).length !== 1) return invalid();
     const {jws: name, jwe: recipient} = r.value as {jws?: unknown; jwe?: unknown};
+    if (allowEd25519 && name === ed25519.jose) return ok(ed25519);
     if (typeof name === 'string' && Object.hasOwn(jws, name))
       return ok(jws[name as JwsAlgorithm]);
     if (allowUnwrap && typeof recipient === 'string' && Object.hasOwn(jwe, recipient))
@@ -207,9 +228,9 @@ export function resolveAlgorithm(
  * Resolve the algorithm of a key in custody. Only here is a derivation selector valid, because no signature,
  * token or public key has one.
  */
-export function resolveCustodyAlgorithm(value: unknown): Result<Spec> {
+export function resolveCustodyAlgorithm(value: unknown, allowEd25519 = false): Result<Spec> {
   const r = snapshotOptions(value, ['derive']);
-  if (!r.ok || !Object.hasOwn(r.value, 'derive')) return resolveAlgorithm(value, true);
+  if (!r.ok || !Object.hasOwn(r.value, 'derive')) return resolve(value, true, allowEd25519);
   return r.value.derive === derivation.jose ? ok(derivation) : err(cryptoError('unsupported_algorithm'));
 }
 export function selection(spec: Spec): CustodyAlgorithm {
@@ -219,6 +240,9 @@ export function selection(spec: Spec): CustodyAlgorithm {
   if (spec.unwrap)
     return Object.freeze({jwe: spec.jose as UnwrapAlgorithm['jwe']});
   return spec.id as HttpAlgorithm;
+}
+export function heldSelection(spec: Spec): HeldAlgorithm {
+  return spec.id === ed25519.id ? ED25519_SELECTOR : selection(spec);
 }
 /** Web Crypto's name for a key. ECDH algorithms accept three curves, so their key names its own. */
 export function importParameters(spec: Spec, curve = spec.curve): {

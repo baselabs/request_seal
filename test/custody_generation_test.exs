@@ -172,7 +172,13 @@ defmodule RequestSeal.CustodyGenerationTest do
       )
     end
 
-    for algorithm <- ["rsa-pss-sha512", "ecdsa-p256-sha256", {:jws, "EdDSA"}, {:jws, "HS256"}] do
+    for algorithm <- [
+          "rsa-pss-sha512",
+          "ecdsa-p256-sha256",
+          {:jws, "EdDSA"},
+          {:jws, "Ed25519"},
+          {:jws, "HS256"}
+        ] do
       assert_error(
         Custody.derive(parent, algorithm, "domain", timeout: 5000),
         :unsupported_algorithm

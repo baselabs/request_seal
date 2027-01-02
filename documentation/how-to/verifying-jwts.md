@@ -14,6 +14,11 @@ For client authentication, authorization grants, or ID-JAG, use the
 
 ## Enroll the issuer and sign a token
 
+Enroll `Ed25519` or `EdDSA` as the issuer uses it. Signing and single-key or pinned
+verification accept either exact name, including for RFC 7523 and ID-JAG. A JWK with
+`alg: "Ed25519"` verifies an `Ed25519` token when the policy lists it. A JWK with
+no `alg` can serve either name when explicitly enrolled.
+
 This example uses one Ed25519 key to demonstrate both sides. At a receiving service, enroll
 the issuer's public key and expected claims through trusted configuration. Choose the policy
 from trusted application context before you read the token.
@@ -134,7 +139,9 @@ See [Replay protection](../topics/security/replay-protection.md) for store and s
 
 Create the [discovery cache](../topics/security/key-discovery.md) under your supervision tree.
 Pass its `cache` reference and a trusted `jwks_uri` configuration as `jwks_settings`. Select
-one asymmetric algorithm and require the publisher to send its key ID in the protected header.
+one asymmetric algorithm that discovery supports and require the publisher to send its key ID in the
+protected header. A configured JWKS policy with `Ed25519` returns `:invalid_policy`. Enroll a single
+key or pins for a partner using that name.
 Use `key_id: :directory` in the source when the publisher supplies its own key IDs.
 
 ```elixir

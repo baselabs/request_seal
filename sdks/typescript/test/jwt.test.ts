@@ -30,7 +30,7 @@ function attrs(key: api.PublicKey | api.KeyHandle, algorithm = 'EdDSA') {
   };
 }
 
-function signingAttrs(p: ReturnType<typeof attrs>, handle: api.KeyHandle) {
+function signingAttrs(p: ReturnType<typeof attrs>, handle: api.KeyHandle | api.Ed25519KeyHandle) {
   const {keySource: {kid, purpose, algorithm}, ...shared} = p;
   return {...shared, signer: {kid, purpose, algorithm, handle}};
 }
@@ -121,6 +121,27 @@ test('JWT issuance snapshots owned data and verifies an immutable result safely'
   assert.doesNotMatch(inspect(enrollment), /issuer\.example|enrolled/);
   assert.doesNotMatch(JSON.stringify(signing), /issuer\.example|enrolled/);
   refused(await api.JWT.verify(value(await issued), {...enrollment}), 'jose/input.invalid_policy');
+});
+
+test('Ed25519 signs JWTs and binds single and named pins to the exact wire name', async t => {
+  const handle = value(await api.Custody.ed25519.generate());
+  t.after(() => handle.release());
+  const key = value(await handle.publicKey()), jwk = value(key.jwk());
+  const exactKey = value(await api.PublicKey.import({...jwk, alg: 'Ed25519'}));
+  const otherKey = value(await api.PublicKey.import({...jwk, alg: 'EdDSA'}));
+  const p = attrs(exactKey, 'Ed25519');
+  const signing = value(api.JWT.signingPolicy(signingAttrs(p, handle)));
+  const token = value(await api.JWT.sign(claims, signing));
+  assert.equal(value(await api.JWT.verify(token, value(api.JWT.policy(p)))).algorithm, 'Ed25519');
+  const pin = {algorithm: 'Ed25519', key: exactKey, purpose: 'unassigned'};
+  const pinned = {
+    ...p, algorithms: ['RS256', 'PS256', 'PS384', 'PS512', 'ES256', 'ES384', 'EdDSA', 'Ed25519'],
+    keySource: {mode: 'pinned', entries: {enrolled: pin}},
+  };
+  assert.equal(value(await api.JWT.verify(token, value(api.JWT.policy(pinned)))).algorithm, 'Ed25519');
+  refused(api.JWT.policy({...p, keySource: {...p.keySource, key: otherKey}}), 'jose/input.invalid_policy');
+  const same = {enrolled: {...pin, key}, other: {...pin, key, algorithm: 'EdDSA'}};
+  refused(api.JWT.policy({...pinned, keySource: {mode: 'pinned', entries: same}}), 'jose/input.invalid_policy');
 });
 
 test('accessors are refused without being called during policy construction or signing', async t => {

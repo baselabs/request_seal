@@ -1,5 +1,6 @@
-import { Custody, JWS, PublicKey, encodeBase64Url, err, isRequestSealError, ok, type KeyHandle, type Result } from '../../src/index.ts';
-import { publicMembers, type Jwk } from '../../src/custody/jwk.ts';
+import { Custody, JWS, PublicKey, encodeBase64Url, err, isRequestSealError, ok, type Result } from '../../src/index.ts';
+import type { AnyKeyHandle } from '../../src/key_handle.ts';
+import { publicMetadata, type Jwk } from '../../src/custody/jwk.ts';
 import { decoded, resolve } from './wire.ts';
 import type { CorpusResources, Surface } from './loader.ts';
 
@@ -22,12 +23,13 @@ function bytes(input: unknown, resources: CorpusResources): Uint8Array<ArrayBuff
 
 export function jwsJsonSurface(mode: 'sign' | 'verify'): Surface {
   return async ({inputs, policy}, resources) => {
-    const handles: KeyHandle[] = [];
+    const handles: AnyKeyHandle[] = [];
     try {
       const serialization = inputs.serialization;
       if (serialization !== 'flattened' && serialization !== 'general') throw new Error('Invalid JWS serialization fixture');
       async function local(algorithm: string, jwk: unknown) {
-        const key = value(await Custody.local({jws: algorithm}, jwk));
+        const imported = algorithm === 'Ed25519' ? await Custody.ed25519.local(jwk) : await Custody.local({jws: algorithm}, jwk);
+        const key = value<AnyKeyHandle>(imported);
         handles.push(key);
         return key;
       }
@@ -49,7 +51,7 @@ export function jwsJsonSurface(mode: 'sign' | 'verify'): Surface {
         const {algorithm, key: ref} = signer(item);
         const jwk: unknown = resolve(ref, resources);
         const key = algorithm === 'HS256' ? await local(algorithm, jwk) :
-          value(await PublicKey.import(publicMembers(jwk as Jwk)));
+          value(await PublicKey.import(publicMetadata(jwk as Jwk)));
         signatures.push({
           algorithms: [algorithm],
           protected: {expected: {}, permitted: ['kid', 'typ', 'cty', 'x5c'], embedded_key: 'refuse'},

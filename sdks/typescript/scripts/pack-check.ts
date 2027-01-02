@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {pathToFileURL, fileURLToPath} from 'node:url';
 import { testBuilt } from './test-built.ts';
-import type { KeyHandle, Result } from '../src/index.ts';
+import type { Ed25519KeyHandle, KeyHandle, Result } from '../src/index.ts';
 const documents = new Set([
   'package.json', 'README.md', 'CHANGELOG.md', 'LICENSE', 'NOTICE', 'IPR.md', 'TRADEMARKS.md',
   'docs/guides/upgrading-to-0.7.0.md',
@@ -27,8 +27,8 @@ async function probeNewFamilies(api: typeof import('../src/index.ts'), nodeHttp:
     if (!result.ok) throw new Error(api.ruleId(result.error));
     return result.value;
   };
-  const handles: KeyHandle[] = [];
-  const own = (result: Result<KeyHandle>) => {
+  const handles: (KeyHandle | Ed25519KeyHandle)[] = [];
+  const own = <T extends KeyHandle | Ed25519KeyHandle>(result: Result<T>): T => {
     const handle = must(result);
     handles.push(handle);
     return handle;
@@ -146,6 +146,18 @@ async function probeNewFamilies(api: typeof import('../src/index.ts'), nodeHttp:
       protected: {...protectedMembers, permitted: ['kid']},
     })).payload, payload);
 
+    const modern = own(await api.Custody.ed25519.generate());
+    assert.ok(api.isEd25519KeyHandle(modern));
+    const modernKey = must(await modern.publicKey());
+    const jsonJws = must(await api.JWS.signJson(payload, [{key: modern, protected: {pairs: [['alg', 'Ed25519']]}}], {
+      serialization: 'flattened',
+    }));
+    const checked = must(await api.JWS.verifyJson(jsonJws, {
+      algorithms: ['Ed25519'], timeout: 5000, protected: protectedMembers,
+      key_resolver: () => api.ok({algorithm: 'Ed25519', key: modernKey}),
+    }, {serialization: 'flattened'}));
+    assert.equal(checked.signatures[0]?.algorithm, 'Ed25519');
+
     const ikm = crypto.getRandomValues(new Uint8Array(32));
     const importedRoot = await api.Custody.local({derive: 'hkdf-sha256'}, {ikm});
     ikm.fill(0);
@@ -211,7 +223,7 @@ async function main(): Promise<void> {
     assert.equal(typeof discovery.Discovery.fetch, 'function');
     assert.equal(typeof discovery.Discovery.resolver.fromSnapshot, 'function');
     writeFileSync(join(scratch, 'consumer.mts'), `import { DiscoverySource } from '@request-seal/core/discovery-node';
-import { ok } from '@request-seal/core';
+import { Custody, createKeyHandle, isEd25519KeyHandle, isKeyHandle, ok, type Custodian, type CustodyAlgorithm, type Ed25519Custodian, type Ed25519KeyHandle, type JwsAlgorithm, type KeyHandle, type Result, type SigningAlgorithm } from '@request-seal/core';
 import { PathScope, requestScope, scopeRequest, type PathBinding, verifyWebBotAuth, verification, type VerifiedWebBotAuthRequest, type WebBotAuthVerification } from '@request-seal/core/node-http';
 async function bindTenant(req: unknown): Promise<PathBinding | null> {
   const policy = PathScope.create({ template: '/tenants/:tenant', tenant: 'tenant', principalTenant: () => ok('acme') });
@@ -231,6 +243,45 @@ async function verifyBot(req: unknown, policy: unknown): Promise<WebBotAuthVerif
 void verifyBot;
 const result = DiscoverySource.create({type: 'jwks_uri', location: 'https://example.com/keys'});
 if (result.ok) { const s: DiscoverySource = result.value; void s; }
+function jws(name: JwsAlgorithm): string {
+  switch (name) {
+    case 'RS256': case 'PS256': case 'PS384': case 'PS512': case 'HS256': case 'ES256': case 'ES384': case 'EdDSA': return name;
+    default: return exhaustive(name);
+  }
+}
+function signing(selector: SigningAlgorithm): string {
+  if (typeof selector !== 'string') return jws(selector.jws);
+  switch (selector) {
+    case 'rsa-pss-sha512': case 'rsa-v1_5-sha256': case 'hmac-sha256': case 'ecdsa-p256-sha256': case 'ecdsa-p384-sha384': case 'ed25519': return selector;
+    default: return exhaustive(selector);
+  }
+}
+function custody(selector: CustodyAlgorithm): string {
+  if (typeof selector === 'string' || 'jws' in selector) return signing(selector);
+  if ('derive' in selector) {
+    const name = selector.derive;
+    return name === 'hkdf-sha256' ? name : exhaustive(name);
+  }
+  const name = selector.jwe;
+  switch (name) {
+    case 'RSA-OAEP': case 'RSA-OAEP-256': case 'A128KW': case 'A256KW': case 'A128GCMKW': case 'A256GCMKW':
+    case 'dir': case 'ECDH-ES': case 'ECDH-ES+A128KW': case 'ECDH-ES+A256KW': return name;
+    default: return exhaustive(name);
+  }
+}
+function exhaustive(value: never): never { throw new Error(String(value)); }
+function legacy(port: Custodian): Result<KeyHandle> {
+  return createKeyHandle({jws: 'EdDSA'}, port);
+}
+const legacyLocal: (algorithm: unknown, material: unknown, options?: unknown) => Promise<Result<KeyHandle>> = Custody.local;
+async function modern(port: Ed25519Custodian): Promise<'Ed25519' | null> {
+  const made: Result<Ed25519KeyHandle> = Custody.ed25519.createKeyHandle(port);
+  if (!made.ok || !isEd25519KeyHandle(made.value)) return null;
+  const binding = await made.value.binding();
+  return binding.ok ? binding.value.algorithm.jws : null;
+}
+function checkLegacy(value: unknown): string | null { return isKeyHandle(value) ? custody(value.algorithm) : null; }
+void [legacy, legacyLocal, modern, checkLegacy];
 `);
     execFileSync(process.execPath, [join(dirname(toolRequire.resolve('typescript/package.json')), 'bin/tsc'), '--ignoreConfig', '--noEmit', '--strict', '--skipLibCheck', '--module', 'nodenext', '--target', 'es2024', join(scratch, 'consumer.mts')], {cwd: scratch, stdio: 'inherit'});
     const discoveryProbe = `

@@ -16,7 +16,8 @@ export function discoverySource(input: unknown, algorithms: readonly string[]): 
   need(fields.ok, 'invalid_policy');
   const {mode, cache, source, fetch} = fields.value;
   need(mode === 'discovery' && isDiscoveryCache(cache) && isDiscoverySource(source) && source.type === 'jwks_uri' &&
-    typeof fetch === 'boolean' && algorithms.length === 1 && algorithms[0] !== 'HS256', 'invalid_policy');
+    typeof fetch === 'boolean' && algorithms.length === 1 && algorithms[0] !== 'HS256' &&
+    algorithms[0] !== 'Ed25519', 'invalid_policy');
   return Object.freeze({mode, cache, source, fetch});
 }
 

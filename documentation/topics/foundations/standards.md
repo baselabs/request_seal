@@ -60,7 +60,7 @@ counterpart's supported wire format.
 HTTP signature algorithms (`RequestSeal.Crypto.algorithms/0`): `ed25519`, `ecdsa-p256-sha256`,
 `ecdsa-p384-sha384`, `rsa-pss-sha512`, `rsa-v1_5-sha256`, and `hmac-sha256`. HTTP signatures can
 also use the JWS algorithms `RS256`, `PS256`, `PS384`, `PS512`, `HS256`, `ES256`, `ES384`,
-and `EdDSA` by explicit `{:jws, name}` selection.
+and the exact names `EdDSA` and `Ed25519` by explicit `{:jws, name}` selection.
 
 ## Source-bound profile selection
 
@@ -77,8 +77,8 @@ these predicates. The
 published vectors, independent construction, and deployed-peer evidence.
 
 Generic HTTP and JOSE identifiers are separate exact wire tokens. Structured Field parameter names cannot
-contain uppercase letters. The HTTP algorithm `ed25519` and JOSE `EdDSA` require explicit selection in
-their own registries. Policy allowlists and signature parameters never alias the two registries; only a
+contain uppercase letters. Select the HTTP algorithm `ed25519` and the JOSE algorithms `EdDSA`
+and `Ed25519` in their respective registries. Policy allowlists and signature parameters never alias the two registries; only a
 JWKS key's asserted `alg` accepts either spelling and normalizes once at import.
 
 Sources include [RFC 9421 Sections 2.3, 2.5, 3.3.6, and

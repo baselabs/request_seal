@@ -92,7 +92,7 @@ test('all legacy crypto and custody calls retain the one MiB default', async () 
 test('direct local callbacks enforce the ceiling before released key access', async () => {
   const key = await crypto.subtle.importKey('raw', new Uint8Array(32).fill(7), {name: 'HMAC', hash: 'SHA-256'}, false, ['sign', 'verify']);
   const port = new LocalPort({
-    key, verification: key, publicKey: undefined, identity: value(KeyIdentity.symmetric('direct-local')), spec: value(resolveAlgorithm('hmac-sha256')),
+    algorithm: 'hmac-sha256', key, verification: key, publicKey: undefined, identity: value(KeyIdentity.symmetric('direct-local')), spec: value(resolveAlgorithm('hmac-sha256')),
     capabilities: ['sign', 'verify'], issuedFor: null, admission: undefined,
   });
   const request = {maxBytes: 16_777_216, issuedFor: null, operation: 'raw'} as const;

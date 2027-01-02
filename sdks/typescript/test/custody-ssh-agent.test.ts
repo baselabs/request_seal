@@ -121,6 +121,10 @@ test(
         ]);
         command("ssh-add", [path]);
         const pub = await publicFile(path);
+        if (jws === "EdDSA") {
+          const refused = await adapter.createSshAgent({jws: "Ed25519"}, socket, pub);
+          assert.equal(refused.ok ? "accepted" : refused.error.reason, "unsupported_algorithm");
+        }
         await writeFile(join(root, "public.pem"), value(pub.pem()));
         for (const selection of [algorithm, { jws }] as SigningAlgorithm[]) {
           const handle = value(
