@@ -6,7 +6,7 @@ import {randomBytes, generateKeyPairSync} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {reciprocalPeers, reciprocalRequest} from './support/reciprocal-peers.ts';
 import {algorithms} from '../src/crypto/algorithm.ts';
-import {JWS_ALGORITHMS, LEGACY_JWS_ALGORITHMS} from '../src/crypto/algorithm.ts';
+import {LEGACY_JWS_ALGORITHMS} from '../src/crypto/algorithm.ts';
 import {assertRejection} from '../interop/reciprocal/records.ts';
 
 const exchange = () => readFileSync('interop/reciprocal/exchange.test.ts', 'utf8');
@@ -96,7 +96,8 @@ test('the signature registries agree and every asymmetric bot selector exchanges
   try {
     const answer = await peers.call(peers.ex, {op: 'selectors'});
     const reported = answer.selectors; assert.ok(reported, JSON.stringify(answer));
-    for (const [name, selections] of Object.entries({http: registry.value, jws: JWS_ALGORITHMS})) assert.deepEqual(reported[name].toSorted(), selections.toSorted());
+    // The peer is the published Elixir 2.0.1, which predates the exact JOSE name `Ed25519`.
+    for (const [name, selections] of Object.entries({http: registry.value, jws: LEGACY_JWS_ALGORITHMS})) assert.deepEqual(reported[name].toSorted(), selections.toSorted());
     const bot = [...registry.value.filter(a => a !== 'hmac-sha256'), ...LEGACY_JWS_ALGORITHMS.filter(a => a !== 'HS256').map(a => 'jws:' + a)];
     assert.equal(bot.length, 12);
     for (const algorithm of bot) for (const [sender, receiver, directory] of [[peers.ts, peers.ex, peers.tsDirectory], [peers.ex, peers.ts, peers.exDirectory]] as const) {

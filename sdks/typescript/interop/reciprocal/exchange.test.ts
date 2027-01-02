@@ -10,13 +10,14 @@ import {peer} from '../../test/support/discovery-peer.ts';
 import {ddl} from '../../src/replay/postgres.ts';
 import {pool} from '../replay/pg.mjs';
 import {algorithms as httpAlgorithms} from '../../src/crypto/algorithm.ts';
-import {JWS_ALGORITHMS, LEGACY_JWS_ALGORITHMS} from '../../src/crypto/algorithm.ts';
+import {LEGACY_JWS_ALGORITHMS} from '../../src/crypto/algorithm.ts';
 import {publicRecord, assertRejection, cleanupDatabase} from './records.ts';
 
 process.chdir(resolve(dirname(fileURLToPath(import.meta.url)), '../..'));
 const registry = httpAlgorithms(); assert.ok(registry.ok);
 const http = registry.value;
-const jws = JWS_ALGORITHMS;
+// The peer is the published Elixir 2.0.1, which predates the exact JOSE name `Ed25519`.
+const jws = LEGACY_JWS_ALGORITHMS;
 const webBotAlgorithms = [...http.filter(algorithm => algorithm !== 'hmac-sha256'), ...LEGACY_JWS_ALGORITHMS.filter(algorithm => algorithm !== 'HS256').map(algorithm => 'jws:' + algorithm)];
 // Encrypted messages are exchanged with Elixir 2.0.1 in `test/replay-v2-reciprocal.test.ts`.
 const families = ['rfc9421', 'jws', 'web_bot_auth', 'replay'];

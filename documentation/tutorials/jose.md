@@ -139,7 +139,8 @@ Primitive support for published CBC agreement stages does not enable CBC in JWE.
 
 ## Options and bounds
 
-JWS algorithms are `RS256`, `PS256`, `PS384`, `PS512`, `HS256`, `ES256`, `ES384`, and `EdDSA`.
+JWS algorithms are `RS256`, `PS256`, `PS384`, `PS512`, `HS256`, `ES256`, `ES384`, `EdDSA`,
+and `Ed25519`.
 JWE encryption uses `RSA-OAEP-256`, `RSA-OAEP`, `A128KW`, `A256KW`, `ECDH-ES`,
 `ECDH-ES+A128KW`, or `ECDH-ES+A256KW`; decryption also admits `A128GCMKW`, `A256GCMKW`, and
 `dir`; content encryption is `A128GCM` or `A256GCM`.

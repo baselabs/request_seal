@@ -7,6 +7,7 @@ defmodule RequestSeal.JOSE.JWE.JSON do
 
   @root ~w(protected unprotected aad iv ciphertext tag)
   @row ~w(header encrypted_key)
+  @flattened @root ++ @row
   @parameters ~w(iv tag epk apu apv)
   @ecdh ~w(ECDH-ES ECDH-ES+A128KW ECDH-ES+A256KW)
 
@@ -68,7 +69,7 @@ defmodule RequestSeal.JOSE.JWE.JSON do
 
   defp rows(root, :flattened) do
     ensure(not is_map_key(root, "recipients"), :invalid_serialization)
-    Envelope.extensions(root, @root ++ @row)
+    Envelope.extensions(root, @flattened)
     [root]
   end
 
