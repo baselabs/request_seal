@@ -21,7 +21,7 @@ import {
   concat,
   OIDS,
 } from '../src/custody/der.ts';
-import {unsigned} from '../src/crypto/primitive.ts';
+import {unsigned} from '../src/bytes.ts';
 import {CURVE_ORDERS, ED25519_ORDER} from '../src/crypto/algorithm.ts';
 const value = <T>(r: Result<T>): T => {
   assert.equal(r.ok, true, r.ok ? '' : r.error.reason);

@@ -19,7 +19,7 @@ import {
   type Result,
 } from "../src/index.ts";
 import { sequence, integer } from "../src/custody/der.ts";
-import { unsigned } from "../src/crypto/primitive.ts";
+import { unsigned } from "../src/bytes.ts";
 function value<T>(r: Result<T>): T {
   if (!r.ok) assert.fail(JSON.stringify(r.error));
   return r.value;
