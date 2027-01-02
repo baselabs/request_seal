@@ -1,9 +1,26 @@
 defmodule RequestSeal.JWEJSONTest do
   use ExUnit.Case, async: false
   alias RequestSeal.{Custody, JOSE.JWE}
-  alias RequestSeal.JOSE.JWE.Worker
+  alias RequestSeal.JOSE.JWE.Coordinator
   alias RequestSeal.Test.JWEOpenBlockingCustodian
   import RequestSeal.JOSEVectors
+
+  defmodule ObservedCustodian do
+    @moduledoc false
+    @behaviour Custody
+    def unwrap(ref, algorithm, items, sink, context) do
+      {observer, mode} = :persistent_term.get(__MODULE__)
+      send(observer, :unwrap_entered)
+      if mode == :raise, do: raise("private custodian diagnostic")
+      Custody.Local.unwrap(ref, algorithm, items, sink, context)
+    end
+
+    def sign(_, _, _, _), do: {:error, :unsupported_operation}
+    def wrap(ref, algorithm, cek, context), do: Custody.Local.wrap(ref, algorithm, cek, context)
+    def public_key(ref), do: Custody.Local.public_key(ref)
+    def identity(ref), do: Custody.Local.identity(ref)
+    def release(ref, context), do: Custody.Local.release(ref, context)
+  end
 
   @header [{"alg", "A256KW"}, {"enc", "A128GCM"}]
   @flat [serialization: :flattened]
@@ -29,6 +46,40 @@ defmodule RequestSeal.JWEJSONTest do
   defp seal(key, opts \\ @flat) do
     {:ok, wire} = JWE.encrypt_json(@header, "secret payload", [%{key: key}], opts)
     wire
+  end
+
+  defp observed(handle, mode \\ :open) do
+    :persistent_term.put(ObservedCustodian, {self(), mode})
+    on_exit(fn -> :persistent_term.erase(ObservedCustodian) end)
+    %{handle | custodian: ObservedCustodian}
+  end
+
+  # The runtime skips call tracing in sensitive processes, which run custody and
+  # authentication. The coordinator records the outcome of each authentication.
+  defp authentications(open) do
+    operation = {Coordinator, :result, 5}
+    Code.ensure_loaded!(Coordinator)
+    assert :erlang.trace_pattern(operation, true, [:local]) == 1
+    :erlang.trace(:new_processes, true, [:call])
+
+    try do
+      answer = open.()
+      ref = :erlang.trace_delivered(:all)
+      assert_receive {:trace_delivered, :all, ^ref}, 1_000
+      {answer, recorded([])}
+    after
+      :erlang.trace(:new_processes, false, [:call])
+      :erlang.trace_pattern(operation, false, [:local])
+    end
+  end
+
+  defp recorded(outcomes) do
+    receive do
+      {:trace, _, :call, {Coordinator, :result, [_, _, _, _, outcome]}} ->
+        recorded([outcome | outcomes])
+    after
+      0 -> outcomes
+    end
   end
 
   test "RFC 7520 sections 5.8, 5.10 and 5.11 open published flattened and General JWE" do
@@ -505,25 +556,10 @@ defmodule RequestSeal.JWEJSONTest do
   test "resolver refusal, fault, expiry and wrong handle use one authentication and no unwrap" do
     key = wrap_key()
     wire = seal(key)
-    other = local({:jwe, "A128KW"}, {:aes, :crypto.strong_rand_bytes(16)})
+    other = observed(local({:jwe, "A128KW"}, {:aes, :crypto.strong_rand_bytes(16)}))
     parent = self()
-    operations = [{:crypto, :crypto_one_time_aead, 7}, {Custody, :unwrap, 4}]
-
-    for operation <- operations do
-      :erlang.trace_pattern(operation, true, [:local, :call_count])
-    end
-
-    on_exit(fn ->
-      for operation <- operations do
-        :erlang.trace_pattern(operation, false, [:local, :call_count])
-      end
-    end)
 
     for answer <- [:refuse, :raise, :wait, :wrong_handle] do
-      for operation <- operations do
-        :erlang.trace_pattern(operation, :restart, [:local, :call_count])
-      end
-
       resolver = fn _ ->
         send(parent, {:resolved, answer})
 
@@ -536,52 +572,36 @@ defmodule RequestSeal.JWEJSONTest do
       end
 
       p = %{policy(key) | key_resolver: resolver, resolve_timeout: 200}
-      assert JWE.decrypt_json(wire, p, @flat) == @failure
+      opened = authentications(fn -> JWE.decrypt_json(wire, p, @flat) end)
+      assert opened == {@failure, [:failed]}
       assert_received {:resolved, ^answer}
       refute_received {:resolved, _}
-      content = {:crypto, :crypto_one_time_aead, 7}
-      assert {:call_count, 1} = :erlang.trace_info(content, :call_count)
-      assert {:call_count, 0} = :erlang.trace_info({Custody, :unwrap, 4}, :call_count)
+      refute_received :unwrap_entered
     end
   end
 
   test "wrong key, unwrap fault and expiry each attempt one unwrap and one authentication" do
     key = wrap_key()
-    wrong = wrap_key()
     wire = seal(key)
-    operation = {:crypto, :crypto_one_time_aead, 7}
-    unwrap = {Custody, :unwrap, 4}
-    observer_key = {JWEOpenBlockingCustodian, :observer}
-    :persistent_term.put(observer_key, self())
 
-    on_exit(fn ->
-      :persistent_term.erase(observer_key)
-      :erlang.trace_pattern(operation, false, [:local, :call_count])
-      :erlang.trace_pattern(unwrap, false, [:local, :call_count])
-    end)
-
-    for handle <- [wrong, %{key | custodian: JWEOpenBlockingCustodian}] do
-      :erlang.trace_pattern(operation, true, [:local, :call_count])
-      :erlang.trace_pattern(unwrap, true, [:local, :call_count])
-      p = %{policy(handle) | unwrap_timeout: 100}
-      assert JWE.decrypt_json(wire, p, @flat) == @failure
-      assert {:call_count, 1} = :erlang.trace_info(operation, :call_count)
-      assert {:call_count, 1} = :erlang.trace_info(unwrap, :call_count)
-      :erlang.trace_pattern(operation, false, [:local, :call_count])
-      :erlang.trace_pattern(unwrap, false, [:local, :call_count])
+    for {handle, mode} <- [{wrap_key(), :open}, {key, :raise}] do
+      p = policy(observed(handle, mode))
+      opened = authentications(fn -> JWE.decrypt_json(wire, p, @flat) end)
+      assert opened == {@failure, [:failed]}
+      assert_receive :unwrap_entered, 1_000
+      refute_received :unwrap_entered
     end
 
-    assert_received {:custody_entered, pid}
-    refute Process.alive?(pid)
-    :persistent_term.erase(observer_key)
+    observer_key = {JWEOpenBlockingCustodian, :observer}
+    :persistent_term.put(observer_key, self())
+    on_exit(fn -> :persistent_term.erase(observer_key) end)
 
-    # The same caller-owned custodian faults if its observer is unavailable.
-    :erlang.trace_pattern(operation, true, [:local, :call_count])
-    :erlang.trace_pattern(unwrap, true, [:local, :call_count])
-    falling = %{key | custodian: JWEOpenBlockingCustodian}
-    assert JWE.decrypt_json(wire, policy(falling), @flat) == @failure
-    assert {:call_count, 1} = :erlang.trace_info(operation, :call_count)
-    assert {:call_count, 1} = :erlang.trace_info(unwrap, :call_count)
+    p = %{policy(%{key | custodian: JWEOpenBlockingCustodian}) | unwrap_timeout: 100}
+    opened = authentications(fn -> JWE.decrypt_json(wire, p, @flat) end)
+    assert opened == {@failure, [:failed]}
+    assert_receive {:custody_entered, pid}, 1_000
+    refute Process.alive?(pid)
+    refute_received {:custody_entered, _}
   end
 
   test "caller death ends the one selected resolver" do
@@ -645,18 +665,15 @@ defmodule RequestSeal.JWEJSONTest do
     key = wrap_key()
     wire = seal(key)
     p = policy(key)
-    operation = {Worker, :authenticate, 4}
-    :erlang.trace_pattern(operation, true, [:local, :call_count])
-    on_exit(fn -> :erlang.trace_pattern(operation, false, [:local, :call_count]) end)
 
     until_r = fn request ->
       Process.sleep(360)
       p.key_resolver.(request)
     end
 
-    assert {:ok, %{plaintext: "secret payload"}} =
-             JWE.decrypt_json(wire, %{p | resolve_timeout: 500, key_resolver: until_r}, @flat)
+    p = %{p | resolve_timeout: 500, key_resolver: until_r}
 
-    assert {:call_count, 1} = :erlang.trace_info(operation, :call_count)
+    assert {{:ok, %{plaintext: "secret payload"}}, [:ok]} =
+             authentications(fn -> JWE.decrypt_json(wire, p, @flat) end)
   end
 end
