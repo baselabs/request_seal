@@ -7,7 +7,7 @@ import { renderParity } from '../scripts/render-parity.ts';
 
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/elixir-reasons-77ba2b1.json', import.meta.url), 'utf8'));
 const elixirOnly = ['crypto/certificate_not_valid_at', 'crypto/invalid_certificate_chain', 'jose/internal.internal_failure'];
-const supplement = ['core/input.body_unavailable', 'core/replay.limit', 'decision_evidence/invalid_evidence', 'decision_evidence/not_captured', 'decision_evidence/unsupported_kind', 'decision_evidence/untrusted_operator', 'decision_evidence/untrusted_partner', 'replay/externally_managed'];
+const supplement = ['core/input.body_unavailable', 'core/replay.limit', 'decision_evidence/invalid_evidence', 'decision_evidence/not_captured', 'decision_evidence/unsupported_kind', 'decision_evidence/untrusted_operator', 'decision_evidence/untrusted_partner', 'jose/input.audience_mismatch', 'jose/input.expiration_too_far', 'jose/input.invalid_claims', 'jose/input.issued_in_future', 'jose/input.issuer_mismatch', 'jose/input.missing_claim', 'jose/input.not_yet_valid', 'jose/input.subject_mismatch', 'jose/input.unsupported_claim', 'replay/externally_managed'];
 
 test('the pinned Elixir vocabulary and TypeScript supplement account for every rule', () => {
   assert.equal(ELIXIR_ERROR_PIN, '77ba2b1f9affd7d58eeb95856279fc0396afc2c3');

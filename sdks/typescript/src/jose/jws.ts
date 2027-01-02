@@ -176,6 +176,7 @@ async function signing(
   c: Context,
   issuedFor: string | null,
   deny: DenySet | null,
+  signatureLimit?: number,
 ): Promise<Result<string>> {
   const data = bytes(payload);
   try {
@@ -221,6 +222,7 @@ async function signing(
           signature = new Uint8Array(r.value.value);
         } finally {input.fill(0);}
         try {
+          need(signatureLimit === undefined || signature.length <= signatureLimit, "limit");
           const output = base + "." + encodeBase64Url(signature);
           bytes(output);
           return ok(output);
@@ -254,6 +256,19 @@ export async function sign(
       return await signing(h.protected, h.header, data, handle, c, issuedFor, deny);
     } finally {data.fill(0);}
   });
+}
+/** Sign already admitted compact claims under the original deadline. */
+export function signCompact(
+  header: unknown,
+  payload: Uint8Array<ArrayBuffer>,
+  handle: unknown,
+  c: Context,
+  issuedFor: string | null,
+  deny: DenySet | null,
+  signatureLimit: number,
+): Promise<Result<string>> {
+  const h = take(serialize(header));
+  return signing(h.protected, h.header, payload, handle, c, issuedFor, deny, signatureLimit);
 }
 /** Sign a compact JWS while preserving the supplied protected-header bytes. */
 export async function signProtected(
@@ -324,6 +339,10 @@ async function checkPublic(
   const checked = await verifyPublicKey(key, { jws: alg }, signature, base);
   need(checked.ok, "invalid_signature", "crypto");
 }
+type CompactPolicy = Pick<JwsPolicy, 'algorithms' | 'protected' | 'deny'>;
+type CompactKey = Readonly<{key: unknown; purpose: string | null}>;
+type CompactResolver = (request: Parameters<typeof resolve>[1], c: Context) => Promise<CompactKey>;
+
 /** The one path for attached, detached, embedded-key and nested verification. The policy is already copied. */
 export async function verifyOwned(
   input: unknown,
@@ -333,6 +352,34 @@ export async function verifyOwned(
 ): Promise<Result<JwsResult>> {
   const c = context(options, p.timeout),
     framed = compact(input, 3);
+  return verifyFramed(framed, source, p, c, async (request, c) => {
+    const entry = await resolve(p, request, c);
+    need(Object.keys(entry).length === 2 && Object.hasOwn(entry, "key"), "key_resolver_failed", "key");
+    return {key: entry.key, purpose: p.requireIssuedFor};
+  });
+}
+
+/** Admit a bounded compact JWT before decoding any segment, using the caller's deadline. */
+export function verifyCompact(
+  input: unknown,
+  p: CompactPolicy,
+  c: Context,
+  limits: readonly [number, number, number, number],
+  admit: (h: Header) => void,
+  key: (request: Parameters<typeof resolve>[1], c: Context) => Result<CompactKey> | Promise<Result<CompactKey>>,
+): Promise<Result<JwsResult>> {
+  const framed = compact(input, 3, true, limits);
+  return verifyFramed(framed, "attached", p, c, async (request, c) => take(await key(request, c)), admit);
+}
+
+function verifyFramed(
+  framed: Result<readonly string[]>,
+  source: PayloadSource,
+  p: CompactPolicy,
+  c: Context,
+  resolveKey: CompactResolver,
+  admit?: (h: Header) => void,
+): Promise<Result<JwsResult>> {
   return bounded(
     c,
     async () => {
@@ -342,18 +389,19 @@ export async function verifyOwned(
         h = take(parse(protectedPart, required ? "require" : "refuse")),
         alg = selected(h, p.algorithms);
       admitMembers(h, p.protected, required ? ["alg", "jwk"] : ["alg"]);
+      admit?.(h);
       const embedded = required ? await embeddedKey(h, alg) : undefined;
       const { payload, wire } = payloadFrom(source, parts[1]!);
       try {
         need(protectedPart.length + wire.length + parts[2]!.length + 2 <= JOSE_MAX_COMPACT_BYTES, "limit");
         const signature = signatureFrom(parts[2]!);
         alive(c);
-        const entry = await resolve(p, { algorithm: alg, header: h, ...(embedded ? { embedded_key: embedded } : {}) }, c);
-        need(Object.keys(entry).length === 2 && Object.hasOwn(entry, "key"), "key_resolver_failed", "key");
+        const entry = await resolveKey({ algorithm: alg, header: h, ...(embedded ? { embedded_key: embedded } : {}) }, c);
+        if (admit) alive(c);
         // Only a token that had to carry its key may be answered with it, and only with it.
         need((entry.key === "embedded") === (embedded !== undefined), "key_resolver_failed", "key");
         const key: unknown = embedded ?? entry.key,
-          purpose = p.requireIssuedFor;
+          purpose = entry.purpose;
         // Only a handle states a purpose, so a public key never meets a required one.
         need(purpose === null || (isKeyHandle(key) && key.issuedFor === purpose), "issued_for_mismatch", "key");
         const base = encodeUtf8(protectedPart + "." + wire);
@@ -365,6 +413,7 @@ export async function verifyOwned(
           alive(c);
           const refusal = checked.ok ? undefined : checked.error.reason;
           if (p.deny && (refusal === "key_denied" || refusal === "key_fingerprint_unknown")) fail(refusal, "key");
+          if (admit && refusal === "deadline_exceeded") fail(refusal, "crypto");
           need(checked.ok, "invalid_signature", "crypto");
         } else {
           need(isPublicKey(key), "key_resolver_failed", "key");

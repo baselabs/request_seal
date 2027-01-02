@@ -284,6 +284,13 @@ module's `reason` type. Each module documents their meanings.
 
 `:invalid_options`, `:invalid_policy`, `:limit`, `:invalid_serialization`, `:invalid_base64`, `:invalid_header`, `:duplicate_member`, `:unsupported_header`, `:unsupported_serialization`, `:compression_unsupported`, `:detached_payload`, `:algorithm_not_permitted`, `:algorithm_mismatch`, `:unsupported_critical_header`, `:unknown_key`, `:key_resolver_failed`, `:invalid_signature`, `:signer_failed`, `:invalid_iv`, `:invalid_tag`, `:decryption_failed`, `:entropy_failure`, `:deadline_exceeded`, `:nesting_depth`, `:content_type_mismatch`, `:unexpected_member`, `:protected_mismatch`, `:internal_failure`, `:issued_for_mismatch`, `:key_denied`, `:key_fingerprint_unknown`, `:unexpected_payload`, `:payload_mismatch`, `:quorum_not_met`.
 
+JWT also returns `:invalid_claims` for malformed, mistyped, or inconsistent claims and
+`:missing_claim` for missing required claims other than expiration. Issuer, audience, and subject
+failures return `:issuer_mismatch`, `:audience_mismatch`, or `:subject_mismatch`. The clock rules
+can return `:issued_in_future`, `:not_yet_valid`, or `:expiration_too_far`. A present `cnf` returns
+`:unsupported_claim`. JWT uses the core freshness errors for clock reading, missing expiration,
+expiration, and maximum age.
+
 ### RequestSeal.Custody.Error
 
 `:invalid_handle`, `:invalid_options`, `:unsupported_algorithm`, `:unsupported_operation`, `:invalid_key`, `:key_mismatch`, `:invalid_data`, `:digest_mismatch`, `:invalid_signature`, `:unsupported_format`, `:invalid_signing_output`, `:no_public_key`, `:key_not_found`, `:unavailable`, `:deadline_exceeded`, `:custodian_unavailable`, `:custodian_rejected`, `:custodian_protocol`, `:custodian_failure`, `:decryption_failed`, `:limit`, `:gate_coverage`, `:gate_denied`, `:gate_malformed_base`, `:gate_mismatch`, `:gate_spent`, `:gate_store_failed`, `:gate_unavailable`, `:gate_unrecorded`, `:gate_window`, `:issued_for_mismatch`, `:key_denied`, `:key_fingerprint_unknown`.

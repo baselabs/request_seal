@@ -991,10 +991,13 @@ defmodule RequestSeal.Custody do
 
   @doc false
   def valid_handle?(handle) do
-    match?({:ok, true}, Support.safe(fn ->
-      handle!(handle)
-      {:ok, true}
-    end))
+    match?(
+      {:ok, true},
+      Support.safe(fn ->
+        handle!(handle)
+        {:ok, true}
+      end)
+    )
   end
 
   defp handle!(%KeyHandle{} = handle) do

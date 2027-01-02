@@ -23,9 +23,9 @@ defmodule RequestSeal.JWT do
   @doc "Verify an attached signed compact JWT under the configured issuer policy."
   @spec verify(binary(), Policy.t()) ::
           {:ok, Verification.t()} | {:error, RequestSeal.JOSE.Error.t() | Error.t()}
-  def verify(compact, policy) do
-    with {:ok, policy} <- Policy.validate(policy) do
-      run(policy.timeout, fn context ->
+  def verify(compact, %Policy{timeout: timeout} = policy) when timeout in 1..300_000 do
+    run(timeout, :invalid_signature, fn context ->
+      with {:ok, policy} <- Policy.validate(policy) do
         jws_policy = %{
           algorithms: policy.algorithms,
           deny: deny(policy.deny),
@@ -47,16 +47,18 @@ defmodule RequestSeal.JWT do
              claims: claims
            }}
         end
-      end)
-    end
+      end
+    end)
   end
+
+  def verify(_, _), do: invalid_policy()
 
   @doc "Validate an owned claims object and sign it with the enrolled custody handle."
   @spec sign(map(), SigningPolicy.t()) ::
           {:ok, binary()} | {:error, RequestSeal.JOSE.Error.t() | Error.t()}
-  def sign(claims, policy) do
-    with {:ok, policy} <- SigningPolicy.validate(policy) do
-      run(policy.timeout, fn context ->
+  def sign(claims, %SigningPolicy{timeout: timeout} = policy) when timeout in 1..300_000 do
+    run(timeout, :signer_failed, fn context ->
+      with {:ok, policy} <- SigningPolicy.validate(policy) do
         %{algorithm: algorithm, kid: kid, handle: handle, purpose: purpose} = policy.signer
         payload = Claims.encode(claims)
         window = Claims.validate!(claims, policy)
@@ -65,21 +67,36 @@ defmodule RequestSeal.JWT do
 
         with {:ok, _} <- Time.check(window, policy.time),
              {:ok, compact} <-
-               JWS.sign_compact(header, payload, handle, context, issued(purpose),
-                 deny(policy.deny), 1024),
+               JWS.sign_compact(
+                 header,
+                 payload,
+                 handle,
+                 context,
+                 issued(purpose),
+                 deny(policy.deny),
+                 1024
+               ),
              {:ok, _} <- Time.check(window, policy.time) do
           {:ok, compact}
         end
-      end)
-    end
+      end
+    end)
   end
+
+  def sign(_, _), do: invalid_policy()
+
+  defp invalid_policy(), do: {:error, RequestSeal.JOSE.Error.new(:invalid_policy, :input)}
 
   defp absent?({_, value}), do: value == :absent
 
-  defp run(timeout, work) do
+  defp run(timeout, fallback, work) do
     context = Support.deadline(timeout)
-    safe(fn -> worker_until(context, fn -> work.(context) end, :internal_failure, :crypto) end,
-      :internal_failure, :crypto)
+
+    safe(
+      fn -> worker_until(context, fn -> work.(context) end, fallback, :crypto) end,
+      fallback,
+      :crypto
+    )
   end
 
   defp admit!(header, typ) do
@@ -90,7 +107,8 @@ defmodule RequestSeal.JWT do
       :error -> :ok
     end
 
-    for name <- ~w(x5t x5t#S256), {:ok, value} <- [Map.fetch(header, name)] do
+    for name <- ~w(x5t x5t#S256),
+        {:ok, value} <- [Map.fetch(header, name)] do
       ensure(is_binary(value), :invalid_header)
       ensure(byte_size(value) <= 128, :limit)
     end

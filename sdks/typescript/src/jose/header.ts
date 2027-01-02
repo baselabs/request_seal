@@ -8,6 +8,7 @@ import {
   type JsonObject,
 } from "../json.ts";
 import { deepFreeze } from "../brand.ts";
+import { binaryByteLength } from "../crypto/primitive.ts";
 import { JOSE_MAX_COMPACT_BYTES, JSON_LIMITS } from "../constants.ts";
 import {
   joseError,
@@ -88,12 +89,12 @@ function tree(node: JsonNode): void {
   }
 }
 /** Decode one JSON object. Headers and JSON content share every bound except the byte limit. */
-export function object(b: Uint8Array<ArrayBuffer>, maximum: number): JsonObject {
+export function object(b: Uint8Array<ArrayBuffer>, maximum: number, maxArrayLength: number = JSON_LIMITS.maxArrayLength): JsonObject {
   need(b.length <= maximum, "limit");
   // Malformed UTF-8 is refused before depth. The decoder throws, which `safe` reports as invalid_header.
   decodeUtf8Fatal(b);
   depthScan(b);
-  const decoded = take(decodeJson(b, {rejectDuplicates: true, acceptNoncharacters: true, maxBytes: maximum, maxStringBytes: maximum}));
+  const decoded = take(decodeJson(b, {rejectDuplicates: true, acceptNoncharacters: true, maxBytes: maximum, maxStringBytes: maximum, maxArrayLength}));
   const node = decoded.node;
   need(node !== null && typeof node === "object" && node.kind === "object", "invalid_header");
   tree(node);
@@ -225,8 +226,10 @@ export function compact(
   input: unknown,
   count: 2 | 3 | 5,
   checkPrefix = true,
+  limits?: readonly [number, number, number, number],
 ): Result<readonly string[]> {
   return safe(() => {
+    if (limits) checkCompactBounds(input, limits);
     need(input instanceof Uint8Array || typeof input === "string", "invalid_serialization");
     need(input.length <= JOSE_MAX_COMPACT_BYTES, "limit");
     const unicode = typeof input === "string" && /[^\u0000-\u00ff]/u.test(input);
@@ -257,5 +260,25 @@ export function compact(
     }
     return Object.freeze(parts);
   });
+}
+function checkCompactBounds(input: unknown, [outer, h, p, s]: readonly [number, number, number, number]): void {
+  need(typeof input === "string" || input instanceof Uint8Array, "invalid_serialization");
+  const length = typeof input === "string" ? input.length : binaryByteLength(input);
+  need(length <= outer, "limit");
+  const at = (index: number) => typeof input === "string" ? input.charCodeAt(index) : input[index]!;
+  let first = 0;
+  while (first < length && [9, 10, 11, 12, 13, 32].includes(at(first))) first++;
+  need(at(first) !== 123 && at(first) !== 91, "unsupported_serialization");
+
+  const separators: number[] = [];
+  for (let i = 0; i < length; i++) {
+    if (at(i) === 46) {
+      need(separators.length < 2, "invalid_serialization");
+      separators.push(i);
+    }
+  }
+  need(separators.length === 2, "invalid_serialization");
+  const a = separators[0]!, b = separators[1]!;
+  need(a <= h && b - a - 1 <= p && length - b - 1 <= s, "limit");
 }
 export const JoseHeader = Object.freeze({ json, parse, serialize, compact });

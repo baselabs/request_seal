@@ -44,6 +44,42 @@ const supplement: {entry: Entry; explanation: string}[] = [
     entry: {kind: 'decision_evidence', reason: 'untrusted_partner', rule_id: 'decision_evidence/untrusted_partner'},
     explanation: 'An attachment has no matching independently trusted partner pin.',
   },
+  {
+    entry: {kind: 'jose', layer: 'input', reason: 'audience_mismatch', rule_id: 'jose/input.audience_mismatch'},
+    explanation: 'The authenticated audience does not match the selected recipient rule.',
+  },
+  {
+    entry: {kind: 'jose', layer: 'input', reason: 'expiration_too_far', rule_id: 'jose/input.expiration_too_far'},
+    explanation: 'The JWT expiration is beyond the configured future bound.',
+  },
+  {
+    entry: {kind: 'jose', layer: 'input', reason: 'invalid_claims', rule_id: 'jose/input.invalid_claims'},
+    explanation: 'JWT claims fail the JSON, type or consistency rules.',
+  },
+  {
+    entry: {kind: 'jose', layer: 'input', reason: 'issued_in_future', rule_id: 'jose/input.issued_in_future'},
+    explanation: 'The JWT issuance time exceeds the clock and skew bound.',
+  },
+  {
+    entry: {kind: 'jose', layer: 'input', reason: 'issuer_mismatch', rule_id: 'jose/input.issuer_mismatch'},
+    explanation: 'The authenticated issuer differs from the enrolled issuer.',
+  },
+  {
+    entry: {kind: 'jose', layer: 'input', reason: 'missing_claim', rule_id: 'jose/input.missing_claim'},
+    explanation: 'An enrollment requires a JWT claim that is absent.',
+  },
+  {
+    entry: {kind: 'jose', layer: 'input', reason: 'not_yet_valid', rule_id: 'jose/input.not_yet_valid'},
+    explanation: 'The JWT start time exceeds the lower clock endpoint and skew.',
+  },
+  {
+    entry: {kind: 'jose', layer: 'input', reason: 'subject_mismatch', rule_id: 'jose/input.subject_mismatch'},
+    explanation: 'The authenticated subject differs from the configured subject.',
+  },
+  {
+    entry: {kind: 'jose', layer: 'input', reason: 'unsupported_claim', rule_id: 'jose/input.unsupported_claim'},
+    explanation: 'The JWT carries a claim this profile refuses.',
+  },
 ];
 
 /** Map the extracted Elixir vocabulary onto the errors exposed by TypeScript. */

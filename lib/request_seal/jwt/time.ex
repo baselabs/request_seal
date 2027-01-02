@@ -1,7 +1,7 @@
 defmodule RequestSeal.JWT.Time do
   @moduledoc false
 
-  alias RequestSeal.{Error, Freshness}
+  alias RequestSeal.Freshness
   import RequestSeal.JOSE.Support, only: [ensure: 2, fail: 1]
 
   @keys ~w(clock max_clock_width skew exp nbf iat max_age max_future_exp)a
@@ -14,8 +14,16 @@ defmodule RequestSeal.JWT.Time do
       :invalid_policy
     )
 
-    %{clock: clock, max_clock_width: width, skew: skew, exp: exp, nbf: nbf, iat: iat,
-      max_age: age, max_future_exp: future} = time
+    %{
+      clock: clock,
+      max_clock_width: width,
+      skew: skew,
+      exp: exp,
+      nbf: nbf,
+      iat: iat,
+      max_age: age,
+      max_future_exp: future
+    } = time
 
     ensure(
       is_function(clock, 0) and width in 0..300 and skew in 0..300 and
@@ -40,25 +48,35 @@ defmodule RequestSeal.JWT.Time do
     {exp, nbf, iat}
   end
 
-  def check({_exp, _nbf, _iat} = window, time) do
+  def check(window, time) do
     case Freshness.read(time.clock) do
       {:ok, {lower, upper} = now} when upper - lower <= time.max_clock_width ->
         check_at(window, time, now)
 
       _ ->
-        {:error, Error.new(:invalid_clock, :freshness)}
+        {:error, RequestSeal.Error.new(:invalid_clock, :freshness)}
     end
   end
 
   defp check_at({exp, nbf, iat}, time, {lower, upper}) do
     cond do
-      exp == nil and time.exp == :required -> {:error, Error.new(:missing_expires, :freshness)}
-      exp != nil and upper >= exp + time.skew -> {:error, Error.new(:expired, :freshness)}
-      exp != nil and exp > lower + time.max_future_exp -> fail(:expiration_too_far)
-      nbf != nil and lower + time.skew < nbf -> fail(:not_yet_valid)
-      iat != nil and iat > upper + time.skew -> fail(:issued_in_future)
+      exp == nil and time.exp == :required ->
+        {:error, RequestSeal.Error.new(:missing_expires, :freshness)}
+
+      exp != nil and upper >= exp + time.skew ->
+        {:error, RequestSeal.Error.new(:expired, :freshness)}
+
+      exp != nil and exp > lower + time.max_future_exp ->
+        fail(:expiration_too_far)
+
+      nbf != nil and lower + time.skew < nbf ->
+        fail(:not_yet_valid)
+
+      iat != nil and iat > upper + time.skew ->
+        fail(:issued_in_future)
+
       time.max_age != :not_required and upper > iat + time.max_age + time.skew ->
-        {:error, Error.new(:too_old, :freshness)}
+        {:error, RequestSeal.Error.new(:too_old, :freshness)}
 
       true ->
         {:ok, upper}

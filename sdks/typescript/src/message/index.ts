@@ -167,6 +167,29 @@ export function authority(value: unknown, requirePort = false): value is string 
           /^[vV][0-9A-Fa-f]+\.[A-Za-z0-9._~!$&'()*+,;=:-]+$/.test(host.slice(1, -1)))
     : /^(?:[A-Za-z0-9._~!$&'()*+,;=-]|%[0-9A-Fa-f]{2})+$/.test(host);
 }
+/** RFC 3986 section 3, without decoding or normalizing the URI. */
+export function absoluteUri(raw: string): boolean {
+  const uri = /^[A-Za-z][A-Za-z0-9+.-]*:([^#]*)(?:#([^#]*))?$(?![\s\S])/.exec(raw);
+  if (!uri) return false;
+  const [, main = '', fragment = ''] = uri;
+  if (!uriTail(fragment)) return false;
+  if (!main.startsWith('//')) return uriTail(main);
+  const [, hostPort = '', tail = ''] = /^\/\/([^/?]*)([\s\S]*)$/.exec(main)!;
+  const authority = /^(?:([^@]*)@)?(\[[^\]]+\]|[^:@]*)(?::[0-9]*)?$(?![\s\S])/.exec(hostPort);
+  if (!authority) return false;
+  const [, userinfo = '', host = ''] = authority;
+  if (!uriTail(userinfo) || !uriTail(tail)) return false;
+  if (host.startsWith('[')) {
+    const literal = host.slice(1, -1);
+    return ipv6(literal) || /^[vV][0-9A-Fa-f]+\.[A-Za-z0-9._~!$&'()*+,;=:-]+$/.test(literal);
+  }
+  return /^(?:[A-Za-z0-9._~!$&'()*+,;=-]|%[0-9A-Fa-f]{2})*$(?![\s\S])/.test(host);
+}
+
+function uriTail(value: string): boolean {
+  return !/[\[\]\r\n]/.test(value) && uriBytes(value);
+}
+
 function field(input: unknown): FieldOccurrence {
   const a = snapshot(input, ['name', 'value', 'section', 'provenance'], 'invalid_field');
   const name = text(a.name, 'invalid_field');

@@ -48,6 +48,9 @@ export type {ReplayStore,ReplayStoreFailure,ReplayStoreResult,ReplaySweepResult,
 export {type Header as JoseProtectedHeader} from './jose/header.ts';
 export {JWS, type JwsResult, isJwsResult, type JwsQuorumResult, isJwsQuorumResult, type UnverifiedJws, isUnverifiedJws} from './jose/jws.ts';
 export {decodeJoseObject, type JoseObject, type JoseValue} from './jose/object.ts';
+export {JWT, isJwtVerification, type JwtVerification} from './jwt/index.ts';
+export type {JwtPolicy, JwtSigningPolicy} from './jwt/policy.ts';
+export type {JwtTimePolicy} from './jwt/time.ts';
 export {JWE, type JweResult, isJweResult} from './jose/jwe.ts';
 export {Nested,isNestedResult,type NestedResult} from './jose/nested.ts';
 export {Claim, Replay, createClaim, isReplayClaim, isReplayReceipt, isReplayPending, createReplayStore, isReplayStore} from './replay/index.ts';

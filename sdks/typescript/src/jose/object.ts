@@ -20,8 +20,8 @@ function objectOf({pairs}: JsonObject): JoseObject {
   return Object.freeze(members);
 }
 /** Decode owned bytes of at most `maximum` under the header's bounds. */
-export function decodeObject(bytes: Uint8Array<ArrayBuffer>, maximum: number): JoseObject {
-  return objectOf(object(bytes, maximum));
+export function decodeObject(bytes: Uint8Array<ArrayBuffer>, maximum: number, maxArrayLength?: number): JoseObject {
+  return objectOf(object(bytes, maximum, maxArrayLength));
 }
 /**
  * Decode one bounded JSON object, such as the payload of a verified token. It authenticates nothing.
