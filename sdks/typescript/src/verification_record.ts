@@ -142,12 +142,11 @@ function profileFacts(profile: Verification['profile']): Data {
 const branded = new WeakSet<object>();
 const token = Object.freeze({});
 let contents!: (record: VerificationRecord) => readonly [data: Data, digest: string];
-/** Check the private brand of a verification record. */
 /** Internal access to the data of a validated record. */
 export function retainedRecord(record: VerificationRecord): readonly [Data, string] {
   return contents(record);
 }
-
+/** Check the private brand of a verification record. */
 export function isVerificationRecord(value: unknown): value is VerificationRecord {
   return typeof value === 'object' && value !== null && branded.has(value);
 }
