@@ -116,7 +116,7 @@ test("only 1 to 256 callback key bytes pass and failure details are discarded", 
 
 test("facts reach only the callback and each call emits one bounded claim event", async () => {
   const seen: TelemetryEvent[] = [];
-  const attachment = value(Telemetry.attach(event => seen.push(event)));
+  const attachment = value(Telemetry.attach((event: TelemetryEvent) => {seen.push(event);}));
   const authenticated = {...facts, nonce: "private nonce", marker: Symbol("private marker")};
   const inputs: unknown[] = [];
   const replay = {...settings(), commitment: (input: typeof authenticated, context: Context) => {
@@ -134,6 +134,7 @@ test("facts reach only the callback and each call emits one bounded claim event"
     for (const input of inputs) assert.equal(input, authenticated);
 
     assert.deepEqual(seen.map(event => {
+      assert.ok(event.event === "replayClaim");
       assert.ok(event.durationMs >= 0);
       const {durationMs: _duration, ...bounded} = event;
       return bounded;
