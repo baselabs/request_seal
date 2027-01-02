@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync, readdirSync} from 'node:fs';
 import {Crypto, DenySet, JWE, PublicKey, decodeBase64Url, encodeBase64Url} from '../src/index.ts';
 import {agreementKey} from '../src/crypto/curve.ts';
+import {OIDS, encodeDer, oid, readDer, readPem, sequence} from '../src/custody/der.ts';
 import {matches, resourcesFor, surfaceRegistry, type CorpusCase} from '../tools/conformance/loader.ts';
 import {refused, value} from './support/custody.ts';
 
@@ -169,7 +170,11 @@ test('SEC 1 descriptors refuse accessors and both formats own imported and expor
 
 test('PSS-only public key export cannot become ordinary RSA', async () => {
   const pem = readFileSync(new URL('../test/fixtures/crypto/rsa_pss_public.pem', root), 'utf8');
-  const key = value(await PublicKey.import(pem, 'pem'));
-  value(key.spki());
+  // The fixture names rsaEncryption. RFC 4055 Section 3.1 gives the PSS-only identifier.
+  const bits = value(readDer(value(readPem(pem)).der)).children[1]!;
+  const spki = sequence(sequence(oid(OIDS.pss)), value(encodeDer(bits)));
+  const key = value(await PublicKey.import(spki.slice(), 'spki'));
+  assert.deepEqual(value(key.spki()), spki);
   refused(key.coseKey(), 'crypto/unsupported_format');
+  value(value(await PublicKey.import(pem, 'pem')).coseKey());
 });
