@@ -64,6 +64,8 @@ defmodule RequestSeal.Conformance.Surfaces do
     "jwt.verify/v1" => :jwt_verify,
     "jwt.sign/v1" => :jwt_sign,
     "jws.verify_detached/v1" => :jws_verify_detached,
+    "jws.sign_json/v1" => :jws_sign_json,
+    "jws.verify_json/v1" => :jws_verify_json,
     "jws.verify_quorum/v1" => :jws_verify_quorum,
     "jwe.decrypt" => :jwe_decrypt,
     "jwe.protected/v1" => :jwe_protected,
@@ -1266,6 +1268,52 @@ defmodule RequestSeal.Conformance.Surfaces do
            JWS.verify_detached(C.bytes(inputs["compact"]), C.bytes(inputs["payload"]), options),
          do: {:ok, %{"valid" => true, "payload" => C.b64(result.payload)}}
   end
+
+  def jws_sign_json(root, %{"inputs" => inputs}) do
+    signers =
+      Enum.map(inputs["signers"], fn %{"algorithm" => alg, "key" => ref, "protected" => raw} ->
+        key = V.local({:jws, alg}, V.material(C.load(root, ref)))
+        %{key: key, protected: {:json, C.bytes(raw)}}
+      end)
+
+    opts = [
+      serialization: jws_serialization(inputs["serialization"]),
+      detached: inputs["detached"]
+    ]
+
+    with {:ok, wire} <- JWS.sign_json(C.bytes(inputs["payload"]), signers, opts),
+         do: {:ok, %{"bytes" => C.b64(wire)}}
+  end
+
+  def jws_verify_json(root, %{"inputs" => inputs, "policy" => policy}) do
+    serialization = jws_serialization(inputs["serialization"])
+    timeout = C.int(policy["timeout"])
+
+    slots =
+      Enum.map(policy["signatures"], fn %{"key" => ref, "algorithm" => algorithm} ->
+        options = V.jws_policy(C.load(root, ref), algorithm)
+        %{options | timeout: timeout}
+      end)
+
+    config =
+      case serialization do
+        :flattened -> hd(slots)
+        :general -> %{timeout: timeout, signatures: Enum.map(slots, &Map.delete(&1, :timeout))}
+      end
+
+    opts = [serialization: serialization]
+
+    opts =
+      if Map.has_key?(inputs, "detached_payload"),
+        do: Keyword.put(opts, :detached_payload, C.bytes(inputs["detached_payload"])),
+        else: opts
+
+    with {:ok, result} <- JWS.verify_json(C.bytes(inputs["token"]), config, opts),
+         do: {:ok, %{"valid" => true, "payload" => C.b64(result.payload)}}
+  end
+
+  defp jws_serialization("flattened"), do: :flattened
+  defp jws_serialization("general"), do: :general
 
   def jws_verify_quorum(root, %{"inputs" => inputs, "policy" => policy}) do
     signers =

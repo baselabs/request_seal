@@ -407,8 +407,11 @@ Compact input and output are bounded to 1,048,576 bytes; protected JSON is bound
 to 16,384 bytes, depth four, and 64 members or array entries per container.
 Duplicate names reject at every depth. Headers reject `crit` (`unsupported_critical_header`), `zip`
 (`compression_unsupported`), and `jku`, `x5u`, and `b64` (`unsupported_header`)
-regardless of value, and `jwk` outside [embedded keys](#embedded-keys). JSON serializations,
-floats, and integers outside ±999,999,999,999,999 reject. Malformed framing,
+regardless of value, and `jwk` outside [embedded keys](#embedded-keys). Protected
+headers refuse floats and integers outside ±999,999,999,999,999. The compact
+entry points take compact envelopes. For JWS JSON, use
+[`JWS.signJson` and `JWS.verifyJson`](../guides/jose.md#exchange-a-jws-in-json-form).
+Malformed framing,
 headers, IVs, and tags retain their specific input errors; uniform failure covers
 unwrap and authentication. Cryptography establishes envelope integrity;
 callers supply trust, identity, claims, replay, and authorization policy.

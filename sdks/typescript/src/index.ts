@@ -3,7 +3,7 @@ export type { RequestSealError, CoreError, CoreDetail, SimpleError, CustodyError
 export { isRequestSealError, ruleId } from './errors/types.ts';
 export { ELIXIR_ERROR_PIN, ERROR_PARITY, RULE_IDS, type ParityEntry, type ErrorKind, type Reason, type Layer } from './errors/parity.ts';
 export {byteString, encodeBase64, encodeBase64Url, decodeBase64, decodeBase64Url} from './bytes.ts';
-export * from './json.ts';
+export {decodeJson, encodeJson, type JsonNode, type JsonNumber, type JsonObject, type JsonArray, type JsonLimits, type JsonDecodeOptions, type DecodedJson} from './json.ts';
 export * from './numbers.ts';
 export {withDeadline, run, remainingMs, isContext, type Context} from './context.ts';
 export { deepFreeze, snapshotOptions } from './brand.ts';

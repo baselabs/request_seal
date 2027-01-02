@@ -64,7 +64,7 @@ must(await signer.release());
 
 ## What the parser refuses
 
-Compact tokens are limited to 1,048,576 bytes and protected headers to 16,384 bytes, depth four, and 64 members per object. A protected header with a duplicate member name at any depth is refused. The headers `crit`, `zip`, `jku`, `x5u`, and `b64` are refused whatever their value (`unsupported_critical_header` for `crit`, `compression_unsupported` for `zip`, `unsupported_header` for the rest), so a token cannot compress its content or point at a key URL. `jwk` is refused too, unless a JWS policy requires it. JSON serializations are refused. A payload that is detached is accepted only by `JWS.verifyDetached`. The received protected bytes are never reserialized before verification.
+Compact tokens are limited to 1,048,576 bytes and protected headers to 16,384 bytes, depth four, and 64 members per object. A protected header with a duplicate member name at any depth is refused. The headers `crit`, `zip`, `jku`, `x5u`, and `b64` are refused whatever their value (`unsupported_critical_header` for `crit`, `compression_unsupported` for `zip`, `unsupported_header` for the rest), so a token cannot compress its content or point at a key URL. `jwk` is refused too, unless a JWS policy requires it. Verify a compact JWS with an external payload using `JWS.verifyDetached`. Use the [JWS JSON functions](#exchange-a-jws-in-json-form) for JSON envelopes. The received protected bytes are never reserialized before verification.
 
 ## A complete example
 
@@ -344,6 +344,44 @@ for (const handle of keys.values()) must(await handle.release());
 ```
 
 A list above one of its totals fails as a whole with `limit`, before your resolver runs, so split a long queue into several calls. The [batch reference](../reference/jose.md#batch-decryption) lists the other errors and what happens when a budget ends.
+
+## Exchange a JWS in JSON form
+
+Use `JWS.signJson(payload, signers, options)` and `JWS.verifyJson(wire, policy, options)`
+for [RFC 7515 Section 7.2](https://www.rfc-editor.org/rfc/rfc7515.html#section-7.2).
+Choose `serialization: "flattened"` for one signer or `serialization: "general"`
+for 1 to 32 signers. General requires every configured signature in order and
+gives no per-signature breakdown on failure.
+
+Each signer has a `key` handle and a `protected` input, either `{pairs}` or
+`{json}` for exact UTF-8 JSON. Optional `header` pairs are unprotected. These
+fields never reach the resolver. Use `issuedFor` for a purpose-assigned handle.
+An unassigned handle can sign an empty payload. A purpose-assigned handle
+can verify an empty payload under a matching policy.
+
+Flattened takes the compact verification policy. General takes
+`{timeout, signatures}` with one compact policy per expected position.
+Omit `timeout` in the individual policies. For detached content set
+`detached: true` when signing and supply `detachedPayload` when verifying,
+including a zero-length byte array for an empty detached payload.
+
+```typescript
+const payload = new TextEncoder().encode("artifact manifest");
+const signer = {key: handle, protected: {pairs: [["alg", "EdDSA"]]}};
+const signed = await JWS.signJson(payload, [signer], {
+  serialization: "flattened", detached: true,
+});
+if (signed.ok) {
+  const verified = await JWS.verifyJson(signed.value, jwsPolicy, {
+    serialization: "flattened", detachedPayload: payload,
+  });
+  if (verified.ok) console.log(verified.value.payload);
+}
+```
+
+A successful `JwsJsonResult` returns the payload once and an ordered
+`signatures` list with the selected algorithm, decoded protected header,
+and original encoded protected segment of each verified slot.
 
 ## Where to go next
 

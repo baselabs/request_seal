@@ -354,7 +354,7 @@ Returned by `JWT`, `JWS`, `JWE`, and `Nested`.
 | `jose/input.unsupported_claim` | The token carries a `cnf` claim. | Reject the token. |
 | `jose/input.unsupported_critical_header` | The header carries `crit`. | Reject. |
 | `jose/input.unsupported_header` | The header carries `jku`, `x5u`, or `b64`, or carries `jwk` where the policy does not require an embedded key. | Reject. |
-| `jose/input.unsupported_serialization` | The token uses JSON serialization. | Use compact serialization. |
+| `jose/input.unsupported_serialization` | A compact operation received a JSON envelope. | Use the operation for the envelope's serialization. |
 | `jose/key.algorithm_mismatch` | The resolved, pinned, embedded, signing, or recipient key does not fit the algorithm, or its JWK excludes this use. | Use a key for the token's algorithm. |
 | `jose/key.issued_for_mismatch` | The key's purpose differs from `issuedFor` when signing, or from the policy's `requireIssuedFor` when verifying. An embedded key has no purpose. | Use a key with that purpose. |
 | `jose/key.key_denied` | The JWS policy's `deny` set lists the verification key. | Reject. |

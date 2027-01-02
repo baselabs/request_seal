@@ -347,10 +347,16 @@
   "RequestSeal.JOSE.JWS": [
     "function peek/1",
     "function sign/4",
+    "function sign_json/3",
     "function sign_protected/4",
     "function verify/2",
     "function verify_detached/3",
+    "function verify_json/3",
     "function verify_quorum/2"
+  ],
+  "RequestSeal.JOSE.JWS.JsonResult": [
+    "type signature/0",
+    "type t/0"
   ],
   "RequestSeal.JOSE.JWS.QuorumResult": [
     "type t/0"

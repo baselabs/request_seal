@@ -16,6 +16,7 @@ import {custodySurface} from './custody-surfaces.ts';
 import {quorumSurface} from './quorum-surface.ts';
 import {decisionCapture, decisionReview, recordCapture, recordReverify} from './record-surfaces.ts';
 import {jwtVerify, jwtSign} from './jwt-surfaces.ts';
+import {jwsJsonSurface} from './jws-json-surfaces.ts';
 import { readdir, readFile, lstat } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -184,6 +185,8 @@ export function surfaceRegistry(): ReadonlyMap<string, Surface> {
     ['quorum.verify/v1', quorumSurface, ['core']],
     ['jwt.verify/v1', jwtVerify, ['jose', 'core']],
     ['jwt.sign/v1', jwtSign, ['jose', 'core']],
+    ['jws.sign_json/v1', jwsJsonSurface('sign'), ['jose']],
+    ['jws.verify_json/v1', jwsJsonSurface('verify'), ['jose']],
     ['verification_record.capture/v1', recordCapture, ['core']],
     ['verification_record.reverify/v1', recordReverify, ['verification_record']],
     ['decision_evidence.capture/v1', decisionCapture, ['core', 'decision_evidence']],

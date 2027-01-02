@@ -168,6 +168,45 @@ defmodule RequestSeal.GuideJoseTest do
     assert Keyword.fetch!(binding, :detached_result).payload == "signed payload"
     assert Keyword.fetch!(binding, :quorum_result).payload == "signed payload"
     assert length(Keyword.fetch!(binding, :quorum_result).signer_thumbprints) == 2
-    E.assert_fences("documentation/tutorials/jose.md", 7)
+    binding =
+      E.eval(
+        ~S'''
+        payload = "artifact manifest"
+        {:ok, key} = RequestSeal.Custody.Local.generate({:jws, "EdDSA"}, [])
+        {:ok, public} = RequestSeal.Custody.public_key(key)
+
+        signer = %{
+          key: key,
+          protected: {:pairs, [{"alg", "EdDSA"}]},
+          header: [{"kid", "manifest"}]
+        }
+
+        {:ok, envelope} =
+          RequestSeal.JOSE.JWS.sign_json(payload, [signer], serialization: :general, detached: true)
+
+        slot = %{
+          algorithms: ["EdDSA"],
+          protected: %{expected: %{}, permitted: [], embedded_key: :refuse},
+          key_resolver: fn _ -> {:ok, %{key: public, algorithm: "EdDSA"}} end
+        }
+
+        {:ok, json_result} =
+          RequestSeal.JOSE.JWS.verify_json(
+            envelope,
+            %{timeout: 5_000, signatures: [slot]},
+            serialization: :general,
+            detached_payload: payload
+          )
+
+        :ok = RequestSeal.Custody.release(key)
+        ''',
+        binding,
+        "documentation/tutorials/jose.md",
+        8
+      )
+
+    assert Keyword.fetch!(binding, :json_result).payload == "artifact manifest"
+    assert length(Keyword.fetch!(binding, :json_result).signatures) == 1
+    E.assert_fences("documentation/tutorials/jose.md", 8)
   end
 end

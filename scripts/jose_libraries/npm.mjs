@@ -78,4 +78,43 @@ else if (mode === 'verify') {
       assert.deepEqual(checked.payload, claims);
     }
   }
+} else if (mode === 'jws-json-make' || mode === 'jws-json-verify') {
+  const {payload, signers} = JSON.parse(readFileSync(input));
+  const bytes = Buffer.from(payload, 'base64url');
+  if (mode === 'jws-json-make') {
+    const keys = await Promise.all(signers.map(({key, algorithm}) => jose.importJWK(key, algorithm)));
+    const single = await new jose.FlattenedSign(bytes).setProtectedHeader({alg: signers[0].algorithm})
+      .setUnprotectedHeader({kid: 'peer-1'}).sign(keys[0]);
+    const producer = new jose.GeneralSign(bytes);
+    for (const [i, {algorithm}] of signers.entries()) {
+      producer.addSignature(keys[i]).setProtectedHeader({alg: algorithm}).setUnprotectedHeader({kid: `peer-${i + 1}`});
+    }
+    const multiple = await producer.sign();
+    const rows = [];
+    for (const [serialization, wire] of [['flattened', single], ['general', multiple]]) {
+      assert.equal(wire.payload, payload);
+      rows.push({serialization, detached: false, wire});
+      const {payload: _omitted, ...detached} = wire;
+      rows.push({serialization, detached: true, wire: detached});
+    }
+    writeFileSync(output, JSON.stringify(rows));
+  } else {
+    const keys = await Promise.all(signers.map(({key, algorithm}) => {
+      const {d, p, q, dp, dq, qi, ...publicJwk} = key;
+      return jose.importJWK(publicJwk, algorithm);
+    }));
+    const rows = JSON.parse(readFileSync(output));
+    assert.equal(rows.length, 8);
+    for (const {serialization, detached, wire} of rows) {
+      assert.equal(Object.hasOwn(wire, 'payload'), !detached);
+      if (!detached) assert.equal(wire.payload, payload);
+      const slots = serialization === 'general' ? wire.signatures : [wire];
+      assert.equal(slots.length, serialization === 'general' ? keys.length : 1);
+      for (const [i, slot] of slots.entries()) {
+        const result = await jose.flattenedVerify({...slot, payload}, keys[i], {algorithms: [signers[i].algorithm]});
+        assert.equal(b64(result.payload), payload);
+        assert.equal(result.protectedHeader.alg, signers[i].algorithm);
+      }
+    }
+  }
 } else throw new Error('mode');

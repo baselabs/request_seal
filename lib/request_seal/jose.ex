@@ -1,8 +1,8 @@
 defmodule RequestSeal.JOSE do
   @moduledoc """
-  Bounded compact JOSE envelopes over OTP cryptography.
+  Bounded JOSE envelopes over OTP cryptography.
 
-  `RequestSeal.JOSE.JWS` signs and verifies compact RFC 7515 envelopes;
+  `RequestSeal.JOSE.JWS` signs and verifies compact and JSON RFC 7515 envelopes.
   `RequestSeal.JOSE.JWE` encrypts and decrypts compact RFC 7516 envelopes.
   `RequestSeal.JOSE.Nested` verifies one JWS inside one JWE. Each call selects
   algorithms explicitly and handles only the envelope. Use `RequestSeal.JWT`
@@ -16,10 +16,11 @@ defmodule RequestSeal.JOSE do
   ±999,999,999,999,999; floats and duplicate members reject at every depth.
   Base64url is canonical and unpadded. `RequestSeal.JOSE.JWS.verify_detached/3`
   checks a compact JWS whose payload travels separately. Compression (`zip`),
-  JSON serializations, `jku`, `x5u`, `b64`, and `crit` are unsupported. JWS can
+  `jku`, `x5u`, `b64`, and `crit` are unsupported. JWS can
   require an embedded public `jwk` under explicit policy; otherwise it is
-  refused. Every unread member, including `kid` and `x5c`, must be explicitly
-  expected or permitted and remains untrusted before authentication.
+  refused. Verification policy explicitly expects or permits each unread
+  protected member. Unprotected JSON header members carry no authenticated
+  metadata and cannot satisfy that policy.
 
   Key-management functions are custodian-side primitives. Decryption resolves
   custody handles; CEKs travel directly to sensitive sink owners. Single and

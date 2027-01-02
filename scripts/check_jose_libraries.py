@@ -9,6 +9,7 @@ Use --generate once to replace the checked-in independent fixture set; the
 normal gate checks those fixtures and fresh RequestSeal output with both peers.
 """
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
@@ -57,6 +58,34 @@ def check_jwt(temp, node, erlang, env):
     print("PASS signed JWT wire exchange between both SDKs and both pinned JOSE peers", flush=True)
 
 
+def check_jws_json(temp, node, env):
+    vectors = json.loads(RFC7515.read_bytes())
+    fixture = temp / "jws-json-input.json"
+    fixture.write_text(json.dumps({
+        "payload": base64.urlsafe_b64encode(b"peer JWS JSON\x00\xff").decode().rstrip("="),
+        "signers": [
+            {"key": vectors["A.2"]["key"], "algorithm": "RS256"},
+            {"key": vectors["A.3"]["key"], "algorithm": "ES256"},
+        ],
+    }))
+    erlang = ["mix", "run", ROOT / "scripts/jose_libraries/erlang_jws_json.exs"]
+    npm_signed, erl_signed = temp / "jws-json-npm.json", temp / "jws-json-erlang.json"
+    run(node + ["jws-json-make", fixture, npm_signed], env=env, timeout=60)
+    run(erlang + ["jws-json-make", fixture, erl_signed], env=env, cwd=temp, timeout=60)
+    combined = temp / "jws-json-peers.json"
+    combined.write_text(json.dumps(json.loads(npm_signed.read_bytes()) + json.loads(erl_signed.read_bytes())))
+    elixir_signed, typescript_signed = temp / "jws-json-elixir.json", temp / "jws-json-typescript.json"
+    run(["mix", "run", "--no-start", ROOT / "scripts/jose_libraries/request_seal_jws_json.exs",
+         fixture, combined, elixir_signed], env=env, timeout=60)
+    run(["node", "--experimental-strip-types", "--no-warnings",
+         ROOT / "scripts/jose_libraries/request_seal_jws_json.ts",
+         fixture, combined, typescript_signed], env=env, timeout=60)
+    combined.write_text(json.dumps(json.loads(elixir_signed.read_bytes()) + json.loads(typescript_signed.read_bytes())))
+    run(node + ["jws-json-verify", fixture, combined], env=env, timeout=60)
+    run(erlang + ["jws-json-verify", fixture, combined], env=env, cwd=temp, timeout=60)
+    print("PASS flattened and General JWS JSON exchange with both pinned JOSE peers", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--generate", action="store_true")
@@ -85,6 +114,7 @@ def main():
         run(node + ["verify", produced, "-"], env=env, timeout=300)
         run(erlang + ["verify", produced, "-"], env=env, cwd=temp, timeout=300)
         check_jwt(temp, node, erlang, env)
+        check_jws_json(temp, node, env)
         print("PASS both directions: npm jose 6.2.17 and Erlang jose 1.11.13; isolated tools removed", flush=True)
 
 

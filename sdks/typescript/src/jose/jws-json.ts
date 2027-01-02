@@ -227,6 +227,7 @@ function validWidth(width: number | undefined, signature: Uint8Array<ArrayBuffer
 
 function admit(row: Row, policy: JwsPolicy, payloadWire: string) {
   need(row.protected.length + 1 + payloadWire.length <= JOSE_MAX_COMPACT_BYTES, "limit");
+  utf8Size(row.protected, 21846);
   utf8Size(row.signature, 1366);
   const h = protectedHeader(row.protected, policy);
   let unprotected: Header = [];

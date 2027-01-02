@@ -527,19 +527,52 @@
   },
   {
     "file": "lib/request_seal/jose/jws.ex",
-    "line": 565,
+    "line": 606,
     "expression": "reason",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/jws.ex:565: Forwards the bounded error from the configured compact key source."
+    "comment": "lib/request_seal/jose/jws.ex:606: Forwards the bounded error from the configured compact key source."
   },
   {
     "file": "lib/request_seal/jose/jws.ex",
-    "line": 566,
+    "line": 607,
     "expression": "reason",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/jws.ex:566: Forwards the bounded error from the configured compact key source."
+    "comment": "lib/request_seal/jose/jws.ex:607: Forwards the bounded error from the configured compact key source."
+  },
+  {
+    "file": "lib/request_seal/jose/jws/json.ex",
+    "line": 313,
+    "expression": "shape_error",
+    "kind": "jose",
+    "allows": [
+      "invalid_options",
+      "invalid_policy"
+    ],
+    "comment": "lib/request_seal/jose/jws/json.ex:313: Projects a bounded descriptor or policy size or shape refusal."
+  },
+  {
+    "file": "lib/request_seal/jose/jws/json.ex",
+    "line": 318,
+    "expression": "limit_error",
+    "kind": "jose",
+    "allows": [
+      "invalid_policy",
+      "limit"
+    ],
+    "comment": "lib/request_seal/jose/jws/json.ex:318: Projects a bounded descriptor or policy size or shape refusal."
+  },
+  {
+    "file": "lib/request_seal/jose/jws/json.ex",
+    "line": 323,
+    "expression": "shape_error",
+    "kind": "jose",
+    "allows": [
+      "invalid_options",
+      "invalid_policy"
+    ],
+    "comment": "lib/request_seal/jose/jws/json.ex:323: Projects a bounded descriptor or policy size or shape refusal."
   },
   {
     "file": "lib/request_seal/jose/key_management/agreement.ex",

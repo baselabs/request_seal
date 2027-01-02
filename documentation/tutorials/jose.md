@@ -5,8 +5,9 @@ SPDX-License-Identifier: Apache-2.0
 
 # Sign JWS and encrypt JWE envelopes
 
-Follow this tutorial to sign and encrypt compact JOSE envelopes in Elixir. It builds a compact JWS,
-encrypts it inside a JWE, and verifies both envelopes before reading the payload.
+Follow this tutorial to sign and encrypt JOSE envelopes in Elixir. It builds a compact JWS,
+encrypts it inside a JWE, and verifies both envelopes before reading the payload. It also covers
+flattened and General JWS JSON.
 
 Install RequestSeal from the [README](../../README.md#installation), then run these blocks in
 `iex -S mix`; no framework is needed. Sources:
@@ -137,11 +138,12 @@ JWE encryption uses `RSA-OAEP-256`, `RSA-OAEP`, `A128KW`, `A256KW`, `ECDH-ES`,
 Choose exact algorithm allowlists, explicit protected-member choices, timeout, resolve and unwrap
 budgets, content-encryption algorithms, and maximum plaintext. Compact envelopes are at most 1 MiB,
 protected JSON at most 16 KiB and depth four. Base64url is canonical and unpadded. Duplicate JSON
-members and floats reject. Compression, JSON serializations, the `jku` and `x5u` key headers,
+members and floats reject. Compression, the `jku` and `x5u` key headers,
 `b64`, and `crit` are unsupported. An embedded signature `jwk` requires explicit JWS policy; `x5c`
 is uninterpreted and must be named by the protected-member policy. To check a compact JWS whose
 payload travels separately, use
 [`verify_detached/3`](#inspect-verify-detached-bytes-or-require-a-quorum).
+Use the [JWS JSON functions](#exchange-a-jws-in-json-form) for JSON envelopes.
 
 These raw JOSE calls authenticate envelopes. For issuer binding, JWT claim rules, and freshness, use the [JWT guide](../how-to/verifying-jwts.md). Tests use Node WebCrypto as an independent verifier, in addition to published vectors and local cryptography.
 
@@ -349,6 +351,57 @@ payload = "signed payload"
 To require a particular protected type from
 [RFC 7515 Section 4.1.9](https://www.rfc-editor.org/rfc/rfc7515.html#section-4.1.9),
 set `protected.expected` to a map containing the exact `"typ"` value.
+
+## Exchange a JWS in JSON form
+
+Use `RequestSeal.JOSE.JWS.sign_json/3` and `RequestSeal.JOSE.JWS.verify_json/3` for
+[RFC 7515 Section 7.2](https://www.rfc-editor.org/rfc/rfc7515.html#section-7.2).
+Choose `:flattened` for one signer or `:general` for 1 to 32 signers. Flattened
+verification takes the compact verification policy. General requires every
+configured signature in order and gives no per-signature breakdown on failure.
+Both return the payload once, with protected evidence for each verified slot.
+
+Keep the payload member for attached use. For detached use, sign with `detached: true`
+and verify with `detached_payload: payload`. An empty payload works in both forms
+with an unassigned signing handle. A purpose-assigned handle refuses to sign an
+empty payload. Either handle type can verify one when the policy matches.
+
+```elixir
+payload = "artifact manifest"
+{:ok, key} = RequestSeal.Custody.Local.generate({:jws, "EdDSA"}, [])
+{:ok, public} = RequestSeal.Custody.public_key(key)
+
+signer = %{
+  key: key,
+  protected: {:pairs, [{"alg", "EdDSA"}]},
+  header: [{"kid", "manifest"}]
+}
+
+{:ok, envelope} =
+  RequestSeal.JOSE.JWS.sign_json(payload, [signer], serialization: :general, detached: true)
+
+slot = %{
+  algorithms: ["EdDSA"],
+  protected: %{expected: %{}, permitted: [], embedded_key: :refuse},
+  key_resolver: fn _ -> {:ok, %{key: public, algorithm: "EdDSA"}} end
+}
+
+{:ok, json_result} =
+  RequestSeal.JOSE.JWS.verify_json(
+    envelope,
+    %{timeout: 5_000, signatures: [slot]},
+    serialization: :general,
+    detached_payload: payload
+  )
+
+:ok = RequestSeal.Custody.release(key)
+```
+
+Set a pinned key or protected expectation for each position when signers
+have distinct roles. Unprotected fields such as the example's `kid` are inert.
+The result's `signatures` list includes each selected algorithm, decoded
+protected header, and original encoded protected segment. Inspection shows
+only verification status.
 
 For fresh keys use [generation and derivation](../topics/security/key-generation-and-derivation.md);
 for changed 1.x call shapes see [the 2.0 upgrade](../how-to/upgrading-to-2.0.md).

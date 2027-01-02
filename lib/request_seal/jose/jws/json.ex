@@ -23,24 +23,26 @@ defmodule RequestSeal.JOSE.JWS.JSON do
       bounded_list(input, :invalid_options, :limit)
       ensure(serialization == :general or length(input) == 1, :invalid_options)
       payload_wire = payload_segment(payload)
+      rows = Enum.map(input, &signer(&1, byte_size(payload_wire)))
+      output_bound!(rows, payload_wire, serialization)
 
       worker_until(
         context,
-        fn -> sign_rows(input, payload_wire, serialization, detached, deny, context) end,
+        fn -> sign_rows(rows, payload_wire, serialization, detached, deny, context) end,
         :signer_failed,
         :crypto
       )
     end)
   end
 
-  defp sign_rows(input, payload_wire, serialization, detached, deny, context) do
-    rows = Enum.map(input, &signer(&1, byte_size(payload_wire)))
-
+  defp output_bound!(rows, payload_wire, serialization) do
     blank = Enum.map(rows, fn {entry, _, _, _} -> Map.put(entry, "signature", "") end)
     size = byte_size(json_encode(envelope(serialization, "", blank)))
     extra = Enum.sum(Enum.map(rows, fn {_, alg, _, _} -> encoded_size(width(alg) || 1_024) end))
     limit_bytes(size + byte_size(payload_wire) + extra)
+  end
 
+  defp sign_rows(rows, payload_wire, serialization, detached, deny, context) do
     signed =
       Enum.map(rows, fn {%{"protected" => protected} = entry, alg, key, purpose} ->
         base = JWS.signing_input(protected, payload_wire)
@@ -308,9 +310,17 @@ defmodule RequestSeal.JOSE.JWS.JSON do
   end
 
   defp bounded_list(input, shape_error, limit_error) do
-    ensure(is_list(input) and input != [], shape_error)
-    ensure(length(Enum.take(input, 33)) <= 32, limit_error)
+    ensure(match?([_ | _], input), shape_error)
+    count_slots(input, 32, shape_error, limit_error)
   end
+
+  defp count_slots([], _, _, _), do: :ok
+  defp count_slots([_ | _], 0, _, limit_error), do: fail(limit_error)
+
+  defp count_slots([_ | rest], remaining, shape_error, limit_error),
+    do: count_slots(rest, remaining - 1, shape_error, limit_error)
+
+  defp count_slots(_, _, shape_error, _), do: fail(shape_error)
 
   defp serialization(opts) do
     serialization = Keyword.get(opts, :serialization)

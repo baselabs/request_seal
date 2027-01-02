@@ -1,4 +1,4 @@
 defmodule RequestSeal.Conformance.Pin do
   @moduledoc false
-  def sha256, do: "41876e976284f2cef2a6ac24fab09291e31a74461e70764f6788a561b7a709b0"
+  def sha256, do: "66e3210c0df754d0c056aff4ef3dce5abe9270c9bc39056e01acc561400f3a62"
 end

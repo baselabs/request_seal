@@ -4,6 +4,8 @@
 
 ### Added
 
+- Sign and verify flattened and General JWS JSON, including detached payloads. General verification requires every configured signature.
+
 - Verify and issue signed compact JWTs under explicit issuer, audience, protected type, time, subject, and ID rules.
 - Capture and review an operator-signed decision for one accepted HTTP request signature. Review can check the retained sender signature and compare supplied body bytes with its signed digest.
 - Capture a bounded Plug request with `RequestSeal.Capture.capture/2` and choose the final response on refusal.

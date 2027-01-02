@@ -155,6 +155,8 @@ replies. No network discovery or PostgreSQL service is required by the corpus.
 | `jwt.verify/v1` | Signed compact JWT, enrolled key, claim policy and trusted clock | Algorithm, checked time, and authenticated claims or a rule ID |
 | `jwt.sign/v1` | Claims JSON, enrolled signing key and issuance policy | Protected header, claims and independent signature check or a rule ID |
 | `jws.sign`, `jws.verify`, `jwe.decrypt`, `nested.decrypt` | Compact bytes or protected occurrence pairs, keys and pinned policy | Exact compact bytes or verified/decrypted `payload` |
+| `jws.sign_json/v1` | Payload, explicit serialization and detach flag, ordered signer keys and exact protected bytes | Exact JSON envelope bytes |
+| `jws.verify_json/v1` | JSON envelope bytes, explicit serialization, optional detached payload, and ordered pinned slot policies | Verified payload or one closed error |
 | `web_bot_auth.verify` | Message, injected directory body, trusted origins, explicit clock and policy | Per-label canonical verification facts |
 | `discovery.body` | Injected body, source kind/location, limits and evaluation clock | Public key thumbprints or snapshot lookup verdicts |
 | `plug.signed_path/v1` | Origin-form target bytes, Signature-Input component list, route template and capture name, trusted principal tenant bytes, ordered header pairs and optional JSON body with a parser enabled by default | Tenant byte tag |
