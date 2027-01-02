@@ -1,5 +1,5 @@
 import {snapshotOptions} from '../brand.ts';
-import {decodeBase64Url} from '../bytes.ts';
+import {decodeBase64Url, unsigned} from '../bytes.ts';
 import {
   KEY_MAX_MEMBERS,
   KEY_COMPONENT_MAX_ENCODED_BYTES,
@@ -11,7 +11,6 @@ import {
 } from '../constants.ts';
 import {custodyError} from '../errors/types.ts';
 import {err, ok, type Result} from '../result.ts';
-import {unsigned} from '../crypto/primitive.ts';
 import {CURVE_ORDERS, type Spec} from '../crypto/algorithm.ts';
 import {validateRsa} from './der.ts';
 export type Jwk = Readonly<Record<string, unknown>>;

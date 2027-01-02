@@ -4,7 +4,7 @@ import {acceptSignatureSurface} from './accept-signature.ts';
 import {replaySurface, replayCommitment, idempotencyFingerprint} from './replay-surfaces.ts';
 import {joseSurface} from './jose-surfaces.ts';
 import {signSurface,verifySurface,digestSurface} from './sign-surfaces.ts';
-import {cryptoVerify, keyImport} from './crypto-surfaces.ts';
+import {convertEcdsaSignature, cryptoVerify, keyImport} from './crypto-surfaces.ts';
 import {discoveryBody} from './discovery.ts';
 import {selectRuntimeLimits, classifyRuntimeResult, ELIXIR_ONLY_CASES, nodeHttpLimits} from './runtime-limits.ts';
 export {selectRuntimeLimits, classifyRuntimeResult} from './runtime-limits.ts';
@@ -167,6 +167,7 @@ export function surfaceRegistry(): ReadonlyMap<string, Surface> {
     ['accept_signature.parse', acceptSignatureSurface, ['core']], ['smoke', smoke, ['jose']],
     ['sign', signSurface, ['core','custody']], ['verify', verifySurface, ['core','custody']],
     ['digest.content', digestSurface, ['digest']], ['crypto.verify', cryptoVerify, ['crypto','custody']],
+    ['crypto.convert_ecdsa_signature/v1', convertEcdsaSignature, ['crypto']],
     ['key.import', keyImport, ['crypto','custody']], ['discovery.body', discoveryBody, ['discovery']],
     ...['jws.sign','jws.verify','jwe.decrypt','nested.decrypt'].map(name => [name, joseSurface(name), ['jose']] as [string, Surface, ErrorKind[]]),
     ...['jose.decode_object/v1', 'jwe.protected/v1', 'jwe.decrypt_many/v1', 'jws.verify_detached/v1', 'jws.verify_quorum/v1',

@@ -35,7 +35,8 @@ SOURCE_DOCUMENTS = {"AGENTS.md", "test/fixtures/web_bot_auth/PROVENANCE.md"} | {
         "web-bot-auth", "local-http",
         "bounded-authority", "bounded-authority-service",
     )
-} | {"corpus/sources/web-bot-auth/upstream-PROVENANCE.md"} | {
+} | {"corpus/sources/web-bot-auth/upstream-PROVENANCE.md",
+     "corpus/sources/wycheproof/DER-PROVENANCE.md"} | {
     "docs/adr/" + record + ".md" for record in (
         "0001-library-boundary", "0002-lossless-http-and-structured-fields", "0003-source-bound-profiles",
         "0004-key-custody-and-discovery", "0005-atomic-replay-envelope",

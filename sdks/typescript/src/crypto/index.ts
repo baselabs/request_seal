@@ -1,13 +1,14 @@
 import {byteLimit, screenedLimit} from './options.ts';
 import {screened} from '../deny_set.ts';
 import {CRYPTO_MAX_BYTES_CEILING, SIGNATURE_MAX_BYTES} from '../constants.ts';
-import {err, type Result} from '../result.ts';
+import {err, ok, type Result} from '../result.ts';
 import {cryptoError} from '../errors/types.ts';
 import {isKeyHandle, verifyHandle} from '../key_handle.ts';
 import {isPublicKey, verifyPublicKey, bindPublicKey} from '../public_key.ts';
 import {withDeadline} from '../context.ts';
 import {resolveAlgorithm, algorithms} from './algorithm.ts';
-import {dataBytes, boundedData, boundedBinary} from './primitive.ts';
+import {dataBytes, boundedData, boundedBinary, binaryByteLength} from './primitive.ts';
+import {derToP1363, p1363ToDer} from './ecdsa.ts';
 function normalize<T>(r: Result<T>): Result<T> {
   if (r.ok) return r;
   if (r.error.kind === 'custody' &&
@@ -98,6 +99,32 @@ export async function verify(
 }
 /** Return the fixed maximum cryptographic input byte limit. */
 export function maxBytesCeiling(): number {return CRYPTO_MAX_BYTES_CEILING;}
+
+/** Convert canonical DER and fixed-width P1363 ECDSA signatures for P-256 and P-384. */
+function convertEcdsaSignature(
+  curve: unknown,
+  signature: unknown,
+  from: unknown,
+  to: unknown,
+): Result<Uint8Array<ArrayBuffer>> {
+  if (curve !== 'P-256' && curve !== 'P-384') return err(cryptoError('unsupported_algorithm'));
+  const fromDer = from === 'der' && to === 'p1363';
+  if (!fromDer && !(from === 'p1363' && to === 'der')) return err(cryptoError('invalid_options'));
+  const width = curve === 'P-256' ? 32 : 48;
+  const maximum = 2 * width + (fromDer ? 8 : 0);
+  if (!boundedBinary(signature, maximum)) return err(cryptoError('invalid_signature'));
+  try {
+    const length = binaryByteLength(signature);
+    if (length > maximum) return err(cryptoError('invalid_signature'));
+    const bytes = new Uint8Array(length);
+    bytes.set(signature);
+    const result = fromDer ? derToP1363(curve, bytes, width) : p1363ToDer(curve, bytes, width);
+    return result === undefined ? err(cryptoError('invalid_signature')) : ok(result);
+  } catch {
+    return err(cryptoError('invalid_signature'));
+  }
+}
+
 /** Bounded cryptographic signing and verification operations. */
 export const Crypto = Object.freeze({
   /** List supported HTTP signature algorithm tokens. */
@@ -107,4 +134,7 @@ export const Crypto = Object.freeze({
   /** Verify a signature using a branded key or custody handle. */
   verify,
   /** Return the fixed maximum cryptographic input byte limit. */
-  maxBytesCeiling});
+  maxBytesCeiling,
+  /** Convert explicit `der` and `p1363` encodings without verifying the signature. */
+  convertEcdsaSignature,
+});

@@ -35,7 +35,7 @@ defmodule RequestSeal.Crypto do
   Errors are bounded `RequestSeal.Crypto.Error` values and contain no input bytes.
   """
   alias RequestSeal.{DenySet, PublicKey}
-  alias RequestSeal.Crypto.{Algorithm, Error, Support}
+  alias RequestSeal.Crypto.{Algorithm, ECDSA, Error, Support}
   import Support, only: [fail: 1, ensure: 2, bounded_binary?: 3]
   @type algorithm :: binary() | {:jws, binary()}
   @doc """
@@ -70,6 +70,34 @@ defmodule RequestSeal.Crypto do
   """
   @spec max_bytes_ceiling() :: pos_integer()
   def max_bytes_ceiling, do: 16_777_216
+
+  @doc """
+  Convert a P-256 or P-384 ECDSA signature between canonical DER and IEEE P1363.
+
+  Pass `"P-256"` or `"P-384"` and an explicit `:der` to `:p1363` or
+  `:p1363` to `:der` selector pair. P1363 stores `r || s` in exactly 64 or 96 bytes.
+  DER stores two minimally encoded positive INTEGERs in one SEQUENCE.
+  Both scalars must be in `1..order-1`. The conversion preserves the value of `s`.
+
+  The library never guesses the encoding. Conversion does not verify the signature.
+  Call `verify/5` with the P1363 result, message and key to verify it.
+
+  Returns `{:ok, bytes}` or a `RequestSeal.Crypto.Error` with reason
+  `:unsupported_algorithm`, `:invalid_options`, or `:invalid_signature`.
+  """
+  @spec convert_ecdsa_signature(binary(), binary(), :der | :p1363, :der | :p1363) ::
+          {:ok, binary()} | {:error, Error.t()}
+  def convert_ecdsa_signature(curve, signature, from, to) do
+    Support.safe(:invalid_signature, fn ->
+      ensure(curve in ["P-256", "P-384"], :unsupported_algorithm)
+
+      case {from, to} do
+        {:der, :p1363} -> {:ok, ECDSA.der_to_p1363!(curve, signature)}
+        {:p1363, :der} -> {:ok, ECDSA.p1363_to_der!(curve, signature)}
+        _ -> fail(:invalid_options)
+      end
+    end)
+  end
 
   @doc """
   Sign exact bytes using operation-local material within the caller's custodian.
@@ -254,9 +282,7 @@ defmodule RequestSeal.Crypto do
     value = :binary.decode_unsigned(scalar)
     ensure(value > 0 and value < order, :invalid_key)
     der = :crypto.sign(:ecdsa, digest, bytes, [scalar, curve])
-    {:"ECDSA-Sig-Value", r, s} = :public_key.der_decode(:"ECDSA-Sig-Value", der)
-    ensure(r > 0 and r < order and s > 0 and s < order, :invalid_signature)
-    <<r::unsigned-big-size(size * 8), s::unsigned-big-size(size * 8)>>
+    ECDSA.der_to_p1363!(crv, der)
   end
 
   defp sign_bytes({:ed25519, :none, _, _}, bytes, {:ed25519, seed}) do
@@ -284,12 +310,9 @@ defmodule RequestSeal.Crypto do
     )
   end
 
-  defp verify_bytes({:ec, digest, crv, size}, bytes, signature, {:ec, crv, point}) do
-    ensure(byte_size(signature) == size * 2, :invalid_signature)
-    <<r::unsigned-big-size(^size * 8), s::unsigned-big-size(^size * 8)>> = signature
-    {curve, _, order} = Algorithm.curve(crv)
-    ensure(r > 0 and r < order and s > 0 and s < order, :invalid_signature)
-    der = :public_key.der_encode(:"ECDSA-Sig-Value", {:"ECDSA-Sig-Value", r, s})
+  defp verify_bytes({:ec, digest, crv, _size}, bytes, signature, {:ec, crv, point}) do
+    {curve, _, _} = Algorithm.curve(crv)
+    der = ECDSA.p1363_to_der!(crv, signature)
     :crypto.verify(:ecdsa, digest, bytes, der, [point, curve])
   end
 

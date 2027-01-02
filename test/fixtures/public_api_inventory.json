@@ -82,6 +82,7 @@
   ],
   "RequestSeal.Crypto": [
     "function algorithms/0",
+    "function convert_ecdsa_signature/4",
     "function max_bytes_ceiling/0",
     "function sign/4",
     "function verify/5",

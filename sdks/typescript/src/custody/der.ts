@@ -1,4 +1,4 @@
-import {decodeBase64, encodeBase64, encodeBase64Url} from '../bytes.ts';
+import {decodeBase64, encodeBase64, encodeBase64Url, unsigned} from '../bytes.ts';
 import {
   DER_MAX_DEPTH,
   DER_MAX_NODES,
@@ -9,7 +9,6 @@ import {
 } from '../constants.ts';
 import {custodyError} from '../errors/types.ts';
 import {err, ok, type Result} from '../result.ts';
-import {unsigned} from '../crypto/primitive.ts';
 import {CURVE_ORDERS} from '../crypto/algorithm.ts';
 export type DerNode = Readonly<{
   tag: number;

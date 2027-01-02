@@ -1,14 +1,14 @@
-import {byteString} from '../bytes.ts';
+import {byteString, unsigned} from '../bytes.ts';
 import {CRYPTO_DEFAULT_MAX_BYTES, SIGNATURE_MAX_BYTES} from '../constants.ts';
 import {cryptoError} from '../errors/types.ts';
 import {err, ok, type Result} from '../result.ts';
 import {
-  CURVE_ORDERS,
   ED25519_ORDER,
   operationParameters,
   type Spec,
 } from './algorithm.ts';
 import * as subtle from './subtle.ts';
+import {validScalars} from './ecdsa.ts';
 // Caller properties can shadow length and byteLength; capture the shared TypedArray getter.
 // Uint16Array reaches that intrinsic even when Uint8Array allocations are instrumented.
 const byteLength = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint16Array.prototype), 'byteLength')!.get!;
@@ -38,14 +38,6 @@ export function dataBytes(input: unknown, maximum = CRYPTO_DEFAULT_MAX_BYTES): R
     return err(cryptoError('invalid_data'));
   }
 }
-export function unsigned(bytes: Uint8Array, little = false): bigint {
-  let n = 0n;
-  if (little)
-    for (let i = bytes.length - 1; i >= 0; i--)
-      n = n * 256n + BigInt(bytes[i]!);
-  else for (const b of bytes) n = n * 256n + BigInt(b);
-  return n;
-}
 function bound(spec: Spec, key: CryptoKey, op: 'sign' | 'verify'): boolean {
   const a = key.algorithm as {
     name: string;
@@ -72,12 +64,8 @@ function signatureValid(
   const size = binaryByteLength(bytes);
   if (size !== width || size > SIGNATURE_MAX_BYTES)
     return false;
-  if (spec.family === 'ec') {
-    const r = unsigned(bytes.subarray(0, width / 2)),
-      s = unsigned(bytes.subarray(width / 2)),
-      order = CURVE_ORDERS[spec.curve!]!;
-    return r > 0n && r < order && s > 0n && s < order;
-  }
+  if (spec.family === 'ec')
+    return validScalars(spec.curve!, bytes.subarray(0, width / 2), bytes.subarray(width / 2));
   if (spec.family === 'ed25519')
     return unsigned(bytes.subarray(32), true) < ED25519_ORDER;
   return true;

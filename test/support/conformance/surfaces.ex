@@ -49,6 +49,7 @@ defmodule RequestSeal.Conformance.Surfaces do
     "accept_signature.parse" => :accept_signature,
     "digest.content" => :digest,
     "crypto.verify" => :crypto_verify,
+    "crypto.convert_ecdsa_signature/v1" => :convert_ecdsa_signature,
     "key.import" => :key_import,
     "custody.seed_check/v1" => :seed_check,
     "fingerprint.digest/v1" => :framed_fingerprint,
@@ -994,6 +995,27 @@ defmodule RequestSeal.Conformance.Surfaces do
          :ok <- Crypto.verify(i["algorithm"], C.bytes(i["data"]), C.bytes(i["signature"]), key),
          do: {:ok, %{"valid" => true}}
   end
+
+  def convert_ecdsa_signature(root, %{"inputs" => i}) do
+    signature =
+      case C.load(root, i["signature"]) do
+        %{"b64" => _} = bytes -> C.bytes(bytes)
+        other -> other
+      end
+
+    with {:ok, bytes} <-
+           Crypto.convert_ecdsa_signature(
+             i["curve"],
+             signature,
+             signature_encoding(i["from"]),
+             signature_encoding(i["to"])
+           ),
+         do: {:ok, %{"bytes" => C.b64(bytes)}}
+  end
+
+  defp signature_encoding("der"), do: :der
+  defp signature_encoding("p1363"), do: :p1363
+  defp signature_encoding(other), do: other
 
   def framed_fingerprint(_root, c) do
     i = c["inputs"]

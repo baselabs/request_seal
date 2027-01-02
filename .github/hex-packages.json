@@ -72,6 +72,7 @@
       "lib/request_seal/capture.ex",
       "lib/request_seal/crypto.ex",
       "lib/request_seal/crypto/algorithm.ex",
+      "lib/request_seal/crypto/ecdsa.ex",
       "lib/request_seal/crypto/error.ex",
       "lib/request_seal/crypto/support.ex",
       "lib/request_seal/custody.ex",

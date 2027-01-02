@@ -1,7 +1,6 @@
 import {snapshotData} from '../brand.ts';
-import {decodeBase64Url} from '../bytes.ts';
+import {decodeBase64Url, unsigned} from '../bytes.ts';
 import type {Jwk} from '../custody/jwk.ts';
-import {unsigned} from './primitive.ts';
 function mod(value: bigint, p: bigint): bigint {const r = value % p; return r < 0n ? r + p : r;}
 // SEC 1 Section 3.2.2.1: the point satisfies y^2 = x^3 - 3x + b on the curves of FIPS 186-4 Appendix D.1.2.
 const curves = Object.freeze({

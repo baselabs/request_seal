@@ -1,6 +1,14 @@
 import { err, ok, type Result } from './result.ts';
 import { JOSE_MAX_COMPACT_BYTES } from './constants.ts';
 import { messageError, joseError } from './errors/types.ts';
+export function unsigned(bytes: Uint8Array, little = false): bigint {
+  let n = 0n;
+  if (little)
+    for (let i = bytes.length - 1; i >= 0; i--)
+      n = n * 256n + BigInt(bytes[i]!);
+  else for (const b of bytes) n = n * 256n + BigInt(b);
+  return n;
+}
 /** Fetch ByteString: every UTF-16 code unit represents one octet. Always copied. */
 export function byteString(input: unknown): Result<Uint8Array<ArrayBuffer>> {
   try {

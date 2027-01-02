@@ -1,5 +1,5 @@
 import {publicMetadata} from '../../src/custody/jwk.ts';
-import {sourcePlain} from './wire.ts';
+import {decoded, sourcePlain} from './wire.ts';
 import type {BatchItem, BatchCheck} from './batch.ts';
 import {encodeBase64Url} from '../../src/bytes.ts';
 import {ruleId} from '../../src/errors/types.ts';
@@ -22,6 +22,17 @@ const invalid = (): SurfaceResult => ({
   ok: false,
   loaderReason: 'invalid_manifest',
 });
+export const convertEcdsaSignature: Surface = (manifest, resources) => {
+  try {
+    const {curve, from, to, signature} = manifest.inputs;
+    if (Object.keys(manifest.inputs).sort().join(',') !== 'curve,from,signature,to') return invalid();
+    const result = Crypto.convertEcdsaSignature(curve, decoded(signature, resources), from, to);
+    return result.ok ? ok({bytes: result.value}) : result;
+  } catch {
+    return invalid();
+  }
+};
+
 function record(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
