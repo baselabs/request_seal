@@ -499,7 +499,7 @@ test('a JWT final clock sample past the replay deadline yields store timeout', a
   const late = value(api.JWT.policy({...config, time: {...p.time, clock}, timeout: 300}));
   const result = await api.JWT.verify(jwt, late);
   jwtRefused(result, 'store_timeout', 'replay');
-  assert.equal(!result.ok && result.error.retryable, false);
+  assert.ok(!result.ok && result.error.kind === 'replay' && !result.error.retryable);
   jwtRefused(await api.JWT.verify(jwt, value(api.JWT.policy(config))), 'replayed', 'core');
 });
 
@@ -530,7 +530,7 @@ for (const commitBeforeWait of [false, true]) {
     const jwt = await compact(handle, replayBody);
     const result = await api.JWT.verify(jwt, policy);
     jwtRefused(result, 'store_timeout', 'replay');
-    assert.equal(!result.ok && result.error.retryable, false);
+    assert.ok(!result.ok && result.error.kind === 'replay' && !result.error.retryable);
     assert.ok(completed);
     await completed;
     const retried = await api.JWT.verify(jwt, value(api.JWT.policy(replayAttrs(p, inner))));
