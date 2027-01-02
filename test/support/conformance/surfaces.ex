@@ -1100,7 +1100,7 @@ defmodule RequestSeal.Conformance.Surfaces do
           type: :jwks_uri,
           location: "https://localhost:#{peer.port}/keys",
           cacerts: peer.cacerts,
-          permitted_addresses: [{127, 0, 0, 1}],
+          permitted_addresses: [{127, 0, 0, 1}, {0, 0, 0, 0, 0, 0, 0, 1}],
           key_id: if(alias?, do: :directory, else: :thumbprint),
           revoked: if(opts["mode"] == "revoked", do: [thumbprint], else: [])
         })

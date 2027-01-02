@@ -192,7 +192,7 @@ defmodule RequestSeal.JWTDiscoveryTest do
             type: :jwks_uri,
             location: "https://localhost:#{server.port}/keys",
             cacerts: server.cacerts,
-            permitted_addresses: [{127, 0, 0, 1}]
+            permitted_addresses: [{127, 0, 0, 1}, {0, 0, 0, 0, 0, 0, 0, 1}]
           },
           overrides
         )
