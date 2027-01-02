@@ -85,6 +85,12 @@ record format itself is documented by `RequestSeal.VerificationRecord`. The capt
 supply an optional verification resolver `restrictions` object with `alg`, `use`, and `key_ops`
 for a public key.
 
+`decision_evidence.capture/v1` takes the same message, label and policy descriptors and returns the
+decision statement `bytes`. `decision_evidence.review/v1` takes a signed `compact` statement and the
+trusted `operator_key`, with an optional `record`, `partner_pin`, `statement_digest`, `body` and
+`body_kind`. It returns the `verdict`, `observation`, `sender_verified` and `body` results. The
+statement format is documented by `RequestSeal.DecisionEvidence`.
+
 Signature-base inspection applies the 256-line ceiling and 1,024-byte nonce bound alongside
 context-independent derived component syntax checks. Cases with `;bs` cover ordered byte-wrapped
 occurrences and malformed framing. Ordinary field cases cover a final empty occurrence and leading

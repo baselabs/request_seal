@@ -478,8 +478,12 @@ Returned by the Node HTTP and Fetch adapters. `stage` names the step and `attemp
 
 ## decision_evidence
 
-- `decision_evidence/invalid_evidence` - The decision statement or supplied review input fails authentication or a format or consistency check.
-- `decision_evidence/not_captured` - The result does not carry eligible captured request evidence or its directory resolution does not match.
-- `decision_evidence/unsupported_kind` - The statement names a decision kind this reader does not support.
-- `decision_evidence/untrusted_operator` - The operator key is missing or differs from the independently trusted key.
-- `decision_evidence/untrusted_partner` - An attachment has no matching independently trusted partner pin.
+Returned by `DecisionEvidence`. A failed key, clock or replay store call keeps its own kind.
+
+| Reason | Meaning | What to do |
+| --- | --- | --- |
+| `decision_evidence/invalid_evidence` | The decision statement or supplied review input fails authentication or a format or consistency check. | Reject the evidence. Check that the statement, records and trust input belong together. |
+| `decision_evidence/not_captured` | The result does not carry eligible captured request evidence or its directory resolution does not match. | Capture evidence from a request verified with a policy that requires it. |
+| `decision_evidence/unsupported_kind` | The statement names a decision kind this reader does not support. | Review it with a release that supports that kind. |
+| `decision_evidence/untrusted_operator` | The operator key is missing or differs from the independently trusted key. | Reject, or obtain the operator key through a trusted channel. |
+| `decision_evidence/untrusted_partner` | An attachment has no matching independently trusted partner pin. | Reject, or obtain the partner pin through a trusted channel. |
