@@ -244,7 +244,7 @@ defmodule RequestSeal.JWTReplayTest do
 
   defp compact(handle, claims \\ @body, kid \\ "enrolled") do
     header = List.keyreplace(@header, "kid", 0, {"kid", kid})
-    {:ok, token} = JWS.sign(header, IO.iodata_to_binary(:json.encode(claims)), handle)
+    {:ok, token} = JWS.sign(header, RequestSeal.JOSE.Support.json_encode(claims), handle)
     token
   end
 

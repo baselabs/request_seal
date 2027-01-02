@@ -272,10 +272,11 @@ for (const name of ['fetch', 'node-http'] as const) {
     const methods: string[] = [];
     const target = createServer();
     const closed = await listen(target);
-    await close(target);
-    await refusedAt(Number(new URL(closed).port));
     await withPeer(createServer((req, res) => {methods.push(req.method!); req.resume();
       res.writeHead(303, {location: closed}).end();}), async (url, key) => {
+      // The target closes after the peer listens, so the peer cannot receive its port.
+      await close(target);
+      await refusedAt(Number(new URL(closed).port));
       const result = await send(url, key, {maxRedirects: 1,
         ...(allowed ? {allowedOrigins: [closed]} : {})},
         {method: 'POST', body: new Uint8Array([1, 2, 3])});
