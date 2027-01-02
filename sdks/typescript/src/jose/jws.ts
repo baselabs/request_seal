@@ -1,17 +1,21 @@
 import { encodeBase64Url, decodeBase64Url } from "../bytes.ts";
 import { encodeUtf8 } from "../runtime.ts";
 import type { Context } from "../context.ts";
-import { denyOption, screened, type DenySet } from "../deny_set.ts";
-import { isKeyHandle, signScreened } from "../key_handle.ts";
+import { denyOption, type DenySet } from "../deny_set.ts";
+import { isKeyHandle } from "../key_handle.ts";
 import { validSigner } from "../signer.ts";
-import { bindPublicKey, isPublicKey, PublicKey, verifyPublicKey } from "../public_key.ts";
+import { bindPublicKey, isPublicKey, type PublicKey } from "../public_key.ts";
 import { sameBytes } from "../replay/frame.ts";
 import { resolveAlgorithm } from "../crypto/algorithm.ts";
 import { binaryByteLength } from "../crypto/primitive.ts";
 import { denoInspection, snapshotData, snapshotMembers, snapshotOptions } from "../brand.ts";
-import { CUSTODY_SIGNATURE_MAX_BYTES, JOSE_MAX_COMPACT_BYTES, JSON_LIMITS } from "../constants.ts";
-import { joseError, isRequestSealError } from "../errors/types.ts";
+import { JOSE_MAX_COMPACT_BYTES, JSON_LIMITS } from "../constants.ts";
 import type { Result } from "../result.ts";
+import {
+  admitVerification, checkPublic, embeddedKey, protectedHeader, signingInput, signInput, verifyInput,
+  type CompactPolicy, type CompactKey, type CompactResolver,
+} from "./jws-operations.ts";
+import { signJson, verifyJson } from "./jws-json.ts";
 import {
   bytes,
   json,
@@ -38,7 +42,6 @@ import {
   alive,
   take,
   ok,
-  err,
   type JwsPolicy,
 } from "./support.ts";
 const branded = new WeakSet<object>(),
@@ -182,8 +185,7 @@ async function signing(
   try {
     need(data.length !== 0, "detached_payload");
     const alg = selected(h, JWS_ALGORITHMS);
-    const base = protectedPart + "." + encodeBase64Url(data);
-    bytes(base);
+    const base = signingInput(protectedPart, encodeBase64Url(data));
     need(validSigner(handle), "invalid_options");
     if (isKeyHandle(handle)) {
       const spec = resolveAlgorithm(handle.algorithm);
@@ -191,45 +193,12 @@ async function signing(
     }
     // A callback names no public key, so a set cannot pass it.
     need(!deny || isKeyHandle(handle), "key_fingerprint_unknown");
-    return await bounded(
-      c,
-      async () => {
-        const input = encodeUtf8(base);
-        let signature: Uint8Array<ArrayBuffer>;
-        try {
-          let result: unknown;
-          try {
-            result = isKeyHandle(handle)
-              ? await (deny
-                ? signScreened(handle, { jws: alg }, input, c, { issuedFor, operation: "jws" }, deny)
-                : handle.sign({ jws: alg }, input, c, { issuedFor, operation: "jws" }))
-              : await (handle as (selector: unknown, input: Uint8Array) => unknown)({ jws: alg }, input);
-          } catch {
-            alive(c);
-            need(false, "signer_failed", "crypto");
-          }
-          alive(c);
-          const r = snapshotOptions(result, ["ok", "value", "error"]);
-          need(r.ok, "signer_failed", "crypto");
-          if (r.value.ok !== true) {
-            const e = r.value.error, refusal = isRequestSealError(e) ? e.reason : undefined;
-            if (deny && (refusal === "key_denied" || refusal === "key_fingerprint_unknown")) return err(joseError(refusal, "input"));
-            return err(joseError(isRequestSealError(e) && e.reason === "deadline_exceeded" ? "deadline_exceeded" : "signer_failed", "crypto"));
-          }
-          need(r.value.value instanceof Uint8Array, "signer_failed", "crypto");
-          need(r.value.value.length > 0 && r.value.value.length <= CUSTODY_SIGNATURE_MAX_BYTES, "signer_failed", "crypto");
-          // A trusted signer can return a view into its operation input.
-          signature = new Uint8Array(r.value.value);
-        } finally {input.fill(0);}
-        try {
-          need(signatureLimit === undefined || signature.length <= signatureLimit, "limit");
-          const output = base + "." + encodeBase64Url(signature);
-          bytes(output);
-          return ok(output);
-        } finally {signature.fill(0);}
-      },
-      "signer_failed",
-    );
+    return await signInput(base, alg, handle, c, issuedFor, deny, signature => {
+      need(signatureLimit === undefined || signature.length <= signatureLimit, "limit");
+      const output = base + "." + encodeBase64Url(signature);
+      bytes(output);
+      return output;
+    });
   } finally {
     data.fill(0);
   }
@@ -304,45 +273,6 @@ function signatureFrom(wire: string): Uint8Array<ArrayBuffer> {
   need(signature.length > 0, "invalid_signature", "crypto");
   return signature;
 }
-/** Import the token's own key. Its exact public members precede its fit to the algorithm. */
-async function embeddedKey(h: Header, alg: string): Promise<PublicKey> {
-  const jwk = headerValue(h, "jwk");
-  need(jwk !== null && typeof jwk === "object" && jwk.kind === "object", "invalid_header");
-  const { pairs } = jwk, kty = headerValue(pairs, "kty"), crv = headerValue(pairs, "crv");
-  const members = kty === "RSA" ? ["e", "kty", "n"]
-    : kty === "EC" && (crv === "P-256" || crv === "P-384") ? ["crv", "kty", "x", "y"]
-    : kty === "OKP" && crv === "Ed25519" ? ["crv", "kty", "x"]
-    : [];
-  need(
-    members.length > 0 && pairs.length === members.length &&
-      pairs.every(([name, member]) => members.includes(name) && typeof member === "string"),
-    "invalid_header",
-  );
-  const key = await PublicKey.import(Object.fromEntries(pairs));
-  need(key.ok, "invalid_header");
-  need(bindPublicKey(key.value, { jws: alg }).ok, "algorithm_mismatch", "key");
-  return key.value;
-}
-/** Screen a public key, then check the signature with it. */
-async function checkPublic(
-  key: PublicKey,
-  alg: string,
-  signature: Uint8Array<ArrayBuffer>,
-  base: Uint8Array<ArrayBuffer>,
-  deny: DenySet | null,
-): Promise<void> {
-  // An X25519 key verifies nothing, so it is the wrong key before it is a refused one.
-  const jwk = key.jwk();
-  need(!jwk.ok || jwk.value.crv !== "X25519", "algorithm_mismatch", "key");
-  const denial = await screened(deny, key);
-  if (denial) fail(denial, "key");
-  const checked = await verifyPublicKey(key, { jws: alg }, signature, base);
-  need(checked.ok, "invalid_signature", "crypto");
-}
-type CompactPolicy = Pick<JwsPolicy, 'algorithms' | 'protected' | 'deny'>;
-type CompactKey = Readonly<{key: unknown; purpose: string | null}>;
-type CompactResolver = (request: Parameters<typeof resolve>[1], c: Context) => Promise<CompactKey>;
-
 /** The one path for attached, detached, embedded-key and nested verification. The policy is already copied. */
 export async function verifyOwned(
   input: unknown,
@@ -386,9 +316,8 @@ function verifyFramed(
       const parts = take(framed),
         protectedPart = parts[0]!,
         required = p.protected.embedded === "require",
-        h = take(parse(protectedPart, required ? "require" : "refuse")),
-        alg = selected(h, p.algorithms);
-      admitMembers(h, p.protected, required ? ["alg", "jwk"] : ["alg"]);
+        h = protectedHeader(protectedPart, p),
+        alg = admitVerification(h, p);
       admit?.(h);
       const embedded = required ? await embeddedKey(h, alg) : undefined;
       const { payload, wire } = payloadFrom(source, parts[1]!);
@@ -398,28 +327,7 @@ function verifyFramed(
         alive(c);
         const entry = await resolveKey({ algorithm: alg, header: h, ...(embedded ? { embedded_key: embedded } : {}) }, c);
         if (admit) alive(c);
-        // Only a token that had to carry its key may be answered with it, and only with it.
-        need((entry.key === "embedded") === (embedded !== undefined), "key_resolver_failed", "key");
-        const key: unknown = embedded ?? entry.key,
-          purpose = entry.purpose;
-        // Only a handle states a purpose, so a public key never meets a required one.
-        need(purpose === null || (isKeyHandle(key) && key.issuedFor === purpose), "issued_for_mismatch", "key");
-        const base = encodeUtf8(protectedPart + "." + wire);
-        if (isKeyHandle(key)) {
-          const spec = resolveAlgorithm(key.algorithm, true);
-          need(spec.ok && spec.value.id === "jws:" + alg, "algorithm_mismatch", "key");
-          need(key.issuedFor === purpose, "issued_for_mismatch", "key");
-          const checked = await key.verify({ jws: alg }, signature, base, c, { issuedFor: purpose, operation: "jws", deny: p.deny });
-          alive(c);
-          const refusal = checked.ok ? undefined : checked.error.reason;
-          if (p.deny && (refusal === "key_denied" || refusal === "key_fingerprint_unknown")) fail(refusal, "key");
-          if (admit && refusal === "deadline_exceeded") fail(refusal, "crypto");
-          need(checked.ok, "invalid_signature", "crypto");
-        } else {
-          need(isPublicKey(key), "key_resolver_failed", "key");
-          await checkPublic(key, alg, signature, base, p.deny);
-          alive(c);
-        }
+        await verifyInput(protectedPart, wire, signature, alg, embedded, entry, p, c, admit !== undefined);
         return ok(new JwsResult(token, alg, h, protectedPart, payload));
       } finally {
         payload.fill(0);
@@ -601,7 +509,7 @@ export async function verifyQuorum(
     );
   });
 }
-/** Compact JWS signing and verification operations. */
+/** JWS signing and verification operations. */
 export const JWS = Object.freeze({
   /** Sign a compact JWS with an explicit algorithm and caller-owned signer. */
   sign,
@@ -613,6 +521,10 @@ export const JWS = Object.freeze({
   verifyDetached,
   /** Verify several signatures over one payload. */
   verifyQuorum,
+  /** Sign one payload in flattened or General JWS JSON form. */
+  signJson,
+  /** Verify every configured slot in a flattened or General JWS JSON envelope. */
+  verifyJson,
   /** Read a compact JWS without verifying it. */
   peek,
   /** Check the private brand of the operation result. */

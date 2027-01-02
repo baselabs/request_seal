@@ -1,6 +1,6 @@
 defmodule RequestSeal.JOSE.JWS.JSON do
   @moduledoc false
-  alias RequestSeal.{DenySet, KeyHandle, PublicKey}
+  alias RequestSeal.{Custody, DenySet, KeyHandle, PublicKey}
   alias RequestSeal.JOSE.{Envelope, Header, JWS}
   alias RequestSeal.JOSE.JWS.JsonResult
   import RequestSeal.JOSE.Support
@@ -11,13 +11,15 @@ defmodule RequestSeal.JOSE.JWS.JSON do
   @payload_bytes 786_432
 
   def sign(payload, input, opts) do
+    started = System.monotonic_time(:millisecond)
+
     safe(fn ->
       timeout = timeout(opts, [:serialization, :detached, :timeout, :deny])
       serialization = serialization(opts)
       detached = Keyword.get(opts, :detached, false)
       deny = Keyword.get(opts, :deny)
       ensure(is_boolean(detached) and DenySet.valid?(deny), :invalid_options)
-      context = deadline(timeout)
+      context = deadline(timeout, started)
       bounded_list(input, :invalid_options, :limit)
       ensure(serialization == :general or length(input) == 1, :invalid_options)
       payload_wire = payload_segment(payload)
@@ -36,7 +38,7 @@ defmodule RequestSeal.JOSE.JWS.JSON do
 
     blank = Enum.map(rows, fn {entry, _, _, _} -> Map.put(entry, "signature", "") end)
     size = byte_size(json_encode(envelope(serialization, "", blank)))
-    extra = Enum.sum(Enum.map(rows, fn {entry, alg, _, _} -> output_size(entry, alg) end))
+    extra = Enum.sum(Enum.map(rows, fn {_, alg, _, _} -> encoded_size(width(alg) || 1_024) end))
     limit_bytes(size + byte_size(payload_wire) + extra)
 
     signed =
@@ -52,8 +54,6 @@ defmodule RequestSeal.JOSE.JWS.JSON do
     {:ok, bytes(output)}
   end
 
-  defp output_size(%{"protected" => _}, alg), do: encoded_size(width(alg) || 1_024)
-
   defp signer(%{protected: input, key: %KeyHandle{} = key} = descriptor, payload_size)
        when map_size(descriptor) <= 4 do
     ensure(
@@ -62,6 +62,7 @@ defmodule RequestSeal.JOSE.JWS.JSON do
     )
 
     purpose = Map.get(descriptor, :issued_for)
+    ensure(Custody.valid_handle?(key), :invalid_options)
     ensure(KeyHandle.purpose?(purpose), :invalid_options)
     ensure(key.issued_for == purpose, :issued_for_mismatch, :key)
     {protected, h} = protected_input(input)
@@ -105,13 +106,15 @@ defmodule RequestSeal.JOSE.JWS.JSON do
   defp put_payload(map, payload), do: Map.put(map, "payload", payload)
 
   def verify(input, config, opts) do
+    started = System.monotonic_time(:millisecond)
+
     safe(fn ->
       options(opts, [:serialization, :detached_payload])
       serialization = serialization(opts)
       source = Keyword.fetch(opts, :detached_payload)
       ensure(source == :error or is_binary(elem(source, 1)), :invalid_options)
       {timeout, policies} = policies(serialization, config)
-      context = deadline(timeout)
+      context = deadline(timeout, started)
       bytes(input)
 
       worker_until(
@@ -126,7 +129,7 @@ defmodule RequestSeal.JOSE.JWS.JSON do
   defp verify_rows(input, policies, serialization, source, context) do
     object = Envelope.read(input)
     rows = rows(serialization, object)
-    ensure(length(rows) == length(policies), :quorum_not_met)
+    ensure(length(rows) == length(policies), :quorum_not_met, :crypto)
     {payload, payload_wire} = read_payload(object, source, byte_size(input))
 
     admitted =
@@ -244,17 +247,21 @@ defmodule RequestSeal.JOSE.JWS.JSON do
           width(alg)
       end
 
-    ensure(signature != "" and (is_nil(width) or byte_size(signature) == width),
+    ensure(
+      signature != "" and (is_nil(width) or byte_size(signature) == width),
       :invalid_signature,
       :crypto
     )
   end
 
-  defp width("HS256"), do: 32
-  defp width("ES256"), do: 64
-  defp width("ES384"), do: 96
-  defp width("EdDSA"), do: 64
-  defp width(alg) when alg in @rsa, do: nil
+  defp width(alg) do
+    case RequestSeal.Crypto.Algorithm.resolve({:jws, alg}) do
+      {_, {:rsa, _, _, _}} -> nil
+      {_, {:ec, _, _, width}} -> 2 * width
+      {_, {_, _, _, width}} -> width
+    end
+  end
+
   defp encoded_size(size), do: div(size * 4 + 2, 3)
 
   defp policies(:flattened, p) do
@@ -268,7 +275,8 @@ defmodule RequestSeal.JOSE.JWS.JSON do
 
     policies =
       Enum.map(slots, fn slot ->
-        ensure(is_map(slot) and map_size(slot) <= 5 and not is_map_key(slot, :timeout),
+        ensure(
+          is_map(slot) and map_size(slot) <= 5 and not is_map_key(slot, :timeout),
           :invalid_policy
         )
 
@@ -282,6 +290,13 @@ defmodule RequestSeal.JOSE.JWS.JSON do
 
   defp slot_policy(p) do
     ensure(is_map(p) and map_size(p) <= 6, :invalid_policy)
+    ensure(is_map(p[:protected]) and map_size(p.protected) == 3, :invalid_policy)
+
+    ensure(
+      match?({:ok, _}, safe(fn -> {:ok, Header.encoded_size(p.protected[:expected], 0)} end)),
+      :invalid_policy
+    )
+
     p = policy(p, :jws)
 
     ensure(

@@ -47,6 +47,7 @@ export type {ClockReading} from './freshness.ts';
 export type {ReplayStore,ReplayStoreFailure,ReplayStoreResult,ReplaySweepResult,ReplayClaim,ReplayFacts,ReplayReceipt,ReplayPending} from './replay-port.ts';
 export {type Header as JoseProtectedHeader} from './jose/header.ts';
 export {JWS, type JwsResult, isJwsResult, type JwsQuorumResult, isJwsQuorumResult, type UnverifiedJws, isUnverifiedJws} from './jose/jws.ts';
+export {isJwsJsonResult, type JwsJsonResult} from './jose/jws-json.ts';
 export {decodeJoseObject, type JoseObject, type JoseValue} from './jose/object.ts';
 export {JWT, isJwtVerification, type JwtVerification} from './jwt/index.ts';
 export type {JwtPolicy, JwtSigningPolicy} from './jwt/policy.ts';

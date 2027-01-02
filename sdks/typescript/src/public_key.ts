@@ -27,6 +27,7 @@ const branded = new WeakSet<object>();
 const token = Object.freeze({});
 let recordForm!: (key: PublicKey) => Jwk;
 let restricted!: (key: PublicKey, restrictions: Jwk) => Result<PublicKey>;
+let rsaWidth!: (key: PublicKey) => number | undefined;
 /** Check the private brand of a public key. */
 export function isPublicKey(value: unknown): value is PublicKey {
   return typeof value === 'object' && value !== null && branded.has(value);
@@ -37,6 +38,10 @@ export class PublicKey {
   #pssOnly: boolean;
   #spki: Uint8Array<ArrayBuffer> | undefined;
   static {
+    rsaWidth = key => {
+      const {kty, n} = key.#jwk;
+      return kty === 'RSA' && typeof n === 'string' ? Math.floor(n.length * 6 / 8) : undefined;
+    };
     recordForm = (key) => {
       if (!key.#pssOnly || !key.#spki) return publicMetadata(key.#jwk);
       const out = Object.create(null) as Record<string, unknown>;
@@ -265,4 +270,8 @@ export function bindPublicKey(
   algorithm: unknown,
 ): Result<true> {
   return publicBind(key, algorithm);
+}
+
+export function rsaSignatureWidth(key: PublicKey): number | undefined {
+  return rsaWidth(key);
 }

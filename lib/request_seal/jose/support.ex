@@ -322,8 +322,8 @@ defmodule RequestSeal.JOSE.Support do
     worker_until(deadline(timeout), fun, fallback, layer)
   end
 
-  def deadline(timeout) do
-    %Custody.Context{owner: self(), deadline: System.monotonic_time(:millisecond) + timeout}
+  def deadline(timeout, started \\ System.monotonic_time(:millisecond)) do
+    %Custody.Context{owner: self(), deadline: started + timeout}
   end
 
   def worker_until(context, fun, fallback, layer) do
