@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Update the development lock for `ash_hooks` to 4.6.0.
+
 ## 2.0.1 - 2027-01-01
 
 ### Security
