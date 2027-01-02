@@ -29,6 +29,7 @@ export const portableFiles = [
   'jose-header.test.ts',
   'policy.test.ts',
   'profile-types.test.ts',
+  'replay-derived-claim.test.ts',
   'wire-brand.test.ts',
   'wire-error-boundary.test.ts',
   'wire-input-boundaries.test.ts',
