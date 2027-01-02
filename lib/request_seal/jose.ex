@@ -14,8 +14,9 @@ defmodule RequestSeal.JOSE do
   Compact bytes are limited to 1,048,576. Protected JSON is at most 16,384 bytes,
   64 members per object, depth four, and 64 entries per array. Integers are within
   ±999,999,999,999,999; floats and duplicate members reject at every depth.
-  Base64url is canonical and unpadded. Compression (`zip`), detached JWS, JSON
-  serializations, `jku`, `x5u`, `b64`, and `crit` are unsupported. JWS can
+  Base64url is canonical and unpadded. `RequestSeal.JOSE.JWS.verify_detached/3`
+  checks a compact JWS whose payload travels separately. Compression (`zip`),
+  JSON serializations, `jku`, `x5u`, `b64`, and `crit` are unsupported. JWS can
   require an embedded public `jwk` under explicit policy; otherwise it is
   refused. Every unread member, including `kid` and `x5c`, must be explicitly
   expected or permitted and remains untrusted before authentication.

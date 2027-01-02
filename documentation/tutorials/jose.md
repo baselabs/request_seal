@@ -137,9 +137,11 @@ JWE encryption uses `RSA-OAEP-256`, `RSA-OAEP`, `A128KW`, `A256KW`, `ECDH-ES`,
 Choose exact algorithm allowlists, explicit protected-member choices, timeout, resolve and unwrap
 budgets, content-encryption algorithms, and maximum plaintext. Compact envelopes are at most 1 MiB,
 protected JSON at most 16 KiB and depth four. Base64url is canonical and unpadded. Duplicate JSON
-members and floats reject. Compression, detached JWS, JSON serializations, the `jku` and `x5u` key
-headers, `b64`, and `crit` are unsupported. An embedded signature `jwk` requires explicit JWS
-policy; `x5c` is uninterpreted and must be named by the protected-member policy.
+members and floats reject. Compression, JSON serializations, the `jku` and `x5u` key headers,
+`b64`, and `crit` are unsupported. An embedded signature `jwk` requires explicit JWS policy; `x5c`
+is uninterpreted and must be named by the protected-member policy. To check a compact JWS whose
+payload travels separately, use
+[`verify_detached/3`](#inspect-verify-detached-bytes-or-require-a-quorum).
 
 This is generic JOSE, with no JWT claims policy, implicit key lookup, provider profile, trust anchor, freshness, replay, or authorization. Apply those application rules separately. Tests use Node WebCrypto as an independent verifier, in addition to published vectors and local cryptography.
 
