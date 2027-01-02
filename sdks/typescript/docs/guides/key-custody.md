@@ -86,6 +86,47 @@ The library overwrites the byte buffers it copies while importing. It cannot ove
 
 It supports every HTTP and JWS signing algorithm, and every JWE algorithm except A128GCMKW, A256GCMKW, and `dir`, which only decrypt what a partner sends. RSA requires `bits`: 2048, 3072, or 4096. ECDH-ES and its AES key wrap forms require `curve`: `"P-256"`, `"P-384"`, or `"X25519"`. A128KW and A256KW take neither. The [JOSE guide](jose.md#encrypt-to-an-elliptic-curve-or-x25519-key) has complete programs. `capabilities` narrows what the handle grants, for example to `["sign"]`. `issuedFor` and `admission` work as they do for `Custody.local`. `timeoutMs` is 1 to 300,000, 5,000 by default; raise it for 4096-bit RSA keys on slow machines.
 
+## Exchange public keys
+
+Import a compressed P-256 or P-384 point with `PublicKey.import({curve, point}, "sec1-compressed")`.
+Supply the curve from your protocol or configuration. `key.sec1Compressed()` returns the same
+shape for an unrestricted key. See [SEC 1 Sections 2.3.3 and 2.3.4](https://www.secg.org/sec1-v2.pdf).
+
+Use `PublicKey.import(bytes, "cose-key")` for deterministic CBOR public keys and `key.coseKey()`
+to export them. Import accepts EC2 P-256 and P-384, OKP Ed25519 and X25519, and RSA. EC2 can carry
+a full y coordinate or a parity bit. Export writes both coordinates. Import discards `kid` and
+preserves `alg` and `key_ops` as JOSE restrictions. COSE_Key conversion covers public keys.
+Processing COSE messages requires a COSE message implementation.
+
+The operation profile accepts `verify` (2) for signing keys and `encrypt` (3) for RSA encryption
+keys. Export accepts `use` when compatible nonempty `key_ops` already states the same restriction.
+`use` alone, `wrapKey`, and PSS-only RSA keys return `unsupported_format` on export.
+The operation labels come from [RFC 9052 Section 7.1](https://www.rfc-editor.org/rfc/rfc9052.html#section-7.1).
+
+Import followed by export can change a COSE algorithm label. P-256 accepts `-7` and `-9` as `ES256`
+and exports `-9`. P-384 accepts `-35` and `-51` as `ES384` and exports `-51`. `-19` binds to the
+exact JOSE name `Ed25519` and `-8` binds to `EdDSA`. For RSA, `-257` binds to `RS256`,
+`-37` through `-39` to `PS256`, `PS384`, and `PS512`, and `-40` and `-41` to `RSA-OAEP`
+and `RSA-OAEP-256`. EC2 and X25519 agreement keys can omit both `alg` and `key_ops`.
+See [RFC 9864](https://www.rfc-editor.org/rfc/rfc9864.html) and
+[RFC 8230](https://www.rfc-editor.org/rfc/rfc8230.html).
+
+This example imports the compressed P-256 generator from SEC 2 Section 2.4.2 and passes it through
+COSE_Key. Use the common thumbprint in your existing key pin or deny set.
+
+```ts
+import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import { PublicKey, type Result } from "@request-seal/core";
+
+const must = <T>(result: Result<T>): T => { assert.ok(result.ok); return result.value; };
+const point = new Uint8Array(Buffer.from("036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296", "hex"));
+const key = must(await PublicKey.import({ curve: "P-256", point }, "sec1-compressed"));
+const received = must(await PublicKey.import(must(key.coseKey()), "cose-key"));
+assert.deepEqual(must(received.sec1Compressed()), { curve: "P-256", point });
+assert.equal(must(await received.thumbprint()), must(await key.thumbprint()));
+```
+
 ## Derive keys from one root
 
 A service with many tenants or purposes can keep one root key and derive a separate key for each. The same root, algorithm, and domain give the same key on every machine, and in RequestSeal for Elixir 2.0.0. You store and back up one secret, and you never see a byte of a derived key.

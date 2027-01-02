@@ -1,7 +1,8 @@
 defmodule RequestSeal.JOSE.KeyManagement.Agreement do
   @moduledoc false
   import RequestSeal.JOSE.Support
-  alias RequestSeal.{PublicKey, Crypto.Algorithm}
+  alias RequestSeal.Crypto.{Algorithm, Curve}
+  alias RequestSeal.PublicKey
   alias RequestSeal.JOSE.{JWE.Codec, KeyManagement}
   @family ~w(ECDH-ES ECDH-ES+A128KW ECDH-ES+A256KW)
 
@@ -268,16 +269,8 @@ defmodule RequestSeal.JOSE.KeyManagement.Agreement do
              PublicKey.validate!(key)
 
              case key.material do
-               {:ec, crv, <<4, point::binary>>} when crv in ["P-256", "P-384"] ->
-                 {_, size, _} = Algorithm.curve(crv)
-                 <<x::unsigned-big-size(^size * 8), y::unsigned-big-size(^size * 8)>> = point
-                 {p, b} = field_parameters(crv)
-
-                 ensure(
-                   x < p and y < p and rem(y * y, p) == Integer.mod(x * x * x - 3 * x + b, p),
-                   reason,
-                   layer
-                 )
+               {:ec, crv, point} ->
+                 ensure(Curve.on_curve?(crv, point), reason, layer)
 
                {:x25519, x} ->
                  ensure(byte_size(x) == 32, reason, layer)
@@ -295,16 +288,4 @@ defmodule RequestSeal.JOSE.KeyManagement.Agreement do
       valid -> valid
     end
   end
-
-  defp field_parameters("P-256"),
-    do: {
-      0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF,
-      0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B
-    }
-
-  defp field_parameters("P-384"),
-    do: {
-      0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFFFF0000000000000000FFFFFFFF,
-      0xB3312FA7E23EE7E4988E056BE3F82D19181D9C6EFE8141120314088F5013875AC656398D8A2ED19D2A85C8EDD3EC2AEF
-    }
 end

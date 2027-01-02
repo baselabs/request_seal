@@ -4,6 +4,7 @@
 
 ### Added
 
+- Import and export SEC 1 compressed P-256 and P-384 public points and deterministic COSE_Key public keys with `PublicKey`.
 - Use `Custody.ed25519` to sign and verify JWS and pinned-key JWTs with the exact `Ed25519` name from RFC 9864.
 - Convert P-256 and P-384 ECDSA signatures between DER and fixed-width `r || s` with `Crypto.convertEcdsaSignature`.
 - Sign and verify RFC 7523 client assertions and authorization grants with RFC 10070 audience rules. Support the signed, separately authenticated client subset of ID-JAG draft -06.
@@ -15,6 +16,7 @@
 
 ### Changed
 
+- `PublicKey.import` checks that P-256 and P-384 points are on their curve before the runtime imports them. Deno could previously accept an off-curve JWK that other runtimes refused.
 - JWT claim refusals widen the exported `Reason<'jose'>` union. Update exhaustive switches and reason maps to handle the added reasons.
 
 ## 0.7.0 - 2027-01-01

@@ -50,6 +50,8 @@ defmodule RequestSeal.Conformance.Surfaces do
     "digest.content" => :digest,
     "crypto.verify" => :crypto_verify,
     "crypto.convert_ecdsa_signature/v1" => :convert_ecdsa_signature,
+    "public_key.sec1_compressed/v1" => :sec1_compressed,
+    "public_key.cose_key/v1" => :cose_key,
     "key.import" => :key_import,
     "custody.seed_check/v1" => :seed_check,
     "fingerprint.digest/v1" => :framed_fingerprint,
@@ -1024,6 +1026,31 @@ defmodule RequestSeal.Conformance.Surfaces do
   defp signature_encoding("der"), do: :der
   defp signature_encoding("p1363"), do: :p1363
   defp signature_encoding(other), do: other
+
+  def sec1_compressed(_root, %{"inputs" => %{"operation" => "import"} = i}),
+    do: public_key_import({i["curve"], C.bytes(i["key"])}, :sec1_compressed)
+
+  def sec1_compressed(_root, %{"inputs" => %{"operation" => "export", "key" => jwk}}) do
+    with {:ok, key} <- PublicKey.import(jwk, :jwk),
+         {:ok, {curve, point}} <- PublicKey.export(key, :sec1_compressed),
+         do: {:ok, %{"curve" => curve, "bytes" => C.b64(point)}}
+  end
+
+  def cose_key(_root, %{"inputs" => %{"operation" => "import", "key" => bytes}}),
+    do: public_key_import(C.bytes(bytes), :cose_key)
+
+  def cose_key(_root, %{"inputs" => %{"operation" => "export", "key" => jwk}}) do
+    with {:ok, key} <- PublicKey.import(jwk, :jwk),
+         {:ok, bytes} <- PublicKey.export(key, :cose_key),
+         do: {:ok, %{"bytes" => C.b64(bytes)}}
+  end
+
+  defp public_key_import(value, format) do
+    with {:ok, key} <- PublicKey.import(value, format),
+         {:ok, jwk} <- PublicKey.export(key, :jwk),
+         {:ok, thumbprint} <- PublicKey.thumbprint(key),
+         do: {:ok, %{"key" => jwk, "thumbprint" => thumbprint}}
+  end
 
   def framed_fingerprint(_root, c) do
     i = c["inputs"]

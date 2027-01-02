@@ -10,10 +10,11 @@ defmodule RequestSeal.PublicKey do
   [RFC 8410](https://www.rfc-editor.org/rfc/rfc8410.html).
 
   `import/2` and `export/2` move keys between public JWK maps, PEM, DER
-  SubjectPublicKeyInfo, and explicit components; their documentation lists the
-  accepted shapes. No secret or key ID is retained.
+  SubjectPublicKeyInfo, explicit components, SEC 1 compressed points, and
+  deterministic COSE_Key bytes. No secret or key ID is retained.
 
   JWK `alg`, `use`, and `key_ops` are retained and checked on every verification.
+  COSE_Key `alg` and `key_ops` become the corresponding JOSE restrictions.
   JWK `alg` uses exact JOSE identifiers even for an HTTP algorithm. Absent metadata
   imposes no additional restriction; it does not establish trust.
   RSA-PSS SubjectPublicKeyInfo with absent parameters retains its PSS-only type,
@@ -34,7 +35,7 @@ defmodule RequestSeal.PublicKey do
   [ed25519_ref10.c at tag 1.0.18](https://github.com/jedisct1/libsodium/blob/1.0.18/src/libsodium/crypto_core/ed25519/ref10/ed25519_ref10.c)).
   Supplied structs are revalidated at each use.
   """
-  alias RequestSeal.Crypto.{Algorithm, Support}
+  alias RequestSeal.Crypto.{Algorithm, CoseKey, Curve, Support}
   import Support, only: [fail: 1, ensure: 2, bounded_binary?: 3]
   defstruct [:material, :algorithm, :use, :operations]
 
@@ -64,7 +65,7 @@ defmodule RequestSeal.PublicKey do
   ]
 
   @doc """
-  Import bounded, explicit public key material, preserving JWK restrictions.
+  Import bounded, explicit public key material, preserving its restrictions.
 
   Every format applies the validation rules in the module documentation,
   including RFC 8032 point decoding and small-order rejection for Ed25519.
@@ -88,14 +89,20 @@ defmodule RequestSeal.PublicKey do
       * `:der` - a canonical SubjectPublicKeyInfo binary of 1 to 16,384 bytes. RSA-PSS
         with absent parameters imports as `:rsa_pss`; parameter-constrained PSS keys
         reject instead of discarding constraints.
-    * `format` - `:jwk`, `:pem`, `:der`, or `:raw`.
+      * `:sec1_compressed` - `{curve, point}` with `"P-256"` and 33 bytes, or
+        `"P-384"` and 49 bytes. The first byte is `0x02` or `0x03`.
+      * `:cose_key` - an untagged deterministic CBOR map of 1 to 2,048 bytes, with
+        at most seven entries. The public profile accepts EC2 P-256/P-384, OKP
+        Ed25519/X25519, and RSA. An optional key ID of up to 64 bytes is discarded.
+        See the [key custody guide](key-custody.md#exchange-public-keys)
+        for the algorithm and operation restrictions.
 
   ## Returns
 
     * `{:ok, %RequestSeal.PublicKey{}}` - validated `material` in the `:raw` shape;
-      `algorithm`, `use`, and `operations` hold JWK metadata, otherwise `nil`.
+      `algorithm`, `use`, and `operations` hold admitted restrictions, otherwise `nil`.
     * `{:error, %RequestSeal.Crypto.Error{}}` - reasons this function can return:
-      `:unsupported_format` (`format` is not one of the four) and `:invalid_key`
+      `:unsupported_format` (unknown format) and `:invalid_key`
       (any malformed, oversized, noncanonical, private, non-point, small-order, or otherwise
       invalid input). Meanings: `RequestSeal.Crypto.Error`.
 
@@ -117,7 +124,7 @@ defmodule RequestSeal.PublicKey do
       iex> RequestSeal.PublicKey.import(jwk, :ssh)
       {:error, %RequestSeal.Crypto.Error{reason: :unsupported_format}}
   """
-  @spec import(term(), :jwk | :pem | :der | :raw) ::
+  @spec import(term(), :jwk | :pem | :der | :raw | :sec1_compressed | :cose_key) ::
           {:ok, t()} | {:error, RequestSeal.Crypto.Error.t()}
   def import(value, format),
     do: Support.safe(:invalid_key, fn -> {:ok, decode(value, format)} end)
@@ -620,26 +627,25 @@ defmodule RequestSeal.PublicKey do
   @doc """
   Export a validated public key without dropping algorithm or operation restrictions.
 
-  X25519 exports to JWK and raw forms only; it is for ECDH-ES, never signatures.
+  X25519 exports to JWK, raw, and COSE_Key forms and is for ECDH-ES agreement.
   Ed25519 supplied structs must pass RFC 8032 point decoding as well as the
   canonical and small-order checks before any format is exported.
 
   ## Parameters
 
     * `key` - a `t:t/0`; it is revalidated before export.
-    * `format` - `:jwk`, `:pem`, `:der`, or `:raw`.
+    * `format` - `:jwk`, `:pem`, `:der`, `:raw`, `:sec1_compressed`, or `:cose_key`.
 
   ## Returns
 
     * `{:ok, encoded}` - for `:raw`, the `material` tuple; for `:jwk`, a map with
       the required members plus any `alg`, `use`, and `key_ops` restrictions; for
-      `:der`, a SubjectPublicKeyInfo binary; for `:pem`, a `PUBLIC KEY` PEM binary.
+      `:der`, a SubjectPublicKeyInfo binary; for `:pem`, a `PUBLIC KEY` PEM binary;
+      for `:sec1_compressed`, `{curve, point}`; for `:cose_key`, deterministic CBOR bytes.
     * `{:error, %RequestSeal.Crypto.Error{}}` - reasons this function can return:
       `:invalid_key` (`key` fails validation) and `:unsupported_format` (unknown
-      `format`; a key with `algorithm`, `use`, or `operations` restrictions
-      exported to a format other than `:jwk`, which would drop them; or a PSS-only
-      `:rsa_pss` key exported to `:jwk`, which has no equivalent key-type
-      restriction). Meanings: `RequestSeal.Crypto.Error`.
+      `format`, a key type the format cannot represent, or a restriction the
+      format cannot carry). Meanings: `RequestSeal.Crypto.Error`.
 
   ## Examples
 
@@ -653,15 +659,16 @@ defmodule RequestSeal.PublicKey do
       iex> RequestSeal.PublicKey.export(%{key | material: {:ed25519, "short"}}, :raw)
       {:error, %RequestSeal.Crypto.Error{reason: :invalid_key}}
   """
-  @spec export(t(), :jwk | :pem | :der | :raw) ::
+  @spec export(t(), :jwk | :pem | :der | :raw | :sec1_compressed | :cose_key) ::
           {:ok, term()} | {:error, RequestSeal.Crypto.Error.t()}
   def export(key, format) do
     Support.safe(:invalid_key, fn ->
       validate!(key)
-      ensure(format in [:jwk, :pem, :der, :raw], :unsupported_format)
+      ensure(format in [:jwk, :pem, :der, :raw, :sec1_compressed, :cose_key], :unsupported_format)
 
       ensure(
-        format == :jwk or (key.algorithm == nil and key.use == nil and key.operations == nil),
+        format in [:jwk, :cose_key] or
+          (key.algorithm == nil and key.use == nil and key.operations == nil),
         :unsupported_format
       )
 
@@ -778,6 +785,16 @@ defmodule RequestSeal.PublicKey do
   end
 
   defp decode(value, :raw), do: %__MODULE__{material: material!(value)}
+
+  defp decode({curve, point}, :sec1_compressed),
+    do: decode({:ec, curve, Curve.expand!(curve, point)}, :raw)
+
+  defp decode(_, :sec1_compressed), do: fail(:invalid_key)
+
+  defp decode(value, :cose_key) do
+    {material, alg, ops} = CoseKey.decode!(value)
+    %__MODULE__{material: material!(material), algorithm: alg, operations: ops}
+  end
 
   defp decode(value, :jwk) do
     ensure(is_map(value) and not is_struct(value) and map_size(value) <= 32, :invalid_key)
@@ -998,6 +1015,14 @@ defmodule RequestSeal.PublicKey do
   end
 
   defp encode(key, :raw), do: key.material
+
+  defp encode(%__MODULE__{material: {:ec, curve, point}}, :sec1_compressed),
+    do: {curve, Curve.compress(curve, point)}
+
+  defp encode(_, :sec1_compressed), do: fail(:unsupported_format)
+
+  defp encode(key, :cose_key),
+    do: CoseKey.export!(key.material, key.algorithm, key.use, key.operations)
 
   defp encode(key, :jwk) do
     jwk =

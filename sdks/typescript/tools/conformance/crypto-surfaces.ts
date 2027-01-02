@@ -33,6 +33,34 @@ export const convertEcdsaSignature: Surface = (manifest, resources) => {
   }
 };
 
+export function publicKeyFormat(format: 'sec1-compressed' | 'cose-key'): Surface {
+  return async (manifest, resources) => {
+    try {
+      const {curve, key, operation} = manifest.inputs;
+      const fields = Object.keys(manifest.inputs).sort().join(',');
+      if (operation === 'import') {
+        if (fields !== (format === 'sec1-compressed' ? 'curve,key,operation' : 'key,operation')) return invalid();
+        const bytes: unknown = decoded(key, resources);
+        const imported = await PublicKey.import(format === 'sec1-compressed' ? {curve, point: bytes} : bytes, format);
+        if (!imported.ok) return imported;
+        const jwk = imported.value.jwk(), thumbprint = await imported.value.thumbprint();
+        return !jwk.ok ? jwk : !thumbprint.ok ? thumbprint : ok({facts: {key: jwk.value, thumbprint: thumbprint.value}});
+      }
+      if (operation !== 'export' || fields !== 'key,operation') return invalid();
+      const imported = await PublicKey.import(key);
+      if (!imported.ok) return imported;
+      if (format === 'cose-key') {
+        const exported = imported.value.coseKey();
+        return exported.ok ? ok({bytes: exported.value}) : exported;
+      }
+      const exported = imported.value.sec1Compressed();
+      return exported.ok ? ok({curve: exported.value.curve, bytes: exported.value.point}) : exported;
+    } catch {
+      return invalid();
+    }
+  };
+}
+
 function record(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }

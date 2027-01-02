@@ -217,6 +217,31 @@ defmodule RequestSeal.GuideKeyCustodyTest do
       )
 
     assert Keyword.fetch!(example, :example_result) == :ok
-    E.assert_fences("documentation/topics/security/key-custody.md", 7)
+
+    formats =
+      E.eval(
+        ~S'''
+        alias RequestSeal.PublicKey
+
+        point =
+          Base.decode16!("036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
+            case: :lower
+          )
+
+        {:ok, key} = PublicKey.import({"P-256", point}, :sec1_compressed)
+        {:ok, cose} = PublicKey.export(key, :cose_key)
+        {:ok, received} = PublicKey.import(cose, :cose_key)
+        {:ok, {"P-256", ^point}} = PublicKey.export(received, :sec1_compressed)
+        {:ok, thumbprint} = PublicKey.thumbprint(key)
+        {:ok, ^thumbprint} = PublicKey.thumbprint(received)
+        ''',
+        binding,
+        "documentation/topics/security/key-custody.md",
+        8
+      )
+
+    assert {:ok, thumbprint} = Keyword.fetch!(formats, :example_result)
+    assert byte_size(thumbprint) == 43
+    E.assert_fences("documentation/topics/security/key-custody.md", 8)
   end
 end

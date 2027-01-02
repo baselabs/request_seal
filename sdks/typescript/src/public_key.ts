@@ -1,4 +1,4 @@
-import {denoInspection} from './brand.ts';
+import {denoInspection, snapshotData} from './brand.ts';
 import {byteLimit} from './crypto/options.ts';
 import {CRYPTO_DEFAULT_MAX_BYTES} from './constants.ts';
 import {encodeUtf8} from './runtime.ts';
@@ -12,10 +12,13 @@ import {
   type Spec,
 } from './crypto/algorithm.ts';
 import * as subtle from './crypto/subtle.ts';
-import {boundedData, verifyKey} from './crypto/primitive.ts';
+import {boundedBinary, boundedData, verifyKey} from './crypto/primitive.ts';
+import {compressPoint, expandPoint, isPointCurve, onCurve} from './crypto/curve.ts';
+import {decodeCoseKey, encodeCoseKey} from './crypto/cose-key.ts';
 import {decodeKey, publicSpki, writePem} from './custody/der.ts';
 import {
   snapshotJwk,
+  component,
   publicMembers,
   publicMetadata,
   compatible,
@@ -29,6 +32,15 @@ const token = Object.freeze({});
 let recordForm!: (key: PublicKey) => Jwk;
 let restricted!: (key: PublicKey, restrictions: Jwk) => Result<PublicKey>;
 let rsaWidth!: (key: PublicKey) => number | undefined;
+function readCompressed(material: unknown): Jwk | undefined {
+  const descriptor = snapshotData(material, ['curve', 'point']);
+  if (!descriptor.ok) return undefined;
+  const {curve, point} = descriptor.value;
+  if (!isPointCurve(curve) || !boundedBinary(point, 49)) return undefined;
+  const bytes = new Uint8Array(point);
+  const x = bytes.subarray(1), y = expandPoint(curve, bytes[0], x);
+  return y && {kty: 'EC', crv: curve, x: encodeBase64Url(x), y: encodeBase64Url(y)};
+}
 /** Check the private brand of a public key. */
 export function isPublicKey(value: unknown): value is PublicKey {
   return typeof value === 'object' && value !== null && branded.has(value);
@@ -76,20 +88,23 @@ export class PublicKey {
     Object.freeze(this);
   }
   /**
-   * Import public JWK, PEM, or SPKI material without discarding metadata restrictions.
+   * Import public JWK, PEM, SPKI, SEC 1 compressed points, or deterministic COSE_Key bytes.
+   * Compressed points use an own-data `{curve, point}` descriptor for P-256 or P-384.
    * Ed25519 encodings must decompress under RFC 8032 Section 5.1.3 as well as
-   * being canonical and outside the small-order blocklist, in every format. An X25519 key has only
-   * the JWK form of RFC 8037, and its `x` must be the reduced value of RFC 7748 Section 5.
+   * being canonical and outside the small-order blocklist, in every format. An X25519 key has
+   * JWK and COSE_Key forms, and its `x` must be the reduced value of RFC 7748 Section 5.
    */
   static async import(
     material: unknown,
-    format: 'jwk' | 'pem' | 'spki' | 'der' = 'jwk',
+    format: 'jwk' | 'pem' | 'spki' | 'der' | 'sec1-compressed' | 'cose-key' = 'jwk',
   ): Promise<Result<PublicKey>> {
     try {
       let jwk: Jwk,
         pssOnly = false;
-      if (format === 'jwk') {
-        const r = snapshotJwk(material, false);
+      if (format === 'jwk' || format === 'sec1-compressed' || format === 'cose-key') {
+        const input = format === 'cose-key' ? decodeCoseKey(material)
+          : format === 'sec1-compressed' ? readCompressed(material) : material;
+        const r = snapshotJwk(input, false);
         if (!r.ok) return err(cryptoError('invalid_key'));
         jwk = r.value;
       } else if (format === 'pem' || format === 'spki' || format === 'der') {
@@ -108,6 +123,7 @@ export class PublicKey {
       } else return err(cryptoError('unsupported_format'));
       // Each reduced u-coordinate is an X25519 key (RFC 7748 Section 5), so there is no point to check.
       if (jwk.crv === 'X25519') return ok(new PublicKey(token, jwk, false, undefined));
+      if (jwk.kty === 'EC' && !onCurve(jwk)) return err(cryptoError('invalid_key'));
       const der = publicSpki(jwk, pssOnly);
       if (!der.ok) return err(cryptoError('invalid_key'));
       // Runtime point validation supplements the owned structural checks.
@@ -139,7 +155,7 @@ export class PublicKey {
       ? err(cryptoError('unsupported_format'))
       : ok(this.#jwk);
   }
-  /** Export public SPKI bytes when metadata restrictions permit a lossless export. An X25519 key has only a JWK form. */
+  /** Export public SPKI bytes when the key type and metadata permit a lossless export. */
   spki(): Result<Uint8Array<ArrayBuffer>> {
     return !this.#spki || RESTRICTIONS.some((k) => Object.hasOwn(this.#jwk, k))
       ? err(cryptoError('unsupported_format'))
@@ -151,6 +167,18 @@ export class PublicKey {
     if (!r.ok) return r;
     const p = writePem('PUBLIC KEY', r.value);
     return p.ok ? p : err(cryptoError('invalid_key'));
+  }
+  /** Export a fresh SEC 1 compressed point for an unrestricted P-256 or P-384 public key. */
+  sec1Compressed(): Result<Readonly<{curve: 'P-256' | 'P-384'; point: Uint8Array<ArrayBuffer>}>> {
+    const {crv, kty, x, y} = this.#jwk;
+    if (kty !== 'EC' || !isPointCurve(crv) || RESTRICTIONS.some(k => Object.hasOwn(this.#jwk, k)))
+      return err(cryptoError('unsupported_format'));
+    return ok(Object.freeze({curve: crv, point: compressPoint(component(x), component(y))}));
+  }
+  /** Export fresh deterministic COSE_Key bytes when all key restrictions are representable. */
+  coseKey(): Result<Uint8Array<ArrayBuffer>> {
+    const bytes = this.#pssOnly ? undefined : encodeCoseKey(this.#jwk);
+    return bytes ? ok(bytes) : err(cryptoError('unsupported_format'));
   }
   /** Compute the public key thumbprint defined by RFC 7638. */
   async thumbprint(): Promise<Result<string>> {

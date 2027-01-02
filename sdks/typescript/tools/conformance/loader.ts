@@ -4,7 +4,7 @@ import {acceptSignatureSurface} from './accept-signature.ts';
 import {replaySurface, replayCommitment, idempotencyFingerprint} from './replay-surfaces.ts';
 import {joseSurface} from './jose-surfaces.ts';
 import {signSurface,verifySurface,digestSurface} from './sign-surfaces.ts';
-import {convertEcdsaSignature, cryptoVerify, keyImport} from './crypto-surfaces.ts';
+import {convertEcdsaSignature, cryptoVerify, keyImport, publicKeyFormat} from './crypto-surfaces.ts';
 import {discoveryBody} from './discovery.ts';
 import {selectRuntimeLimits, classifyRuntimeResult, ELIXIR_ONLY_CASES, nodeHttpLimits} from './runtime-limits.ts';
 export {selectRuntimeLimits, classifyRuntimeResult} from './runtime-limits.ts';
@@ -33,7 +33,7 @@ import { corpusRelease } from './release.ts';
 const digest = crypto.subtle.digest.bind(crypto.subtle);
 export type CaseClass = 'byte_exact' | 'verify_only' | 'rejection';
 export type CorpusCase = Readonly<{format: string; id: string; surface: string; class: CaseClass; evidence_class: string; source: Record<string, unknown>; inputs: Record<string, unknown>; expected: Record<string, unknown>; keys?: readonly Record<string, unknown>[]; policy?: Record<string, unknown>; now?: unknown; nonce?: unknown; derivation?: string; positive?: string; pin?: string}>;
-export type Outcome = {fields: readonly (readonly [string,Uint8Array])[]} | {bytes: Uint8Array} | {valid: true; facts?: Record<string, unknown>} | {verification: unknown} | {facts: Record<string, unknown>};
+export type Outcome = {fields: readonly (readonly [string,Uint8Array])[]} | {bytes: Uint8Array; curve?: string} | {valid: true; facts?: Record<string, unknown>} | {verification: unknown} | {facts: Record<string, unknown>};
 export type CorpusResources = {read: (path: string) => Result<Uint8Array>; reference: (value: unknown) => Result<JsonNode>};
 export type SurfaceResult = Result<Outcome> | {ok: false; loaderReason: 'invalid_manifest'};
 export type Surface = ((manifest: CorpusCase, resources: CorpusResources) => SurfaceResult | Promise<SurfaceResult>) & {readonly errorKinds?: readonly ErrorKind[]};
@@ -169,6 +169,8 @@ export function surfaceRegistry(): ReadonlyMap<string, Surface> {
     ['sign', signSurface, ['core','custody']], ['verify', verifySurface, ['core','custody']],
     ['digest.content', digestSurface, ['digest']], ['crypto.verify', cryptoVerify, ['crypto','custody']],
     ['crypto.convert_ecdsa_signature/v1', convertEcdsaSignature, ['crypto']],
+    ['public_key.sec1_compressed/v1', publicKeyFormat('sec1-compressed'), ['crypto']],
+    ['public_key.cose_key/v1', publicKeyFormat('cose-key'), ['crypto']],
     ['key.import', keyImport, ['crypto','custody']], ['discovery.body', discoveryBody, ['discovery']],
     ...['jws.sign','jws.verify','jwe.decrypt','nested.decrypt'].map(name => [name, joseSurface(name), ['jose']] as [string, Surface, ErrorKind[]]),
     ...['jose.decode_object/v1', 'jwe.protected/v1', 'jwe.decrypt_many/v1', 'jws.verify_detached/v1', 'jws.verify_quorum/v1',
@@ -223,7 +225,10 @@ function manifestValid(value: Record<string, unknown>): value is Record<string, 
   if (value.class === 'byte_exact' && (Object.hasOwn(value.expected, 'bytes') || Object.hasOwn(value.expected, 'base'))) {
     const bytes = value.expected.bytes ?? value.expected.base;
     if (value.surface === 'sign' && Array.isArray(bytes)) return expected.length === 1 && bytes.every(pair => Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string' && record(pair[1]) && Object.keys(pair[1]).join(',') === 'b64' && typeof pair[1].b64 === 'string' && decodeBase64Url(pair[1].b64).ok);
-    return expected.length === 1 && record(bytes) && Object.keys(bytes).join(',') === 'b64' && typeof bytes.b64 === 'string' && decodeBase64Url(bytes.b64).ok;
+    const shape = value.surface === 'public_key.sec1_compressed/v1'
+      ? expected.sort().join(',') === 'bytes,curve' && typeof value.expected.curve === 'string'
+      : expected.length === 1;
+    return shape && record(bytes) && Object.keys(bytes).join(',') === 'b64' && typeof bytes.b64 === 'string' && decodeBase64Url(bytes.b64).ok;
   }
   if (value.class === 'rejection') return expected.length === 1 && typeof value.expected.rule_id === 'string' && RULE_IDS.has(value.expected.rule_id);
   if (extendedSurfaces.has(value.surface)) return true;
@@ -257,6 +262,8 @@ const outcomeFields: Readonly<Record<string, readonly string[]>> = {
   'key_management.aes_kw/v1': ['key_data', 'wrapped'],
   'key_management.ecdh_kdf/v1': ['output'],
   'plug.signed_path/v1': ['tenant'],
+  'public_key.sec1_compressed/v1': ['key,thumbprint'],
+  'public_key.cose_key/v1': ['key,thumbprint'],
   'quorum.verify/v1': [
     'commitment,count,nonqualifying,qualifying,retain_until,retry_rule_id,slots',
     'commitment,count,nonqualifying,qualifying,retain_until,slots',
@@ -280,6 +287,8 @@ export function matches(manifest: CorpusCase, result: Result<Outcome>, kindsBySu
   if (manifest.class === 'byte_exact' && (Object.hasOwn(manifest.expected, 'bytes') || Object.hasOwn(manifest.expected, 'base'))) {
     const expected = manifest.expected.bytes ?? manifest.expected.base;
     if(manifest.surface==='sign'&&Array.isArray(expected)) return 'fields' in result.value && canonicalJson(result.value.fields.map(([name,bytes])=>[name,{b64:encodeBase64Url(bytes)}]))===canonicalJson(expected);
+    if (manifest.surface === 'public_key.sec1_compressed/v1' &&
+        (!('curve' in result.value) || result.value.curve !== manifest.expected.curve)) return false;
     return record(expected) && Object.keys(expected).length === 1 && typeof expected.b64 === 'string' && decodeBase64Url(expected.b64).ok && 'bytes' in result.value && encodeBase64Url(result.value.bytes) === expected.b64;
   }
   if (Object.hasOwn(manifest.expected, 'verification')) return 'verification' in result.value && canonicalJson(result.value.verification) === canonicalJson(manifest.expected.verification);

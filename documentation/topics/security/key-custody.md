@@ -5,8 +5,8 @@ SPDX-License-Identifier: Apache-2.0
 
 # Keep keys behind a custody handle
 
-Use this page when choosing how to create, import, and supervise key handles for signing or
-decryption. It covers custody options, deadlines, and release.
+Use this page to create, import, and supervise key handles for signing or decryption, and to
+exchange public keys with a partner. It covers custody options, deadlines, and release.
 
 Create signing and decryption handles, verify exact bytes, and release keys when their owner no
 longer needs them. Install RequestSeal as described in the [README](../../../README.md#installation),
@@ -549,3 +549,46 @@ private-key possession probe. Once custody issues a handle, retire it by
 withdrawing it from callers and releasing it through its owner. To reject an
 already-issued key when verifying a message, update the verification policy
 with its thumbprint.
+
+## Exchange public keys
+
+Import or export a compressed P-256 or P-384 point with `:sec1_compressed`. Supply the curve from
+your protocol or configuration as `{curve, point}`. Export returns the same shape and requires an
+unrestricted public key. See [SEC 1 Sections 2.3.3 and 2.3.4](https://www.secg.org/sec1-v2.pdf).
+
+Use `:cose_key` for deterministic CBOR public keys. Import accepts EC2 P-256 and P-384, OKP Ed25519
+and X25519, and RSA. EC2 can carry a full y coordinate or a parity bit. Export writes both
+coordinates. Import discards `kid` and preserves `alg` and `key_ops` as JOSE restrictions. COSE_Key
+conversion covers public keys. Processing COSE messages requires a COSE message implementation.
+
+The operation profile accepts `verify` (2) for signing keys and `encrypt` (3) for RSA encryption
+keys. Export accepts `use` when compatible nonempty `key_ops` already states the same restriction.
+`use` alone, `wrapKey`, and PSS-only RSA keys return `:unsupported_format` on export.
+The operation labels come from [RFC 9052 Section 7.1](https://www.rfc-editor.org/rfc/rfc9052.html#section-7.1).
+
+Import followed by export can change a COSE algorithm label. P-256 accepts `-7` and `-9` as `ES256`
+and exports `-9`. P-384 accepts `-35` and `-51` as `ES384` and exports `-51`. `-19` binds to the
+exact JOSE name `Ed25519` and `-8` binds to `EdDSA`. For RSA, `-257` binds to `RS256`,
+`-37` through `-39` to `PS256`, `PS384`, and `PS512`, and `-40` and `-41` to `RSA-OAEP`
+and `RSA-OAEP-256`. EC2 and X25519 agreement keys can omit both `alg` and `key_ops`.
+See [RFC 9864](https://www.rfc-editor.org/rfc/rfc9864.html) and
+[RFC 8230](https://www.rfc-editor.org/rfc/rfc8230.html).
+
+This example imports the compressed P-256 generator from SEC 2 Section 2.4.2 and passes it through
+COSE_Key. Use the common thumbprint in your existing key pin or deny set.
+
+```elixir
+alias RequestSeal.PublicKey
+
+point =
+  Base.decode16!("036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
+    case: :lower
+  )
+
+{:ok, key} = PublicKey.import({"P-256", point}, :sec1_compressed)
+{:ok, cose} = PublicKey.export(key, :cose_key)
+{:ok, received} = PublicKey.import(cose, :cose_key)
+{:ok, {"P-256", ^point}} = PublicKey.export(received, :sec1_compressed)
+{:ok, thumbprint} = PublicKey.thumbprint(key)
+{:ok, ^thumbprint} = PublicKey.thumbprint(received)
+```

@@ -105,10 +105,20 @@ defmodule RequestSeal.MixProject do
         skip_undefined_reference_warnings_on: ["CHANGELOG.md"],
         extras:
           Enum.map(@public_documents, fn
-            "README.md" -> {"README.md", title: "Home"}
-            "livebooks/overview.md" -> {"livebooks/overview.md", filename: "livebooks"}
-            "livebooks/" <> name = path -> {path, filename: "livebook-" <> Path.rootname(name)}
-            path -> path
+            "README.md" ->
+              {"README.md", title: "Home"}
+
+            "documentation/topics/security/key-custody.md" = path ->
+              {path, title: "Key custody and public key exchange"}
+
+            "livebooks/overview.md" ->
+              {"livebooks/overview.md", filename: "livebooks"}
+
+            "livebooks/" <> name = path ->
+              {path, filename: "livebook-" <> Path.rootname(name)}
+
+            path ->
+              path
           end),
         groups_for_extras: [
           "Start here": ["README.md", "usage-rules.md"],
@@ -145,7 +155,7 @@ defmodule RequestSeal.MixProject do
             ~r/^RequestSeal\.(StructuredFields|Digest|AcceptSignature)(\.|$)/
           ],
           Cryptography: ~r/^RequestSeal\.Crypto(\.|$)/,
-          "Keys and custody": [
+          "Public keys and custody": [
             RequestSeal.PublicKey,
             RequestSeal.KeyHandle,
             RequestSeal.KeyIdentity,
