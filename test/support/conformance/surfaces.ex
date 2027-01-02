@@ -1105,13 +1105,15 @@ defmodule RequestSeal.Conformance.Surfaces do
         do: Map.put(jwk, "issuer", "other.example"),
         else: jwk
 
-    peer =
-      Peer.start(fn socket, _ ->
-        Peer.reply(socket, Peer.directory([jwk]), [
-          {"Content-Type", "application/jwk-set+json"},
-          {"Cache-Control", "max-age=30"}
-        ])
-      end)
+    serve = fn socket, _ ->
+      Peer.reply(socket, Peer.directory([jwk]), [
+        {"Content-Type", "application/jwk-set+json"},
+        {"Cache-Control", "max-age=30"}
+      ])
+    end
+
+    {:ok, supervisor} = Task.Supervisor.start_link()
+    peer = Peer.start(serve, ~c"localhost", supervisor: supervisor)
 
     initial = C.int(opts["snapshot_at"])
     {:ok, cache} = Cache.start_link(clock: fn -> initial end)

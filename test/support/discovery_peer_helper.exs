@@ -33,10 +33,13 @@ defmodule RequestSeal.DiscoveryPeer do
         }
       })
 
+    # The corpus runner has no test process, so it starts and passes its own supervisor.
     supervisor =
-      ExUnit.Callbacks.start_supervised!(
-        Supervisor.child_spec({Task.Supervisor, []}, id: make_ref())
-      )
+      Keyword.get_lazy(opts, :supervisor, fn ->
+        ExUnit.Callbacks.start_supervised!(
+          Supervisor.child_spec({Task.Supervisor, []}, id: make_ref())
+        )
+      end)
 
     owner = self()
     ref = make_ref()
