@@ -90,18 +90,44 @@ for the corresponding enrollment and time rules.
 
 Verification can use `jti: {mode: "claim", namespace, store}` when `time.exp` is
 `"required"`. Give every replica the same namespace bytes and an atomic store
-shared across replicas. Here `verifierAttrs` is the input to `JWT.policy`,
-`sharedStore` is the enrolled store, and `compact` is a signed token.
+shared across replicas. The program uses a memory store, which covers one process.
 
 ```ts
+import assert from "node:assert/strict";
+import { Custody, JWT, createMemoryStore, type Result } from "@request-seal/core";
+
+const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
+const handle = must(await Custody.generate({ jws: "EdDSA" }));
+const key = must(await handle.publicKey());
+const clock = () => Math.floor(Date.now() / 1000);
+const now = clock();
+const rules = {
+  profile: "jwt", issuer: "https://issuer.example.test",
+  audience: { mode: "sole", value: "https://receiver.example.test" },
+  typ: { mode: "exact", value: "partner+jwt" }, algorithms: ["EdDSA"],
+  time: {
+    clock, maxClockWidth: 0, skew: 0, exp: "required", nbf: "optional", iat: "required", maxAge: 60, maxFutureExp: 300,
+  },
+  subject: "required", jti: "required", timeout: 5000, deny: "none",
+};
+const kid = { mode: "exact", value: "partner-1" };
+const issuance = must(JWT.signingPolicy({
+  ...rules, signer: { handle, algorithm: "EdDSA", kid, purpose: "unassigned" },
+}));
+const compact = must(await JWT.sign({
+  iss: rules.issuer, aud: rules.audience.value, sub: "account-17", jti: "example-token-1", iat: now, exp: now + 60,
+}, issuance));
+
+const store = must(createMemoryStore({ maxEntries: 1000 }));
 const namespace = new TextEncoder().encode("partner-intake");
-const policy = JWT.policy({
-  ...verifierAttrs, jti: { mode: "claim", namespace, store: sharedStore },
-});
-if (!policy.ok) throw policy.error;
-const result = await JWT.verify(compact, policy.value);
-if (!result.ok) throw result.error;
-if (result.value.replay !== "claimed") throw new Error("Expected one atomic claim");
+const policy = must(JWT.policy({
+  ...rules, jti: { mode: "claim", namespace, store },
+  keySource: { mode: "single", key, algorithm: "EdDSA", kid, purpose: "unassigned" },
+}));
+assert.equal(must(await JWT.verify(compact, policy)).replay, "claimed");
+const again = await JWT.verify(compact, policy);
+assert.ok(!again.ok && again.error.reason === "replayed");
+must(await handle.release());
 ```
 
 The store holds each issuer and `jti` within the namespace until `exp + 300`, exclusive.
@@ -114,20 +140,58 @@ the store may have committed. A new attempt needs a newly issued token with a ne
 
 Use a [caller-owned discovery cache](../guides/key-discovery.md) and a `DiscoverySource` of type
 `"jwks_uri"`. Select one asymmetric JWS algorithm. When the publisher assigns its own key IDs,
-set `keyId: "directory"` in `jwksSettings`. The token must carry its ID in the protected header.
+set `keyId: "directory"` on the source. The token must carry its ID in the protected header.
 
 ```ts
-const source = DiscoverySource.create(jwksSettings);
-if (!source.ok) throw source.error;
-const policy = JWT.policy({
-  ...verifierAttrs, keySource: { mode: "discovery", source: source.value, cache, fetch: true },
-});
-if (!policy.ok) throw policy.error;
-const result = await JWT.verify(compact, policy.value);
-if (!result.ok) throw result.error;
+import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { Custody, Discovery, DiscoverySource, JWT, createCache, type Result } from "@request-seal/core";
+
+const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
+const pair = generateKeyPairSync("ed25519");
+const handle = must(await Custody.local(
+  { jws: "EdDSA" }, pair.privateKey.export({ type: "pkcs8", format: "pem" }) as string,
+));
+const clock = () => Math.floor(Date.now() / 1000);
+const now = clock();
+const rules = {
+  profile: "jwt", issuer: "https://issuer.example.test",
+  audience: { mode: "sole", value: "https://receiver.example.test" },
+  typ: { mode: "exact", value: "partner+jwt" }, algorithms: ["EdDSA"],
+  time: {
+    clock, maxClockWidth: 0, skew: 0, exp: "required", nbf: "optional", iat: "required", maxAge: 60, maxFutureExp: 300,
+  },
+  subject: "required", jti: "required", timeout: 5000, deny: "none",
+};
+const kid = { mode: "exact", value: "partner-1" };
+const issuance = must(JWT.signingPolicy({
+  ...rules, signer: { handle, algorithm: "EdDSA", kid, purpose: "unassigned" },
+}));
+const compact = must(await JWT.sign({
+  iss: rules.issuer, aud: rules.audience.value, sub: "account-17", jti: "example-token-1", iat: now, exp: now + 60,
+}, issuance));
+
+// Fetch these bytes from the issuer. Here they are a literal response.
+const source = must(DiscoverySource.create({
+  type: "jwks_uri", location: "https://issuer.example.test/keys", keyId: "directory",
+}));
+const body = new TextEncoder().encode(JSON.stringify({
+  keys: [{ ...pair.publicKey.export({ format: "jwk" }), kid: kid.value, alg: "EdDSA" }],
+}));
+const snapshot = must(await Discovery.resolver.fromSnapshot(source, body, now, [
+  ["content-type", "application/jwk-set+json"], ["cache-control", "max-age=600"],
+]));
+const cache = must(createCache({ clock }));
+must(await cache.refresh(source, snapshot));
+
+const policy = must(JWT.policy({ ...rules, keySource: { mode: "discovery", source, cache, fetch: false } }));
+assert.equal(must(await JWT.verify(compact, policy)).claims.sub, "account-17");
+cache.close();
+must(await handle.release());
 ```
 
-Configure `fetch: false` to use fresh cached keys only. A missing or expired snapshot then
+The policy above uses fresh cached keys only. With `fetch: true` the cache calls its configured
+transport when it has no fresh key set. Under `fetch: false`, a missing or expired snapshot then
 refuses verification. The JWT clock and deadline apply to lookup, and the key must still
 be valid when verification finishes. JWT refuses a key set with per-key `issuer` members.
 Use the issuer's own JWKS URI or pinned keys. Configure the URI from a trusted source.
