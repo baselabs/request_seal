@@ -661,7 +661,7 @@ class ManagedHandle {
    * Read the key that must verify the signature. A custodian that states its assignment must
    * give the key in the same answer. Any other one is asked once.
    */
-  async #exactKey(p: Custodian, c: Context, request: CustodyRequest, {deny, capture}: ExactUse): Promise<Result<PublicKey>> {
+  async #exactKey(p: HeldPort, c: Context, request: CustodyRequest, {deny, capture}: ExactUse): Promise<Result<PublicKey>> {
     if (deny) return this.#screenedKey(p, c, 'verify', request, deny);
     if (capture) {
       const stated = await this.#statedKey(p, c, 'verify', request);
