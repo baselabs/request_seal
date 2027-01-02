@@ -365,18 +365,29 @@ Omit `timeout` in the individual policies. For detached content set
 `detached: true` when signing and supply `detachedPayload` when verifying,
 including a zero-length byte array for an empty detached payload.
 
-```typescript
+```ts
+import assert from "node:assert/strict";
+import { Custody, JWS, ok, type Result } from "@request-seal/core";
+
+const must = <T>(r: Result<T>): T => { assert.ok(r.ok, JSON.stringify(r)); return (r as { value: T }).value; };
+const handle = must(await Custody.generate({ jws: "EdDSA" }));
+const key = must(await handle.publicKey());
 const payload = new TextEncoder().encode("artifact manifest");
-const signer = {key: handle, protected: {pairs: [["alg", "EdDSA"]]}};
-const signed = await JWS.signJson(payload, [signer], {
+
+const wire = must(await JWS.signJson(payload, [{ key: handle, protected: { pairs: [["alg", "EdDSA"]] } }], {
   serialization: "flattened", detached: true,
-});
-if (signed.ok) {
-  const verified = await JWS.verifyJson(signed.value, jwsPolicy, {
-    serialization: "flattened", detachedPayload: payload,
-  });
-  if (verified.ok) console.log(verified.value.payload);
-}
+}));
+const policy = {
+  algorithms: ["EdDSA"], timeout: 5000, key_resolver: () => ok({ algorithm: "EdDSA", key }),
+  protected: { expected: {}, permitted: [], embedded_key: "refuse" },
+};
+const verified = must(await JWS.verifyJson(wire, policy, { serialization: "flattened", detachedPayload: payload }));
+assert.deepEqual(verified.payload, payload);
+
+const changed = new TextEncoder().encode("another manifest");
+const refused = await JWS.verifyJson(wire, policy, { serialization: "flattened", detachedPayload: changed });
+assert.ok(!refused.ok && refused.error.reason === "invalid_signature");
+must(await handle.release());
 ```
 
 A successful `JwsJsonResult` returns the payload once and an ordered
