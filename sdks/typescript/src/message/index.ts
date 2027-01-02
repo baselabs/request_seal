@@ -180,6 +180,7 @@ export function absoluteUri(raw: string): boolean {
   const [, userinfo = '', host = ''] = authority;
   if (!uriTail(userinfo) || !uriTail(tail)) return false;
   if (host.startsWith('[')) {
+    if (!host.endsWith(']')) return false;
     const literal = host.slice(1, -1);
     return ipv6(literal) || /^[vV][0-9A-Fa-f]+\.[A-Za-z0-9._~!$&'()*+,;=:-]+$/.test(literal);
   }

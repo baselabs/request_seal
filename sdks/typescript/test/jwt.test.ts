@@ -317,7 +317,7 @@ test('audience membership and identifiers keep the authenticated spelling', asyn
   const uri = 'https://User@[2001:db8::1]:443/a%2Fb#fragment';
   const exactSubject = value(api.JWT.policy({...p, subject: exact(uri)}));
   value(await api.JWT.verify(await compact(handle, {...claims, sub: uri}), exactSubject));
-  for (const bad of ['https://host/%zz', 'urn:has space', 'x://[2001:::1]', 'https://a/#x#y']) {
+  for (const bad of ['https://host/%zz', 'urn:has space', 'x://[2001:::1]', 'x://[v1.host', 'https://a/#x#y']) {
     refused(await api.JWT.verify(await compact(handle, {...claims, sub: bad}), enrolled),
       'jose/input.invalid_claims');
   }

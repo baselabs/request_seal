@@ -288,7 +288,13 @@ defmodule RequestSeal.JWTTest do
     expected = policy(%{attrs | subject: {:exact, uri}})
     assert {:ok, _} = JWT.verify(compact(handle, Map.put(@claims, "sub", uri)), expected)
 
-    for invalid <- ["https://host/%zz", "urn:has space", "x://[2001:::1]", "https://a/#x#y"] do
+    for invalid <- [
+          "https://host/%zz",
+          "urn:has space",
+          "x://[2001:::1]",
+          "x://[v1.host",
+          "https://a/#x#y"
+        ] do
       assert {:error, %{reason: :invalid_claims}} =
                JWT.verify(compact(handle, Map.put(@claims, "sub", invalid)), member)
     end
