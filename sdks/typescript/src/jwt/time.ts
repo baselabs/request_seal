@@ -15,9 +15,9 @@ export type JwtTimePolicy = Readonly<{
   clock: () => ClockReading;
   maxClockWidth: number;
   skew: number;
-  exp: Presence;
-  nbf: Presence;
-  iat: Presence;
+  exp: 'required' | 'optional';
+  nbf: 'required' | 'optional';
+  iat: 'required' | 'optional';
   maxAge: number | 'not_required';
   maxFutureExp: number;
 }>;
@@ -32,6 +32,7 @@ function presence(input: unknown): input is Presence {
   return input === 'required' || input === 'optional';
 }
 
+/** Validate the closed whole-second clock policy. */
 export function timePolicy(input: unknown): JwtTimePolicy {
   const r = snapshotData(input, FIELDS);
   need(r.ok, 'invalid_policy');
@@ -56,12 +57,14 @@ function date(claims: JoseObject, name: 'exp' | 'nbf' | 'iat', mode: Presence): 
   return value;
 }
 
+/** Read the temporal claims and enforce their consistency. */
 export function window(claims: JoseObject, time: JwtTimePolicy): Window {
   const exp = date(claims, 'exp', time.exp), nbf = date(claims, 'nbf', time.nbf), iat = date(claims, 'iat', time.iat);
   need(exp === null || ((iat === null || iat < exp) && (nbf === null || nbf < exp)), 'invalid_claims');
   return {exp, nbf, iat};
 }
 
+/** Evaluate the temporal claims against one trusted clock sample. */
 export function check({exp, nbf, iat}: Window, time: JwtTimePolicy): Result<number> {
   const clock = readClock(time.clock);
   if (!clock.ok) return clock;

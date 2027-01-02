@@ -64,6 +64,7 @@ function choice<M extends string, T extends string>(
   return Object.freeze({mode: mode as M, value});
 }
 
+/** Check the protected direct key identifier. */
 export function kid(input: unknown): input is string {
   return typeof input === 'string' && input.length >= 1 && input.length <= 256 && !/[^\x20-\x7e]/.test(input);
 }
@@ -163,6 +164,7 @@ function signer(input: unknown, algorithms: readonly string[]): Signer {
   return Object.freeze({handle, algorithm, kid: id, purpose});
 }
 
+/** Create a branded verification policy. */
 export function makePolicy(input: unknown): Result<JwtPolicy> {
   return construct(() => {
     const attrs = data(input, [...COMMON, 'keySource']);
@@ -174,6 +176,7 @@ export function makePolicy(input: unknown): Result<JwtPolicy> {
   });
 }
 
+/** Create a branded issuance policy. */
 export function makeSigningPolicy(input: unknown): Result<JwtSigningPolicy> {
   return construct(() => {
     const attrs = data(input, [...COMMON, 'signer']);
@@ -193,18 +196,21 @@ function construct<T>(fn: () => T): Result<T> {
   }
 }
 
+/** Read the verified policy brand's owned settings. */
 export function verificationPolicy(input: unknown): Verification {
   const parsed = typeof input === 'object' && input !== null ? verification.get(input) : undefined;
   need(parsed, 'invalid_policy');
   return parsed;
 }
 
+/** Read the signing policy brand's owned settings. */
 export function signingPolicy(input: unknown): Signing {
   const parsed = typeof input === 'object' && input !== null ? signing.get(input) : undefined;
   need(parsed, 'invalid_policy');
   return parsed;
 }
 
+/** Select one enrolled key by the exact protected identifier. */
 export function selectedKey({keySource: source}: Verification, id: string | null): Entry | undefined {
   if (source.mode === 'single') return source.kid === id ? source.entry : undefined;
   return id === null ? undefined : source.entries.get(id);

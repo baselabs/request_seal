@@ -30,11 +30,17 @@ const token = Object.freeze({}), verified = new WeakSet<object>();
 
 /** The facts and authenticated claims of a JWT accepted under an issuer policy. */
 export class JwtVerification {
+  /** The admitted claim profile. */
   readonly profile = 'jwt';
+  /** The signature was verified with the enrolled key. */
   readonly crypto = 'valid';
+  /** The policy did not request replay protection. */
   readonly replay = 'not_required';
+  /** The calling application decides access. */
   readonly authorization = 'not_evaluated';
+  /** The exact JWS algorithm of the verified signature. */
   readonly algorithm: string;
+  /** The upper endpoint of the trusted clock sample in Unix seconds. */
   readonly checkedAt: number;
   #claims: JoseObject;
 
@@ -52,6 +58,7 @@ export class JwtVerification {
     return this.#claims;
   }
 
+  /** Return the verification facts that are safe to serialize. */
   toJSON(): unknown {
     const {profile, crypto, replay, authorization, algorithm, checkedAt} = this;
     return Object.freeze({profile, crypto, replay, authorization, algorithm, checkedAt});
@@ -166,4 +173,13 @@ async function sign(input: unknown, policy: unknown, options: unknown = {}): Pro
 }
 
 /** Construct explicit issuer policies, verify signed JWTs, and issue signed JWTs. */
-export const JWT = Object.freeze({policy: makePolicy, signingPolicy: makeSigningPolicy, verify, sign});
+export const JWT = Object.freeze({
+  /** Enroll the claims and key rules for verification under one issuer. */
+  policy: makePolicy,
+  /** Enroll the claims rules and caller-owned handle used for issuance. */
+  signingPolicy: makeSigningPolicy,
+  /** Verify the compact JWS and check the authenticated claims. */
+  verify,
+  /** Validate the claims before signing them into a compact JWT. */
+  sign,
+});

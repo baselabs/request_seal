@@ -27,10 +27,12 @@ function text(value: unknown, max: number): value is string {
     value.isWellFormed() && encodeUtf8(value).length <= max;
 }
 
+/** Check bounded RFC 7519 StringOrURI syntax without rewriting. */
 export function identifier(value: unknown): value is string {
   return text(value, 1024) && (!value.includes(':') || absoluteUri(value));
 }
 
+/** Decode one authenticated JWT claims object under the JWT bounds. */
 export function decodeClaims(bytes: Uint8Array<ArrayBuffer>): JoseObject {
   try {
     return decodeObject(bytes, MAX_BYTES, MAX_ARRAY);
@@ -55,6 +57,7 @@ function checked<T>(claims: JoseObject, name: string, mode: Rule, fits: (value: 
   return value;
 }
 
+/** Check registered claims and return the temporal window for evaluation. */
 export function validate(claims: JoseObject, rules: Rules): ReturnType<typeof window> {
   need(!Object.hasOwn(claims, 'cnf'), 'unsupported_claim');
   need(checked(claims, 'iss', 'required', identifier) === rules.issuer, 'issuer_mismatch');
