@@ -55,7 +55,7 @@ defmodule RequestSeal.JWTDiscoveryTest do
     assert_received :published_jwks
     verifier = policy(fixture, cache, source, fetch: false)
     assert {:ok, _} = JWT.verify(jwt, verifier)
-    :atomics.put(fixture.time, 130)
+    :atomics.put(fixture.time, 1, 130)
 
     assert {:error, %{reason: :key_resolver_failed, layer: :key}} = JWT.verify(jwt, verifier)
     refute_received :published_jwks
