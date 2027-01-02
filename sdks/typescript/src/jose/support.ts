@@ -1,6 +1,7 @@
-import { snapshotOptions } from "../brand.ts";
+import { snapshotData, snapshotList, snapshotOptions } from "../brand.ts";
 import {
   withDeadline,
+  withDeadlineFrom,
   isContext,
   remainingMs,
   run,
@@ -59,44 +60,46 @@ export type BatchPolicy = JwePolicy & Readonly<{
   max_total_input: number;
   max_total_plaintext: number;
 }>;
-function list(input: unknown, allowed: readonly string[]): readonly string[] {
+function list(input: unknown, allowed: readonly string[], strict = false): readonly string[] {
   need(
     Array.isArray(input) && input.length > 0 && input.length <= 16,
     "invalid_policy",
   );
-  const copied = Array.from(input);
+  const copied = strict ? snapshotList(input, allowed.length) : Array.from(input);
   need(
-    new Set(copied).size === copied.length &&
+    copied !== undefined && new Set(copied).size === copied.length &&
       copied.every((x) => typeof x === "string" && allowed.includes(x)),
     "invalid_policy",
   );
-  return Object.freeze(copied);
+  return Object.freeze(copied) as readonly string[];
 }
 export function isTimeout(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 300000;
 }
 const COMMON = ["algorithms", "timeout", "key_resolver", "protected"] as const;
 type CommonInput = Readonly<Partial<Record<typeof COMMON[number], unknown>>>;
-function common(p: CommonInput, allowed: readonly string[], kind: "jws" | "jwe" | "batch"): Common {
+function common(p: CommonInput, allowed: readonly string[], kind: "jws" | "jwsJson" | "jwe" | "batch"): Common {
   const { timeout, key_resolver } = p;
   need(isTimeout(timeout) && typeof key_resolver === "function", "invalid_policy");
   return {
-    algorithms: list(p.algorithms, allowed),
+    algorithms: list(p.algorithms, allowed, kind === "jwsJson"),
     timeout,
     key_resolver: key_resolver as Common["key_resolver"],
     protected: protectedPolicy(p.protected, kind),
   };
 }
 /** Copy and check a JWS policy before the first await. */
-export function jwsPolicy(input: unknown): JwsPolicy {
-  const r = snapshotOptions(input, [...COMMON, "requireIssuedFor", "deny"]);
+export function jwsPolicy(input: unknown, json?: Readonly<{slotTimeout?: number}>): JwsPolicy {
+  const fields = [...COMMON, "requireIssuedFor", "deny"] as const;
+  const r = json ? snapshotData(input, fields) : snapshotOptions(input, fields);
   need(r.ok, "invalid_policy");
-  const p = r.value;
+  if (json?.slotTimeout !== undefined) need(!Object.hasOwn(r.value, "timeout"), "invalid_policy");
+  const p = json?.slotTimeout === undefined ? r.value : {...r.value, timeout: json.slotTimeout};
   need(COMMON.every((k) => Object.hasOwn(p, k)), "invalid_policy");
   const requireIssuedFor: unknown = Object.hasOwn(p, "requireIssuedFor") ? p.requireIssuedFor : null;
   const deny = denyOption(p);
   need(validPurpose(requireIssuedFor) && deny !== undefined, "invalid_policy");
-  return Object.freeze({ ...common(p, JWS_ALGORITHMS, "jws"), requireIssuedFor, deny });
+  return Object.freeze({ ...common(p, JWS_ALGORITHMS, json ? "jwsJson" : "jws"), requireIssuedFor, deny });
 }
 const JWE_MEMBERS = [...COMMON, "encryption", "max_plaintext", "resolve_timeout", "unwrap_timeout"] as const;
 const BATCH_MEMBERS = ["max_tokens", "max_total_input", "max_total_plaintext"] as const;
@@ -153,14 +156,15 @@ export function encryptionOptions(options: unknown): Readonly<{ context: Context
   need(deny !== undefined, "invalid_options");
   return { context: deadline(r.value, 5000), deny };
 }
-export function context(options: unknown, timeout: number): Context {
+export function context(options: unknown, timeout: number, started?: number): Context {
   const r = snapshotOptions(options, ["context"]);
   need(r.ok, "invalid_options");
-  return deadline(r.value, timeout);
+  return deadline(r.value, timeout, started);
 }
 function deadline(
   p: Readonly<{ timeout?: unknown; context?: unknown }>,
   timeout: number,
+  started?: number,
 ): Context {
   if (Object.hasOwn(p, "timeout")) {
     need(isTimeout(p.timeout), "invalid_options");
@@ -168,11 +172,10 @@ function deadline(
   }
   if (Object.hasOwn(p, "context"))
     need(isContext(p.context), "invalid_options");
-  const c = withDeadline(
-    Object.hasOwn(p, "context")
+  const options = Object.hasOwn(p, "context")
       ? { timeoutMs: timeout, parent: p.context }
-      : { timeoutMs: timeout },
-  );
+      : { timeoutMs: timeout };
+  const c = started === undefined ? withDeadline(options) : withDeadlineFrom(options, started);
   need(c.ok, "invalid_options");
   return c.value;
 }

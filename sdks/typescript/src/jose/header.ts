@@ -7,7 +7,7 @@ import {
   type JsonNumber,
   type JsonObject,
 } from "../json.ts";
-import { deepFreeze } from "../brand.ts";
+import { deepFreeze, snapshotList, snapshotMembers } from "../brand.ts";
 import { binaryByteLength } from "../crypto/primitive.ts";
 import { JOSE_MAX_COMPACT_BYTES, JSON_LIMITS } from "../constants.ts";
 import {
@@ -100,17 +100,17 @@ export function object(b: Uint8Array<ArrayBuffer>, maximum: number, maxArrayLeng
   tree(node);
   return node;
 }
-function reject(h: Header, embedded: EmbeddedKey): void {
+export function admitHeader(h: Header, embedded: EmbeddedKey, placement: "protected" | "unprotected" = "protected"): void {
   const has = (k: string) => h.some((p) => p[0] === k);
   need(!has("zip"), "compression_unsupported");
   need(!has("crit"), "unsupported_critical_header");
   need(!["jku", "x5u", "b64"].some(has) && (embedded !== "refuse" || !has("jwk")), "unsupported_header");
-  need(typeof headerValue(h, "alg") === "string", "invalid_header");
+  if (placement === "protected") need(typeof headerValue(h, "alg") === "string", "invalid_header");
 }
 export function json(input: unknown, embedded: EmbeddedKey = "refuse"): Result<Header> {
   return safe(() => {
     const { pairs } = object(bytes(input), JSON_LIMITS.maxBytes);
-    reject(pairs, embedded);
+    admitHeader(pairs, embedded);
     return take(deepFreeze(pairs));
   });
 }
@@ -211,6 +211,108 @@ export function serialize(
     const header = take(json(raw));
     return Object.freeze({ protected: encodeBase64Url(raw), header });
   });
+}
+
+function headerBudget(): (width: number) => void {
+  let size = 0;
+  return (width) => {
+    size += width;
+    need(size <= JSON_LIMITS.maxBytes, "limit");
+  };
+}
+
+function headerText(value: string, spend: (width: number) => void): string {
+  need(value.length <= JSON_LIMITS.maxStringBytes, "limit");
+  need(value.isWellFormed(), "invalid_header");
+  spend(encodeUtf8(JSON.stringify(value)).length);
+  return value;
+}
+
+function delimiters(count: number): number {
+  return 2 + Math.max(0, count - 1);
+}
+
+/** Admit an unprotected object already parsed by the envelope reader. */
+export function unprotectedHeader(object: JsonObject): Header {
+  const spend = headerBudget();
+  function measure(value: JsonNode, depth: number): void {
+    if (typeof value === "string") headerText(value, spend);
+    else if (value === null || typeof value === "boolean") spend(String(value).length);
+    else if (value.kind === "number") {
+      tree(value);
+      spend(value.lexeme.length);
+    } else {
+      need(depth < JSON_LIMITS.maxDepth, "limit");
+      if (value.kind === "object") {
+        spend(delimiters(value.pairs.length) + value.pairs.length);
+        for (const [name, member] of mapOrder(value.pairs)) {
+          headerText(name, spend);
+          measure(member, depth + 1);
+        }
+      } else {
+        spend(delimiters(value.items.length));
+        value.items.forEach(member => measure(member, depth + 1));
+      }
+    }
+  }
+  measure(object, 0);
+  admitHeader(object.pairs, "refuse", "unprotected");
+  return object.pairs;
+}
+
+/** Snapshot bounded producer pairs before any async work. */
+export function snapshotHeader(input: unknown, placement: "protected" | "unprotected"): Readonly<{ bytes: Uint8Array<ArrayBuffer>; header: Header }> {
+  const spend = headerBudget();
+  function copy(value: unknown, depth: number): JsonNode {
+    if (typeof value === "string") return headerText(value, spend);
+    if (value === null || typeof value === "boolean") {
+      spend(String(value).length);
+      return value;
+    }
+    if (typeof value === "number" || typeof value === "bigint") {
+      const n = integer(value);
+      spend(n.lexeme.length);
+      return n;
+    }
+    need(depth < JSON_LIMITS.maxDepth, "limit");
+    if (Array.isArray(value)) {
+      const items = headerList(value, JSON_LIMITS.maxArrayLength);
+      spend(delimiters(items.length));
+      return {kind: "array", items: items.map(member => copy(member, depth + 1))};
+    }
+    need(value !== null && typeof value === "object", "invalid_header");
+    need(Reflect.ownKeys(value).length <= JSON_LIMITS.maxMembers, "limit");
+    const source = snapshotMembers(value, JSON_LIMITS.maxMembers);
+    need(source !== undefined, "invalid_header");
+    spend(delimiters(source.length) + source.length);
+    const pairs = [...source].sort(([a], [b]) => compareNames(a, b))
+      .map(([name, member]) => [headerText(name, spend), copy(member, depth + 1)] as const);
+    return {kind: "object", pairs};
+  }
+
+  const source = headerList(input, JSON_LIMITS.maxMembers);
+  const names = new Set<string>();
+  spend(delimiters(source.length) + source.length);
+  const raw = source.map(item => {
+    const pair = snapshotList(item, 2);
+    need(pair?.length === 2 && typeof pair[0] === "string", "invalid_header");
+    need(!names.has(pair[0]), "duplicate_member");
+    names.add(pair[0]);
+    return [pair[0], pair[1]] as const;
+  });
+  const validated = new Map([...raw].sort(([a], [b]) => compareNames(a, b))
+    .map(([name, value]) => [headerText(name, spend), copy(value, 1)] as const));
+  const header = raw.map(([name]) => [name, validated.get(name)!] as const);
+  admitHeader(header, "refuse", placement);
+  return {bytes: take(encodeJson({kind: "object", pairs: header}, {acceptNoncharacters: true})), header};
+}
+
+function headerList(value: unknown, maximum: number): readonly unknown[] {
+  need(Array.isArray(value), "invalid_header");
+  need(value.length <= maximum, "limit");
+  const items = snapshotList(value, maximum);
+  need(items !== undefined, "invalid_header");
+  return items;
 }
 export function bytes(input: unknown): Uint8Array<ArrayBuffer> {
   need(

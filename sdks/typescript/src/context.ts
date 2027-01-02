@@ -27,6 +27,10 @@ export function isContext(value: unknown): value is Context {
 }
 /** Create a bounded context from timeout, parent, and cancellation options. */
 export function withDeadline(options: unknown = {}): Result<Context> {
+  return withDeadlineFrom(options);
+}
+
+export function withDeadlineFrom(options: unknown, started?: number): Result<Context> {
   try {
     const snapshot = snapshotOptions(options, ['signal', 'timeoutMs', 'parent']);
     if (!snapshot.ok) return err(custodyError('invalid_options'));
@@ -36,7 +40,7 @@ export function withDeadline(options: unknown = {}): Result<Context> {
     const caller = attrs.signal, parent = attrs.parent;
     if (Object.hasOwn(attrs, 'signal') && !(caller instanceof AbortSignal) || Object.hasOwn(attrs, 'parent') && !isContext(parent)) return err(custodyError('invalid_options'));
     const controller = new AbortController();
-    const deadline = Math.min(now() + timeout.value, isContext(parent) ? parent.deadline : Infinity);
+    const deadline = Math.min((started ?? now()) + timeout.value, isContext(parent) ? parent.deadline : Infinity);
     const context = Object.freeze({deadline, signal: controller.signal}); contexts.add(context);
     const signals = new Set<AbortSignal>();
     // Parallel runs and child contexts share one listener. Node 22.12.0 warns about more than ten on one signal.

@@ -1,6 +1,6 @@
 defmodule RequestSeal.JOSE.JWS do
   @moduledoc """
-  Compact RFC 7515 signatures over exact protected and payload segments.
+  RFC 7515 signatures over exact protected and payload segments.
 
   `sign/4` builds the protected header from ordered pairs; `sign_protected/4`
   signs caller-serialized protected JSON bytes unchanged; `verify/2` checks a
@@ -13,10 +13,35 @@ defmodule RequestSeal.JOSE.JWS do
   """
   alias RequestSeal.{Crypto, DenySet, KeyHandle, PublicKey}
   alias RequestSeal.JOSE.{Header, Support}
-  alias RequestSeal.JOSE.JWS.{QuorumResult, Result, Unverified}
+  alias RequestSeal.JOSE.JWS.{JSON, JsonResult, QuorumResult, Result, Unverified}
   import Support
 
   @max_quorum_entries 32
+
+  @doc """
+  Sign one payload with one or more caller-owned handles in JWS JSON form.
+
+  Set `:serialization` to `:flattened` for one signer or `:general` for 1 to 32.
+  Each signer map has `:key`, `:protected` as `{:pairs, pairs}` or `{:json, bytes}`,
+  and optional `:header` pairs and `:issued_for` purpose. Set `:detached` to omit the
+  payload member. All signing uses one `:timeout` in milliseconds (default 5,000)
+  and the same optional `:deny` set.
+  """
+  @spec sign_json(binary(), [map()], keyword()) ::
+          {:ok, binary()} | {:error, RequestSeal.JOSE.Error.t()}
+  defdelegate sign_json(payload, signers, opts), to: JSON, as: :sign
+
+  @doc """
+  Verify JWS JSON and return its payload once, after every configured signature verifies.
+
+  Set `:serialization` to `:flattened` with a compact JWS policy or to `:general`
+  with `%{timeout: milliseconds, signatures: slot_policies}`. General requires one
+  compact policy without its timeout per expected position. Supply `:detached_payload`
+  for a detached JWS, including when the external payload is empty.
+  """
+  @spec verify_json(binary(), map(), keyword()) ::
+          {:ok, JsonResult.t()} | {:error, RequestSeal.JOSE.Error.t()}
+  defdelegate verify_json(token, policy, opts), to: JSON, as: :verify
 
   @doc """
   Sign a nonempty payload into a compact JWS, serializing ordered header pairs.
@@ -104,8 +129,7 @@ defmodule RequestSeal.JOSE.JWS do
     ensure(payload != "", :detached_payload)
     {protected, h} = Header.serialize(header)
     alg = selected(h, :jws, algorithms(:jws))
-    base = protected <> "." <> b64(payload)
-    bytes(base)
+    base = signing_input(protected, b64(payload))
     signature = Support.sign(signer, alg, base, budget, purpose, deny)
     ensure(is_nil(signature_limit) or byte_size(signature) <= signature_limit, :limit)
     compact = base <> "." <> b64(signature)
@@ -180,8 +204,7 @@ defmodule RequestSeal.JOSE.JWS do
       ensure(payload != "", :detached_payload)
       h = Header.json(protected_json)
       alg = selected(h, :jws, algorithms(:jws))
-      base = b64(protected_json) <> "." <> b64(payload)
-      bytes(base)
+      base = signing_input(b64(protected_json), b64(payload))
       signature = Support.sign(signer, alg, base, timeout, purpose, deny)
       compact = base <> "." <> b64(signature)
       bytes(compact)
@@ -493,18 +516,34 @@ defmodule RequestSeal.JOSE.JWS do
 
   defp verify_internal([protected, payload_wire, signature_wire], source, p, hook) do
     h = Header.parse(protected, p.protected.embedded_key)
+    admission = admit_verification(h, p, hook)
+    {payload, payload_wire} = verification_payload(source, payload_wire)
+    limit_bytes(byte_size(protected) + byte_size(payload_wire) + byte_size(signature_wire) + 2)
+    signature = decode_signature(signature_wire)
+    {alg, _, _} = admission
+    verify_signature(admission, protected, payload_wire, signature, p, hook)
+    {:ok, %Result{algorithm: alg, header: h, protected: protected, payload: payload}}
+  end
+
+  @doc false
+  def signing_input(protected, payload_wire), do: bytes(protected <> "." <> payload_wire)
+
+  @doc false
+  def admit_verification(h, p, hook) do
     alg = selected(h, :jws, p.algorithms)
     read = if p.protected.embedded_key == :require, do: ~w(alg jwk), else: ~w(alg)
     protected!(h, p.protected.expected, p.protected.permitted, read)
     if hook, do: elem(hook, 1).(h)
     embedded = if p.protected.embedded_key == :require, do: embedded!(h["jwk"], alg), else: nil
-    {payload, payload_wire} = verification_payload(source, payload_wire)
-    limit_bytes(byte_size(protected) + byte_size(payload_wire) + byte_size(signature_wire) + 2)
-    signature = decode_signature(signature_wire)
+    {alg, h, embedded}
+  end
+
+  @doc false
+  def verify_signature({alg, h, embedded}, protected, payload_wire, signature, p, hook) do
     request = %{algorithm: alg, header: h}
     request = if embedded, do: Map.put(request, :embedded_key, embedded), else: request
     {entry, purpose} = verification_key(p, request, hook)
-    base = protected <> "." <> payload_wire
+    base = signing_input(protected, payload_wire)
 
     key =
       if p.protected.embedded_key == :require do
@@ -534,6 +573,7 @@ defmodule RequestSeal.JOSE.JWS do
     result =
       case key do
         %PublicKey{} = key ->
+          if match?({:json, _}, hook), do: JSON.check_signature_width(alg, signature, key)
           public_verification(key, alg, base, signature, deny)
 
         %RequestSeal.KeyHandle{} = handle ->
@@ -547,8 +587,9 @@ defmodule RequestSeal.JOSE.JWS do
     end
 
     check_verification!(result)
-    {:ok, %Result{algorithm: alg, header: h, protected: protected, payload: payload}}
   end
+
+  defp verification_key(p, request, {:json, _}), do: verification_key(p, request, nil)
 
   defp verification_key(p, request, nil) do
     entry = resolve(p.key_resolver, request)
@@ -568,6 +609,7 @@ defmodule RequestSeal.JOSE.JWS do
   end
 
   defp context(nil), do: nil
+  defp context({:json, context}), do: context
   defp context({context, _admit}), do: context
 
   defp verification_payload(:attached, payload_wire) do

@@ -22,6 +22,15 @@ function fail(reason: 'invalid_header' | 'limit' | 'invalid_options' | 'duplicat
 function noncharacter(cp: number): boolean { return cp >= 0xfdd0 && cp <= 0xfdef || (cp & 0xffff) >= 0xfffe; }
 /** Single pass with an explicit container stack. Objects retain every ordered pair. */
 export function decodeJson(input: unknown, options: JsonDecodeOptions = {}): Result<DecodedJson> {
+  return decode(input, options, false);
+}
+export function decodeEnvelope(input: Uint8Array<ArrayBuffer>, maxBytes: number): Result<DecodedJson> {
+  return decode(input, {
+    maxBytes, maxStringBytes: maxBytes, maxDepth: 7, rejectDuplicates: true,
+    acceptNoncharacters: true,
+  }, true);
+}
+function decode(input: unknown, options: JsonDecodeOptions, envelope: boolean): Result<DecodedJson> {
   try {
     if (!(input instanceof Uint8Array)) fail('invalid_header');
     const captured = snapshotOptions(options, [...Object.keys(JSON_LIMITS), 'rejectDuplicates', 'acceptNoncharacters']);
@@ -40,7 +49,7 @@ export function decodeJson(input: unknown, options: JsonDecodeOptions = {}): Res
     let i = 0, root: JsonNode | undefined;
     const stack: Frame[] = [], duplicates: string[] = [];
     const space = () => { while (text[i] === ' ' || text[i] === '\t' || text[i] === '\r' || text[i] === '\n') i++; };
-    function string(): string {
+    function string(maximum = limits.maxStringBytes): string {
       if (text[i++] !== '"') fail('invalid_header');
       const parts: string[] = []; let size = 0;
       while (i < text.length) {
@@ -67,7 +76,7 @@ export function decodeJson(input: unknown, options: JsonDecodeOptions = {}): Res
         } else if (cp >= 0xdc00 && cp <= 0xdfff) fail('invalid_header');
         if (!opts.acceptNoncharacters && noncharacter(cp)) fail('invalid_header');
         size += cp <= 127 ? 1 : cp <= 2047 ? 2 : cp <= 65535 ? 3 : 4;
-        if (size > limits.maxStringBytes) fail('limit');
+        if (size > maximum) fail('limit');
         parts.push(String.fromCodePoint(cp));
       }
       return fail('invalid_header');
@@ -101,10 +110,11 @@ export function decodeJson(input: unknown, options: JsonDecodeOptions = {}): Res
       else {
         const start = i;
         while (i < text.length && /[0-9eE+.\-]/.test(text[i]!)) i++;
+        if (envelope && i - start > JSON_LIMITS.maxStringBytes) fail('limit');
         const lexeme = text.slice(start, i);
         if (!/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/.test(lexeme)) fail('invalid_header');
         // OTP represents floating lexemes as finite IEEE-754 doubles. Integers remain exact.
-        if (/[.eE]/.test(lexeme)) {
+        if (!envelope && /[.eE]/.test(lexeme)) {
           const number = Number(lexeme);
           if (!Number.isFinite(number)) fail('invalid_header');
         }
@@ -121,7 +131,7 @@ export function decodeJson(input: unknown, options: JsonDecodeOptions = {}): Res
       } else {
         if (frame.state === 'first' && c === '}' || frame.state === 'end' && c === '}') { i++; stack.pop(); attach({kind: 'object', pairs: frame.pairs}); }
         else if (frame.state === 'end') { if (c !== ',') fail('invalid_header'); i++; frame.state = 'key'; }
-        else if (frame.state === 'first' || frame.state === 'key') { frame.key = string(); frame.state = 'colon'; }
+        else if (frame.state === 'first' || frame.state === 'key') { frame.key = string(envelope ? JSON_LIMITS.maxStringBytes : undefined); frame.state = 'colon'; }
         else if (frame.state === 'colon') { if (c !== ':') fail('invalid_header'); i++; frame.state = 'value'; }
         else value();
       }

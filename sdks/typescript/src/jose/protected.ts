@@ -18,6 +18,7 @@ type Bounds = Readonly<{
   nameBytes: number;
   depth: number;
   embedded: readonly ("refuse" | "require")[] | null;
+  totalNameBytes?: number;
 }>;
 // Elixir checks the two envelopes with different validators. Only the JWE one bounds a permitted
 // name and the depth of the expected object.
@@ -27,6 +28,8 @@ const JWE = {
 } satisfies Bounds;
 const BOUNDS = Object.freeze({
   jws: {reserved: ["alg", "jwk"], expected: true, permitted: 64, nameBytes: Infinity, depth: Infinity, embedded: ["refuse", "require"]},
+  jwsJson: {reserved: ["alg", "jwk"], expected: true, permitted: 64, nameBytes: JSON_LIMITS.maxStringBytes,
+    totalNameBytes: JSON_LIMITS.maxBytes, depth: JSON_LIMITS.maxDepth, embedded: ["refuse", "require"]},
   quorum: {reserved: ["alg", "kid", "jwk"], expected: true, permitted: 2048, nameBytes: Infinity, depth: Infinity, embedded: ["refuse"]},
   jwe: JWE,
   batch: {...JWE, expected: false},
@@ -77,12 +80,16 @@ function expectedMembers(input: unknown, {depth, reserved}: Bounds, permitted: R
   need(tree.pairs.every(([name]) => !reserved.includes(name) && !permitted.has(name)), "invalid_policy");
   return {expected: new Map(tree.pairs), bytes: size};
 }
-function permittedNames(input: unknown, {permitted, nameBytes, reserved}: Bounds): ReadonlySet<string> {
+function permittedNames(input: unknown, {permitted, nameBytes, reserved, totalNameBytes}: Bounds): ReadonlySet<string> {
   const names = snapshotList(input, permitted), copied = new Set<string>();
   need(names !== undefined, "invalid_policy");
+  let total = 0;
   for (const name of names) {
     need(typeof name === "string" && name.isWellFormed() && !reserved.includes(name) && !copied.has(name) &&
-      encodeUtf8(name).length <= nameBytes, "invalid_policy");
+      (totalNameBytes === undefined || name.length <= totalNameBytes), "invalid_policy");
+    const width = encodeUtf8(name).length;
+    total += width;
+    need(width <= nameBytes && (totalNameBytes === undefined || total <= totalNameBytes), "invalid_policy");
     copied.add(name);
   }
   return copied;
