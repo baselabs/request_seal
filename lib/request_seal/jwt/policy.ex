@@ -2,7 +2,8 @@ defmodule RequestSeal.JWT.Policy do
   @moduledoc """
   A closed verification policy for signed compact JWTs from one enrolled issuer.
 
-  Configure `:profile` as `:jwt`, and give the exact `:issuer`. Select
+  Choose `:jwt` or an [OAuth assertion profile](oauth-assertions.md) and give the exact
+  `:issuer`. Select
   `:audience` as `{:member, value}`, `{:sole, value}`, or `:absent`, and
   `:typ` as `{:exact, value}` or `:absent`. The `:subject` selection is
   `{:exact, value}`, `:required`, or `:not_required`. Select `:jti` as
@@ -27,17 +28,24 @@ defmodule RequestSeal.JWT.Policy do
 
   alias RequestSeal.{Crypto, Custody, DenySet, KeyHandle, PublicKey}
   alias RequestSeal.JOSE.{Error, Support}
-  alias RequestSeal.JWT.{Claims, KeySource, Replay, Time}
+  alias RequestSeal.JWT.{Claims, IDJAG, KeySource, OAuthAssertion, Replay, Time}
   import Support, only: [ensure: 2, fail: 1]
 
   @common ~w(profile issuer audience typ algorithms time subject jti timeout deny)a
-  @reserved_types ~w(client-authentication+jwt oauth-id-jag+jwt)
+  @profile_fields ~w(issuance audience_kind client_id issuer_tenant recipient_tenant)a
   @enforce_keys @common ++ [:key_source]
   @derive {Inspect, only: [:profile]}
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ @profile_fields
+
+  @typedoc "The selected JWT claims profile."
+  @type profile ::
+          :jwt
+          | :rfc7523_client_authentication
+          | :rfc7523_authorization_grant
+          | :oauth_id_jag_06
 
   @type t :: %__MODULE__{
-          profile: :jwt,
+          profile: profile(),
           issuer: binary(),
           audience: {:member | :sole, binary()} | :absent,
           typ: {:exact, binary()} | :absent,
@@ -47,7 +55,12 @@ defmodule RequestSeal.JWT.Policy do
           jti: :required | :not_required | {:claim, binary(), RequestSeal.Replay.Store.t()},
           timeout: 1..300_000,
           deny: DenySet.t() | :none,
-          key_source: {:single, map()} | {:pinned, map()} | {:discovery, map()}
+          key_source: {:single, map()} | {:pinned, map()} | {:discovery, map()},
+          issuance: :trusted_issuer | {:self_issued, binary()} | nil,
+          audience_kind: :as_issuer | :token_endpoint | nil,
+          client_id: binary() | nil,
+          issuer_tenant: :absent | {:exact, binary()} | nil,
+          recipient_tenant: :absent | {:exact | :optional_match, binary()} | nil
         }
 
   @doc "Validate a verification policy without resolving or using a key."
@@ -55,7 +68,7 @@ defmodule RequestSeal.JWT.Policy do
   def new(attrs) do
     Support.safe(
       fn ->
-        exact!(attrs, @enforce_keys)
+        exact!(attrs, @enforce_keys ++ fields(attrs))
         common!(attrs)
         Replay.policy!(attrs.jti, attrs.time.exp)
         source!(attrs.key_source, attrs.algorithms)
@@ -66,15 +79,15 @@ defmodule RequestSeal.JWT.Policy do
   end
 
   @doc false
-  def validate(%__MODULE__{} = policy), do: new(Map.from_struct(policy))
+  def validate(%__MODULE__{} = policy), do: new(revalidate_attrs(policy))
   def validate(_), do: {:error, Error.new(:invalid_policy, :input)}
 
   @doc false
   def common!(attrs) do
     ensure(
-      attrs.profile == :jwt and Claims.identifier?(attrs.issuer) and
+      Claims.identifier?(attrs.issuer) and
         choice?(attrs.audience, [:member, :sole], [:absent], &Claims.identifier?/1) and
-        choice?(attrs.typ, [:exact], [:absent], &type?/1) and
+        choice?(attrs.typ, [:exact], [:absent], &type?(&1, attrs.profile)) and
         choice?(attrs.subject, [:exact], [:required, :not_required], &Claims.identifier?/1) and
         attrs.timeout in 1..300_000 and
         (attrs.deny == :none or (is_struct(attrs.deny, DenySet) and DenySet.valid?(attrs.deny))),
@@ -84,7 +97,38 @@ defmodule RequestSeal.JWT.Policy do
     algorithm_list!(attrs.algorithms, [])
     ensure("HS256" not in attrs.algorithms or attrs.algorithms == ["HS256"], :invalid_policy)
     Time.policy!(attrs.time)
+    profile!(attrs)
   end
+
+  @doc false
+  def fields(%{profile: :jwt}), do: []
+  def fields(%{profile: :rfc7523_client_authentication}), do: [:issuance, :client_id]
+  def fields(%{profile: :rfc7523_authorization_grant}), do: [:issuance, :audience_kind]
+
+  def fields(%{profile: :oauth_id_jag_06}),
+    do: [:client_id, :issuer_tenant, :recipient_tenant]
+
+  def fields(_), do: fail(:invalid_policy)
+
+  @doc false
+  def revalidate_attrs(policy) do
+    attrs = Map.from_struct(policy)
+    unused = @profile_fields -- fields(policy)
+    Map.drop(attrs, Enum.filter(unused, &(Map.get(attrs, &1) == nil)))
+  end
+
+  defp profile!(%{profile: :jwt}), do: :ok
+
+  defp profile!(%{audience: {:sole, audience}} = attrs) do
+    ensure(attrs.subject != :not_required and attrs.time.exp == :required, :invalid_policy)
+
+    case attrs.profile do
+      :oauth_id_jag_06 -> IDJAG.policy!(attrs, audience)
+      _ -> OAuthAssertion.policy!(attrs, audience)
+    end
+  end
+
+  defp profile!(_), do: fail(:invalid_policy)
 
   @doc false
   def exact!(value, keys) do
@@ -132,14 +176,15 @@ defmodule RequestSeal.JWT.Policy do
   defp choice?({tag, value}, tags, _, check), do: tag in tags and check.(value)
   defp choice?(value, _, values, _), do: value in values
 
-  defp type?(value) when is_binary(value) and byte_size(value) in 1..127 do
+  defp type?(value, profile) when is_binary(value) and byte_size(value) in 1..127 do
     media = value |> String.downcase(:ascii) |> String.replace_prefix("application/", "")
 
     Regex.match?(~r/\A(?:application\/)?[A-Za-z0-9!#$%&'*+.^_`|~-]+\z/i, value) and
-      media not in @reserved_types
+      (media != IDJAG.type_name() or profile == :oauth_id_jag_06) and
+      (media != "client-authentication+jwt" or profile == :rfc7523_client_authentication)
   end
 
-  defp type?(_), do: false
+  defp type?(_, _), do: false
 
   defp algorithm_list!([], [_ | _]), do: :ok
 

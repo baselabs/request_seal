@@ -9,7 +9,8 @@ defmodule RequestSeal.JOSE.Error do
   `:compression_unsupported`, `:detached_payload`, `:unexpected_payload`,
   `:payload_mismatch`, `:invalid_iv`, `:invalid_tag`.
   JWT claim errors: `:invalid_claims`, `:missing_claim`, `:issuer_mismatch`,
-  `:audience_mismatch`, `:subject_mismatch`, `:issued_in_future`, `:not_yet_valid`,
+  `:audience_mismatch`, `:subject_mismatch`, `:client_mismatch`, `:tenant_mismatch`,
+  `:issued_in_future`, `:not_yet_valid`,
   `:expiration_too_far`, and `:unsupported_claim`.
   Selection errors: `:algorithm_not_permitted`, `:algorithm_mismatch`, `:issued_for_mismatch`,
   `:unsupported_critical_header`, `:unknown_key`, `:key_resolver_failed`.
@@ -28,6 +29,7 @@ defmodule RequestSeal.JOSE.Error do
     content_type_mismatch unexpected_member protected_mismatch internal_failure
     unexpected_payload payload_mismatch quorum_not_met
     invalid_claims missing_claim issuer_mismatch audience_mismatch subject_mismatch
+    client_mismatch tenant_mismatch
     issued_in_future not_yet_valid expiration_too_far unsupported_claim)a
   defstruct [:reason, :layer, :correlation, retryable: false]
   @type reason :: unquote(Enum.reduce(@reasons, &{:|, [], [&1, &2]}))

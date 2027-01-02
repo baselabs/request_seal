@@ -49,6 +49,10 @@ const supplement: {entry: Entry; explanation: string}[] = [
     explanation: 'The authenticated audience does not match the selected recipient rule.',
   },
   {
+    entry: {kind: 'jose', layer: 'input', reason: 'client_mismatch', rule_id: 'jose/input.client_mismatch'},
+    explanation: 'The ID-JAG client identifier differs from the enrolled client.',
+  },
+  {
     entry: {kind: 'jose', layer: 'input', reason: 'expiration_too_far', rule_id: 'jose/input.expiration_too_far'},
     explanation: 'The JWT expiration is beyond the configured future bound.',
   },
@@ -75,6 +79,10 @@ const supplement: {entry: Entry; explanation: string}[] = [
   {
     entry: {kind: 'jose', layer: 'input', reason: 'subject_mismatch', rule_id: 'jose/input.subject_mismatch'},
     explanation: 'The authenticated subject differs from the configured subject.',
+  },
+  {
+    entry: {kind: 'jose', layer: 'input', reason: 'tenant_mismatch', rule_id: 'jose/input.tenant_mismatch'},
+    explanation: 'The ID-JAG tenant claim violates the tenant enrollment.',
   },
   {
     entry: {kind: 'jose', layer: 'input', reason: 'unsupported_claim', rule_id: 'jose/input.unsupported_claim'},

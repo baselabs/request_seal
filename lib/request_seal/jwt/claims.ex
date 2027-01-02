@@ -3,6 +3,7 @@ defmodule RequestSeal.JWT.Claims do
 
   alias RequestSeal.JOSE.{Error, Support}
   alias RequestSeal.JOSE.JWE.Codec
+  alias RequestSeal.JWT.IDJAG
   alias RequestSeal.Message.Validation
   import Support, only: [ensure: 2, fail: 1]
 
@@ -24,8 +25,9 @@ defmodule RequestSeal.JWT.Claims do
     )
   end
 
-  def encode(claims) do
+  def encode(claims, profile) do
     ensure(is_map(claims) and not is_struct(claims), :invalid_claims)
+    ensure(profile == :jwt or not is_list(Map.get(claims, "aud")), :audience_mismatch)
     {iodata, _} = encode(claims, 0, @max_bytes)
     IO.iodata_to_binary(iodata)
   end
@@ -52,6 +54,7 @@ defmodule RequestSeal.JWT.Claims do
 
     jti = if match?({:claim, _, _}, policy.jti), do: :required, else: policy.jti
     checked!(claims, "jti", jti, &text?(&1, 256))
+    if policy.profile == :oauth_id_jag_06, do: IDJAG.claims!(claims, policy)
     RequestSeal.JWT.Time.window!(claims, policy.time)
   end
 
@@ -76,7 +79,7 @@ defmodule RequestSeal.JWT.Claims do
 
   defp audience?(value), do: identifier?(value)
 
-  defp checked!(claims, name, mode, check) do
+  def checked!(claims, name, mode, check) do
     case Map.fetch(claims, name) do
       {:ok, value} ->
         ensure(check.(value), :invalid_claims)
@@ -90,7 +93,7 @@ defmodule RequestSeal.JWT.Claims do
     end
   end
 
-  defp text?(value, max),
+  def text?(value, max),
     do: is_binary(value) and byte_size(value) in 1..max//1 and String.valid?(value)
 
   defp encode(v, depth, left) when is_map(v) and not is_struct(v) do

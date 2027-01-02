@@ -4,6 +4,7 @@ import {fail, need} from '../jose/header.ts';
 import {decodeObject, type JoseObject, type JoseValue} from '../jose/object.ts';
 import {absoluteUri} from '../message/index.ts';
 import {encodeUtf8} from '../runtime.ts';
+import type {IdJagBindings} from './id-jag.ts';
 import {window, type JwtTimePolicy} from './time.ts';
 
 const MAX_BYTES = 32_768;
@@ -20,9 +21,11 @@ type Rules = Readonly<{
   subject: Rule | Expected;
   jti: Rule;
   time: JwtTimePolicy;
+  bindings: IdJagBindings | null;
 }>;
 
-function text(value: unknown, max: number): value is string {
+/** Check a nonempty, bounded UTF-8 string. */
+export function text(value: unknown, max: number): value is string {
   return typeof value === 'string' && value.length >= 1 && value.length <= max &&
     value.isWellFormed() && encodeUtf8(value).length <= max;
 }
@@ -57,6 +60,16 @@ function checked<T>(claims: JoseObject, name: string, mode: Rule, fits: (value: 
   return value;
 }
 
+function tenant(claims: JoseObject, name: string, rule: IdJagBindings['recipientTenant']): void {
+  if (rule === 'absent') {
+    need(!Object.hasOwn(claims, name), 'tenant_mismatch');
+    return;
+  }
+  const value = checked(claims, name, rule.mode === 'exact' ? 'required' : 'not_required',
+    (item): item is string => text(item, 256));
+  need(value === undefined || value === rule.value, 'tenant_mismatch');
+}
+
 /** Check registered claims and return the temporal window for evaluation. */
 export function validate(claims: JoseObject, rules: Rules): ReturnType<typeof window> {
   need(!Object.hasOwn(claims, 'cnf'), 'unsupported_claim');
@@ -72,11 +85,18 @@ export function validate(claims: JoseObject, rules: Rules): ReturnType<typeof wi
   if (typeof subject === 'string') checked(claims, 'sub', subject, identifier);
   else need(checked(claims, 'sub', 'required', identifier) === subject.value, 'subject_mismatch');
   checked(claims, 'jti', rules.jti, (value): value is string => text(value, 256));
+  if (rules.bindings !== null) {
+    const {clientId, issuerTenant, recipientTenant} = rules.bindings;
+    need(checked(claims, 'client_id', 'required', (item): item is string => text(item, 1024)) === clientId,
+      'client_mismatch');
+    tenant(claims, 'tenant', issuerTenant);
+    tenant(claims, 'aud_tenant', recipientTenant);
+  }
   return window(claims, rules.time);
 }
 
 /** Walk once, carrying the remaining wire budget while building the owned claims and JSON. */
-export function encodeClaims(input: unknown): Readonly<{claims: JoseObject; bytes: Uint8Array<ArrayBuffer>}> {
+export function encodeClaims(input: unknown, scalarAudience: boolean): Readonly<{claims: JoseObject; bytes: Uint8Array<ArrayBuffer>}> {
   let left = MAX_BYTES;
   const parts: string[] = [];
   const charge = (count: number) => {
@@ -136,6 +156,7 @@ export function encodeClaims(input: unknown): Readonly<{claims: JoseObject; byte
     for (const [index, name] of names.entries()) {
       const descriptor = Object.getOwnPropertyDescriptor(value, name);
       need(typeof name === 'string' && descriptor && Object.hasOwn(descriptor, 'value'), 'invalid_claims');
+      need(!scalarAudience || depth !== 0 || name !== 'aud' || !Array.isArray(descriptor.value), 'audience_mismatch');
       if (index !== 0) punctuation(',');
       string(name);
       punctuation(':');

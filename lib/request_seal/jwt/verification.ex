@@ -15,7 +15,7 @@ defmodule RequestSeal.JWT.Verification do
   @type replay :: :not_required | :claimed
 
   @type t :: %__MODULE__{
-          profile: :jwt,
+          profile: :jwt | :rfc7523_client_authentication | :rfc7523_authorization_grant | binary(),
           algorithm: binary(),
           crypto: :valid,
           checked_at: non_neg_integer(),

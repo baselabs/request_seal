@@ -349,6 +349,8 @@ Returned by `JWT`, `JWS`, `JWE`, and `Nested`.
 | `jose/input.payload_mismatch` | Two tokens of one quorum carry different payloads. | Reject. |
 | `jose/input.protected_mismatch` | A member in the policy's `expected` is absent or has another value. | Reject. |
 | `jose/input.subject_mismatch` | The authenticated subject differs from the enrolled subject. | Reject the token. |
+| `jose/input.tenant_mismatch` | An ID-JAG tenant differs from the enrollment or appears under an absent mode. | Reject the token. |
+| `jose/input.client_mismatch` | The ID-JAG client ID differs from the enrolled client. | Reject the token. |
 | `jose/input.unexpected_member` | The protected header has a member that is not in `expected` or `permitted`. | Reject, or name the member in the policy if your application handles it. |
 | `jose/input.unexpected_payload` | `JWS.verifyDetached` received a token that carries a payload. | Use `JWS.verify`, or have the sender detach the payload. |
 | `jose/input.unsupported_claim` | The token carries a `cnf` claim. | Reject the token. |

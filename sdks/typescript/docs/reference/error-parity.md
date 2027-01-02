@@ -387,6 +387,7 @@ Results are frozen on construction. `deepFreeze` returns a Result containing a s
 | decision_evidence |  | untrusted_operator | decision_evidence/untrusted_operator |
 | decision_evidence |  | untrusted_partner | decision_evidence/untrusted_partner |
 | jose | input | audience_mismatch | jose/input.audience_mismatch |
+| jose | input | client_mismatch | jose/input.client_mismatch |
 | jose | input | expiration_too_far | jose/input.expiration_too_far |
 | jose | input | invalid_claims | jose/input.invalid_claims |
 | jose | input | issued_in_future | jose/input.issued_in_future |
@@ -394,4 +395,5 @@ Results are frozen on construction. `deepFreeze` returns a Result containing a s
 | jose | input | missing_claim | jose/input.missing_claim |
 | jose | input | not_yet_valid | jose/input.not_yet_valid |
 | jose | input | subject_mismatch | jose/input.subject_mismatch |
+| jose | input | tenant_mismatch | jose/input.tenant_mismatch |
 | jose | input | unsupported_claim | jose/input.unsupported_claim |

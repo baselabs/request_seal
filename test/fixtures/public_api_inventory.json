@@ -381,6 +381,7 @@
   ],
   "RequestSeal.JWT.Policy": [
     "function new/1",
+    "type profile/0",
     "type t/0"
   ],
   "RequestSeal.JWT.SigningPolicy": [

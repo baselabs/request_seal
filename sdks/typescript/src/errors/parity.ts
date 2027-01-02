@@ -1965,6 +1965,12 @@ const entries = [
   {
     "kind": "jose",
     "layer": "input",
+    "reason": "client_mismatch",
+    "rule_id": "jose/input.client_mismatch"
+  },
+  {
+    "kind": "jose",
+    "layer": "input",
     "reason": "expiration_too_far",
     "rule_id": "jose/input.expiration_too_far"
   },
@@ -2003,6 +2009,12 @@ const entries = [
     "layer": "input",
     "reason": "subject_mismatch",
     "rule_id": "jose/input.subject_mismatch"
+  },
+  {
+    "kind": "jose",
+    "layer": "input",
+    "reason": "tenant_mismatch",
+    "rule_id": "jose/input.tenant_mismatch"
   },
   {
     "kind": "jose",
@@ -3069,6 +3081,10 @@ const retryableRules = {
       "kind": "constant",
       "value": false
     },
+    "client_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
     "expiration_too_far": {
       "kind": "constant",
       "value": false
@@ -3094,6 +3110,10 @@ const retryableRules = {
       "value": false
     },
     "subject_mismatch": {
+      "kind": "constant",
+      "value": false
+    },
+    "tenant_mismatch": {
       "kind": "constant",
       "value": false
     },

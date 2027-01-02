@@ -153,12 +153,7 @@ defmodule RequestSeal.MixProject do
           Discovery: ~r/^RequestSeal\.Discovery(\.|$)/,
           Replay: ~r/^RequestSeal\.(Replay|Idempotency|Journal)(\.|$)/,
           JOSE: ~r/^RequestSeal\.JOSE(\.|$)/,
-          JWT: [
-            RequestSeal.JWT,
-            RequestSeal.JWT.Policy,
-            RequestSeal.JWT.SigningPolicy,
-            RequestSeal.JWT.Verification
-          ],
+          JWT: ~r/^RequestSeal\.JWT(\.|$)/,
           "Web Bot Auth": ~r/^RequestSeal\.WebBotAuth(\.|$)/,
           Integrations: [
             ~r/^RequestSeal\.(Req|Finch|Plug|Ash|AshOnetime|Adapter)(\.|$)/,

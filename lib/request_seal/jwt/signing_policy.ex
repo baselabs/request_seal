@@ -14,10 +14,10 @@ defmodule RequestSeal.JWT.SigningPolicy do
 
   @enforce_keys ~w(profile issuer audience typ algorithms time subject jti timeout deny signer)a
   @derive {Inspect, only: [:profile]}
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ ~w(issuance audience_kind client_id issuer_tenant recipient_tenant)a
 
   @type t :: %__MODULE__{
-          profile: :jwt,
+          profile: Policy.profile(),
           issuer: binary(),
           audience: {:member | :sole, binary()} | :absent,
           typ: {:exact, binary()} | :absent,
@@ -27,7 +27,12 @@ defmodule RequestSeal.JWT.SigningPolicy do
           jti: :required | :not_required,
           timeout: 1..300_000,
           deny: DenySet.t() | :none,
-          signer: map()
+          signer: map(),
+          issuance: :trusted_issuer | {:self_issued, binary()} | nil,
+          audience_kind: :as_issuer | :token_endpoint | nil,
+          client_id: binary() | nil,
+          issuer_tenant: :absent | {:exact, binary()} | nil,
+          recipient_tenant: :absent | {:exact | :optional_match, binary()} | nil
         }
 
   @doc "Validate an issuance policy without using the signing key."
@@ -35,7 +40,7 @@ defmodule RequestSeal.JWT.SigningPolicy do
   def new(attrs) do
     Support.safe(
       fn ->
-        Policy.exact!(attrs, @enforce_keys)
+        Policy.exact!(attrs, @enforce_keys ++ Policy.fields(attrs))
         Policy.common!(attrs)
         ensure(attrs.jti in [:required, :not_required], :invalid_policy)
         signer = attrs.signer
@@ -55,6 +60,6 @@ defmodule RequestSeal.JWT.SigningPolicy do
   end
 
   @doc false
-  def validate(%__MODULE__{} = policy), do: new(Map.from_struct(policy))
+  def validate(%__MODULE__{} = policy), do: new(Policy.revalidate_attrs(policy))
   def validate(_), do: {:error, Error.new(:invalid_policy, :input)}
 end

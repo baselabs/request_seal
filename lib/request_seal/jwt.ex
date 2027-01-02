@@ -10,7 +10,8 @@ defmodule RequestSeal.JWT do
 
   alias RequestSeal.Error
   alias RequestSeal.JOSE.{JWS, Support}
-  alias RequestSeal.JWT.{Claims, KeySource, Policy, Replay, SigningPolicy, Time, Verification}
+  alias RequestSeal.JWT.{Claims, IDJAG, KeySource, Policy, Replay, SigningPolicy, Time}
+  alias RequestSeal.JWT.Verification
   import Support, only: [ensure: 2, safe: 3, worker_until: 4]
 
   @bounds {65_536, 2731, 43_691, 1366}
@@ -45,7 +46,7 @@ defmodule RequestSeal.JWT do
     run(context, :signer_failed, fn ->
       with {:ok, policy} <- SigningPolicy.validate(policy) do
         %{algorithm: algorithm, kid: kid, handle: handle, purpose: purpose} = policy.signer
-        payload = Claims.encode(claims)
+        payload = Claims.encode(claims, policy.profile)
         window = Claims.validate!(claims, policy)
         type = if policy.typ == :absent, do: :absent, else: elem(policy.typ, 1)
         header = Enum.reject([{"alg", algorithm}, {"typ", type}, {"kid", kid}], &absent?/1)
@@ -103,13 +104,16 @@ defmodule RequestSeal.JWT do
   defp complete({profile, algorithm, checked_at, claims}, replay) do
     {:ok,
      %Verification{
-       profile: profile,
+       profile: accepted_profile(profile),
        algorithm: algorithm,
        checked_at: checked_at,
        claims: claims,
        replay: replay
      }}
   end
+
+  defp accepted_profile(:oauth_id_jag_06), do: IDJAG.revision()
+  defp accepted_profile(profile), do: profile
 
   defp checked(window, time, validity) do
     with {:ok, now} <- Time.check_interval(window, time),

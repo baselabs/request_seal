@@ -4,6 +4,7 @@
 
 ### Added
 
+- Sign and verify RFC 7523 client assertions and authorization grants with RFC 10070 audience rules. Support the signed, separately authenticated client subset of ID-JAG draft -06.
 - Sign and verify flattened and General JWS JSON with `JWS.signJson` and `JWS.verifyJson`. Both forms support detached payloads.
 - Verify and issue signed compact JWTs through `JWT.policy`, `JWT.signingPolicy`, `JWT.verify`, and `JWT.sign`.
 - Use a shared atomic replay store to accept signed JWTs once. Resolve verification keys from a configured JWKS through the caller's discovery cache.

@@ -11,6 +11,7 @@ import type {ReplayClaim, ReplayStore} from '../replay-port.ts';
 import {err, ok, type Result} from '../result.ts';
 import {encodeUtf8} from '../runtime.ts';
 import {decodeClaims, encodeClaims, validate} from './claims.ts';
+import {ID_JAG_REVISION} from './id-jag.ts';
 import {checkKey, discover, type Validity} from './key-source.ts';
 import {
   kid,
@@ -19,6 +20,7 @@ import {
   selectedKey,
   signingPolicy,
   verificationPolicy,
+  type JwtPolicy,
 } from './policy.ts';
 import {finish, prepare} from './replay.ts';
 import {check, checkInterval} from './time.ts';
@@ -42,7 +44,7 @@ type Prepared = {result: JwtVerification} | {
 /** The facts and authenticated claims of a JWT accepted under an issuer policy. */
 export class JwtVerification {
   /** The admitted claim profile. */
-  readonly profile = 'jwt';
+  readonly profile: Exclude<JwtPolicy['profile'], 'oauth_id_jag_06'> | 'draft-ietf-oauth-identity-assertion-authz-grant-06';
   /** The signature was verified with the enrolled key. */
   readonly crypto = 'valid';
   /** Whether the verifier atomically claimed the token ID. */
@@ -55,8 +57,12 @@ export class JwtVerification {
   readonly checkedAt: number;
   #claims: JoseObject;
 
-  constructor(t: object, algorithm: string, checkedAt: number, claims: JoseObject, replay: 'not_required' | 'claimed' = 'not_required') {
+  constructor(
+    t: object, algorithm: string, checkedAt: number, claims: JoseObject,
+    replay: 'not_required' | 'claimed' = 'not_required', profile: JwtPolicy['profile'] = 'jwt',
+  ) {
     if (t !== token) throw new TypeError('Invalid JWT verification construction');
+    this.profile = profile === 'oauth_id_jag_06' ? ID_JAG_REVISION : profile;
     this.algorithm = algorithm;
     this.checkedAt = checkedAt;
     this.replay = replay;
@@ -169,7 +175,9 @@ async function verify(input: unknown, policy: unknown, options: unknown = {}): P
           const first = sample();
           if (!first.ok) return first;
           const {algorithm} = received.value;
-          if (p.replay === null) return ok({result: new JwtVerification(token, algorithm, first.value, claims)});
+          if (p.replay === null) {
+            return ok({result: new JwtVerification(token, algorithm, first.value, claims, 'not_required', p.profile)});
+          }
           const replay = await prepare(p.replay, p.issuer, claims.jti as string, window.exp!);
           if (!replay.ok) return replay;
           return ok({request: replay.value, store: p.replay.store, sample, algorithm, claims});
@@ -183,7 +191,7 @@ async function verify(input: unknown, policy: unknown, options: unknown = {}): P
       alive(c);
       return await finish(next.store, next.request, c, () => {
         const final = next.sample();
-        return final.ok ? ok(new JwtVerification(token, next.algorithm, final.value, next.claims, 'claimed')) : final;
+        return final.ok ? ok(new JwtVerification(token, next.algorithm, final.value, next.claims, 'claimed', p.profile)) : final;
       });
     } finally {
       releaseContext(c);
@@ -198,7 +206,7 @@ async function sign(input: unknown, policy: unknown, options: unknown = {}): Pro
     let bytes: Uint8Array<ArrayBuffer> | undefined;
     try {
       alive(c);
-      const snapshot = encodeClaims(input);
+      const snapshot = encodeClaims(input, p.profile !== 'jwt');
       bytes = snapshot.bytes;
       return await decided(c, async () => {
         alive(c);

@@ -286,7 +286,9 @@ module's `reason` type. Each module documents their meanings.
 
 JWT also returns `:invalid_claims` for malformed, mistyped, or inconsistent claims and
 `:missing_claim` for missing required claims other than expiration. Issuer, audience, and subject
-failures return `:issuer_mismatch`, `:audience_mismatch`, or `:subject_mismatch`. The clock rules
+failures return `:issuer_mismatch`, `:audience_mismatch`, or `:subject_mismatch`.
+ID-JAG returns `:client_mismatch` for a different client ID and `:tenant_mismatch`
+for a tenant that differs from the enrollment or appears under an absent mode. The clock rules
 can return `:issued_in_future`, `:not_yet_valid`, or `:expiration_too_far`. A present `cnf` returns
 `:unsupported_claim`. JWT uses the core freshness errors for clock reading, missing expiration,
 expiration, and maximum age.

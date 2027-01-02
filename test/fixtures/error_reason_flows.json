@@ -760,11 +760,11 @@
   },
   {
     "file": "lib/request_seal/jwt.ex",
-    "line": 126,
+    "line": 130,
     "expression": "fallback",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jwt.ex:126: Forwards the compact worker fallback for verification or signing."
+    "comment": "lib/request_seal/jwt.ex:130: Forwards the compact worker fallback for verification or signing."
   },
   {
     "file": "lib/request_seal/message/validation.ex",
