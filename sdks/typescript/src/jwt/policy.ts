@@ -10,6 +10,8 @@ import {validPurpose} from '../replay/frame.ts';
 import {err, ok, type Result} from '../result.ts';
 import {decodeUtf8} from '../runtime.ts';
 import {identifier} from './claims.ts';
+import {discoverySource, type DiscoveryKeys} from './key-source.ts';
+import {replayPolicy, type ReplayPolicy} from './replay.ts';
 import {timePolicy, type JwtTimePolicy} from './time.ts';
 
 type Selection<M extends string> = Readonly<{mode: M; value: string}>;
@@ -19,7 +21,7 @@ type Subject = 'required' | 'not_required' | Selection<'exact'>;
 type RequiredChoice = 'required' | 'not_required';
 type Entry = Readonly<{algorithm: string; key: PublicKey | KeyHandle; purpose: string | null}>;
 type Single = Readonly<{mode: 'single'; kid: string | null; entry: Entry}>;
-type Keys = Single | Readonly<{mode: 'pinned'; entries: ReadonlyMap<string, Entry>}>;
+type Keys = Single | Readonly<{mode: 'pinned'; entries: ReadonlyMap<string, Entry>}> | DiscoveryKeys;
 type Signer = Readonly<{algorithm: string; handle: KeyHandle; kid: string | null; purpose: string | null}>;
 type Common = Readonly<{
   profile: 'jwt';
@@ -33,7 +35,7 @@ type Common = Readonly<{
   timeout: number;
   deny: DenySet | null;
 }>;
-type Verification = Common & Readonly<{keySource: Keys}>;
+type Verification = Common & Readonly<{keySource: Keys; replay: ReplayPolicy | null}>;
 type Signing = Common & Readonly<{signer: Signer}>;
 
 declare const verificationBrand: unique symbol;
@@ -130,13 +132,14 @@ function entry(input: Readonly<Record<'key' | 'algorithm' | 'purpose', unknown>>
 }
 
 function keySource(input: unknown, algorithms: readonly string[]): Keys {
-  const shape = snapshotData(input, ['mode', 'kid', 'key', 'algorithm', 'purpose', 'entries']);
+  const shape = snapshotData(input, ['mode', 'kid', 'key', 'algorithm', 'purpose', 'entries', 'cache', 'source', 'fetch']);
   need(shape.ok, 'invalid_policy');
   const fields = shape.value;
   if (fields.mode === 'single') {
-    need(Object.keys(fields).length === 5 && !Object.hasOwn(fields, 'entries'), 'invalid_policy');
+    need(Object.keys(fields).length === 5 && ['kid', 'key', 'algorithm', 'purpose'].every(key => Object.hasOwn(fields, key)), 'invalid_policy');
     return Object.freeze({mode: 'single', kid: keyId(fields.kid), entry: entry({key: fields.key, algorithm: fields.algorithm, purpose: fields.purpose}, algorithms)});
   }
+  if (fields.mode === 'discovery') return discoverySource(input, algorithms);
   need(fields.mode === 'pinned' && Object.keys(fields).length === 2, 'invalid_policy');
   const entries = snapshotMembers(fields.entries, 32);
   need(entries && entries.length > 0, 'invalid_policy');
@@ -168,8 +171,10 @@ function signer(input: unknown, algorithms: readonly string[]): Signer {
 export function makePolicy(input: unknown): Result<JwtPolicy> {
   return construct(() => {
     const attrs = data(input, [...COMMON, 'keySource']);
-    const base = common(attrs);
-    const parsed = Object.freeze({...base, keySource: keySource(attrs.keySource, base.algorithms)});
+    const replay = replayPolicy(attrs.jti);
+    const base = common(replay === null ? attrs : {...attrs, jti: 'required'});
+    need(replay === null || base.time.exp === 'required', 'invalid_policy');
+    const parsed = Object.freeze({...base, replay, keySource: keySource(attrs.keySource, base.algorithms)});
     const result = viewed({profile: 'jwt' as const}, () => ({profile: 'jwt'})) as JwtPolicy;
     verification.set(result, parsed);
     return result;
@@ -213,5 +218,5 @@ export function signingPolicy(input: unknown): Signing {
 /** Select one enrolled key by the exact protected identifier. */
 export function selectedKey({keySource: source}: Verification, id: string | null): Entry | undefined {
   if (source.mode === 'single') return source.kid === id ? source.entry : undefined;
-  return id === null ? undefined : source.entries.get(id);
+  return source.mode === 'pinned' && id !== null ? source.entries.get(id) : undefined;
 }

@@ -369,3 +369,176 @@ test('a second clock sample can withhold a signed token', async t => {
   refused(await api.JWT.sign(claims, enrolled), 'core/freshness.expired');
   assert.equal(samples, 2);
 });
+
+function jwtRefused(result: api.Result<unknown>, reason: string, kind: string) {
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.equal(result.error.reason, reason);
+    assert.equal(result.error.kind, kind);
+  }
+}
+
+const replayBody = {...claims, iat: 100, jti: 'id'};
+function replayAttrs(p: ReturnType<typeof attrs>, store: api.ReplayStore, namespace = 'acceptance') {
+  return {...p, jti: {mode: 'claim', namespace: encode(namespace), store}};
+}
+
+test('two concurrent JWT verifications produce one atomic claim', async t => {
+  const {handle, p} = await setup(t);
+  const store = value(api.createMemoryStore({maxEntries: 2}));
+  const policy = value(api.JWT.policy(replayAttrs(p, store))), jwt = await compact(handle, replayBody);
+  const results = await Promise.all([api.JWT.verify(jwt, policy), api.JWT.verify(jwt, policy)]);
+  assert.deepEqual(results.map(r => r.ok ? r.value.replay : r.error.reason).sort(), ['claimed', 'replayed']);
+});
+
+test('JWT replay separates issuers that use the same ID', async t => {
+  const a = await setup(t), b = await setup(t);
+  const store = value(api.createMemoryStore({maxEntries: 2}));
+  const issuer = 'other.example';
+  for (const [peer, body] of [[a, replayBody], [b, {...replayBody, iss: issuer}]] as const) {
+    const policy = value(api.JWT.policy(replayAttrs({...peer.p, issuer: body.iss}, store)));
+    assert.equal(value(await api.JWT.verify(await compact(peer.handle, body), policy)).replay, 'claimed');
+  }
+});
+
+test('JWT replay survives rotating the enrolled key', async t => {
+  const a = await setup(t), b = await setup(t);
+  const store = value(api.createMemoryStore({maxEntries: 2}));
+  const first = value(api.JWT.policy(replayAttrs(a.p, store)));
+  const second = value(api.JWT.policy(replayAttrs(b.p, store)));
+  value(await api.JWT.verify(await compact(a.handle, replayBody), first));
+  jwtRefused(await api.JWT.verify(await compact(b.handle, replayBody), second), 'replayed', 'core');
+});
+
+test('JWT replay separates namespaces', async t => {
+  const {handle, p} = await setup(t);
+  const store = value(api.createMemoryStore({maxEntries: 2})), jwt = await compact(handle, replayBody);
+  for (const namespace of ['first', 'second']) {
+    const policy = value(api.JWT.policy(replayAttrs(p, store, namespace)));
+    assert.equal(value(await api.JWT.verify(jwt, policy)).replay, 'claimed');
+  }
+});
+
+for (const [name, reason, kind, mutate] of [
+  ['bad signature', 'invalid_signature', 'jose', (body: typeof replayBody) => body],
+  ['wrong audience', 'audience_mismatch', 'jose', (body: typeof replayBody) => ({...body, aud: 'other'})],
+  ['expired claims', 'expired', 'core', (body: typeof replayBody) => ({...body, iat: 90, exp: 100})],
+] as const) {
+  test(`JWT with ${name} leaves the ID available`, async t => {
+    const {handle, p} = await setup(t);
+    const store = value(api.createMemoryStore({maxEntries: 1}));
+    const policy = value(api.JWT.policy(replayAttrs(p, store)));
+    const signer = reason === 'invalid_signature' ? (await setup(t)).handle : handle;
+    jwtRefused(await api.JWT.verify(await compact(signer, mutate(replayBody)), policy), reason, kind);
+    assert.equal(value(await api.JWT.verify(await compact(handle, replayBody), policy)).replay, 'claimed');
+  });
+}
+
+for (const [name, jti, reason] of [
+  ['missing', undefined, 'missing_claim'], ['null', null, 'invalid_claims'],
+  ['empty', '', 'invalid_claims'], ['257-byte', 'x'.repeat(257), 'invalid_claims'],
+] as const) {
+  test(`JWT claim policy rejects a ${name} ID`, async t => {
+    const {handle, p} = await setup(t);
+    const store = value(api.createMemoryStore({maxEntries: 1}));
+    const policy = value(api.JWT.policy(replayAttrs(p, store)));
+    jwtRefused(await api.JWT.verify(await compact(handle, {...replayBody, jti}), policy), reason, 'jose');
+    assert.equal(value(await store.sweep(440, context())), 0);
+  });
+}
+
+test('JWT retention exceeding the maximum date never dispatches', async t => {
+  const {handle, p} = await setup(t);
+  const store = value(api.createMemoryStore({maxEntries: 1}));
+  const ceiling = 253_402_300_799;
+  p.time.clock = () => ceiling - 300;
+  const policy = value(api.JWT.policy(replayAttrs(p, store)));
+  const jwt = await compact(handle, {...replayBody, iat: ceiling - 310, exp: ceiling - 299});
+  jwtRefused(await api.JWT.verify(jwt, policy), 'retention_exceeded', 'core');
+  assert.equal(value(await store.sweep(ceiling, context())), 0);
+});
+
+test('JWT expiry after the claim refuses success and preserves the row', async t => {
+  const {handle, p} = await setup(t);
+  const store = value(api.createMemoryStore({maxEntries: 1}));
+  const config = replayAttrs(p, store), jwt = await compact(handle, replayBody);
+  let samples = 0;
+  const late = value(api.JWT.policy({...config, time: {...p.time, clock: () => ++samples === 1 ? 100 : 140}}));
+  jwtRefused(await api.JWT.verify(jwt, late), 'expired', 'core');
+  jwtRefused(await api.JWT.verify(jwt, value(api.JWT.policy(config))), 'replayed', 'core');
+});
+
+test('a JWT final clock sample past the replay deadline yields store timeout', async t => {
+  const {handle, p} = await setup(t);
+  const store = value(api.createMemoryStore({maxEntries: 1}));
+  const config = replayAttrs(p, store), jwt = await compact(handle, replayBody);
+  let samples = 0;
+  const clock = () => {
+    if (++samples === 2) {
+      const deadline = performance.now() + 350;
+      while (performance.now() < deadline) { /* The clock call itself runs past the deadline. */ }
+    }
+    return 100;
+  };
+  const late = value(api.JWT.policy({...config, time: {...p.time, clock}, timeout: 300}));
+  const result = await api.JWT.verify(jwt, late);
+  jwtRefused(result, 'store_timeout', 'replay');
+  assert.equal(!result.ok && result.error.retryable, false);
+  jwtRefused(await api.JWT.verify(jwt, value(api.JWT.policy(config))), 'replayed', 'core');
+});
+
+test('JWT preserves the real replay store capacity failure', async t => {
+  const {handle, p} = await setup(t);
+  const store = value(api.createMemoryStore({maxEntries: 1}));
+  const policy = value(api.JWT.policy(replayAttrs(p, store)));
+  value(await api.JWT.verify(await compact(handle, replayBody), policy));
+  const next = await compact(handle, {...replayBody, jti: 'next'});
+  jwtRefused(await api.JWT.verify(next, policy), 'store_full', 'replay');
+});
+
+for (const commitBeforeWait of [false, true]) {
+  test(`JWT reports a nonretryable store timeout ${commitBeforeWait ? 'after commit' : 'while awaiting the adapter'}`, async t => {
+    const {handle, p} = await setup(t);
+    const inner = value(api.createMemoryStore({maxEntries: 1}));
+    let completed: Promise<void> | undefined;
+    const store = value(api.createReplayStore({
+      sweep: inner.sweep,
+      async claim(request: api.ReplayClaim, c: api.Context) {
+        const committed = commitBeforeWait ? await inner.claim(request, c) : undefined;
+        completed = new Promise<void>(resolve => setTimeout(resolve, 350));
+        await completed;
+        return committed ?? inner.claim(request, c);
+      },
+    }));
+    const policy = value(api.JWT.policy({...replayAttrs(p, store), timeout: 300}));
+    const jwt = await compact(handle, replayBody);
+    const result = await api.JWT.verify(jwt, policy);
+    jwtRefused(result, 'store_timeout', 'replay');
+    assert.equal(!result.ok && result.error.retryable, false);
+    assert.ok(completed);
+    await completed;
+    const retried = await api.JWT.verify(jwt, value(api.JWT.policy(replayAttrs(p, inner))));
+    if (commitBeforeWait) jwtRefused(retried, 'replayed', 'core');
+    else assert.equal(value(retried).replay, 'claimed');
+  });
+}
+
+test('JWT claim policy rejects optional exp at construction', async t => {
+  const {p} = await setup(t);
+  const store = value(api.createMemoryStore({maxEntries: 1}));
+  jwtRefused(api.JWT.policy({...replayAttrs(p, store), time: {...p.time, exp: 'optional', iat: 'required', maxAge: 10}}), 'invalid_policy', 'jose');
+});
+
+test('raising JWT max age cannot reopen a swept token', async t => {
+  const {handle, p} = await setup(t);
+  const store = value(api.createMemoryStore({maxEntries: 1}));
+  const attrs = replayAttrs(p, store), jwt = await compact(handle, replayBody);
+  const policy = (now: number, maxAge: number, skew = 0) => value(api.JWT.policy({
+    ...attrs, time: {...p.time, clock: () => now, iat: 'required', maxAge, skew},
+  }));
+  value(await api.JWT.verify(jwt, policy(110, 10)));
+  assert.equal(value(await store.sweep(111, context())), 0);
+  jwtRefused(await api.JWT.verify(jwt, policy(112, 60)), 'replayed', 'core');
+  assert.equal(value(await store.sweep(440, context())), 1);
+  jwtRefused(await api.JWT.verify(jwt, policy(440, 500, 300)), 'expired', 'core');
+});

@@ -10,7 +10,7 @@ defmodule RequestSeal.JWT do
 
   alias RequestSeal.Error
   alias RequestSeal.JOSE.{JWS, Support}
-  alias RequestSeal.JWT.{Claims, Policy, SigningPolicy, Time, Verification}
+  alias RequestSeal.JWT.{Claims, KeySource, Policy, Replay, SigningPolicy, Time, Verification}
   import Support, only: [ensure: 2, safe: 3, worker_until: 4]
 
   @bounds {65_536, 2731, 43_691, 1366}
@@ -22,33 +22,16 @@ defmodule RequestSeal.JWT do
 
   @doc "Verify an attached signed compact JWT under the configured issuer policy."
   @spec verify(binary(), Policy.t()) ::
-          {:ok, Verification.t()} | {:error, RequestSeal.JOSE.Error.t() | Error.t()}
+          {:ok, Verification.t()}
+          | {:error, RequestSeal.JOSE.Error.t() | Error.t() | RequestSeal.Replay.Error.t()}
   def verify(compact, %Policy{timeout: timeout} = policy) when timeout in 1..300_000 do
-    run(timeout, :invalid_signature, fn context ->
-      with {:ok, policy} <- Policy.validate(policy) do
-        jws_policy = %{
-          algorithms: policy.algorithms,
-          deny: deny(policy.deny),
-          protected: @header,
-          timeout: policy.timeout,
-          key_resolver: fn request, _context -> resolve(policy, request.header) end
-        }
+    context = Support.deadline(timeout)
 
-        with {:ok, result} <-
-               JWS.verify_compact(compact, jws_policy, context, @bounds, &admit!(&1, policy.typ)),
-             {:ok, claims} <- Claims.decode(result.payload),
-             window = Claims.validate!(claims, policy),
-             {:ok, checked_at} <- Time.check(window, policy.time) do
-          {:ok,
-           %Verification{
-             profile: policy.profile,
-             algorithm: result.algorithm,
-             checked_at: checked_at,
-             claims: claims
-           }}
-        end
-      end
-    end)
+    case run(context, :invalid_signature, fn -> prepare(compact, policy, context) end) do
+      {:ok, {receipt, :not_required, _}} -> {:ok, receipt}
+      {:ok, {receipt, claim, recheck}} -> finish(receipt, claim, recheck, context)
+      {:error, _} = error -> error
+    end
   end
 
   def verify(_, _), do: invalid_policy()
@@ -57,7 +40,9 @@ defmodule RequestSeal.JWT do
   @spec sign(map(), SigningPolicy.t()) ::
           {:ok, binary()} | {:error, RequestSeal.JOSE.Error.t() | Error.t()}
   def sign(claims, %SigningPolicy{timeout: timeout} = policy) when timeout in 1..300_000 do
-    run(timeout, :signer_failed, fn context ->
+    context = Support.deadline(timeout)
+
+    run(context, :signer_failed, fn ->
       with {:ok, policy} <- SigningPolicy.validate(policy) do
         %{algorithm: algorithm, kid: kid, handle: handle, purpose: purpose} = policy.signer
         payload = Claims.encode(claims)
@@ -85,18 +70,55 @@ defmodule RequestSeal.JWT do
 
   def sign(_, _), do: invalid_policy()
 
+  defp prepare(compact, policy, context) do
+    with {:ok, policy} <- Policy.validate(policy) do
+      jws_policy = %{
+        algorithms: policy.algorithms,
+        deny: deny(policy.deny),
+        protected: @header,
+        timeout: policy.timeout,
+        key_resolver: &KeySource.resolve(policy, &1, &2)
+      }
+
+      with {:ok, result, validity} <-
+             JWS.verify_compact(compact, jws_policy, context, @bounds, &admit!(&1, policy.typ)),
+           {:ok, claims} <- Claims.decode(result.payload),
+           window = Claims.validate!(claims, policy),
+           {:ok, {_, checked_at}} <- checked(window, policy.time, validity),
+           {:ok, claim} <- Replay.prepare(policy.jti, claims, window, checked_at) do
+        receipt = %Verification{
+          profile: policy.profile,
+          algorithm: result.algorithm,
+          checked_at: checked_at,
+          claims: claims
+        }
+
+        {:ok, {receipt, claim, {window, policy.time, validity}}}
+      end
+    end
+  end
+
+  defp finish(receipt, claim, {window, time, validity}, context) do
+    Replay.finish(claim, context, fn ->
+      with {:ok, {_, checked_at}} <- checked(window, time, validity) do
+        {:ok, %{receipt | checked_at: checked_at, replay: :claimed}}
+      end
+    end)
+  end
+
+  defp checked(window, time, validity) do
+    with {:ok, now} <- Time.check_interval(window, time),
+         :ok <- KeySource.check(validity, now) do
+      {:ok, now}
+    end
+  end
+
   defp invalid_policy(), do: {:error, RequestSeal.JOSE.Error.new(:invalid_policy, :input)}
 
   defp absent?({_, value}), do: value == :absent
 
-  defp run(timeout, fallback, work) do
-    context = Support.deadline(timeout)
-
-    safe(
-      fn -> worker_until(context, fn -> work.(context) end, fallback, :crypto) end,
-      fallback,
-      :crypto
-    )
+  defp run(context, fallback, work) do
+    safe(fn -> worker_until(context, work, fallback, :crypto) end, fallback, :crypto)
   end
 
   defp admit!(header, typ) do
@@ -117,16 +139,6 @@ defmodule RequestSeal.JWT do
   defp matches_type?(:error, :absent), do: true
   defp matches_type?({:ok, value}, {:exact, value}), do: true
   defp matches_type?(_, _), do: false
-
-  defp resolve(policy, header) do
-    case Policy.resolved(policy, Map.get(header, "kid", :absent)) do
-      {:ok, pin} ->
-        {:ok, %{algorithm: pin.algorithm, key: pin.key, purpose: Policy.issued_for!(pin.purpose)}}
-
-      :error ->
-        {:error, RequestSeal.JOSE.Error.new(:unknown_key, :key)}
-    end
-  end
 
   defp deny(:none), do: nil
   defp deny(value), do: value

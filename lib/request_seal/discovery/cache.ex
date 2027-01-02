@@ -154,6 +154,11 @@ defmodule RequestSeal.Discovery.Cache do
   @spec resolve(GenServer.server(), Source.t(), binary(), keyword()) ::
           {:ok, RequestSeal.Discovery.Resolution.t()} | {:error, Error.t()}
   def resolve(cache, source, keyid, opts \\ []) do
+    resolve_with_deadline(cache, source, keyid, opts, nil)
+  end
+
+  @doc false
+  def resolve_with_deadline(cache, source, keyid, opts, parent_deadline) do
     Support.safe(
       fn ->
         Source.validate!(source)
@@ -173,7 +178,10 @@ defmodule RequestSeal.Discovery.Cache do
         timeout = Keyword.get(opts, :timeout, source.timeout)
         ensure(is_integer(timeout) and timeout in 1..300_000, :invalid_options)
 
-        Support.run(min(timeout, source.timeout), fn deadline ->
+        deadline = System.monotonic_time(:millisecond) + min(timeout, source.timeout)
+        deadline = if parent_deadline == nil, do: deadline, else: min(deadline, parent_deadline)
+
+        Support.run_until(deadline, fn deadline ->
           clock = Keyword.get_lazy(opts, :clock, fn -> call(cache, :clock, :infinity) end)
           interval = Support.interval(clock, deadline)
           request = {:resolve, source, keyid, algorithms, clock, deadline, interval, fetch}

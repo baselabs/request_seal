@@ -16,7 +16,7 @@ defmodule RequestSeal.JWT.Verification do
           algorithm: binary(),
           crypto: :valid,
           checked_at: non_neg_integer(),
-          replay: :not_required,
+          replay: :not_required | :claimed,
           authorization: :not_evaluated,
           claims: %{binary() => term()}
         }

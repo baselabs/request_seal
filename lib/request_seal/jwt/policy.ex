@@ -6,7 +6,7 @@ defmodule RequestSeal.JWT.Policy do
   `:audience` as `{:member, value}`, `{:sole, value}`, or `:absent`, and
   `:typ` as `{:exact, value}` or `:absent`. The `:subject` selection is
   `{:exact, value}`, `:required`, or `:not_required`. Select `:jti` as
-  `:required` or `:not_required`. Give a nonempty list of exact `:algorithms`,
+  `:required`, `:not_required`, or `{:claim, namespace, store}`. Give a nonempty list of exact `:algorithms`,
   `:timeout` in milliseconds, and `:deny` as a `RequestSeal.DenySet` or `:none`.
 
   The `:time` map requires `:clock` (a zero-arity function returning a Unix
@@ -19,12 +19,14 @@ defmodule RequestSeal.JWT.Policy do
   `:absent`. Use `key_source: {:pinned, entries}` to pin up to 32 entries by
   key ID. Every entry has `:algorithm`, `:key`, and `:purpose`. A public key
   requires `:unassigned`; a custody handle requires `{:exact, purpose}` or
-  `:unassigned`. The single entry also contains `:kid`.
+  `:unassigned`. The single entry also contains `:kid`. To use a configured
+  JWKS, select `{:discovery, %{cache: cache, source: source, fetch: fetch?}}`
+  and allow exactly one asymmetric algorithm.
   """
 
   alias RequestSeal.{Crypto, Custody, DenySet, KeyHandle, PublicKey}
   alias RequestSeal.JOSE.{Error, Support}
-  alias RequestSeal.JWT.{Claims, Time}
+  alias RequestSeal.JWT.{Claims, KeySource, Replay, Time}
   import Support, only: [ensure: 2, fail: 1]
 
   @common ~w(profile issuer audience typ algorithms time subject jti timeout deny)a
@@ -41,10 +43,10 @@ defmodule RequestSeal.JWT.Policy do
           algorithms: [binary(), ...],
           time: map(),
           subject: {:exact, binary()} | :required | :not_required,
-          jti: :required | :not_required,
+          jti: :required | :not_required | {:claim, binary(), RequestSeal.Replay.Store.t()},
           timeout: 1..300_000,
           deny: DenySet.t() | :none,
-          key_source: {:single, map()} | {:pinned, map()}
+          key_source: {:single, map()} | {:pinned, map()} | {:discovery, map()}
         }
 
   @doc "Validate a verification policy without resolving or using a key."
@@ -54,6 +56,7 @@ defmodule RequestSeal.JWT.Policy do
       fn ->
         exact!(attrs, @enforce_keys)
         common!(attrs)
+        Replay.policy!(attrs.jti, attrs.time.exp)
         source!(attrs.key_source, attrs.algorithms)
         {:ok, struct!(__MODULE__, attrs)}
       end,
@@ -72,7 +75,7 @@ defmodule RequestSeal.JWT.Policy do
         choice?(attrs.audience, [:member, :sole], [:absent], &Claims.identifier?/1) and
         choice?(attrs.typ, [:exact], [:absent], &type?/1) and
         choice?(attrs.subject, [:exact], [:required, :not_required], &Claims.identifier?/1) and
-        attrs.jti in [:required, :not_required] and attrs.timeout in 1..300_000 and
+        attrs.timeout in 1..300_000 and
         (attrs.deny == :none or (is_struct(attrs.deny, DenySet) and DenySet.valid?(attrs.deny))),
       :invalid_policy
     )
@@ -161,6 +164,10 @@ defmodule RequestSeal.JWT.Policy do
       ensure(Map.get(identities, identity, pin.algorithm) == pin.algorithm, :invalid_policy)
       Map.put(identities, identity, pin.algorithm)
     end)
+  end
+
+  defp source!({:discovery, source}, [algorithm]) when algorithm != "HS256" do
+    KeySource.validate!(source)
   end
 
   defp source!(_, _), do: fail(:invalid_policy)

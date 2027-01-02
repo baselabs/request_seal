@@ -49,12 +49,23 @@ defmodule RequestSeal.JWT.Time do
   end
 
   def check(window, time) do
+    with {:ok, {_, upper}} <- check_interval(window, time), do: {:ok, upper}
+  end
+
+  def read(time) do
     case Freshness.read(time.clock) do
-      {:ok, {lower, upper} = now} when upper - lower <= time.max_clock_width ->
-        check_at(window, time, now)
+      {:ok, {lower, upper}} = reading when upper - lower <= time.max_clock_width ->
+        reading
 
       _ ->
         {:error, RequestSeal.Error.new(:invalid_clock, :freshness)}
+    end
+  end
+
+  def check_interval(window, time) do
+    with {:ok, now} <- read(time),
+         :ok <- check_at(window, time, now) do
+      {:ok, now}
     end
   end
 
@@ -79,7 +90,7 @@ defmodule RequestSeal.JWT.Time do
         {:error, RequestSeal.Error.new(:too_old, :freshness)}
 
       true ->
-        {:ok, upper}
+        :ok
     end
   end
 

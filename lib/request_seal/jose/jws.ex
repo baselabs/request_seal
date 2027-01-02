@@ -521,8 +521,9 @@ defmodule RequestSeal.JOSE.JWS do
     limit_bytes(byte_size(protected) + byte_size(payload_wire) + byte_size(signature_wire) + 2)
     signature = decode_signature(signature_wire)
     {alg, _, _} = admission
-    verify_signature(admission, protected, payload_wire, signature, p, hook)
-    {:ok, %Result{algorithm: alg, header: h, protected: protected, payload: payload}}
+    validity = verify_signature(admission, protected, payload_wire, signature, p, hook)
+    result = %Result{algorithm: alg, header: h, protected: protected, payload: payload}
+    if hook, do: {:ok, result, validity}, else: {:ok, result}
   end
 
   @doc false
@@ -593,6 +594,7 @@ defmodule RequestSeal.JOSE.JWS do
     end
 
     check_verification!(result)
+    Map.get(entry, :validity)
   end
 
   defp verification_key(p, request, {:json, _}), do: verification_key(p, request, nil)

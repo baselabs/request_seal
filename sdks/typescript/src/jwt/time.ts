@@ -1,7 +1,7 @@
 import {snapshotData} from '../brand.ts';
-import {coreError} from '../errors/types.ts';
+import {coreError, joseError} from '../errors/types.ts';
 import {readClock, type ClockReading} from '../freshness.ts';
-import {fail, need} from '../jose/header.ts';
+import {need} from '../jose/header.ts';
 import type {JoseObject} from '../jose/object.ts';
 import {err, ok, type Result} from '../result.ts';
 
@@ -65,17 +65,30 @@ export function window(claims: JoseObject, time: JwtTimePolicy): Window {
   return {exp, nbf, iat};
 }
 
-/** Evaluate the temporal claims against one trusted clock sample. */
-export function check({exp, nbf, iat}: Window, time: JwtTimePolicy): Result<number> {
+/** Read one clock interval under the JWT policy's width bound. */
+export function read(time: JwtTimePolicy): Result<readonly [number, number]> {
   const clock = readClock(time.clock);
   if (!clock.ok) return clock;
-  const [lower, upper] = clock.value, {skew, maxAge, maxClockWidth, maxFutureExp} = time;
-  if (upper - lower > maxClockWidth) return err(coreError('invalid_clock', 'freshness'));
+  const [lower, upper] = clock.value;
+  return upper - lower <= time.maxClockWidth ? clock : err(coreError('invalid_clock', 'freshness'));
+}
+
+/** Evaluate the temporal claims against one trusted clock sample. */
+export function checkInterval({exp, nbf, iat}: Window, time: JwtTimePolicy): Result<readonly [number, number]> {
+  const clock = read(time);
+  if (!clock.ok) return clock;
+  const [lower, upper] = clock.value, {skew, maxAge, maxFutureExp} = time;
   if (exp === null && time.exp === 'required') return err(coreError('missing_expires', 'freshness'));
   if (exp !== null && upper >= exp + skew) return err(coreError('expired', 'freshness'));
-  if (exp !== null && exp > lower + maxFutureExp) fail('expiration_too_far');
-  if (nbf !== null && lower + skew < nbf) fail('not_yet_valid');
-  if (iat !== null && iat > upper + skew) fail('issued_in_future');
+  if (exp !== null && exp > lower + maxFutureExp) return err(joseError('expiration_too_far', 'input'));
+  if (nbf !== null && lower + skew < nbf) return err(joseError('not_yet_valid', 'input'));
+  if (iat !== null && iat > upper + skew) return err(joseError('issued_in_future', 'input'));
   if (maxAge !== 'not_required' && iat !== null && upper > iat + maxAge + skew) return err(coreError('too_old', 'freshness'));
-  return ok(upper);
+  return clock;
+}
+
+/** Read the upper endpoint of a successful temporal check. */
+export function check(window: Window, time: JwtTimePolicy): Result<number> {
+  const checked = checkInterval(window, time);
+  return checked.ok ? ok(checked.value[1]) : checked;
 }

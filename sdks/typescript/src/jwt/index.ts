@@ -5,10 +5,12 @@ import type {JsonNode} from '../json.ts';
 import {headerValue, need, type Header} from '../jose/header.ts';
 import {signCompact, verifyCompact} from '../jose/jws.ts';
 import type {JoseObject} from '../jose/object.ts';
-import {alive, bounded, context, publicSafe} from '../jose/support.ts';
+import {alive, bounded, context, publicSafe, type CompactKey} from '../jose/support.ts';
+import type {ReplayClaim, ReplayStore} from '../replay-port.ts';
 import {err, ok, type Result} from '../result.ts';
 import {encodeUtf8} from '../runtime.ts';
 import {decodeClaims, encodeClaims, validate} from './claims.ts';
+import {checkKey, discover, type Validity} from './key-source.ts';
 import {
   kid,
   makePolicy,
@@ -17,7 +19,8 @@ import {
   signingPolicy,
   verificationPolicy,
 } from './policy.ts';
-import {check} from './time.ts';
+import {finish, prepare} from './replay.ts';
+import {check, checkInterval} from './time.ts';
 
 const bounds = [65_536, 2731, 43_691, 1366] as const;
 const protectedMembers = Object.freeze({
@@ -27,6 +30,13 @@ const protectedMembers = Object.freeze({
 });
 
 const token = Object.freeze({}), verified = new WeakSet<object>();
+type Prepared = {result: JwtVerification} | {
+  request: ReplayClaim;
+  store: ReplayStore;
+  sample: () => Result<number>;
+  algorithm: string;
+  claims: JoseObject;
+};
 
 /** The facts and authenticated claims of a JWT accepted under an issuer policy. */
 export class JwtVerification {
@@ -34,8 +44,8 @@ export class JwtVerification {
   readonly profile = 'jwt';
   /** The signature was verified with the enrolled key. */
   readonly crypto = 'valid';
-  /** The policy did not request replay protection. */
-  readonly replay = 'not_required';
+  /** Whether the verifier atomically claimed the token ID. */
+  readonly replay: 'not_required' | 'claimed';
   /** The calling application decides access. */
   readonly authorization = 'not_evaluated';
   /** The exact JWS algorithm of the verified signature. */
@@ -44,10 +54,11 @@ export class JwtVerification {
   readonly checkedAt: number;
   #claims: JoseObject;
 
-  constructor(t: object, algorithm: string, checkedAt: number, claims: JoseObject) {
+  constructor(t: object, algorithm: string, checkedAt: number, claims: JoseObject, replay: 'not_required' | 'claimed' = 'not_required') {
     if (t !== token) throw new TypeError('Invalid JWT verification construction');
     this.algorithm = algorithm;
     this.checkedAt = checkedAt;
+    this.replay = replay;
     this.#claims = claims;
     verified.add(this);
     Object.freeze(this);
@@ -119,34 +130,60 @@ async function verify(input: unknown, policy: unknown, options: unknown = {}): P
   return publicSafe(async () => {
     const p = verificationPolicy(policy), c = jwtContext(options, p.timeout);
     try {
+      let validity: Validity | undefined;
       const compact = verifyCompact(
         input,
         {algorithms: p.algorithms, deny: p.deny, protected: protectedMembers},
         c,
         bounds,
         header => admit(header, p.typ),
-        ({algorithm, header}) => {
-          const id = headerValue(header, 'kid');
-          const entry = selectedKey(p, typeof id === 'string' ? id : null);
+        async ({algorithm, header}): Promise<Result<CompactKey>> => {
+          const received = headerValue(header, 'kid');
+          const id = typeof received === 'string' ? received : null;
+          if (p.keySource.mode === 'discovery') {
+            const key = await discover(p.keySource, id, algorithm, p.time, c);
+            if (!key.ok) return key;
+            const {notBefore, expiresAt} = key.value;
+            validity = {notBefore, expiresAt};
+            return ok({key: key.value.key, purpose: null});
+          }
+          const entry = selectedKey(p, id);
           if (!entry) return err(joseError('unknown_key', 'key'));
           if (entry.algorithm !== algorithm) return err(joseError('algorithm_mismatch', 'key'));
           return ok({key: entry.key, purpose: entry.purpose});
         },
       );
-      return await decided(c, async () => {
+      const prepared = await decided<Prepared>(c, async () => {
         const received = await compact;
         if (!received.ok) return received;
         alive(c);
         const bytes = received.value.payload;
         try {
           const claims = decodeClaims(bytes);
-          const checked = check(validate(claims, p), p.time);
-          if (!checked.ok) return checked;
-          return ok(new JwtVerification(token, received.value.algorithm, checked.value, claims));
+          const window = validate(claims, p);
+          const sample = () => {
+            const checked = checkInterval(window, p.time);
+            return checked.ok ? checkKey(validity, checked.value) : checked;
+          };
+          const first = sample();
+          if (!first.ok) return first;
+          const {algorithm} = received.value;
+          if (p.replay === null) return ok({result: new JwtVerification(token, algorithm, first.value, claims)});
+          const replay = await prepare(p.replay, p.issuer, claims.jti as string, window.exp!);
+          if (!replay.ok) return replay;
+          return ok({request: replay.value, store: p.replay.store, sample, algorithm, claims});
         } finally {
           bytes.fill(0);
         }
       }, 'invalid_signature');
+      if (!prepared.ok) return prepared;
+      const next = prepared.value;
+      if ('result' in next) return ok(next.result);
+      alive(c);
+      return await finish(next.store, next.request, c, () => {
+        const final = next.sample();
+        return final.ok ? ok(new JwtVerification(token, next.algorithm, final.value, next.claims, 'claimed')) : final;
+      });
     } finally {
       releaseContext(c);
     }

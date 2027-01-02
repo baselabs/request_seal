@@ -36,6 +36,7 @@ defmodule RequestSeal.JWT.SigningPolicy do
       fn ->
         Policy.exact!(attrs, @enforce_keys)
         Policy.common!(attrs)
+        ensure(attrs.jti in [:required, :not_required], :invalid_policy)
         signer = attrs.signer
         Policy.exact!(signer, [:algorithm, :handle, :kid, :purpose])
 

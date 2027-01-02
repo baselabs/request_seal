@@ -50,7 +50,8 @@ defmodule RequestSeal.JWT.Claims do
         checked!(claims, "sub", mode, &identifier?/1)
     end
 
-    checked!(claims, "jti", policy.jti, &text?(&1, 256))
+    jti = if match?({:claim, _, _}, policy.jti), do: :required, else: policy.jti
+    checked!(claims, "jti", jti, &text?(&1, 256))
     RequestSeal.JWT.Time.window!(claims, policy.time)
   end
 
