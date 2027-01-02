@@ -9,6 +9,9 @@ Use `RequestSeal.JWT` to check a partner's signed compact JWT or issue one from 
 custody handle. The receiving policy binds one issuer and its enrolled keys to the intended
 audience, token type, subject and ID rules, and a trusted clock.
 
+For client authentication, authorization grants, or ID-JAG, use the
+[OAuth assertion profiles](oauth-assertions.md).
+
 ## Enroll the issuer and sign a token
 
 This example uses one Ed25519 key to demonstrate both sides. At a receiving service, enroll

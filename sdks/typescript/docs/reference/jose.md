@@ -10,7 +10,9 @@ configure an issuer. Both return a `Result` containing an opaque policy. Choose 
 trusted context before reading a token. Raw `JWS` authenticates the envelope. `JWT` also validates
 the authenticated claim set and its time window.
 
-Both constructors require these choices:
+The following choices describe the generic `"jwt"` profile. The
+[OAuth assertion guide](../guides/oauth-assertions.md) gives the fields and
+recipient rules for RFC 7523 and ID-JAG draft -06.
 
 | Field | Choice |
 | --- | --- |

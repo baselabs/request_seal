@@ -132,6 +132,8 @@ dependencies.
     policy from trusted context before reading the token. Use `RequestSeal.JWT.sign/2`
     with an enrolled custody handle. Interpret extra claims, map subjects, and decide access
     in the application. See [verify and issue signed JWTs](documentation/how-to/verifying-jwts.md).
+    Use a named [OAuth profile](documentation/how-to/oauth-assertions.md) for OAuth assertions.
+    Resolve the recipient tenant before selecting the client registration for an ID-JAG policy.
 
 See the [generated API documentation](https://request-seal.hexdocs.pm) for function signatures,
 options, and error types.

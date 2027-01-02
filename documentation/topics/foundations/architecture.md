@@ -218,6 +218,9 @@ Named profiles are immutable source-bound definitions:
 | --- | --- | --- |
 | Generic HTTP Message Signatures | [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html), [IANA registry](https://www.iana.org/assignments/http-message-signature) | Caller-supplied application policy; no authentication claim from generic validity alone. |
 | Signed compact JWT | [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519.html), [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html) | The `:jwt` profile pins the issuer, audience, protected type, and keys. Claim times are whole seconds. |
+| JWT client authentication | [RFC 7521](https://www.rfc-editor.org/rfc/rfc7521.html), [RFC 7523](https://www.rfc-editor.org/rfc/rfc7523.html), [RFC 10070](https://www.rfc-editor.org/rfc/rfc10070.html#section-4) | Requires the registered client as subject and the authorization server issuer as sole audience. |
+| JWT authorization grant | [RFC 7521](https://www.rfc-editor.org/rfc/rfc7521.html), [RFC 7523](https://www.rfc-editor.org/rfc/rfc7523.html), [RFC 10070](https://www.rfc-editor.org/rfc/rfc10070.html#section-4) | Requires a subject and an exact enrollment for the authorization server issuer or token endpoint. |
+| ID-JAG | [`draft-ietf-oauth-identity-assertion-authz-grant-06`](https://www.ietf.org/archive/id/draft-ietf-oauth-identity-assertion-authz-grant-06.html) | Pins the identity provider, Resource Authorization Server, client, tenant rules, and protected type. |
 | Web Bot Auth draft | [`draft-ietf-webbotauth-httpsig-protocol-00`](https://datatracker.ietf.org/doc/html/draft-ietf-webbotauth-httpsig-protocol-00) | Dictionary-member `Signature-Agent`, thumbprint key IDs, tag, signed discovery and nested signatures. |
 | Bounded Authority | [RequestSeal wire contracts](bounded-authority-profiles.md) | Explicit request, response, and service signatures with fixed coverage and trusted principal selection. |
 

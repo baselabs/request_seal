@@ -24,6 +24,7 @@
       "documentation/how-to/testing-your-integration.md",
       "documentation/how-to/upgrading-to-2.0.md",
       "documentation/how-to/verifying-jwts.md",
+      "documentation/how-to/oauth-assertions.md",
       "documentation/how-to/verifying-releases.md",
       "documentation/how-to/webhook-key-custody.md",
       "documentation/topics/conformance/corpus-format.md",

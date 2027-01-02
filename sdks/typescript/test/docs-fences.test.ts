@@ -8,6 +8,16 @@ import { documentationFences, executeFence, extractFences, runtime } from "./sup
 
 const fences = documentationFences();
 const selected = fences.filter(fence => fence.runtime === runtime);
+test("each OAuth assertion profile has a complete Node program", () => {
+  const samples = fences.filter(fence => fence.file === "docs/guides/oauth-assertions.md");
+  assert.equal(samples.length, 3);
+  for (const [index, profile] of ["rfc7523_client_authentication", "rfc7523_authorization_grant", "oauth_id_jag_06"].entries()) {
+    const sample = samples[index]!;
+    assert.equal(sample.runtime, "node");
+    assert.ok(sample.source.includes(`profile: "${profile}"`));
+  }
+});
+
 test("Web Bot Auth HTTP verification excerpts match their complete programs", async () => {
   const file = "docs/guides/web-bot-auth-http.md";
   const guide = await readFile(file, "utf8");

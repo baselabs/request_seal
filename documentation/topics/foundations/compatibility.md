@@ -63,9 +63,10 @@ Within a major release line, a release never removes or incompatibly changes:
   including their timeout and cancellation context.
 - **Telemetry:** the events in `RequestSeal.Telemetry`, their measurement keys and
   units, their metadata keys, and the meaning of each value.
-- **Standard revisions:** a supported draft revision (for example Web Bot Auth
-  protocol-00) stays selectable and keeps its result stamp. A newer revision arrives as
-  a separate, explicit selection; the default never changes silently.
+- **Standard revisions:** Web Bot Auth protocol-00 and ID-JAG draft -06 stay
+  selectable and keep their result stamps. The OAuth assertion profiles use RFC 7523
+  with RFC 10070 audience rules. A newer revision arrives as a separate, explicit
+  selection.
 
 `RequestSeal.Profile`, the extension surface for profiles owned by other packages, is covered by
 the same promise. It also covers the documented Bounded Authority wire rules and results.

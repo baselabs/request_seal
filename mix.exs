@@ -35,6 +35,7 @@ defmodule RequestSeal.MixProject do
     "documentation/topics/security/key-discovery.md",
     "documentation/tutorials/jose.md",
     "documentation/how-to/verifying-jwts.md",
+    "documentation/how-to/oauth-assertions.md",
     "documentation/topics/security/key-custody.md",
     "documentation/topics/security/key-generation-and-derivation.md",
     "documentation/how-to/json-object-content.md",
