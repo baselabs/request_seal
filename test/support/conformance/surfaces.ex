@@ -6,6 +6,7 @@ defmodule RequestSeal.Conformance.Surfaces do
     Crypto,
     Custody,
     DecisionEvidence,
+    JWT,
     FieldOccurrence,
     Message,
     Policy,
@@ -60,6 +61,8 @@ defmodule RequestSeal.Conformance.Surfaces do
     "jose.decode_object/v1" => :decode_object,
     "jws.sign" => :jws_sign,
     "jws.verify" => :jws_verify,
+    "jwt.verify/v1" => :jwt_verify,
+    "jwt.sign/v1" => :jwt_sign,
     "jws.verify_detached/v1" => :jws_verify_detached,
     "jws.verify_quorum/v1" => :jws_verify_quorum,
     "jwe.decrypt" => :jwe_decrypt,
@@ -1059,6 +1062,108 @@ defmodule RequestSeal.Conformance.Surfaces do
 
   defp object_value(v) when is_list(v), do: Enum.map(v, &object_value/1)
   defp object_value(v), do: v
+
+  def jwt_verify(root, %{"inputs" => inputs, "policy" => policy}) do
+    jwk = C.load(root, inputs["key"])
+    [alg] = policy["algorithms"]
+    key = if alg == "HS256", do: V.local({:jws, alg}, V.material(jwk)), else: V.public(jwk)
+    pin = %{key: key, kid: jwt_optional(policy["kid"]), algorithm: alg, purpose: :unassigned}
+    attrs = Map.put(jwt_policy(policy), :key_source, {:single, pin})
+
+    with {:ok, enrolled} <- JWT.Policy.new(attrs),
+         {:ok, result} <- JWT.verify(jwt_compact(C.load(root, inputs["compact"])), enrolled) do
+      {:ok,
+       %{
+         "algorithm" => result.algorithm,
+         "checked_at" => C.number(result.checked_at),
+         "claims" => jwt_numbers(result.claims)
+       }}
+    end
+  end
+
+  def jwt_sign(root, %{"inputs" => inputs, "policy" => policy}) do
+    %{"kty" => "oct", "k" => secret} = jwk = C.load(root, inputs["key"])
+    handle = V.local({:jws, "HS256"}, V.material(jwk))
+
+    signer = %{
+      handle: handle,
+      kid: jwt_optional(policy["kid"]),
+      algorithm: "HS256",
+      purpose: :unassigned
+    }
+
+    attrs = Map.put(jwt_policy(policy), :signer, signer)
+
+    with {:ok, enrolled} <- JWT.SigningPolicy.new(attrs),
+         {:ok, compact} <- JWT.sign(C.json(C.bytes(inputs["claims"])), enrolled) do
+      [header, payload, signature] = String.split(compact, ".")
+      expected = :crypto.mac(:hmac, :sha256, V.b64(secret), header <> "." <> payload)
+
+      {:ok,
+       %{
+         "header" => header |> V.b64() |> C.json(),
+         "claims" => payload |> V.b64() |> C.json() |> jwt_numbers(),
+         "valid_signature" => :crypto.hash_equals(expected, V.b64(signature))
+       }}
+    end
+  end
+
+  defp jwt_policy(policy) do
+    time = policy["time"]
+    now = jwt_clock(time["clock"])
+
+    %{
+      profile: :jwt,
+      issuer: policy["issuer"],
+      audience: jwt_choice(policy["audience"]),
+      typ: jwt_type(policy["typ"]),
+      algorithms: policy["algorithms"],
+      time: %{
+        clock: fn -> now end,
+        max_clock_width: C.int(time["width"]),
+        skew: C.int(time["skew"]),
+        exp: jwt_choice(time["exp"]),
+        nbf: jwt_choice(time["nbf"]),
+        iat: jwt_choice(time["iat"]),
+        max_age: jwt_age(time["max_age"]),
+        max_future_exp: C.int(time["max_future_exp"])
+      },
+      subject: jwt_choice(policy["subject"]),
+      jti: jwt_choice(policy["jti"]),
+      timeout: C.int(policy["timeout"]),
+      deny: :none
+    }
+  end
+
+  defp jwt_compact(%{"protected" => h, "payload" => p, "signature" => s}) do
+    Enum.map_join([h, p, s], ".", &(&1 |> C.bytes() |> V.enc()))
+  end
+
+  defp jwt_compact(value) when is_binary(value), do: value
+
+  defp jwt_type("absent"), do: :absent
+  defp jwt_type(value), do: {:exact, value}
+  defp jwt_optional("absent"), do: :absent
+  defp jwt_optional(value), do: value
+  defp jwt_clock([lower, upper]), do: {C.int(lower), C.int(upper)}
+  defp jwt_clock(value), do: C.int(value)
+  defp jwt_age("not_required"), do: :not_required
+  defp jwt_age(value), do: C.int(value)
+  defp jwt_choice("absent"), do: :absent
+  defp jwt_choice("optional"), do: :optional
+  defp jwt_choice("required"), do: :required
+  defp jwt_choice("not_required"), do: :not_required
+  defp jwt_choice(%{"mode" => "sole", "value" => value}), do: {:sole, value}
+  defp jwt_choice(%{"mode" => "member", "value" => value}), do: {:member, value}
+  defp jwt_choice(%{"mode" => "exact", "value" => value}), do: {:exact, value}
+
+  defp jwt_numbers(value) when is_integer(value), do: C.number(value)
+  defp jwt_numbers(value) when is_list(value), do: Enum.map(value, &jwt_numbers/1)
+
+  defp jwt_numbers(value) when is_map(value),
+    do: Map.new(value, fn {key, item} -> {key, jwt_numbers(item)} end)
+
+  defp jwt_numbers(value), do: value
 
   def jws_sign(root, c) do
     i = c["inputs"]

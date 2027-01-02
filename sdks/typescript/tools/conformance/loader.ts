@@ -15,6 +15,7 @@ import {extraJoseSurface} from './jose-v2.ts';
 import {custodySurface} from './custody-surfaces.ts';
 import {quorumSurface} from './quorum-surface.ts';
 import {decisionCapture, decisionReview, recordCapture, recordReverify} from './record-surfaces.ts';
+import {jwtVerify, jwtSign} from './jwt-surfaces.ts';
 import { readdir, readFile, lstat } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -181,6 +182,8 @@ export function surfaceRegistry(): ReadonlyMap<string, Surface> {
     }),
     ['plug.signed_path/v1', async (m, r) => (await import('./signed-path.ts')).signedPath(m, r), ['adapter']],
     ['quorum.verify/v1', quorumSurface, ['core']],
+    ['jwt.verify/v1', jwtVerify, ['jose', 'core']],
+    ['jwt.sign/v1', jwtSign, ['jose', 'core']],
     ['verification_record.capture/v1', recordCapture, ['core']],
     ['verification_record.reverify/v1', recordReverify, ['verification_record']],
     ['decision_evidence.capture/v1', decisionCapture, ['core', 'decision_evidence']],
@@ -237,6 +240,8 @@ const outcomeFields: Readonly<Record<string, readonly string[]>> = {
   'jwe.decrypt_many/v1': ['results'],
   'jwe.protected/v1': ['accepted'],
   'jws.verify_quorum/v1': ['payload,signer_thumbprints'],
+  'jwt.verify/v1': ['algorithm,checked_at,claims'],
+  'jwt.sign/v1': ['claims,header,valid_signature'],
   'key_management.agree/v1': ['cek,encrypted_key,epk'],
   'key_management.aes_kw/v1': ['key_data', 'wrapped'],
   'key_management.ecdh_kdf/v1': ['output'],
