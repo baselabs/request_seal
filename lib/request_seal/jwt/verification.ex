@@ -14,8 +14,11 @@ defmodule RequestSeal.JWT.Verification do
   @typedoc "Whether verification atomically claimed the token ID."
   @type replay :: :not_required | :claimed
 
+  @typedoc "The verified claims profile, including the full draft identifier for ID-JAG."
+  @type profile :: :jwt | :rfc7523_client_authentication | :rfc7523_authorization_grant | binary()
+
   @type t :: %__MODULE__{
-          profile: :jwt | :rfc7523_client_authentication | :rfc7523_authorization_grant | binary(),
+          profile: profile(),
           algorithm: binary(),
           crypto: :valid,
           checked_at: non_neg_integer(),

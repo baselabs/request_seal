@@ -389,6 +389,7 @@
     "type t/0"
   ],
   "RequestSeal.JWT.Verification": [
+    "type profile/0",
     "type replay/0",
     "type t/0"
   ],

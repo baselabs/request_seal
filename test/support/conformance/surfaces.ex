@@ -1163,7 +1163,15 @@ defmodule RequestSeal.Conformance.Surfaces do
   def jwt_replay(root, %{"inputs" => inputs, "policy" => policy}) do
     jwk = C.load(root, inputs["key"])
     [alg] = policy["algorithms"]
-    key = if alg == "HS256", do: V.local({:jws, alg}, V.material(jwk)), else: V.public(jwk)
+
+    key =
+      if alg == "HS256" do
+        {:ok, handle} = Custody.Local.new({:jws, alg}, V.material(jwk))
+        handle
+      else
+        V.public(jwk)
+      end
+
     pin = %{key: key, kid: jwt_optional(policy["kid"]), algorithm: alg, purpose: :unassigned}
     {:ok, owner} = ETS.start_link(max_entries: 1)
     inner = ETS.store(owner)
@@ -1199,7 +1207,7 @@ defmodule RequestSeal.Conformance.Surfaces do
   def jwt_sign(root, %{"inputs" => inputs, "policy" => policy}) do
     jwk = C.load(root, inputs["key"])
     [algorithm] = policy["algorithms"]
-    handle = V.local({:jws, algorithm}, V.material(jwk))
+    {:ok, handle} = Custody.Local.new({:jws, algorithm}, V.material(jwk))
 
     signer = %{
       handle: handle,

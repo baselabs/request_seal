@@ -149,14 +149,16 @@ export function encodeClaims(input: unknown, scalarAudience: boolean): Readonly<
     }
     const prototype = Object.getPrototypeOf(value);
     need(prototype === null || prototype === Object.prototype, 'invalid_claims');
+    const checkAudience = scalarAudience && depth === 0;
+    const audience = checkAudience ? Object.getOwnPropertyDescriptor(value, 'aud') : undefined;
+    need(!audience || !Object.hasOwn(audience, 'value') || !Array.isArray(audience.value), 'audience_mismatch');
     const names = Reflect.ownKeys(value);
     need(names.length <= MAX_MEMBERS, 'limit');
     const copied = Object.create(null) as Record<string, JoseValue>;
     punctuation('{');
     for (const [index, name] of names.entries()) {
-      const descriptor = Object.getOwnPropertyDescriptor(value, name);
+      const descriptor = checkAudience && name === 'aud' ? audience : Object.getOwnPropertyDescriptor(value, name);
       need(typeof name === 'string' && descriptor && Object.hasOwn(descriptor, 'value'), 'invalid_claims');
-      need(!scalarAudience || depth !== 0 || name !== 'aud' || !Array.isArray(descriptor.value), 'audience_mismatch');
       if (index !== 0) punctuation(',');
       string(name);
       punctuation(':');

@@ -3,7 +3,7 @@ defmodule RequestSeal.JWTProfilesTest do
 
   alias RequestSeal.{Custody, JWT}
   alias RequestSeal.Custody.Local
-  alias RequestSeal.JOSE.JWS
+  alias RequestSeal.JOSE.{JWS, Support}
   alias RequestSeal.JOSEVectors, as: V
   alias RequestSeal.Replay.ETS
 
@@ -65,7 +65,10 @@ defmodule RequestSeal.JWTProfilesTest do
       for field <- required do
         missing = Map.delete(claims, field)
         reason = if field == "exp", do: :missing_expires, else: :missing_claim
-        assert {:error, %{reason: ^reason}} = JWT.verify(wire(handle, attrs, missing), verification)
+
+        assert {:error, %{reason: ^reason}} =
+                 JWT.verify(wire(handle, attrs, missing), verification)
+
         assert {:error, %{reason: ^reason}} = JWT.sign(missing, signing)
       end
     end
@@ -94,9 +97,10 @@ defmodule RequestSeal.JWTProfilesTest do
     end
 
     third_party = %{attrs | issuer: @idp, issuance: :trusted_issuer}
+    policy = verifier(third_party, handle)
 
     assert {:ok, _} =
-             JWT.verify(wire(handle, third_party, claims(third_party)), verifier(third_party, handle))
+             JWT.verify(wire(handle, third_party, claims(third_party)), policy)
   end
 
   test "client and issuer-audience grants refuse endpoints, endpoint grants use the exact URL", %{
@@ -150,7 +154,12 @@ defmodule RequestSeal.JWTProfilesTest do
 
     jag = attrs(@jag)
 
-    for typ <- [@jag_type, String.upcase(@jag_type), "application/" <> @jag_type] do
+    for typ <- [
+          @jag_type,
+          String.upcase(@jag_type),
+          "application/" <> @jag_type,
+          "Application/" <> String.upcase(@jag_type)
+        ] do
       compact = wire(handle, %{jag | typ: {:exact, typ}}, claims(jag))
 
       for profile <- [:jwt, @client, @grant] do
@@ -362,7 +371,7 @@ defmodule RequestSeal.JWTProfilesTest do
   defp wire(handle, attrs, claims) do
     header = [{"alg", "RS256"}]
     header = if attrs.typ == :absent, do: header, else: header ++ [{"typ", elem(attrs.typ, 1)}]
-    {:ok, token} = JWS.sign(header, :json.encode(claims), handle)
+    {:ok, token} = JWS.sign(header, Support.json_encode(claims), handle)
     token
   end
 end

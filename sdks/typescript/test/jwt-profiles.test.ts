@@ -153,7 +153,7 @@ test('protected types separate roles, reject ID-JAG aliases and require exact pr
   for (const [from, to] of [[a, b], [b, a], [a, untyped], [untyped, a]] as const) {
     refused(await JWT.verify(await wire(handle, from), await verifier(to, handle)), 'jose/input.protected_mismatch');
   }
-  for (const typ of [jagType, jagType.toUpperCase(), 'application/' + jagType]) {
+  for (const typ of [jagType, jagType.toUpperCase(), 'application/' + jagType, 'Application/' + jagType.toUpperCase()]) {
     const compact = await wire(handle, {...attrs(jag), typ: exact(typ)});
     for (const profile of ['jwt', client, grant] as const) {
       const p = attrs(profile);
