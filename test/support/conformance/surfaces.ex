@@ -1139,13 +1139,16 @@ defmodule RequestSeal.Conformance.Surfaces do
     with {:ok, enrolled} <- JWT.Policy.new(attrs),
          {:ok, result} <- JWT.verify(jwt_compact(C.load(root, inputs["compact"])), enrolled) do
       {:ok,
-       %{
+       jwt_facts(result, %{
          "algorithm" => result.algorithm,
          "checked_at" => C.number(result.checked_at),
          "claims" => jwt_numbers(result.claims)
-       }}
+       })}
     end
   end
+
+  defp jwt_facts(%{profile: :jwt}, facts), do: facts
+  defp jwt_facts(%{profile: profile}, facts), do: Map.put(facts, "profile", to_string(profile))
 
   defmodule ReplayObserver do
     def claim({store, owner}, claim, context) do
@@ -1172,17 +1175,17 @@ defmodule RequestSeal.Conformance.Surfaces do
       token = jwt_compact(C.load(root, inputs["compact"]))
 
       with {:ok, enrolled} <- JWT.Policy.new(Map.put(attrs, :key_source, {:single, pin})),
-           {:ok, %{replay: :claimed}} <- JWT.verify(token, enrolled),
+           {:ok, %{replay: :claimed} = first} <- JWT.verify(token, enrolled),
            {:error, %{reason: :replayed}} <- JWT.verify(token, enrolled) do
         receive do
           {^inner, claim} ->
             {:ok,
-             %{
+             jwt_facts(first, %{
                "key" => C.b64(claim.key),
                "retain_until" => C.number(claim.retain_until),
                "first" => "claimed",
                "second" => "replayed"
-             }}
+             })}
         after
           0 -> {:error, :missing_claim}
         end
@@ -1194,38 +1197,51 @@ defmodule RequestSeal.Conformance.Surfaces do
   end
 
   def jwt_sign(root, %{"inputs" => inputs, "policy" => policy}) do
-    %{"kty" => "oct", "k" => secret} = jwk = C.load(root, inputs["key"])
-    handle = V.local({:jws, "HS256"}, V.material(jwk))
+    jwk = C.load(root, inputs["key"])
+    [algorithm] = policy["algorithms"]
+    handle = V.local({:jws, algorithm}, V.material(jwk))
 
     signer = %{
       handle: handle,
       kid: jwt_optional(policy["kid"]),
-      algorithm: "HS256",
+      algorithm: algorithm,
       purpose: :unassigned
     }
 
     attrs = Map.put(jwt_policy(policy), :signer, signer)
 
-    with {:ok, enrolled} <- JWT.SigningPolicy.new(attrs),
-         {:ok, compact} <- JWT.sign(C.json(C.bytes(inputs["claims"])), enrolled) do
-      [header, payload, signature] = String.split(compact, ".")
-      expected = :crypto.mac(:hmac, :sha256, V.b64(secret), header <> "." <> payload)
+    try do
+      with {:ok, enrolled} <- JWT.SigningPolicy.new(attrs),
+           {:ok, compact} <- JWT.sign(C.json(C.bytes(inputs["claims"])), enrolled) do
+        [header, payload, signature] = String.split(compact, ".")
+        valid = jwt_signature?(algorithm, jwk, header <> "." <> payload, V.b64(signature))
 
-      {:ok,
-       %{
-         "header" => header |> V.b64() |> C.json(),
-         "claims" => payload |> V.b64() |> C.json() |> jwt_numbers(),
-         "valid_signature" => :crypto.hash_equals(expected, V.b64(signature))
-       }}
+        {:ok,
+         %{
+           "header" => header |> V.b64() |> C.json(),
+           "claims" => payload |> V.b64() |> C.json() |> jwt_numbers(),
+           "valid_signature" => valid
+         }}
+      end
+    after
+      Custody.release(handle)
     end
+  end
+
+  defp jwt_signature?("HS256", %{"k" => key}, input, signature) do
+    :crypto.hash_equals(:crypto.mac(:hmac, :sha256, V.b64(key), input), signature)
+  end
+
+  defp jwt_signature?("RS256", %{"n" => n, "e" => e}, input, signature) do
+    public = {:RSAPublicKey, :binary.decode_unsigned(V.b64(n)), :binary.decode_unsigned(V.b64(e))}
+    :public_key.verify(input, :sha256, signature, public)
   end
 
   defp jwt_policy(policy) do
     time = policy["time"]
     now = jwt_clock(time["clock"])
 
-    %{
-      profile: :jwt,
+    base = %{
       issuer: policy["issuer"],
       audience: jwt_choice(policy["audience"]),
       typ: jwt_type(policy["typ"]),
@@ -1244,6 +1260,35 @@ defmodule RequestSeal.Conformance.Surfaces do
       jti: jwt_choice(policy["jti"]),
       timeout: C.int(policy["timeout"]),
       deny: :none
+    }
+
+    Map.merge(base, jwt_profile(policy))
+  end
+
+  defp jwt_profile(%{"profile" => "jwt"}), do: %{profile: :jwt}
+
+  defp jwt_profile(%{"profile" => "rfc7523_client_authentication"} = policy) do
+    %{
+      profile: :rfc7523_client_authentication,
+      client_id: policy["client_id"],
+      issuance: jwt_choice(policy["issuance"])
+    }
+  end
+
+  defp jwt_profile(%{"profile" => "rfc7523_authorization_grant"} = policy) do
+    %{
+      profile: :rfc7523_authorization_grant,
+      audience_kind: jwt_choice(policy["audience_kind"]),
+      issuance: jwt_choice(policy["issuance"])
+    }
+  end
+
+  defp jwt_profile(%{"profile" => "oauth_id_jag_06"} = policy) do
+    %{
+      profile: :oauth_id_jag_06,
+      client_id: policy["client_id"],
+      issuer_tenant: jwt_choice(policy["issuer_tenant"]),
+      recipient_tenant: jwt_choice(policy["recipient_tenant"])
     }
   end
 
@@ -1265,6 +1310,11 @@ defmodule RequestSeal.Conformance.Surfaces do
   defp jwt_choice("optional"), do: :optional
   defp jwt_choice("required"), do: :required
   defp jwt_choice("not_required"), do: :not_required
+  defp jwt_choice("trusted_issuer"), do: :trusted_issuer
+  defp jwt_choice("as_issuer"), do: :as_issuer
+  defp jwt_choice("token_endpoint"), do: :token_endpoint
+  defp jwt_choice(%{"mode" => "self_issued", "value" => value}), do: {:self_issued, value}
+  defp jwt_choice(%{"mode" => "optional_match", "value" => value}), do: {:optional_match, value}
   defp jwt_choice(%{"mode" => "sole", "value" => value}), do: {:sole, value}
   defp jwt_choice(%{"mode" => "member", "value" => value}), do: {:member, value}
   defp jwt_choice(%{"mode" => "exact", "value" => value}), do: {:exact, value}

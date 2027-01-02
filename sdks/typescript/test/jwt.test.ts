@@ -75,6 +75,7 @@ test('every indexed root JWT case runs with its recorded digest', async () => {
   const resources = resourcesFor(new Map(sources.map(source => [source, read(source)] as const)));
   const surfaces = surfaceRegistry();
   const disagreements: string[] = [];
+  const named = new Set<string>();
   for (const {id, manifest, surface, class: classification} of cases) {
     assert.equal(manifest, `cases/${id}.json`);
     const vector = JSON.parse(read(manifest).toString()) as CorpusCase;
@@ -83,8 +84,16 @@ test('every indexed root JWT case runs with its recorded digest', async () => {
     assert.ok(run, surface);
     const result = await run(vector, resources);
     if ('loaderReason' in result || !matches(vector, result)) disagreements.push(id);
+    if (classification !== 'rejection' && vector.policy?.profile !== 'jwt') {
+      named.add(surface + '/' + String(vector.policy?.profile));
+    }
   }
   assert.deepEqual(disagreements, []);
+  for (const surface of ['jwt.sign/v1', 'jwt.verify/v1', 'jwt.replay/v1']) {
+    for (const profile of ['rfc7523_client_authentication', 'rfc7523_authorization_grant', 'oauth_id_jag_06']) {
+      assert.ok(named.has(surface + '/' + profile), surface + ' must cover ' + profile);
+    }
+  }
 });
 
 test('JWT issuance snapshots owned data and verifies an immutable result safely', async t => {

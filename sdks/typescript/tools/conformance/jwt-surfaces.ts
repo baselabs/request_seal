@@ -1,4 +1,4 @@
-import {createHmac, timingSafeEqual} from 'node:crypto';
+import {createHmac, createPublicKey, timingSafeEqual, verify as verifyBytes} from 'node:crypto';
 import {
   Custody, DenySet, Discovery, DiscoverySource, JWT, PublicKey, createCache,
   createMemoryStore, createReplayStore, ok, type KeyHandle, type ReplayClaim,
@@ -57,8 +57,13 @@ function policy(manifest: CorpusCase) {
   if (!attrs || !Array.isArray(attrs.algorithms) || attrs.algorithms.length !== 1) throw Error('Invalid JWT policy');
   const time = attrs.time as Record<string, unknown>;
   const clock = Array.isArray(time.clock) ? time.clock.map(integer) : integer(time.clock);
+  const profile = attrs.profile;
+  const extra = profile === 'rfc7523_client_authentication' ? {clientId: attrs.client_id, issuance: attrs.issuance}
+    : profile === 'rfc7523_authorization_grant' ? {audienceKind: attrs.audience_kind, issuance: attrs.issuance}
+    : profile === 'oauth_id_jag_06' ? {clientId: attrs.client_id, issuerTenant: attrs.issuer_tenant,
+      recipientTenant: attrs.recipient_tenant} : {};
   const base = {
-    profile: attrs.profile, issuer: attrs.issuer, audience: attrs.audience,
+    ...extra, profile, issuer: attrs.issuer, audience: attrs.audience,
     typ: exact(attrs.typ), algorithms: attrs.algorithms,
     time: {
       clock: () => clock, maxClockWidth: integer(time.width), skew: integer(time.skew),
@@ -81,14 +86,14 @@ async function run(mode: 'sign' | 'verify' | 'replay', m: CorpusCase, resources:
       const key = await PublicKey.import(publicMembers(jwk));
       return key.ok ? await discover(m, compact(m.inputs.compact, resources), base, key.value) : key;
     }
-    if (algorithm === 'HS256') {
+    if (algorithm === 'HS256' || (mode === 'sign' && algorithm === 'RS256')) {
       const local = await Custody.local({jws: algorithm}, jwk);
       if (!local.ok) return local;
       handle = local.value;
     }
     const fields = {algorithm, kid, purpose: 'unassigned'};
     if (mode === 'sign') {
-      if (!handle || typeof jwk.k !== 'string') return invalid;
+      if (!handle) return invalid;
       const enrolled = JWT.signingPolicy({...base, signer: {...fields, handle}});
       if (!enrolled.ok) return enrolled;
       const issued = await JWT.sign(JSON.parse(bytes(m.inputs.claims).toString('utf8')), enrolled.value);
@@ -96,11 +101,10 @@ async function run(mode: 'sign' | 'verify' | 'replay', m: CorpusCase, resources:
       const [header, payload, signature] = issued.value.split('.');
       if (header === undefined || payload === undefined || signature === undefined) return invalid;
       const observed = Buffer.from(signature, 'base64url');
-      const expected = createHmac('sha256', Buffer.from(jwk.k, 'base64url')).update(header + '.' + payload).digest();
       return ok({facts: {
         header: JSON.parse(Buffer.from(header, 'base64url').toString('utf8')),
         claims: tagged(JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as JoseValue),
-        valid_signature: observed.length === expected.length && timingSafeEqual(observed, expected),
+        valid_signature: signatureValid(algorithm, jwk, header + '.' + payload, observed),
       }});
     }
     const key = handle ? ok(handle) : await PublicKey.import(publicMembers(jwk));
@@ -118,11 +122,24 @@ async function run(mode: 'sign' | 'verify' | 'replay', m: CorpusCase, resources:
   }
 }
 
+function signatureValid(algorithm: string, jwk: Jwk, input: string, signature: Buffer): boolean {
+  if (algorithm === 'HS256' && typeof jwk.k === 'string') {
+    const expected = createHmac('sha256', Buffer.from(jwk.k, 'base64url')).update(input).digest();
+    return signature.length === expected.length && timingSafeEqual(signature, expected);
+  }
+  if (algorithm === 'RS256' && typeof jwk.n === 'string' && typeof jwk.e === 'string') {
+    const key = createPublicKey({key: {kty: 'RSA', n: jwk.n, e: jwk.e}, format: 'jwk'});
+    return verifyBytes('sha256', Buffer.from(input), key, signature);
+  }
+  return false;
+}
+
 async function verify(token: string, enrolled: import('../../src/index.ts').JwtPolicy): Promise<SurfaceResult> {
   const verified = await JWT.verify(token, enrolled);
   if (!verified.ok) return verified;
   const result = verified.value;
-  return ok({facts: {algorithm: result.algorithm, checked_at: {int: String(result.checkedAt)}, claims: tagged(result.claims)}});
+  return ok({facts: {algorithm: result.algorithm, checked_at: {int: String(result.checkedAt)}, claims: tagged(result.claims),
+    ...(result.profile === 'jwt' ? {} : {profile: result.profile})}});
 }
 
 async function replay(m: CorpusCase, token: string, base: ReturnType<typeof policy>['base']): Promise<SurfaceResult> {
@@ -149,6 +166,7 @@ async function replay(m: CorpusCase, token: string, base: ReturnType<typeof poli
   return ok({facts: {
     first: first.value.replay, second: second.error.reason,
     key: {b64: Buffer.from(claim.key).toString('base64url')}, retain_until: {int: String(claim.retainUntil)},
+    ...(first.value.profile === 'jwt' ? {} : {profile: first.value.profile}),
   }});
 }
 

@@ -24,8 +24,8 @@ RFC7515 = ROOT / "corpus/sources/rfc7515/rfc7515.json"
 def check_jwt(temp, node, erlang, env):
     key = json.loads(RFC7515.read_text())["A.2"]["key"]
     now = 1_700_000_000
-    fixture = temp / "jwt-input.json"
-    fixture.write_text(json.dumps({
+    generic = {
+        "profile": "jwt",
         "key": key,
         "now": now,
         "header": {"alg": "RS256", "typ": "example+jwt", "kid": "rfc7515-rs256"},
@@ -36,7 +36,29 @@ def check_jwt(temp, node, erlang, env):
             "iat": now,
             "exp": now + 60,
         },
-    }))
+    }
+    exchange_jwt(temp, node, erlang, env, generic)
+    for case in ("client-authentication", "authorization-grant", "id-jag-06"):
+        vector = json.loads((ROOT / f"corpus/cases/jwt/{case}-verify.json").read_bytes())
+        compact = vector["inputs"]["compact"]
+
+        def decode(part):
+            tag = compact[part]["b64"]
+            return base64.urlsafe_b64decode(tag + "=" * (-len(tag) % 4))
+
+        header, claims = (json.loads(decode(part)) for part in ("protected", "payload"))
+        exchange_jwt(temp, node, erlang, env, {
+            "profile": vector["policy"]["profile"],
+            "key": key,
+            "now": claims["iat"],
+            "header": header,
+            "claims": claims,
+        })
+
+
+def exchange_jwt(temp, node, erlang, env, vector):
+    fixture = temp / "jwt-input.json"
+    fixture.write_text(json.dumps(vector))
     npm_signed, erl_signed = temp / "jwt-npm.json", temp / "jwt-erlang.json"
     run(node + ["jwt-make", fixture, npm_signed], env=env, timeout=60)
     run(erlang + ["jwt-make", fixture, erl_signed], env=env, cwd=temp, timeout=60)
@@ -55,7 +77,7 @@ def check_jwt(temp, node, erlang, env):
     ]))
     run(node + ["jwt-verify", fixture, combined], env=env, timeout=60)
     run(erlang + ["jwt-verify", fixture, combined], env=env, cwd=temp, timeout=60)
-    print("PASS signed JWT wire exchange between both SDKs and both pinned JOSE peers", flush=True)
+    print(f"PASS {vector['profile']} signed JWT wire exchange with both JOSE peers", flush=True)
 
 
 def check_jws_json(temp, node, env):
