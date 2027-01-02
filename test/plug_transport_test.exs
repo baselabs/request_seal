@@ -1891,8 +1891,9 @@ defmodule RequestSeal.PlugTransportTest do
     message = T.base(section)["message"]
 
     fields =
-      for [name, value] <- message["fields"], String.downcase(name) != "host",
-        do: {String.downcase(name), value}
+      for [name, value] <- message["fields"],
+          String.downcase(name) != "host",
+          do: {String.downcase(name), value}
 
     fields =
       fields ++
@@ -2613,8 +2614,8 @@ defmodule RequestSeal.PlugTransportTest do
     assert :error = RequestSeal.Plug.capture(conn)
     assert {RequestSeal.Plug.Delivery, %{replay: nil}} = conn.adapter
 
-    assert %Error{reason: ^reason, stage: :capture, attempt: 0} = error =
-             conn.private.request_seal.error
+    error = conn.private.request_seal.error
+    assert %Error{reason: ^reason, stage: :capture, attempt: 0} = error
 
     assert {:error, ^error} = Plug.Conn.read_body(conn)
     assert {:error, ^error} = Capture.read_body(conn, length: 1)
