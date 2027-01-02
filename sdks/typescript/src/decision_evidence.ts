@@ -406,6 +406,7 @@ async function review(
 
 /** Produce and review an Ed25519-operator statement over one captured request record. */
 export const DecisionEvidence = Object.freeze({
+  /** Draft an unsigned statement from one verification made with record capture. */
   fromVerification,
   /** Encode the canonical payload for the caller to sign with compact JWS. */
   encode,
