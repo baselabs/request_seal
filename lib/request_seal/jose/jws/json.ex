@@ -306,6 +306,7 @@ defmodule RequestSeal.JOSE.JWS.JSON do
   defp slot_policy(p) do
     ensure(is_map(p) and not is_struct(p) and map_size(p) <= 6, :invalid_policy)
     protected = Map.get(p, :protected)
+
     ensure(
       is_map(protected) and not is_struct(protected) and map_size(protected) == 3,
       :invalid_policy

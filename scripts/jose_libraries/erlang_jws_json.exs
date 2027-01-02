@@ -39,7 +39,8 @@ else
     for {slot, index} <- Enum.with_index(slots) do
       %{"alg" => alg} = Enum.at(protected, index)
       key = Enum.at(keys, index)
-      {true, ^bytes, header} = JOSE.JWS.verify_strict(key, [alg], Map.put(slot, "payload", payload))
+      attached = Map.put(slot, "payload", payload)
+      {true, ^bytes, header} = JOSE.JWS.verify_strict(key, [alg], attached)
       {_, %{"alg" => ^alg}} = JOSE.JWS.to_map(header)
     end
   end

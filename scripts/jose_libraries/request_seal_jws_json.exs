@@ -22,7 +22,11 @@ try do
       }
     end)
 
-  policies = %{flattened: Map.put(hd(slots), :timeout, 5000), general: %{timeout: 5000, signatures: slots}}
+  policies = %{
+    flattened: Map.put(hd(slots), :timeout, 5000),
+    general: %{timeout: 5000, signatures: slots}
+  }
+
   rows = :json.decode(File.read!(peer))
   8 = length(rows)
 
@@ -30,6 +34,7 @@ try do
     form = String.to_existing_atom(form)
     opts = [serialization: form]
     opts = if detached, do: Keyword.put(opts, :detached_payload, payload), else: opts
+
     {:ok, %{payload: ^payload, signatures: evidence}} =
       JWS.verify_json(IO.iodata_to_binary(:json.encode(token)), policies[form], opts)
 
@@ -47,7 +52,12 @@ try do
     for form <- [:flattened, :general], detached <- [false, true] do
       signers = if form == :flattened, do: [hd(descriptors)], else: descriptors
       {:ok, wire} = JWS.sign_json(payload, signers, serialization: form, detached: detached)
-      %{"serialization" => Atom.to_string(form), "detached" => detached, "wire" => :json.decode(wire)}
+
+      %{
+        "serialization" => Atom.to_string(form),
+        "detached" => detached,
+        "wire" => :json.decode(wire)
+      }
     end
 
   File.write!(output, :json.encode(rows))

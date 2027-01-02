@@ -28,10 +28,24 @@ defmodule RequestSeal.JWT.Policy do
   import Support, only: [ensure: 2, fail: 1]
 
   @common ~w(profile issuer audience typ algorithms time subject jti timeout deny)a
+  @reserved_types ~w(client-authentication+jwt oauth-id-jag+jwt)
   @enforce_keys @common ++ [:key_source]
   @derive {Inspect, only: [:profile]}
   defstruct @enforce_keys
-  @opaque t :: %__MODULE__{}
+
+  @type t :: %__MODULE__{
+          profile: :jwt,
+          issuer: binary(),
+          audience: {:member | :sole, binary()} | :absent,
+          typ: {:exact, binary()} | :absent,
+          algorithms: [binary(), ...],
+          time: map(),
+          subject: {:exact, binary()} | :required | :not_required,
+          jti: :required | :not_required,
+          timeout: 1..300_000,
+          deny: DenySet.t() | :none,
+          key_source: {:single, map()} | {:pinned, map()}
+        }
 
   @doc "Validate a verification policy without resolving or using a key."
   @spec new(map()) :: {:ok, t()} | {:error, Error.t()}
@@ -115,9 +129,10 @@ defmodule RequestSeal.JWT.Policy do
   defp choice?(value, _, values, _), do: value in values
 
   defp type?(value) when is_binary(value) and byte_size(value) in 1..127 do
+    media = value |> String.downcase(:ascii) |> String.replace_prefix("application/", "")
+
     Regex.match?(~r/\A(?:application\/)?[A-Za-z0-9!#$%&'*+.^_`|~-]+\z/i, value) and
-      (value |> String.downcase(:ascii) |> String.replace_prefix("application/", "")) not in
-        ~w(client-authentication+jwt oauth-id-jag+jwt)
+      media not in @reserved_types
   end
 
   defp type?(_), do: false

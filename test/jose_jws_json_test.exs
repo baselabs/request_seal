@@ -304,8 +304,7 @@ defmodule RequestSeal.JOSE.JWSJsonTest do
     assert byte_size(attached) == @max
     assert {:ok, %JsonResult{payload: ^payload}} = JWS.verify_json(attached, policy, @flat)
 
-    assert {:error, %Error{reason: :limit}} =
-             JWS.sign_json(payload <> "p", [minimal], @flat)
+    assert {:error, %Error{reason: :limit}} = JWS.sign_json(payload <> "p", [minimal], @flat)
 
     assert {:ok, detached} =
              JWS.sign_json(payload, [minimal], detached: true, serialization: :flattened)
@@ -354,6 +353,7 @@ defmodule RequestSeal.JOSE.JWSJsonTest do
     object = :json.decode(signed)
     max_signature = wire(%{object | "signature" => enc(:binary.copy(<<0>>, 1_024))})
     over_signature = wire(%{object | "signature" => enc(:binary.copy(<<0>>, 1_025))})
+
     assert {:error, %Error{reason: :invalid_signature}} =
              JWS.verify_json(max_signature, policy, @flat)
 
@@ -378,6 +378,7 @@ defmodule RequestSeal.JOSE.JWSJsonTest do
     signers = List.duplicate(signer, 32)
     slots = List.duplicate(Map.delete(policy, :timeout), 32)
     assert {:ok, general} = JWS.sign_json(payload, signers, @general)
+
     assert {:ok, %JsonResult{signatures: evidence}} =
              JWS.verify_json(general, %{timeout: 5_000, signatures: slots}, @general)
 
@@ -385,7 +386,9 @@ defmodule RequestSeal.JOSE.JWSJsonTest do
     assert {:error, %Error{reason: :limit}} = JWS.sign_json(payload, [signer | signers], @general)
 
     too_many = %{timeout: 5_000, signatures: [hd(slots) | slots]}
-    assert {:error, %Error{reason: :invalid_policy}} = JWS.verify_json(general, too_many, @general)
+
+    assert {:error, %Error{reason: :invalid_policy}} =
+             JWS.verify_json(general, too_many, @general)
   end
 
   test "General shares one verification deadline across slots" do

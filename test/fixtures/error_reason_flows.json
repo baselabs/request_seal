@@ -340,11 +340,11 @@
   },
   {
     "file": "lib/request_seal/decision_evidence.ex",
-    "line": 548,
+    "line": 549,
     "expression": "reason",
     "kind": "decision_evidence",
     "allows": [],
-    "comment": "lib/request_seal/decision_evidence.ex:548: Forwards the closed evidence reason from the assertion call site."
+    "comment": "lib/request_seal/decision_evidence.ex:549: Forwards the closed evidence reason from the assertion call site."
   },
   {
     "file": "lib/request_seal/digest.ex",
@@ -543,36 +543,36 @@
   },
   {
     "file": "lib/request_seal/jose/jws/json.ex",
-    "line": 330,
+    "line": 331,
     "expression": "shape_error",
     "kind": "jose",
     "allows": [
       "invalid_options",
       "invalid_policy"
     ],
-    "comment": "lib/request_seal/jose/jws/json.ex:330: Projects a bounded descriptor or policy size or shape refusal."
+    "comment": "lib/request_seal/jose/jws/json.ex:331: Projects a bounded descriptor or policy size or shape refusal."
   },
   {
     "file": "lib/request_seal/jose/jws/json.ex",
-    "line": 335,
+    "line": 336,
     "expression": "limit_error",
     "kind": "jose",
     "allows": [
       "invalid_policy",
       "limit"
     ],
-    "comment": "lib/request_seal/jose/jws/json.ex:335: Projects a bounded descriptor or policy size or shape refusal."
+    "comment": "lib/request_seal/jose/jws/json.ex:336: Projects a bounded descriptor or policy size or shape refusal."
   },
   {
     "file": "lib/request_seal/jose/jws/json.ex",
-    "line": 340,
+    "line": 341,
     "expression": "shape_error",
     "kind": "jose",
     "allows": [
       "invalid_options",
       "invalid_policy"
     ],
-    "comment": "lib/request_seal/jose/jws/json.ex:340: Projects a bounded descriptor or policy size or shape refusal."
+    "comment": "lib/request_seal/jose/jws/json.ex:341: Projects a bounded descriptor or policy size or shape refusal."
   },
   {
     "file": "lib/request_seal/jose/key_management/agreement.ex",

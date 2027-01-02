@@ -104,7 +104,6 @@ defmodule RequestSeal.MixProject do
         extras:
           Enum.map(@public_documents, fn
             "README.md" -> {"README.md", title: "Home"}
-            "documentation/tutorials/jose.md" = path -> {path, title: "Sign JWS and encrypt JWE"}
             "livebooks/overview.md" -> {"livebooks/overview.md", filename: "livebooks"}
             "livebooks/" <> name = path -> {path, filename: "livebook-" <> Path.rootname(name)}
             path -> path
@@ -153,7 +152,6 @@ defmodule RequestSeal.MixProject do
           ],
           Discovery: ~r/^RequestSeal\.Discovery(\.|$)/,
           Replay: ~r/^RequestSeal\.(Replay|Idempotency|Journal)(\.|$)/,
-          JWS: ~r/^RequestSeal\.JOSE\.JWS(\.|$)/,
           JOSE: ~r/^RequestSeal\.JOSE(\.|$)/,
           JWT: ~r/^RequestSeal\.JWT(\.|$)/,
           "Web Bot Auth": ~r/^RequestSeal\.WebBotAuth(\.|$)/,

@@ -29,6 +29,7 @@ ALLOWED = {
     'lib/request_seal/jose/jwe/bounds.ex': {'v': 1},
     'lib/request_seal/jose/jwe/codec.ex': {':erlang.map_get(:key_resolver,p)1': 1},
     'lib/request_seal/jose/support.ex': {'p.key_resolver1': 1},
+    'lib/request_seal/jwt/time.ex': {'clock0': 1},  # Trusted clock for claim times.
     'lib/request_seal/plug/scope.ex': {'opts.principal_tenant1': 1},
     'lib/request_seal/plug/sign_response.ex': {'callback1': 1},
     'lib/request_seal/plug/verify.ex': {'policy0': 1, 'function0': 1},

@@ -5,7 +5,6 @@
 ### Added
 
 - Sign and verify flattened and General JWS JSON with `JWS.signJson` and `JWS.verifyJson`. Both forms support detached payloads.
-
 - Verify and issue signed compact JWTs through `JWT.policy`, `JWT.signingPolicy`, `JWT.verify`, and `JWT.sign`.
 - Capture, encode, and review decision evidence for one accepted HTTP request signature. TypeScript uses the same statement and retained record bytes as Elixir.
 

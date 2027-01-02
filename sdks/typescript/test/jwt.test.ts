@@ -51,7 +51,7 @@ async function wire(handle: api.KeyHandle, protectedJSON: string, claimsJSON: st
   return input + '.' + b64(signature);
 }
 
-test('every indexed root JWT case runs with its recorded digest', async t => {
+test('every indexed root JWT case runs with its recorded digest', async () => {
   const raw = readFileSync(new URL('index.json', root));
   const pin = readFileSync(new URL('../test/support/conformance_pin.ex', root), 'utf8');
   assert.equal(hash(raw), /def sha256, do: "([a-f0-9]{64})"/.exec(pin)?.[1]);
@@ -74,17 +74,17 @@ test('every indexed root JWT case runs with its recorded digest', async t => {
   const source = 'sources/rfc7515/rfc7515.json';
   const resources = resourcesFor(new Map([[source, read(source)]]));
   const surfaces = surfaceRegistry();
+  const disagreements: string[] = [];
   for (const {id, manifest, surface, class: classification} of cases) {
-    await t.test(id, async () => {
-      assert.equal(manifest, `cases/${id}.json`);
-      const vector = JSON.parse(read(manifest).toString()) as CorpusCase;
-      assert.deepEqual([vector.id, vector.surface, vector.class], [id, surface, classification]);
-      const run = surfaces.get(surface);
-      assert.ok(run, surface);
-      const result = await run(vector, resources);
-      assert.ok(!('loaderReason' in result) && matches(vector, result), id);
-    });
+    assert.equal(manifest, `cases/${id}.json`);
+    const vector = JSON.parse(read(manifest).toString()) as CorpusCase;
+    assert.deepEqual([vector.id, vector.surface, vector.class], [id, surface, classification]);
+    const run = surfaces.get(surface);
+    assert.ok(run, surface);
+    const result = await run(vector, resources);
+    if ('loaderReason' in result || !matches(vector, result)) disagreements.push(id);
   }
+  assert.deepEqual(disagreements, []);
 });
 
 test('JWT issuance snapshots owned data and verifies an immutable result safely', async t => {
