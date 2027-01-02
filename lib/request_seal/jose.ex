@@ -5,8 +5,8 @@ defmodule RequestSeal.JOSE do
   `RequestSeal.JOSE.JWS` signs and verifies compact RFC 7515 envelopes;
   `RequestSeal.JOSE.JWE` encrypts and decrypts compact RFC 7516 envelopes.
   `RequestSeal.JOSE.Nested` verifies one JWS inside one JWE. Each call selects
-  algorithms explicitly. There is no JWT claims policy, provider profile,
-  automatic key lookup, trust anchor, authorization, or network operation.
+  algorithms explicitly and handles only the envelope. Use `RequestSeal.JWT`
+  for issuer-bound verification and validation of a signed JWT's claims.
 
   Algorithm identifiers are exact wire tokens. Results expose protected bytes
   and payload/plaintext only through explicit field access; inspection hides them.

@@ -18,8 +18,8 @@ defmodule RequestSeal.JWT.Policy do
   Use `key_source: {:single, entry}` to pin one key and an exact `:kid` or
   `:absent`. Use `key_source: {:pinned, entries}` to pin up to 32 entries by
   key ID. Every entry has `:algorithm`, `:key`, and `:purpose`. A public key
-  requires `:unassigned`; a custody handle requires its exact assigned purpose
-  or `:unassigned`. The single entry also contains `:kid`.
+  requires `:unassigned`; a custody handle requires `{:exact, purpose}` or
+  `:unassigned`. The single entry also contains `:kid`.
   """
 
   alias RequestSeal.{Crypto, Custody, DenySet, KeyHandle, PublicKey}
@@ -85,12 +85,24 @@ defmodule RequestSeal.JWT.Policy do
 
   @doc false
   def custody!(key, algorithm, purpose, capability) do
+    issued_for = issued_for!(purpose)
+
     ensure(
       match?(%KeyHandle{algorithm: {:jws, ^algorithm}}, key) and Custody.valid_handle?(key) and
-        capability in key.capabilities and assigned(purpose) == key.issued_for and not is_nil(purpose),
+        capability in key.capabilities and issued_for == key.issued_for,
       :invalid_policy
     )
   end
+
+  @doc false
+  def issued_for!(:unassigned), do: nil
+
+  def issued_for!({:exact, value}) do
+    ensure(not is_nil(value) and KeyHandle.purpose?(value), :invalid_policy)
+    value
+  end
+
+  def issued_for!(_), do: fail(:invalid_policy)
 
   @doc false
   def resolved(%__MODULE__{key_source: {:single, pin}}, kid), do: match_single(pin, kid)
@@ -154,7 +166,4 @@ defmodule RequestSeal.JWT.Policy do
   end
 
   defp pin!(_, _), do: fail(:invalid_policy)
-
-  defp assigned(:unassigned), do: nil
-  defp assigned(purpose), do: purpose
 end

@@ -17,6 +17,44 @@ from processes import install_signal_handlers, run, temporary_directory
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "corpus/sources/cross-jose/vectors.json"
+RFC7515 = ROOT / "corpus/sources/rfc7515/rfc7515.json"
+
+
+def check_jwt(temp, node, erlang, env):
+    key = json.loads(RFC7515.read_text())["A.2"]["key"]
+    now = 1_700_000_000
+    fixture = temp / "jwt-input.json"
+    fixture.write_text(json.dumps({
+        "key": key,
+        "now": now,
+        "header": {"alg": "RS256", "typ": "example+jwt", "kid": "rfc7515-rs256"},
+        "claims": {
+            "iss": "https://issuer.example.test",
+            "aud": "https://recipient.example.test",
+            "sub": "partner-17",
+            "iat": now,
+            "exp": now + 60,
+        },
+    }))
+    npm_signed, erl_signed = temp / "jwt-npm.json", temp / "jwt-erlang.json"
+    run(node + ["jwt-make", fixture, npm_signed], env=env, timeout=60)
+    run(erlang + ["jwt-make", fixture, erl_signed], env=env, cwd=temp, timeout=60)
+    combined = temp / "jwt-peers.json"
+    combined.write_text(json.dumps([
+        json.loads(npm_signed.read_text()), json.loads(erl_signed.read_text()),
+    ]))
+    elixir_signed, typescript_signed = temp / "jwt-elixir.json", temp / "jwt-typescript.json"
+    run(["mix", "run", "--no-start", ROOT / "scripts/jose_libraries/request_seal_jwt.exs",
+         fixture, combined, elixir_signed], env=env, timeout=60)
+    run(["node", "--experimental-strip-types", "--no-warnings",
+         ROOT / "scripts/jose_libraries/request_seal_jwt.ts",
+         fixture, combined, typescript_signed], env=env, timeout=60)
+    combined.write_text(json.dumps([
+        json.loads(elixir_signed.read_text()), json.loads(typescript_signed.read_text()),
+    ]))
+    run(node + ["jwt-verify", fixture, combined], env=env, timeout=60)
+    run(erlang + ["jwt-verify", fixture, combined], env=env, cwd=temp, timeout=60)
+    print("PASS signed JWT wire exchange between both SDKs and both pinned JOSE peers", flush=True)
 
 
 def main():
@@ -46,6 +84,7 @@ def main():
         run(["mix", "run", "--no-start", ROOT / "scripts/jose_libraries/request_seal.exs", SOURCE, produced], env=env, timeout=300)
         run(node + ["verify", produced, "-"], env=env, timeout=300)
         run(erlang + ["verify", produced, "-"], env=env, cwd=temp, timeout=300)
+        check_jwt(temp, node, erlang, env)
         print("PASS both directions: npm jose 6.2.17 and Erlang jose 1.11.13; isolated tools removed", flush=True)
 
 

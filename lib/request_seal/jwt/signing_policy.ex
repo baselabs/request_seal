@@ -3,8 +3,8 @@ defmodule RequestSeal.JWT.SigningPolicy do
   A closed issuance policy with the claim choices of `RequestSeal.JWT.Policy`.
 
   Give `:signer` in place of `:key_source`. It contains a signing `:handle`,
-  its exact `:algorithm`, a `:kid` or `:absent`, and its assigned `:purpose` or
-  `:unassigned`. The signer remains in the caller's custody.
+  its exact `:algorithm`, a `:kid` or `:absent`, and `:purpose` as
+  `{:exact, value}` or `:unassigned`. The signer remains in the caller's custody.
   """
   alias RequestSeal.JOSE.{Error, Support}
   alias RequestSeal.JWT.Policy

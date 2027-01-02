@@ -314,7 +314,7 @@ Returned by `Fingerprint` helpers.
 
 ## jose
 
-Returned by `JWS`, `JWE`, and `Nested`.
+Returned by `JWT`, `JWS`, `JWE`, and `Nested`.
 
 | Reason | Meaning | What to do |
 | --- | --- | --- |
@@ -325,24 +325,33 @@ Returned by `JWS`, `JWE`, and `Nested`.
 | `jose/crypto.quorum_not_met` | Every token verifies, but fewer distinct keys signed than `mode` requires. | Reject; the missing signers sign the payload. |
 | `jose/crypto.signer_failed` | A signer failed, or a recipient handle could not wrap the content key, for example because it does not grant `wrap`. | Fix the signer or the handle. |
 | `jose/input.algorithm_not_permitted` | The token's algorithm is not in your policy, or encryption does not support the requested one. | Reject; require an algorithm from the configured allowlist. |
+| `jose/input.audience_mismatch` | The authenticated audience differs from the recipient rule. | Reject the token. |
 | `jose/input.compression_unsupported` | The header carries `zip`. | Reject. |
 | `jose/input.deadline_exceeded` | `resolve_timeout` ended before the token's checks did, so the resolver was not called. Retryable. | Do not block the thread between the call and its result, or raise `resolve_timeout`. |
 | `jose/input.detached_payload` | The payload is empty or detached. | Reject. Use `JWS.verifyDetached` if the payload travels separately. |
 | `jose/input.duplicate_member` | The protected header repeats a member, or the header you encrypt with already has `epk`. | Reject the token, or omit your `epk`. |
+| `jose/input.expiration_too_far` | Expiration exceeds the enrollment's maximum future window. | Reject the token. |
 | `jose/input.invalid_base64` | A segment, or a coordinate of `epk`, is not canonical base64url. | Reject. |
+| `jose/input.invalid_claims` | The JWT claims are malformed, mistyped, or inconsistent. | Reject the token. |
 | `jose/input.invalid_header` | The protected header is malformed, its required embedded `jwk` is missing or is not an accepted public key, `epk` is not a valid public key, `apu` or `apv` is malformed, too long, or equal to the other, or a JSON object does not decode. | Reject. |
 | `jose/input.invalid_iv` | The initialization vector is malformed. | Reject. |
 | `jose/input.invalid_options` | Options are malformed, or a JWE recipient is neither a PublicKey nor a KeyHandle. ECDH-ES accepts only a PublicKey. | Fix the options or the recipient. |
 | `jose/input.invalid_policy` | The policy is missing a key or has a bad value. | Fix the policy. |
 | `jose/input.invalid_serialization` | The compact token has the wrong shape. | Reject. |
 | `jose/input.invalid_tag` | The authentication tag is malformed. | Reject. |
+| `jose/input.issued_in_future` | Issuance time exceeds the latest clock second plus skew. | Reject the token. |
+| `jose/input.issuer_mismatch` | The authenticated issuer differs from the enrolled issuer. | Reject the token. |
 | `jose/input.key_denied` | The `deny` set lists the signing key or the JWE recipient. | Use another key. |
 | `jose/input.key_fingerprint_unknown` | The options have a `deny` set, and the signer or recipient has no known public key. A JWE recipient must then be a PublicKey. | Pass a key whose public half is known, or omit `deny`. |
 | `jose/input.limit` | Input exceeds a size, depth, or member bound. | Reject. |
+| `jose/input.missing_claim` | A claim required by policy is absent. Missing expiration has a core freshness reason. | Reject the token. |
+| `jose/input.not_yet_valid` | The JWT start bound is later than the earliest clock second plus skew. | Reject the token. |
 | `jose/input.payload_mismatch` | Two tokens of one quorum carry different payloads. | Reject. |
 | `jose/input.protected_mismatch` | A member in the policy's `expected` is absent or has another value. | Reject. |
+| `jose/input.subject_mismatch` | The authenticated subject differs from the enrolled subject. | Reject the token. |
 | `jose/input.unexpected_member` | The protected header has a member that is not in `expected` or `permitted`. | Reject, or name the member in the policy if your application handles it. |
 | `jose/input.unexpected_payload` | `JWS.verifyDetached` received a token that carries a payload. | Use `JWS.verify`, or have the sender detach the payload. |
+| `jose/input.unsupported_claim` | The token carries a `cnf` claim. | Reject the token. |
 | `jose/input.unsupported_critical_header` | The header carries `crit`. | Reject. |
 | `jose/input.unsupported_header` | The header carries `jku`, `x5u`, or `b64`, or carries `jwk` where the policy does not require an embedded key. | Reject. |
 | `jose/input.unsupported_serialization` | The token uses JSON serialization. | Use compact serialization. |

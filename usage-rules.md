@@ -127,5 +127,11 @@ dependencies.
     Avoid a catch-all `%{duration: _}` pattern and avoid logging covered bytes, raw keys, or
     caller-supplied label and key identifiers.
 
+27. Use `RequestSeal.JWT.verify/2` with one explicitly enrolled issuer policy per trusted use.
+    Require the expected audience, protected type, and whole-second time rules. Select the
+    policy from trusted context before reading the token. Use `RequestSeal.JWT.sign/2`
+    with an enrolled custody handle. Interpret extra claims, map subjects, and decide access
+    in the application. See [verify and issue signed JWTs](documentation/how-to/verifying-jwts.md).
+
 See the [generated API documentation](https://request-seal.hexdocs.pm) for function signatures,
 options, and error types.

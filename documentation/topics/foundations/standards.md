@@ -32,7 +32,8 @@ counterpart's supported wire format.
 | [RFC 9987](https://www.rfc-editor.org/rfc/rfc9987.html), [RFC 8709](https://www.rfc-editor.org/rfc/rfc8709.html), [RFC 8332](https://www.rfc-editor.org/rfc/rfc8332.html), [RFC 5656](https://www.rfc-editor.org/rfc/rfc5656.html) | SSH agent identity listing and signing for `RequestSeal.Custody.SSHAgent`. |
 | [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259.html) | JSON syntax underlying strict protected-header and object-content decoding; RequestSeal additionally rejects duplicates and floats and bounds every tree. |
 | [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785.html) | JSON canonicalization for corpus verification objects. |
-| [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html) | JWT best current practices; RequestSeal applies explicit algorithm allowlists and has no JWT claims policy. |
+| [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519.html) | Signed compact JWT verification and issuance with whole-second NumericDate values. |
+| [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html) | JWT best current practices; RequestSeal applies explicit algorithm allowlists and issuer-bound claim policies. |
 | [Livebook importer](https://github.com/livebook-dev/livebook/blob/v0.19.13/lib/livebook/live_markdown/import.ex), [exporter](https://github.com/livebook-dev/livebook/blob/v0.19.13/lib/livebook/notebook/export/elixir.ex) | Actual notebook parse/export API and branch behavior. |
 | [ExDoc](https://hexdocs.pm/ex_doc/ExDoc.html) | Generated API and guide tooling. |
 

@@ -369,6 +369,21 @@
   "RequestSeal.JOSE.Nested": [
     "function verify/4"
   ],
+  "RequestSeal.JWT": [
+    "function sign/2",
+    "function verify/2"
+  ],
+  "RequestSeal.JWT.Policy": [
+    "function new/1",
+    "type t/0"
+  ],
+  "RequestSeal.JWT.SigningPolicy": [
+    "function new/1",
+    "type t/0"
+  ],
+  "RequestSeal.JWT.Verification": [
+    "type t/0"
+  ],
   "RequestSeal.Journal": [
     "callback forget/3",
     "callback load/3",

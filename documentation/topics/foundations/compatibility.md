@@ -35,6 +35,7 @@ Plug admission for both request profiles, and explicit named-profile admission i
 | [Custody commitments](../security/key-custody.md#bind-a-key-purpose-and-approve-exact-covered-values) | No gate commitments or spent decisions. | Adds versioned commitment and spent-decision domains and framing. The format stays stable through 2.x. Keep the same policy and namespace for as long as you rely on spent decisions. |
 | [Sealed webhook keys](../../how-to/webhook-key-custody.md) | No sealed key envelope. | Adds the version 1 envelope and its associated-data binding. The format stays stable through 2.x. A wrapping key rotation rewraps the key while preserving public webhook signature bytes. |
 | [Bounded Authority profiles](bounded-authority-profiles.md) | No built-in authority request, response, or service profile. | Adds explicit profiles, each with its own covered components, identifiers, and wire serialization. These stay stable, and the profile revisions stay selectable, through 2.x. |
+| [Signed JWT](../../how-to/verifying-jwts.md) | Compact JWS envelope support. | JWT adds explicit verification and issuance policies for attached compact JWS. Its claims JSON and JOSE segments retain the public wire rules. |
 | [Corpus](../conformance/corpus-format.md) | Uses version 1 index, case, and batch envelopes. | Keeps canonical version 1 envelopes and adds surfaces, cases and result reasons. Use the 2.0 release's matching package, corpus pin and reciprocal peer. |
 
 Both lines use RFC 9421 signature bases, RFC 9651 Structured Fields with the selected schema,
@@ -49,7 +50,7 @@ Within a major release line, a release never removes or incompatibly changes:
 - **Functions:** every documented public function, its arities, and its required and
   optional option names, defaults and accepted values.
 - **Results and errors:** documented structs and fields, including
-  `RequestSeal.Verification`, `RequestSeal.Quorum.Verification`, the JOSE results,
+  `RequestSeal.Verification`, `RequestSeal.Quorum.Verification`, `RequestSeal.JWT.Verification`, the JOSE results,
   and `RequestSeal.WebBotAuth.Verification`. The meaning of each documented error
   reason and layer stays stable. `authorization: :not_evaluated` stays in every verification result:
   a valid signature is never an authorization decision.

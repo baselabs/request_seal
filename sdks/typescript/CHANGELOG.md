@@ -4,7 +4,12 @@
 
 ### Added
 
+- Verify and issue signed compact JWTs through `JWT.policy`, `JWT.signingPolicy`, `JWT.verify`, and `JWT.sign`.
 - Capture, encode, and review decision evidence for one accepted HTTP request signature. TypeScript uses the same statement and retained record bytes as Elixir.
+
+### Changed
+
+- JWT claim refusals widen the exported `Reason<'jose'>` union. Update exhaustive switches and reason maps to handle the added reasons.
 
 ## 0.7.0 - 2027-01-01
 

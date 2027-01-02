@@ -146,6 +146,8 @@ replies. No network discovery or PostgreSQL service is required by the corpus.
 | `jwe.protected/v1` | `token` compact string; `policy` with `expected` ordered JSON pairs and `permitted` names | `{"accepted":true}` after protected admission; no decryption claim |
 | `jwe.decrypt_many/v1` | `items` with compact `token` strings and `expected` pairs, named custody `keys`, and indexed `resolver` outcomes | Positional `results`, each with tagged `index` and `plaintext` bytes or `rule_id` |
 | `key.import` | Public material and format | `{"valid":true,"public":{"thumbprint":"<RFC 7638 thumbprint>"}}` |
+| `jwt.verify/v1` | Signed compact JWT, enrolled key, claim policy and trusted clock | Algorithm, checked time, and authenticated claims or a rule ID |
+| `jwt.sign/v1` | Claims JSON, enrolled signing key and issuance policy | Protected header, claims and independent signature check or a rule ID |
 | `jws.sign`, `jws.verify`, `jwe.decrypt`, `nested.decrypt` | Compact bytes or protected occurrence pairs, keys and pinned policy | Exact compact bytes or verified/decrypted `payload` |
 | `web_bot_auth.verify` | Message, injected directory body, trusted origins, explicit clock and policy | Per-label canonical verification facts |
 | `discovery.body` | Injected body, source kind/location, limits and evaluation clock | Public key thumbprints or snapshot lookup verdicts |
@@ -250,6 +252,13 @@ Reusing a name shares a handle and its group; equal material under two names mak
 released entry is created and actually released before decryption. The adapter never synthesizes a
 custody refusal and releases all handles after each case. Results retain input order, with tagged indices
 and either `plaintext` byte tags or the ordinary `jose/<layer>.<reason>` rule IDs.
+
+The JWT cases carry the published compact wire by reference or assemble it at runtime from
+three byte tags for the protected header, payload, and signature. A signing case uses a claims
+JSON byte tag and compares decoded header and claim facts together with a separate signature
+check. The policies describe the issuer enrollment and trusted clock. Numeric facts use integer
+tags. The TypeScript runner reads these cases from the root corpus and checks their digests.
+Its published release pin continues to identify the installed package's corpus.
 
 Native `jws.verify` cases state `policy.protected` explicitly with `expected` pairs, `permitted` and
 `embedded_key: "refuse" | "require"`. Their resolver descriptors select `embedded`, an actual

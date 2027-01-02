@@ -143,7 +143,7 @@ is uninterpreted and must be named by the protected-member policy. To check a co
 payload travels separately, use
 [`verify_detached/3`](#inspect-verify-detached-bytes-or-require-a-quorum).
 
-This is generic JOSE, with no JWT claims policy, implicit key lookup, provider profile, trust anchor, freshness, replay, or authorization. Apply those application rules separately. Tests use Node WebCrypto as an independent verifier, in addition to published vectors and local cryptography.
+These raw JOSE calls authenticate envelopes. For issuer binding, JWT claim rules, and freshness, use the [JWT guide](../how-to/verifying-jwts.md). Tests use Node WebCrypto as an independent verifier, in addition to published vectors and local cryptography.
 
 ## Explicit protected context
 

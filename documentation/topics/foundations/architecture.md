@@ -10,7 +10,8 @@ the library boundary, wire representation, verification policy, and caller owner
 application decisions.
 
 RequestSeal is a framework-independent Elixir library for signing and verifying HTTP messages and
-generic compact JOSE. It includes Web Bot Auth protocol-00 and the
+generic compact JOSE. It also signs and verifies compact JWTs under explicit issuer policies.
+It includes Web Bot Auth protocol-00 and the
 [Bounded Authority profiles](bounded-authority-profiles.md).
 `RequestSeal.Message`, `FieldOccurrence`, `Body`, and `TransportFacts` represent a message without
 losing field order, repeats or exact bytes.
@@ -22,7 +23,8 @@ forms, limits, and errors.
 
 `RequestSeal.AcceptSignature` negotiates signatures. The library also includes caller-owned custody,
 bounded discovery, replay protection, optional Req, Finch, Plug and Phoenix adapters, Ash scope mapping,
-compact JWS and JWE, and one-level JWS-in-JWE nesting. `RequestSeal.WebBotAuth` signs and verifies Web
+compact JWS and JWE, one-level JWS-in-JWE nesting, and `RequestSeal.JWT` for signed JWTs.
+`RequestSeal.WebBotAuth` signs and verifies Web
 Bot Auth protocol-00 with explicit trust, discovery and nested coverage. Its required replay makes one
 claim over covered values. Callback policies accept one selected signature.
 
@@ -40,7 +42,8 @@ claim over covered values. Callback policies accept one selected signature.
 - **Decide access.** A verification result states facts about a signature; your application, or Ash policies, decide what the caller may do.
 - **Choose trust.** Every policy names its algorithms, keys, covered components, freshness, body integrity, and replay rules. Keys come from your resolver or from discovery sources you configure; a key ID or URL in a request never selects one by itself.
 - **Start and supervise processes.** Loading the library starts no process, pool, store, or network fetch. You start and supervise key holders, replay stores, discovery caches, and HTTP pools.
-- **Validate JWT claims.** The JOSE modules handle compact JWS and JWE envelopes and apply no claims policy.
+- **Choose a JWT enrollment.** Bind each issuer and use to a policy selected from trusted context.
+  Map verified subjects to local identities and interpret extra claims in the application.
 
 ## Architectural contract
 
@@ -48,8 +51,8 @@ The library owns five pieces of knowledge:
 
 1. Lossless HTTP message representation and RFC 9421 signature-base construction.
 2. RFC 9651 Structured Fields parsing/serialization under the field schema each standard actually references.
-3. Explicit policies for generic RFC 9421, Web Bot Auth and Bounded Authority, with a named-profile extension surface for other providers.
-4. A layered verification result that separates valid cryptography, authenticated principal, content integrity, freshness/replay, and caller authorization.
+3. Explicit policies for generic RFC 9421, Web Bot Auth, Bounded Authority, and direct JWT verification and issuance.
+4. Layered verification results that separate cryptography, authenticated facts, and caller authorization.
 5. Independently sourced vectors and a portable conformance corpus with a shared cross-language format.
 
 It does not own an application server, general-purpose HTTP client or connection pool, global key store, replay database, identity provider, authorization engine, or payment execution. The optional discovery adapter implements bounded HTTP/1.1 GET over caller-started OTP TLS under explicit source policy; its cache is caller-started. Importing the package starts no process and performs no network or storage operation. Optional adapters translate those boundaries without moving their policy into the core.
@@ -76,7 +79,9 @@ Generic compact JWS/JWE and one-level JWS-in-JWE nesting are implemented by `Req
 `RequestSeal.JOSE.JWE`, and `RequestSeal.JOSE.Nested`. Their module documentation defines per-call
 algorithm pinning, protected-byte preservation, bounded inputs, caller-owned custody, and explicit-access
 results. Verification and decryption require explicit protected-member policies; JWS can require and
-approve an embedded public signature key.
+approve an embedded public signature key. The raw JOSE operations check the envelope.
+[JWT verification](../../how-to/verifying-jwts.md) applies the configured claim, time, and
+issuer-binding rules after signature verification.
 
 Single and batch JWE opens share admission/resolution, unwrap, and authentication budgets. Batch
 decryption groups exact handles into one custody call each, with a sensitive coordinator owning sinks and
@@ -212,6 +217,7 @@ Named profiles are immutable source-bound definitions:
 | Profile | Source identity | Required distinction |
 | --- | --- | --- |
 | Generic HTTP Message Signatures | [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html), [IANA registry](https://www.iana.org/assignments/http-message-signature) | Caller-supplied application policy; no authentication claim from generic validity alone. |
+| Signed compact JWT | [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519.html), [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html) | The `:jwt` profile pins the issuer, audience, protected type, and keys. Claim times are whole seconds. |
 | Web Bot Auth draft | [`draft-ietf-webbotauth-httpsig-protocol-00`](https://datatracker.ietf.org/doc/html/draft-ietf-webbotauth-httpsig-protocol-00) | Dictionary-member `Signature-Agent`, thumbprint key IDs, tag, signed discovery and nested signatures. |
 | Bounded Authority | [RequestSeal wire contracts](bounded-authority-profiles.md) | Explicit request, response, and service signatures with fixed coverage and trusted principal selection. |
 

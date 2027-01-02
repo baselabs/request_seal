@@ -232,7 +232,8 @@ test('protected and claims wire caps apply before decoding', async t => {
 test('the signature cap admits a real 8192-bit RSA signature and refuses one byte past', {timeout: 120_000}, async () => {
   const rsa = await promisify(generateKeyPair)('rsa', {modulusLength: 8192});
   const key = value(await api.PublicKey.import(rsa.publicKey.export({format: 'jwk'})));
-  const enrolled = value(api.JWT.policy(attrs(key, 'RS256')));
+  const policy = attrs(key, 'RS256');
+  const enrolled = value(api.JWT.policy(policy));
   const protectedJSON = JSON.stringify({alg: 'RS256', typ: 'example+jwt', kid: 'enrolled'});
   const base = b64(protectedJSON) + '.' + b64(JSON.stringify(claims));
   const signature = cryptoSign('sha256', encode(base), rsa.privateKey);
@@ -240,6 +241,48 @@ test('the signature cap admits a real 8192-bit RSA signature and refuses one byt
   value(await api.JWT.verify(base + '.' + b64(signature), enrolled));
   refused(await api.JWT.verify(base + '.' + b64(Buffer.concat([signature, Buffer.of(0)])), enrolled),
     'jose/input.limit');
+  const pin = {algorithm: 'RS256', key, purpose: 'unassigned'};
+  refused(api.JWT.policy({...policy, algorithms: ['RS256', 'PS256'],
+    keySource: {mode: 'pinned', entries: {rs: pin, ps: {...pin, algorithm: 'PS256'}}}}),
+  'jose/input.invalid_policy');
+});
+
+test('policies bind the exact assigned custody purpose', async t => {
+  const {p} = await setup(t);
+  const handle = await generated(t, {jws: 'EdDSA'}, {issuedFor: 'partner'});
+  const base = signingAttrs(p, handle), purpose = exact('partner');
+  refused(api.JWT.signingPolicy(base), 'jose/input.invalid_policy');
+  const signing = value(api.JWT.signingPolicy({...base, signer: {...base.signer, purpose}}));
+  const enrolled = value(api.JWT.policy({...p, keySource: {...p.keySource, key: handle, purpose}}));
+  value(await api.JWT.verify(value(await api.JWT.sign(claims, signing)), enrolled));
+});
+
+test('pin and time policy bounds take their largest supported values', async t => {
+  const {p, key} = await setup(t);
+  const pin = {algorithm: 'EdDSA', key, purpose: 'unassigned'};
+  const entries = Object.fromEntries(Array.from({length: 32}, (_, i) => [String(i), pin]));
+  const base = {...p, timeout: 300_000, keySource: {mode: 'pinned', entries}};
+  value(api.JWT.policy(base));
+  refused(api.JWT.policy({...base, timeout: 300_001}), 'jose/input.invalid_policy');
+  refused(api.JWT.policy({...base, keySource: {mode: 'pinned', entries: {...entries, extra: pin}}}),
+    'jose/input.invalid_policy');
+
+  for (const [field, at, past] of [['maxClockWidth', 300, 301], ['skew', 300, 301],
+    ['maxAge', 2_592_000, 2_592_001], ['maxFutureExp', 2_592_000, 2_592_001]] as const) {
+    value(api.JWT.policy({...base, time: {...time, iat: 'required', [field]: at}}));
+    refused(api.JWT.policy({...base, time: {...time, iat: 'required', [field]: past}}),
+      'jose/input.invalid_policy');
+  }
+});
+
+test('the NumericDate and future expiration ceilings are inclusive', async t => {
+  const {handle, p} = await setup(t);
+  value(await api.JWT.verify(await compact(handle, {...claims, exp: 400}), value(api.JWT.policy(p))));
+  const last = 253_402_300_799;
+  const enrolled = value(api.JWT.policy({...p, time: {...time, clock: () => last - 1}}));
+  value(await api.JWT.verify(await compact(handle, {...claims, exp: last}), enrolled));
+  refused(await api.JWT.verify(await compact(handle, {...claims, exp: last + 1}), enrolled),
+    'jose/input.invalid_claims');
 });
 
 test('JSON object, array, nesting, name, string and integer limits hold during sign and verify', async t => {

@@ -145,7 +145,7 @@ defmodule RequestSeal.JWT.Claims do
 
   defp string_size(<<>>, left), do: left
 
-  defp string_size(<<c, rest::binary>>, left) when c in ~c("\\\b\t\n\f\r),
+  defp string_size(<<c, rest::binary>>, left) when c in [?", ?\\, 8, 9, 10, 12, 13],
     do: string_size(rest, charge(left, 2))
 
   defp string_size(<<c, rest::binary>>, left) when c < 32,

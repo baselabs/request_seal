@@ -3,6 +3,89 @@
 This page lists the calls, policies, bounds, and errors of compact JWS, JWE, and nested tokens. The
 [JOSE guide](../guides/jose.md) has complete programs.
 
+## Verify and issue signed JWTs
+
+Use `JWT.policy(input)` to enroll a verifier for one issuer and `JWT.signingPolicy(input)` to
+configure an issuer. Both return a `Result` containing an opaque policy. Choose the policy from
+trusted context before reading a token. Raw `JWS` authenticates the envelope. `JWT` also validates
+the authenticated claim set and its time window.
+
+Both constructors require these choices:
+
+| Field | Choice |
+| --- | --- |
+| `profile`, `issuer` | `"jwt"` and one exact issuer string. |
+| `audience` | `{mode: "sole", value}` for exactly one recipient, `{mode: "member", value}` for membership, or `"absent"` to require omission. |
+| `typ` | `{mode: "exact", value}` or `"absent"`. The protected spelling must match byte for byte. |
+| `algorithms` | Unique allowed compact JWS algorithms. Enroll `"HS256"` alone with a custody handle. |
+| `time` | A `clock` returning whole Unix seconds or an inclusive pair, `maxClockWidth` and `skew` in 0 to 300, and `exp`, `nbf`, `iat` as `"required"` or `"optional"`. Set `maxFutureExp` to 1 through 2,592,000 seconds and `maxAge` to that range or `"not_required"`. Optional `exp` requires a numeric age and required `iat`. |
+| `subject`, `jti` | `"required"` or `"not_required"`. A subject can also be `{mode: "exact", value}`. A present value must be valid even when optional. |
+| `timeout`, `deny` | 1 to 300,000 milliseconds and a `DenySet` or `"none"`. |
+
+Verification adds `keySource`. A single source uses
+`{mode: "single", kid, algorithm, key, purpose}`. A pinned source uses
+`{mode: "pinned", entries}` with 1 to 32 entries keyed by the protected ID. Each entry
+holds `{algorithm, key, purpose}`. The key is a `PublicKey` or a verify-capable
+`KeyHandle`. Use `"unassigned"` for public keys and unassigned handles. For an
+assigned handle use `{mode: "exact", value: purposeName}`.
+
+Issuance adds `signer: {handle, algorithm, kid, purpose}` with a caller-owned
+signing handle for the selected algorithm. For a single key or signer, `kid` is
+`{mode: "exact", value}` or `"absent"`. An unknown key ID never causes another
+key to be tried. The following uses a caller-owned Ed25519 signing handle to
+demonstrate both policies.
+
+```ts
+import { Custody, JWT } from "@request-seal/core";
+
+const created = await Custody.generate({ jws: "EdDSA" });
+if (!created.ok) throw created.error;
+const handle = created.value;
+try {
+  const publicKey = await handle.publicKey();
+  if (!publicKey.ok) throw publicKey.error;
+  const now = Math.floor(Date.now() / 1000);
+  const issuer = "https://issuer.example.test";
+  const recipient = "https://receiver.example.test";
+  const rules = {
+    profile: "jwt", issuer, audience: { mode: "sole", value: recipient },
+    typ: { mode: "exact", value: "partner+jwt" }, algorithms: ["EdDSA"],
+    time: {
+      clock: () => Math.floor(Date.now() / 1000), maxClockWidth: 0, skew: 0,
+      exp: "required", nbf: "optional", iat: "required", maxAge: 60, maxFutureExp: 300,
+    },
+    subject: "required", jti: "required", timeout: 5000, deny: "none",
+  };
+  const pin = { algorithm: "EdDSA", kid: { mode: "exact", value: "partner-1" } };
+  const signer = JWT.signingPolicy({
+    ...rules, signer: { handle, algorithm: pin.algorithm, kid: pin.kid, purpose: "unassigned" },
+  });
+  const verifier = JWT.policy({
+    ...rules,
+    keySource: { mode: "single", key: publicKey.value, algorithm: pin.algorithm, kid: pin.kid, purpose: "unassigned" },
+  });
+  if (!signer.ok) throw signer.error;
+  if (!verifier.ok) throw verifier.error;
+  const token = await JWT.sign({
+    iss: issuer, aud: recipient, sub: "account-17", jti: "example-token-1", iat: now, exp: now + 60,
+  }, signer.value);
+  if (!token.ok) throw token.error;
+  const result = await JWT.verify(token.value, verifier.value);
+  if (!result.ok) throw result.error;
+  if (result.value.claims.sub !== "account-17") throw new Error("Unexpected sample subject");
+} finally {
+  await handle.release();
+}
+```
+
+`JWT.verify` and `JWT.sign` accept an optional `{context}` that caps the deadline
+and carries cancellation. A successful `JwtVerification` records the profile,
+algorithm, and upper clock endpoint as `checkedAt`. Read the deeply frozen
+claims from `result.value.claims`. JSON serialization and inspection omit
+claims. The caller maps subjects, validates extra claims, and decides access
+and replay. See the [Elixir JWT guide](https://request-seal.hexdocs.pm/verifying-jwts.html)
+for the corresponding enrollment and time rules.
+
 ## Signing
 
 `JWS.sign(pairs, payload, signer, options)` serializes ordered protected pairs.

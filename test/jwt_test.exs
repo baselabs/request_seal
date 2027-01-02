@@ -72,8 +72,9 @@ defmodule RequestSeal.JWTTest do
     {:ok, b} = Local.generate({:jws, "EdDSA"}, [])
     {:ok, b_public} = Custody.public_key(b)
     {_kind, a_entry} = a_attrs.key_source
-    b_entry = %{Map.delete(a_entry, :kid) | key: b_public}
-    a_policy = policy(%{a_attrs | key_source: {:pinned, %{"enrolled" => Map.delete(a_entry, :kid)}}})
+    a_entry = Map.delete(a_entry, :kid)
+    b_entry = %{a_entry | key: b_public}
+    a_policy = policy(%{a_attrs | key_source: {:pinned, %{"enrolled" => a_entry}}})
 
     b_policy =
       policy(%{
@@ -173,7 +174,8 @@ defmodule RequestSeal.JWTTest do
     p = policy(attrs)
     thumbprint = String.duplicate("t", 128)
     assert {:ok, _} = JWT.verify(compact(handle, @claims, @header ++ [{"x5t", thumbprint}]), p)
-    assert {:ok, _} = JWT.verify(compact(handle, @claims, @header ++ [{"x5t#S256", thumbprint}]), p)
+    assert {:ok, _} =
+             JWT.verify(compact(handle, @claims, @header ++ [{"x5t#S256", thumbprint}]), p)
 
     assert {:error, %{reason: :limit}} =
              JWT.verify(compact(handle, @claims, @header ++ [{"x5t#S256", thumbprint <> "t"}]), p)
@@ -227,6 +229,16 @@ defmodule RequestSeal.JWTTest do
     assert byte_size(signature) == 1024
     assert {:ok, _} = JWT.verify(base <> "." <> V.enc(signature), p)
     assert {:error, %{reason: :limit}} = JWT.verify(base <> "." <> V.enc(signature <> <<0>>), p)
+    {:single, single} = attrs.key_source
+    pin = Map.delete(single, :kid)
+    same_identity = %{"rs" => pin, "ps" => %{pin | algorithm: "PS256"}}
+
+    assert {:error, %{reason: :invalid_policy}} =
+             JWT.Policy.new(%{
+               attrs
+               | algorithms: ~w(RS256 PS256),
+                 key_source: {:pinned, same_identity}
+             })
   end
 
   test "verify and sign bound JSON arrays, objects, nesting, strings, and integers", %{
@@ -239,10 +251,12 @@ defmodule RequestSeal.JWTTest do
     for {at, past} <- [
           {%{"extra" => List.duplicate(nil, 256)}, %{"extra" => List.duplicate(nil, 257)}},
           {%{"extra" => [%{"x" => []}]}, %{"extra" => [%{"x" => [[]]}]}},
-          {%{"extra" => String.duplicate("a", 16_384)}, %{"extra" => String.duplicate("a", 16_385)}},
+          {%{"extra" => String.duplicate("a", 16_384)},
+           %{"extra" => String.duplicate("a", 16_385)}},
           {%{String.duplicate("a", 16_384) => nil}, %{String.duplicate("a", 16_385) => nil}},
           {%{"extra" => 999_999_999_999_999}, %{"extra" => 1_000_000_000_000_000}},
-          {Map.new(1..61, &{Integer.to_string(&1), true}), Map.new(1..62, &{Integer.to_string(&1), true})}
+          {Map.new(1..61, &{Integer.to_string(&1), true}),
+           Map.new(1..62, &{Integer.to_string(&1), true})}
         ] do
       in_bounds = Map.merge(@claims, at)
       out_of_bounds = Map.merge(@claims, past)
@@ -342,6 +356,62 @@ defmodule RequestSeal.JWTTest do
     assert :atomics.get(samples, 1) == 2
   end
 
+  test "direct policies bind assigned custody independently of the claim type", %{attrs: attrs} do
+    {:ok, handle} = Local.generate({:jws, "EdDSA"}, issued_for: :partner)
+    signer = signing_attrs(attrs, handle)
+    assert {:error, %{reason: :invalid_policy}} = JWT.SigningPolicy.new(signer)
+    signer = put_in(signer.signer.purpose, {:exact, :partner})
+    {:ok, signing} = JWT.SigningPolicy.new(signer)
+
+    {:single, pin} = attrs.key_source
+    source = {:single, %{pin | key: handle, purpose: {:exact, :partner}}}
+    p = policy(%{attrs | key_source: source})
+
+    assert {:ok, token} = JWT.sign(@claims, signing)
+    assert {:ok, _} = JWT.verify(token, p)
+  end
+
+  test "pin and time policy bounds take their largest supported values", %{attrs: attrs} do
+    {:single, pin} = attrs.key_source
+    pins = Map.new(1..32, &{Integer.to_string(&1), Map.delete(pin, :kid)})
+    attrs = %{attrs | key_source: {:pinned, pins}, timeout: 300_000}
+    assert {:ok, _} = JWT.Policy.new(attrs)
+    assert {:error, %{reason: :invalid_policy}} = JWT.Policy.new(%{attrs | timeout: 300_001})
+
+    extra = Map.put(pins, "33", Map.delete(pin, :kid))
+
+    assert {:error, %{reason: :invalid_policy}} =
+             JWT.Policy.new(%{attrs | key_source: {:pinned, extra}})
+
+    for {field, at, past} <- [
+          {:max_clock_width, 300, 301},
+          {:skew, 300, 301},
+          {:max_age, 2_592_000, 2_592_001},
+          {:max_future_exp, 2_592_000, 2_592_001}
+        ] do
+      time = %{attrs.time | iat: :required}
+      assert {:ok, _} = JWT.Policy.new(%{attrs | time: Map.put(time, field, at)})
+
+      assert {:error, %{reason: :invalid_policy}} =
+               JWT.Policy.new(%{attrs | time: Map.put(time, field, past)})
+    end
+  end
+
+  test "the NumericDate ceiling and the future expiration ceiling are inclusive", %{
+    handle: handle,
+    attrs: attrs
+  } do
+    p = policy(attrs)
+    assert {:ok, _} = JWT.verify(compact(handle, %{@claims | "exp" => 400}), p)
+    last = 253_402_300_799
+    time = %{attrs.time | clock: fn -> last - 1 end}
+    p = policy(%{attrs | time: time})
+    assert {:ok, _} = JWT.verify(compact(handle, %{@claims | "exp" => last}), p)
+
+    assert {:error, %{reason: :invalid_claims}} =
+             JWT.verify(compact(handle, %{@claims | "exp" => last + 1}), p)
+  end
+
   for path <- Path.wildcard("corpus/cases/jwt/*.json") do
     test "shared corpus #{Path.basename(path, ".json")}" do
       manifest = unquote(path) |> File.read!() |> C.json()
@@ -368,7 +438,10 @@ defmodule RequestSeal.JWTTest do
       subject: :not_required,
       timeout: 5000,
       deny: :none,
-      key_source: {:single, %{kid: "enrolled", algorithm: algorithm, key: key, purpose: :unassigned}}
+      key_source: {
+        :single,
+        %{kid: "enrolled", algorithm: algorithm, key: key, purpose: :unassigned}
+      }
     }
   end
 

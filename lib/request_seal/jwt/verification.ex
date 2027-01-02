@@ -8,7 +8,8 @@ defmodule RequestSeal.JWT.Verification do
   """
   @derive {Inspect, only: [:profile, :algorithm, :crypto, :checked_at, :replay, :authorization]}
   @enforce_keys [:profile, :algorithm, :checked_at, :claims]
-  defstruct @enforce_keys ++ [crypto: :valid, replay: :not_required, authorization: :not_evaluated]
+  defstruct @enforce_keys ++
+              [crypto: :valid, replay: :not_required, authorization: :not_evaluated]
 
   @type t :: %__MODULE__{
           profile: :jwt,

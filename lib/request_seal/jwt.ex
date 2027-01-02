@@ -72,7 +72,7 @@ defmodule RequestSeal.JWT do
                  payload,
                  handle,
                  context,
-                 issued(purpose),
+                 Policy.issued_for!(purpose),
                  deny(policy.deny),
                  1024
                ),
@@ -121,7 +121,7 @@ defmodule RequestSeal.JWT do
   defp resolve(policy, header) do
     case Policy.resolved(policy, Map.get(header, "kid", :absent)) do
       {:ok, pin} ->
-        {:ok, %{algorithm: pin.algorithm, key: pin.key, purpose: issued(pin.purpose)}}
+        {:ok, %{algorithm: pin.algorithm, key: pin.key, purpose: Policy.issued_for!(pin.purpose)}}
 
       :error ->
         {:error, RequestSeal.JOSE.Error.new(:unknown_key, :key)}
@@ -130,6 +130,4 @@ defmodule RequestSeal.JWT do
 
   defp deny(:none), do: nil
   defp deny(value), do: value
-  defp issued(:unassigned), do: nil
-  defp issued(value), do: value
 end

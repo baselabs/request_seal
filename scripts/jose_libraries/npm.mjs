@@ -1,5 +1,6 @@
 // Independent panva/jose producer and reciprocal consumer. Test keys only.
 import { readFileSync, writeFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 import { randomBytes, createHash, diffieHellman, createPrivateKey, createPublicKey } from 'node:crypto';
 const jose = await import(pathToFileURL(process.env.REQUESTSEAL_NPM_JOSE));
@@ -59,4 +60,22 @@ else if (mode === 'verify') {
     if (b64(plaintext) !== row.plaintext) throw new Error(`npm reciprocal ${row.alg}`);
   }
   process.stdout.write(`PASS npm jose 6.2.17 decrypted ${rows.length} RequestSeal envelopes\n`);
+} else if (mode === 'jwt-make' || mode === 'jwt-verify') {
+  const {key, header, claims, now} = JSON.parse(readFileSync(input));
+  if (mode === 'jwt-make') {
+    const token = await new jose.SignJWT(claims).setProtectedHeader(header)
+      .sign(await jose.importJWK(key, header.alg));
+    writeFileSync(output, JSON.stringify(token));
+  } else {
+    const publicKey = await jose.importJWK({kty: key.kty, n: key.n, e: key.e}, header.alg);
+    for (const token of JSON.parse(readFileSync(output))) {
+      const checked = await jose.jwtVerify(token, publicKey, {
+        algorithms: [header.alg], typ: header.typ,
+        issuer: claims.iss, audience: claims.aud, subject: claims.sub,
+        currentDate: new Date(now * 1000), requiredClaims: ['iat', 'exp'],
+      });
+      assert.deepEqual(checked.protectedHeader, header);
+      assert.deepEqual(checked.payload, claims);
+    }
+  }
 } else throw new Error('mode');

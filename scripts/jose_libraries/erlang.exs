@@ -63,12 +63,30 @@ if mode == "make" do
 
   File.write!(output, :json.encode(rows))
 else
-  rows = :json.decode(File.read!(input))
+  if mode in ["jwt-make", "jwt-verify"] do
+    %{"key" => jwk, "header" => header, "claims" => claims} = :json.decode(File.read!(input))
+    key = JOSE.JWK.from_map(jwk)
 
-  for row <- rows do
-    expected = decode.(row["plaintext"])
-    {^expected, _} = JOSE.JWE.block_decrypt(JOSE.JWK.from_map(row["key"]), row["token"])
+    if mode == "jwt-make" do
+      {_, token} = JOSE.JWT.sign(key, header, claims) |> JOSE.JWS.compact()
+      File.write!(output, :json.encode(token))
+    else
+      public = JOSE.JWK.to_public(key)
+
+      for token <- :json.decode(File.read!(output)) do
+        {true, jwt, jws} = JOSE.JWT.verify_strict(public, [header["alg"]], token)
+        {_, ^claims} = JOSE.JWT.to_map(jwt)
+        {_, ^header} = JOSE.JWS.to_map(jws)
+      end
+    end
+  else
+    rows = :json.decode(File.read!(input))
+
+    for row <- rows do
+      expected = decode.(row["plaintext"])
+      {^expected, _} = JOSE.JWE.block_decrypt(JOSE.JWK.from_map(row["key"]), row["token"])
+    end
+
+    IO.puts("PASS Erlang jose 1.11.13 decrypted #{length(rows)} RequestSeal envelopes")
   end
-
-  IO.puts("PASS Erlang jose 1.11.13 decrypted #{length(rows)} RequestSeal envelopes")
 end
