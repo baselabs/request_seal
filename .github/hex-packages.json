@@ -66,6 +66,7 @@
       "lib/request_seal/authority/response/policy.ex",
       "lib/request_seal/authority/wire.ex",
       "lib/request_seal/body.ex",
+      "lib/request_seal/capture.ex",
       "lib/request_seal/crypto.ex",
       "lib/request_seal/crypto/algorithm.ex",
       "lib/request_seal/crypto/error.ex",

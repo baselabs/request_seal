@@ -1,3 +1,5 @@
+Code.require_file("../support/plug_transport_helper.exs", __DIR__)
+
 defmodule RequestSeal.GuidePhoenixAndPlugTest do
   use ExUnit.Case, async: false
   alias RequestSeal.DocsExamples, as: E
@@ -305,7 +307,76 @@ defmodule RequestSeal.GuidePhoenixAndPlugTest do
     assert verified_response.signature.crypto == :valid
     E.assert_received_request()
     E.assert_rejected_request(binding)
-    E.assert_fences("documentation/tutorials/phoenix-and-plug.md", 8)
+    example =
+      E.eval(
+        ~S'''
+        defmodule WebhookApp.BoundedCapture do
+          import Plug.Conn
+
+          def capture_request(conn) do
+            options = [
+              origin: {:declared, "https", "api.example.com"},
+              max_body_bytes: 65_536,
+              read_timeout: 5_000
+            ]
+
+            case RequestSeal.Capture.capture(conn, options) do
+              {:ok, conn} ->
+                conn
+
+              {:error, reason, conn} ->
+                status =
+                  case reason do
+                    :limit -> 413
+                    :deadline_exceeded -> 408
+                    :invalid_options -> 500
+                    :parser_order -> 500
+                    _ -> 400
+                  end
+
+                conn =
+                  if get_http_protocol(conn) in [:"HTTP/1.0", :"HTTP/1.1"],
+                    do: put_resp_header(conn, "connection", "close"),
+                    else: conn
+
+                conn |> send_resp(status, "") |> halt()
+            end
+          end
+        end
+        ''',
+        binding,
+        "documentation/tutorials/phoenix-and-plug.md",
+        9
+      )
+
+    {:module, module, _, _} = Keyword.fetch!(example, :example_result)
+
+    {origin, _} =
+      RequestSeal.PlugTransport.start(fn conn ->
+        case module.capture_request(conn) do
+          %{halted: true} = refused ->
+            refused
+
+          captured ->
+            assert {:ok, capture} = RequestSeal.Plug.capture(captured)
+            assert capture.message.body.bytes == "{}"
+            Plug.Conn.send_resp(captured, 200, "")
+        end
+      end)
+
+    body = :binary.copy("x", 65_537)
+
+    for {body, status} <- [{"{}", 200}, {body, 413}] do
+      wire = [
+        "POST /webhooks HTTP/1.1\r\nHost: api.example.com\r\nConnection: close\r\n",
+        "Content-Length: #{byte_size(body)}\r\n\r\n",
+        body
+      ]
+
+      assert RequestSeal.PlugTransport.raw(origin, wire) =~ "HTTP/1.1 #{status}"
+    end
+
+    E.assert_fences("documentation/tutorials/phoenix-and-plug.md", 9)
     assert is_list(binding)
   end
 end

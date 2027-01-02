@@ -248,6 +248,63 @@ admit the rebuilt target after checking the trusted origin. Plug rebuilds both
 `/x?` and `/x` as `/x`. A signature over `/x?` refuses and a signature over
 `/x` can verify for a request sent as `/x?`.
 
+## Choose the capture refusal response
+
+Use `RequestSeal.Capture.capture/2` in an endpoint function plug when your
+application chooses the final response. Put it before parsers, any raw reads,
+and any plug that rewrites the origin or remote IP. Use the returned connection
+throughout the pipeline. An earlier raw read can leave body params unfetched,
+so the function cannot reliably detect it.
+
+```elixir
+defmodule WebhookApp.BoundedCapture do
+  import Plug.Conn
+
+  def capture_request(conn) do
+    options = [
+      origin: {:declared, "https", "api.example.com"},
+      max_body_bytes: 65_536,
+      read_timeout: 5_000
+    ]
+
+    case RequestSeal.Capture.capture(conn, options) do
+      {:ok, conn} ->
+        conn
+
+      {:error, reason, conn} ->
+        status =
+          case reason do
+            :limit -> 413
+            :deadline_exceeded -> 408
+            :invalid_options -> 500
+            :parser_order -> 500
+            _ -> 400
+          end
+
+        conn =
+          if get_http_protocol(conn) in [:"HTTP/1.0", :"HTTP/1.1"],
+            do: put_resp_header(conn, "connection", "close"),
+            else: conn
+
+        conn |> send_resp(status, "") |> halt()
+    end
+  end
+end
+```
+
+Place parsers, Verify, and Scope after this plug. Register `SignResponse` only
+after capture succeeds. A signing callback already registered at refusal can
+replace your status and body with its configured signing failure response.
+Stop on every capture error, including a repeat that leaves an earlier capture
+or verification in place. A connection whose final response is already sent
+cannot take a replacement response.
+
+For HTTP/1 refusals, close the connection as shown in the example. For HTTP/2,
+return the response to the server for stream cleanup. Use the error connection
+only to finish the request. The budget applies to accepted read results, and
+the adapter can send 100 Continue while reading. See
+`RequestSeal.Capture.capture/2` for the full result contract.
+
 ## Errors
 
 | Adapter reason | Meaning and action |
@@ -256,15 +313,16 @@ admit the rebuilt target after checking the trusted origin. Plug rebuilds both
 | `:not_captured` | Install Capture before Verify or SignResponse. |
 | `:unsupported_component` | Choose coverage the Plug transport preserves. |
 | `:request_rejected` | Inspect the bounded core `source.reason`; reject the request. |
-| `:limit` | Capture halts with 413; adjust your explicit body budget if appropriate. |
+| `:limit` | The body exceeds the budget. The sending plug halts with 413. |
+| `:deadline_exceeded` | Bounded capture's read budget expired or the adapter timed out. Send 408 if possible. |
 | `:unsupported_delivery` | Use a buffered response, finalized cookies, and no post-signing transformation. |
-| `:untrusted_proxy` | Forwarded mode saw a peer outside `trusted_peers`; Capture halts with 400. |
-| `:invalid_request` | CONNECT, an empty host, or malformed forwarded fields; Capture halts with 400. |
+| `:untrusted_proxy` | Forwarded mode saw a peer outside `trusted_peers`. The sending plug halts with 400. |
+| `:invalid_request` | The connection cannot be captured, the metadata is invalid, or capture is already present. |
 | `:invalid_options` | A plug option, or the policy returned by a policy function or MFA, is invalid. |
 | `:already_verified` | A second Verify uses a different policy source, label, or name. Verify removes its assigns, clears the previous verification, and applies `on_reject`. A repeat reuses the first result when all three configured values match exactly, including callbacks in a static policy. |
 | `:signing_failed` | The response signer or its custody failed; SignResponse sends its `on_failure` status. |
 
-Capture's other failures halt with 400. Required verification does not authorize the action; apply your access policy afterward.
+The sending plug halts with 400 on other request refusals. Apply your access policy after verification.
 
-Module docs: `RequestSeal.Plug`, `RequestSeal.Plug.Capture`, `RequestSeal.Plug.Verify`,
+Module docs: `RequestSeal.Plug`, `RequestSeal.Capture`, `RequestSeal.Plug.Capture`, `RequestSeal.Plug.Verify`,
 `RequestSeal.Plug.SignResponse`, `RequestSeal.Adapter.Error`.

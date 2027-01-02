@@ -9,7 +9,8 @@ defmodule RequestSeal.Adapter.Error do
   `:unsupported_delivery` (delivery cannot withhold bytes),
   `:unsupported_component` (transport cannot faithfully supply a component),
   `:body_unavailable` (required bytes not retained), `:digest_conflict` (caller
-  digest disagrees), `:limit` (retention/resource bound), `:signing_failed`
+  digest disagrees), `:limit` (retention/resource bound), `:deadline_exceeded`
+  (bounded request capture exhausted its read budget or the read timed out), `:signing_failed`
   (custody, signing, or signed-message callback rejection),
   `:single_attempt_required` (Req retries or redirects are enabled, or a
   second signing attempt was requested), `:request_not_sent` (the peer did
@@ -28,7 +29,8 @@ defmodule RequestSeal.Adapter.Error do
   stage's fallback reason without source details: `:invalid_options` at
   `:attach`, `:invalid_request` at `:capture`, `:signing_failed` at `:sign`, and
   `:response_rejected` at `:verify`. Plug `init/1` errors are raised with the
-  plug's own stage (`:capture`, `:verify`, or `:sign`).
+  plug's own stage (`:capture`, `:verify`, or `:sign`). For transport
+  exceptions from the bounded capture function, see `RequestSeal.Capture.capture/2`.
 
   `attempt` counts final signing attempts. Req starts at one and reports a
   response error under the attempt that produced it; Finch always uses one.
@@ -52,6 +54,7 @@ defmodule RequestSeal.Adapter.Error do
           | :body_unavailable
           | :digest_conflict
           | :limit
+          | :deadline_exceeded
           | :signing_failed
           | :single_attempt_required
           | :request_not_sent

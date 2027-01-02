@@ -153,6 +153,7 @@ defmodule RequestSeal.MixProject do
           "Web Bot Auth": ~r/^RequestSeal\.WebBotAuth(\.|$)/,
           Integrations: [
             ~r/^RequestSeal\.(Req|Finch|Plug|Ash|AshOnetime|Adapter)(\.|$)/,
+            RequestSeal.Capture,
             RequestSeal.AshHooks,
             RequestSeal.AshHooks.Http
           ],

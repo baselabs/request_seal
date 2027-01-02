@@ -76,6 +76,10 @@
     "function validate/1",
     "type t/0"
   ],
+  "RequestSeal.Capture": [
+    "function capture/2",
+    "type reason/0"
+  ],
   "RequestSeal.Crypto": [
     "function algorithms/0",
     "function max_bytes_ceiling/0",

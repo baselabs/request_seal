@@ -32,8 +32,11 @@ dependencies.
 5. Capture the exact request before parsing. Put `RequestSeal.Plug.Capture`
    before `Plug.Parsers` and set its `:body_reader` to
    `{RequestSeal.Plug.Capture, :read_body, []}`. Re-encoding parsed JSON
-   and verifying those new bytes can change the signed content. See the
-   [Plug tutorial](documentation/tutorials/phoenix-and-plug.md).
+   and verifying those new bytes can change the signed content. Use
+   `RequestSeal.Capture.capture/2` when your application chooses the final
+   response. Continue only on `{:ok, conn}` and use that connection for
+   parsers, verification, and response signing. See the
+   [Plug tutorial](documentation/tutorials/phoenix-and-plug.md#choose-the-capture-refusal-response).
 6. Require replay protection on requests you accept once. Choose a store and
    commitment under your trust boundary. Setting `replay: :not_required` allows
    repeat acceptance inside the freshness window. See

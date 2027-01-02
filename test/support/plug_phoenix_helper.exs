@@ -67,10 +67,27 @@ defmodule RequestSeal.PlugPhoenixEndpoint do
   plug(RequestSeal.PlugPhoenixRouter)
 
   defp capture_request(conn, _) do
-    RequestSeal.Plug.Capture.call(
-      conn,
-      RequestSeal.Plug.Capture.init(origin: :connection, max_body_bytes: 4096, read_timeout: 1000)
-    )
+    opts = Application.fetch_env!(:request_seal, :plug_phoenix)
+    capture = [origin: :connection, max_body_bytes: 4096, read_timeout: 1000]
+
+    if opts[:bounded_capture] do
+      conn = if conn.request_path == "/capture-early", do: sign_response(conn, []), else: conn
+
+      case RequestSeal.Capture.capture(conn, capture) do
+        {:ok, conn} ->
+          conn
+
+        {:error, :limit, conn} ->
+          send(opts[:owner], {:phoenix_capture_limit, conn})
+
+          conn
+          |> Plug.Conn.put_resp_header("connection", "close")
+          |> Plug.Conn.send_resp(413, "request exceeds the body limit")
+          |> Plug.Conn.halt()
+      end
+    else
+      RequestSeal.Plug.Capture.call(conn, RequestSeal.Plug.Capture.init(capture))
+    end
   end
 
   defp sign_response(conn, _) do

@@ -84,6 +84,42 @@ defmodule RequestSeal.PlugPhoenixTest do
     assert conn.assigns.verified == result
   end
 
+  test "Phoenix registers response signing only after bounded capture succeeds", %{handle: h} do
+    port = start_phoenix(h, true)
+    origin = "http://127.0.0.1:#{port}"
+    headers = [{"accept", "*/*"}, {"content-type", "application/json"}]
+
+    req = Finch.build(:post, origin <> "/foo", headers, T.body())
+    assert {:ok, req} = RequestSeal.Finch.sign(req, T.spec(), h)
+    assert {:ok, %{status: 200} = response} = Finch.request(req, __MODULE__.Pool)
+
+    assert {:ok, _} =
+             RequestSeal.Finch.verify(response, req, T.policy(T.response_components()),
+               label: "res"
+             )
+
+    assert_receive {:phoenix, conn, {:ok, result}}, 5_000
+    assert conn.body_params == %{"hello" => "world"}
+    assert conn.assigns.verified == result
+
+    body = :binary.copy("x", 4097)
+
+    for {path, status, response_body} <- [
+          {"/foo", 413, "request exceeds the body limit"},
+          {"/capture-early", 503, ""}
+        ] do
+      req = Finch.build(:post, origin <> path, headers, body)
+      assert {:ok, response} = Finch.request(req, __MODULE__.Pool)
+      assert response.status == status
+      assert response.body == response_body
+      refute List.keymember?(response.headers, "signature", 0)
+      assert_receive {:phoenix_capture_limit, conn}, 5_000
+      assert conn.state == :unset and not conn.halted
+      assert :error = RequestSeal.Plug.capture(conn)
+      assert :error = RequestSeal.Plug.verification(conn)
+    end
+  end
+
   @tag :session_cookie_coverage
   test "Phoenix cookie sessions fail closed when response coverage includes set-cookie", %{
     handle: h
@@ -383,7 +419,7 @@ defmodule RequestSeal.PlugPhoenixTest do
     end
   end
 
-  defp start_phoenix(h) do
+  defp start_phoenix(h, bounded_capture \\ false) do
     original = Application.get_env(:request_seal, RequestSeal.PlugPhoenixEndpoint)
     original_options = Application.get_env(:request_seal, :plug_phoenix)
 
@@ -410,7 +446,8 @@ defmodule RequestSeal.PlugPhoenixTest do
     Application.put_env(:request_seal, :plug_phoenix,
       handle: h,
       policy: T.policy(),
-      owner: self()
+      owner: self(),
+      bounded_capture: bounded_capture
     )
 
     start_supervised!({Phoenix.PubSub, name: __MODULE__.PubSub})

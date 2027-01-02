@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Capture a bounded Plug request with `RequestSeal.Capture.capture/2` and choose the final response on refusal.
+
 ### Changed
 
 - Update the development lock for `ash_hooks` to 4.6.0.

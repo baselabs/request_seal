@@ -98,20 +98,24 @@ if Code.ensure_loaded?(Plug.Conn) do
     @impl Plug
     @spec init(keyword()) :: keyword()
     def init(opts) do
-      case Signing.protect(:plug, :attach, 0, fn ->
-             Signing.options(opts, [:origin, :max_body_bytes, :read_timeout])
-
-             Signing.ensure(
-               is_integer(opts[:max_body_bytes]) and opts[:max_body_bytes] >= 0 and
-                 is_integer(opts[:read_timeout]) and opts[:read_timeout] in 1..300_000,
-               :invalid_options
-             )
-
-             Keyword.put(opts, :origin, Origin.validate!(opts[:origin]))
-           end) do
+      case validate_options(opts) do
+        {:ok, opts} -> opts
         {:error, error} -> raise %{error | stage: :capture}
-        opts -> opts
       end
+    end
+
+    defp validate_options(opts) do
+      Signing.protect(:plug, :attach, 0, fn ->
+        Signing.options(opts, [:origin, :max_body_bytes, :read_timeout])
+
+        Signing.ensure(
+          is_integer(opts[:max_body_bytes]) and opts[:max_body_bytes] >= 0 and
+            is_integer(opts[:read_timeout]) and opts[:read_timeout] in 1..300_000,
+          :invalid_options
+        )
+
+        {:ok, Keyword.put(opts, :origin, Origin.validate!(opts[:origin]))}
+      end)
     end
 
     @doc """
@@ -163,32 +167,146 @@ if Code.ensure_loaded?(Plug.Conn) do
     @impl Plug
     @spec call(Plug.Conn.t(), keyword()) :: Plug.Conn.t()
     def call(conn, opts) do
-      case prepare(conn, opts) do
-        {:ok, ingress, origin} ->
-          max_body_bytes = opts[:max_body_bytes]
-
-          result =
-            Signing.protect(:plug, :capture, 0, fn ->
-              Plug.Conn.read_body(conn, length: max_body_bytes, read_timeout: opts[:read_timeout])
-            end)
-
-          case result do
-            {:ok, bytes, read_conn} when byte_size(bytes) <= max_body_bytes ->
-              finish(read_conn, bytes, opts, ingress, origin)
-
-            {tag, _, read_conn} when tag in [:more, :ok] ->
-              reject(read_conn, Error.new(:limit, :plug, :capture, 0))
-
-            {:error, %Error{} = error} ->
-              reject(conn, error)
-
-            {:error, _} ->
-              reject(conn, Error.new(:body_unavailable, :plug, :capture, 0))
-          end
-
-        {:error, error} ->
-          reject(conn, error)
+      case capture(conn, opts, :single_read) do
+        {:ok, conn} -> conn
+        {:error, error, read_conn} -> reject(read_conn, error)
+        {:error, error} -> reject(conn, error)
       end
+    end
+
+    @doc false
+    @spec bounded_capture(Plug.Conn.t(), keyword()) ::
+            {:ok, Plug.Conn.t()} | {:error, RequestSeal.Capture.reason(), Plug.Conn.t()}
+    def bounded_capture(%Plug.Conn{} = conn, opts) do
+      cond do
+        State.get(conn).capture != nil ->
+          {:error, :invalid_request, conn}
+
+        error = Delivery.body_error(conn.adapter) ->
+          {:error, error.reason, conn}
+
+        true ->
+          capture_fresh(conn, opts)
+      end
+    end
+
+    defp capture_fresh(conn, opts) do
+      with {:ok, opts} <- validate_options(opts),
+           :ok <- response_sendable(conn),
+           {:ok, conn} <- capture(conn, opts, :bounded) do
+        {:ok, conn}
+      else
+        {:error, %Error{} = error, read_conn} ->
+          conn = %{read_conn | adapter: Delivery.refuse_body(read_conn.adapter, error)}
+          {:error, error.reason, State.error(conn, error)}
+
+        {:error, %Error{} = error} ->
+          {:error, error.reason, conn}
+      end
+    end
+
+    defp capture(conn, opts, policy) do
+      with {:ok, ingress, origin} <- prepare(conn, opts),
+           {:ok, bytes, conn} <- read_payload(conn, opts, ingress.protocol, policy) do
+        finish(conn, bytes, opts, ingress, origin)
+      end
+    end
+
+    defp response_sendable(%Plug.Conn{halted: false, state: state})
+         when state in [:unset, :set, :set_upgrade, :set_chunked, :set_file],
+         do: :ok
+
+    defp response_sendable(_conn), do: {:error, Error.new(:invalid_request, :plug, :capture, 0)}
+
+    defp read_payload(conn, opts, _protocol, :single_read) do
+      max_body_bytes = opts[:max_body_bytes]
+
+      result =
+        Signing.protect(:plug, :capture, 0, fn ->
+          Plug.Conn.read_body(conn, length: max_body_bytes, read_timeout: opts[:read_timeout])
+        end)
+
+      case result do
+        {:ok, bytes, read_conn} when byte_size(bytes) <= max_body_bytes ->
+          {:ok, bytes, read_conn}
+
+        {tag, _, read_conn} when tag in [:more, :ok] ->
+          {:error, Error.new(:limit, :plug, :capture, 0), read_conn}
+
+        {:error, %Error{} = error} ->
+          {:error, error, conn}
+
+        {:error, _} ->
+          {:error, Error.new(:body_unavailable, :plug, :capture, 0), conn}
+      end
+    end
+
+    defp read_payload(conn, opts, protocol, :bounded) do
+      deadline = monotonic_ms() + opts[:read_timeout]
+      read_bounded(conn, protocol, deadline, opts[:max_body_bytes], <<>>)
+    end
+
+    defp read_bounded(conn, protocol, deadline, remaining, bytes) do
+      timeout = deadline - monotonic_ms()
+
+      if timeout <= 0 do
+        {:error, Error.new(:deadline_exceeded, :plug, :capture, 0), conn}
+      else
+        length = min(65_536, remaining + 1)
+        opts = [length: length, read_length: length, read_timeout: timeout]
+
+        case read(conn, protocol, opts) do
+          {tag, fragment, conn} when tag in [:more, :ok] ->
+            cond do
+              monotonic_ms() >= deadline ->
+                {:error, Error.new(:deadline_exceeded, :plug, :capture, 0), conn}
+
+              byte_size(fragment) > remaining ->
+                {:error, Error.new(:limit, :plug, :capture, 0), conn}
+
+              tag == :ok ->
+                {:ok, owned_bytes(append(bytes, fragment)), conn}
+
+              fragment == <<>> ->
+                {:error, Error.new(:body_unavailable, :plug, :capture, 0), conn}
+
+              true ->
+                read_bounded(
+                  conn,
+                  protocol,
+                  deadline,
+                  remaining - byte_size(fragment),
+                  append(bytes, fragment)
+                )
+            end
+
+          {:error, reason} ->
+            if reason == :timeout or monotonic_ms() >= deadline,
+              do: {:error, Error.new(:deadline_exceeded, :plug, :capture, 0), conn},
+              else: {:error, Error.new(:body_unavailable, :plug, :capture, 0), conn}
+        end
+      end
+    end
+
+    defp read(conn, protocol, opts) do
+      Plug.Conn.read_body(conn, opts)
+    rescue
+      error ->
+        if protocol in [:"HTTP/1.0", :"HTTP/1.1"] and Plug.Exception.status(error) == 408,
+          do: {:error, :timeout},
+          else: reraise(error, __STACKTRACE__)
+    end
+
+    defp monotonic_ms, do: System.monotonic_time(:millisecond)
+
+    defp append(bytes, <<>>), do: bytes
+    defp append(<<>>, fragment), do: owned_bytes(fragment)
+    defp append(bytes, fragment), do: <<bytes::binary, fragment::binary>>
+
+    defp owned_bytes(bytes) do
+      if :binary.referenced_byte_size(bytes) == byte_size(bytes),
+        do: bytes,
+        else: :binary.copy(bytes)
     end
 
     defp prepare(conn, opts) do
@@ -256,10 +374,11 @@ if Code.ensure_loaded?(Plug.Conn) do
         {:ok, capture} ->
           conn = %{conn | adapter: Delivery.retain(conn.adapter, bytes)}
           {Delivery, delivery} = conn.adapter
-          State.put(conn, %{State.get(conn) | capture: capture, replay_id: delivery.replay.id})
+          state = %{State.get(conn) | capture: capture, replay_id: delivery.replay.id}
+          {:ok, State.put(conn, state)}
 
         {:error, error} ->
-          reject(conn, error)
+          {:error, error, conn}
       end
     end
 
@@ -298,6 +417,8 @@ if Code.ensure_loaded?(Plug.Conn) do
       * `{:more, binary, conn}` - a chunk; more bytes remain.
       * `{:error, %RequestSeal.Adapter.Error{reason: :invalid_options}}` - a
         negative or non-integer replay `:length`; the replay does not advance.
+      * `{:error, %RequestSeal.Adapter.Error{}}` - the terminal error from a
+        failed `RequestSeal.Capture.capture/2`, with no body bytes.
       * `{:error, term}` - any other error from the underlying Plug adapter when
         no capture is installed.
 

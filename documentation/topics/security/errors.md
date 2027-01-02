@@ -317,7 +317,7 @@ module's `reason` type. Each module documents their meanings.
 
 ### RequestSeal.Adapter.Error
 
-`:invalid_options`, `:invalid_request`, `:not_final_step`, `:cross_origin_redirect`, `:unsupported_delivery`, `:unsupported_component`, `:body_unavailable`, `:digest_conflict`, `:limit`, `:signing_failed`, `:single_attempt_required`, `:request_not_sent`, `:response_rejected`, `:not_captured`, `:already_verified`, `:parser_order`, `:untrusted_proxy`, `:request_rejected`, `:already_scoped`, `:ambiguous_path`, `:body_uninspected`, `:invalid_query`, `:invalid_scope`, `:path_not_covered`, `:path_rewritten`, `:scope_in_body`, `:scope_in_header`, `:scope_in_query`, `:template_mismatch`, `:tenant_lookup_timeout`, `:tenant_mismatch`, `:unverified`.
+`:invalid_options`, `:invalid_request`, `:not_final_step`, `:cross_origin_redirect`, `:unsupported_delivery`, `:unsupported_component`, `:body_unavailable`, `:digest_conflict`, `:limit`, `:deadline_exceeded`, `:signing_failed`, `:single_attempt_required`, `:request_not_sent`, `:response_rejected`, `:not_captured`, `:already_verified`, `:parser_order`, `:untrusted_proxy`, `:request_rejected`, `:already_scoped`, `:ambiguous_path`, `:body_uninspected`, `:invalid_query`, `:invalid_scope`, `:path_not_covered`, `:path_rewritten`, `:scope_in_body`, `:scope_in_header`, `:scope_in_query`, `:template_mismatch`, `:tenant_lookup_timeout`, `:tenant_mismatch`, `:unverified`.
 
 ### RequestSeal.Crypto.Error
 

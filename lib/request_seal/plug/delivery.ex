@@ -3,7 +3,7 @@ if Code.ensure_loaded?(Plug.Conn) do
     @moduledoc false
     @behaviour Plug.Conn.Adapter
     @derive {Inspect, only: []}
-    defstruct [:adapter, :payload, :failure, :transport, :metrics, :upgrade, :replay]
+    defstruct [:adapter, :payload, :failure, :transport, :metrics, :upgrade, :replay, :body_error]
 
     # Plug binds adapter/payload before before_send, and forbids changing delivery state.
     # This request-local flag lets the bound transport dispatch an empty failure instead.
@@ -28,6 +28,14 @@ if Code.ensure_loaded?(Plug.Conn) do
 
       {__MODULE__, %{s | replay: replay}}
     end
+
+    def refuse_body(adapter, error) do
+      {__MODULE__, s} = wrap(adapter)
+      {__MODULE__, %{s | replay: nil, body_error: error}}
+    end
+
+    def body_error({__MODULE__, %__MODULE__{body_error: error}}), do: error
+    def body_error(_), do: nil
 
     def retained?({__MODULE__, %__MODULE__{replay: %{id: id}}}, id) when is_reference(id),
       do: true
@@ -107,6 +115,9 @@ if Code.ensure_loaded?(Plug.Conn) do
         end)
 
     @impl true
+    def read_req_body(%__MODULE__{body_error: %RequestSeal.Adapter.Error{} = error}, _opts),
+      do: {:error, error}
+
     def read_req_body(%__MODULE__{replay: r} = s, opts) when is_map(r) do
       requested = Keyword.get(opts, :length, 8_000_000)
 

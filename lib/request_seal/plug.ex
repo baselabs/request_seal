@@ -26,8 +26,10 @@ if Code.ensure_loaded?(Plug.Conn) do
     Optional Plug/Phoenix integration with explicit origin and verification policy.
 
     Run `RequestSeal.Plug.Capture` before body parsers, origin rewriting, or
-    remote-IP rewriting. Its request-local adapter replays retained bytes to
-    every Plug reader, including multipart. The optional
+    remote-IP rewriting. Use `RequestSeal.Capture.capture/2` to choose the
+    final response on capture refusal. Both entries use the same request-local
+    adapter to replay retained bytes to every Plug reader, including multipart.
+    The optional
     `body_reader: {RequestSeal.Plug.Capture, :read_body, []}` records its
     invocation in request-local state and delegates to that adapter. Reads honor
     `:length`, returning `:more` until the retained body is
@@ -99,7 +101,7 @@ if Code.ensure_loaded?(Plug.Conn) do
     alias RequestSeal.Plug.State
 
     @doc """
-    Returns the request retained by `RequestSeal.Plug.Capture`; does not consume or verify anything.
+    Returns the immutable request retained by either capture entry.
 
     ## Parameters
 

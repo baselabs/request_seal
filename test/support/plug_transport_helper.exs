@@ -144,6 +144,8 @@ defmodule RequestSeal.PlugTransport do
 
   def init(opts), do: opts
 
+  def call(conn, run) when is_function(run, 1), do: run.(conn)
+
   def call(conn, opts) do
     if opts[:owner], do: send(opts[:owner], {:ingress_adapter, elem(conn.adapter, 0)})
     if opts[:target_evidence], do: send(opts[:owner], {:target_ingress, conn})
@@ -502,20 +504,81 @@ defmodule RequestSeal.PlugTransport do
   end
 
   def raw(origin, bytes) do
+    {transport, socket} = wire_open(origin, :http1)
+
+    try do
+      :ok = transport.send(socket, bytes)
+      collect(transport, socket, "")
+    after
+      transport.close(socket)
+    end
+  end
+
+  def wire_open(origin, protocol) do
     uri = URI.parse(origin)
     transport = if uri.scheme == "https", do: :ssl, else: :gen_tcp
     options = [:binary, active: false]
+    alpn = if protocol == :http1, do: "http/1.1", else: "h2"
 
     options =
       if transport == :ssl,
-        do: options ++ [verify: :verify_none, alpn_advertised_protocols: ["http/1.1"]],
+        do: options ++ [verify: :verify_none, alpn_advertised_protocols: [alpn]],
         else: options
 
     {:ok, socket} = transport.connect(~c"127.0.0.1", uri.port, options, 2000)
-    :ok = transport.send(socket, bytes)
-    result = collect(transport, socket, "")
-    transport.close(socket)
-    result
+    if transport == :ssl and protocol != :http1 do
+      {:ok, ^alpn} = :ssl.negotiated_protocol(socket)
+    end
+
+    {transport, socket}
+  end
+
+  def wire_send({transport, socket}, bytes), do: transport.send(socket, bytes)
+  def wire_recv({transport, socket}, length), do: transport.recv(socket, length, 5_000)
+  def wire_collect({transport, socket}), do: collect(transport, socket, "")
+  def wire_close({transport, socket}), do: transport.close(socket)
+
+  # RFC 9113 frame I/O keeps END_STREAM and RST_STREAM visible to the tests.
+  def h2_open(origin, protocol) do
+    peer = wire_open(origin, protocol)
+    :ok = wire_send(peer, ["PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", h2_frame(4, 0, 0, "")])
+    peer
+  end
+
+  def h2_request(protocol, stream, path, fields, end_stream?) do
+    scheme = if protocol == :https2, do: "https", else: "http"
+
+    headers = [
+      {":method", "POST"},
+      {":scheme", scheme},
+      {":authority", "example.com"},
+      {":path", path}
+      | fields
+    ]
+
+    h2_headers(stream, headers, end_stream?)
+  end
+
+  def h2_headers(stream, headers, end_stream?) do
+    {block, _} = HPAX.encode(:never_store, headers, HPAX.new(4096))
+    h2_frame(1, if(end_stream?, do: 5, else: 4), stream, block)
+  end
+
+  def h2_data(stream, bytes, end_stream?),
+    do: h2_frame(0, if(end_stream?, do: 1, else: 0), stream, bytes)
+
+  def h2_frame(type, flags, stream, payload),
+    do: [<<IO.iodata_length(payload)::24, type, flags, 0::1, stream::31>>, payload]
+
+  def h2_recv(peer) do
+    {:ok, <<length::24, type, flags, _reserved::1, stream::31>>} = wire_recv(peer, 9)
+    payload = if length == 0, do: "", else: recv_payload(peer, length)
+    {type, flags, stream, payload}
+  end
+
+  defp recv_payload(peer, length) do
+    {:ok, bytes} = wire_recv(peer, length)
+    bytes
   end
 
   defp collect(transport, socket, acc) do
