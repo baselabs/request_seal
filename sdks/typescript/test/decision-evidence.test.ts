@@ -138,7 +138,7 @@ test('real memory-store spend returns one claimed draft and leaves the first JWS
   const {draft: updated, receipt} = accepted[0]!.value;
   const claimed = await sign(value(DecisionEvidence.encode(updated)));
   const report = value(await DecisionEvidence.review(claimed, trust, {records}));
-  assert.deepEqual(report.operatorReport.replay, {status: 'claimed', retain_until: receipt.retainUntil});
+  assert.deepEqual({...report.operatorReport.replay}, {status: 'claimed', retain_until: receipt.retainUntil});
   refused(await DecisionEvidence.review(claimed, {...trust, statementDigest}, {records}), 'decision_evidence/invalid_evidence');
   assert.equal(value(await DecisionEvidence.review(initial, trust, {records})).verdict, 'replay_claim_pending');
 });
