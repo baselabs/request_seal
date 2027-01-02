@@ -10,7 +10,7 @@ import { joseError, isRequestSealError } from "../errors/types.ts";
 import type { Result } from "../result.ts";
 import { parse, take, headerValue, need, fail, type Header } from "./header.ts";
 import { admitMembers } from "./protected.ts";
-import { selected, bounded, alive, ok, err, type JwsPolicy } from "./support.ts";
+import { selected, bounded, alive, ok, err, type JwsPolicy, type KeyRequest } from "./support.ts";
 
 export function signingInput(protectedPart: string, payload: string): string {
   need(protectedPart.length + 1 + payload.length <= JOSE_MAX_COMPACT_BYTES, "limit");
@@ -107,7 +107,7 @@ export async function checkPublic(
 }
 export type CompactPolicy = Pick<JwsPolicy, 'algorithms' | 'protected' | 'deny'>;
 export type CompactKey = Readonly<{key: unknown; purpose: string | null}>;
-export type CompactResolver = (request: Parameters<typeof resolve>[1], c: Context) => Promise<CompactKey>;
+export type CompactResolver = (request: KeyRequest, c: Context) => Promise<CompactKey>;
 
 export function protectedHeader(protectedPart: string, p: CompactPolicy): Header {
   return take(parse(protectedPart, p.protected.embedded === "require" ? "require" : "refuse"));
