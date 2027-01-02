@@ -68,6 +68,44 @@ defmodule RequestSeal.Message.Validation do
 
   def path_query?(raw), do: :binary.match(raw, ["[", "]"]) == :nomatch
 
+  # RFC 3986 section 3, including URNs, userinfo and empty authorities.
+  def absolute_uri?(raw) do
+    case :binary.split(raw, "#") do
+      [main] -> absolute_uri_main?(main)
+      [main, fragment] -> uri_tail?(fragment) and absolute_uri_main?(main)
+    end
+  end
+
+  defp absolute_uri_main?(raw) do
+    case Regex.run(~r/\A[A-Za-z][A-Za-z0-9+.-]*:(.*)\z/s, raw) do
+      [_, "//" <> rest] ->
+        case Regex.run(~r/\A([^\/?]*)(.*)\z/s, rest) do
+          [_, authority, tail] -> uri_authority?(authority) and uri_tail?(tail)
+        end
+
+      [_, tail] ->
+        uri_tail?(tail)
+
+      nil ->
+        false
+    end
+  end
+
+  defp uri_tail?(tail), do: uri_bytes?(tail) and path_query?(tail)
+
+  defp uri_authority?(raw) do
+    case Regex.run(~r/\A(?:(?<user>[^@]*)@)?(?<host>\[[^\]]+\]|[^:@]*)(?::[0-9]*)?\z/, raw,
+           capture: ["user", "host"]
+         ) do
+      [userinfo, host] ->
+        uri_bytes?(userinfo) and not String.contains?(userinfo, ["[", "]"]) and
+          (host == "" or host?(host))
+
+      nil ->
+        false
+    end
+  end
+
   def absolute_form?(raw) do
     case Regex.run(~r/\A([A-Za-z][A-Za-z0-9+.-]*):\/\/([^\/?]+)((?:[\/?].*)?)\z/, raw) do
       [_, scheme, authority, tail] ->

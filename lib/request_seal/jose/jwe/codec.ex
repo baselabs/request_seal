@@ -198,7 +198,7 @@ defmodule RequestSeal.JOSE.JWE.Codec do
   def utf8?(<<_::utf8, rest::binary>>), do: utf8?(rest)
   def utf8?(_), do: false
 
-  def object(bytes, max_bytes) do
+  def object(bytes, max_bytes, max_array \\ 64) do
     try do
       ensure(is_binary(bytes), :invalid_header)
       ensure(byte_size(bytes) <= max_bytes, :limit)
@@ -214,13 +214,13 @@ defmodule RequestSeal.JOSE.JWE.Codec do
             [{k, v} | acc]
           end,
           array_push: fn v, acc ->
-            ensure(length(acc) < 64, :limit)
+            ensure(length(acc) < max_array, :limit)
             [v | acc]
           end
         })
 
       ensure(whitespace?(rest) and is_map(value), :invalid_header)
-      tree(value)
+      tree(value, max_array)
       {:ok, value}
     catch
       :throw, {:jose_error, reason, layer} -> error(reason, layer)
@@ -230,44 +230,43 @@ defmodule RequestSeal.JOSE.JWE.Codec do
     end
   end
 
-  def tree(v) when is_map(v) do
+  def tree(value), do: tree(value, 64)
+
+  defp tree(v, max_array) when is_map(v) do
     ensure(map_size(v) <= 64 and not is_map_key(v, :__struct__), :limit)
-    tree_pairs(:maps.to_list(v))
+    tree_pairs(:maps.to_list(v), max_array)
   end
 
-  def tree(v) when is_list(v) do
-    tree_list(v, 0)
-  end
+  defp tree(v, max_array) when is_list(v), do: tree_list(v, 0, max_array)
 
-  def tree(v) when is_binary(v) do
+  defp tree(v, _) when is_binary(v) do
     ensure(utf8?(v), :invalid_header)
     ensure(byte_size(v) <= 16_384, :limit)
   end
 
-  def tree(v) when is_integer(v),
+  defp tree(v, _) when is_integer(v),
     do: ensure(v in -999_999_999_999_999..999_999_999_999_999, :limit)
 
-  def tree(v) when v in [nil, true, false], do: :ok
-  def tree(_), do: fail(:invalid_header)
-  defp tree_pairs([]), do: :ok
+  defp tree(v, _) when v in [nil, true, false], do: :ok
+  defp tree(_, _), do: fail(:invalid_header)
+  defp tree_pairs([], _), do: :ok
 
-  defp tree_pairs([{k, v} | rest]) when is_binary(k) do
-    tree(k)
-    tree(v)
-    tree_pairs(rest)
+  defp tree_pairs([{k, v} | rest], max_array) when is_binary(k) do
+    tree(k, max_array)
+    tree(v, max_array)
+    tree_pairs(rest, max_array)
   end
 
-  defp tree_pairs(_), do: fail(:invalid_header)
+  defp tree_pairs(_, _), do: fail(:invalid_header)
+  defp tree_list([], _, _), do: :ok
+  defp tree_list([_ | _], n, n), do: fail(:limit)
 
-  defp tree_list([], _), do: :ok
-  defp tree_list([_ | _], n) when n >= 64, do: fail(:limit)
-
-  defp tree_list([v | rest], n) do
-    tree(v)
-    tree_list(rest, n + 1)
+  defp tree_list([v | rest], n, max_array) do
+    tree(v, max_array)
+    tree_list(rest, n + 1, max_array)
   end
 
-  defp tree_list(_, _), do: fail(:invalid_header)
+  defp tree_list(_, _, _), do: fail(:invalid_header)
 
   defp whitespace?(bytes), do: first_non_whitespace(bytes, 0) == :nomatch
 

@@ -1,0 +1,44 @@
+defmodule RequestSeal.JWT.SigningPolicy do
+  @moduledoc """
+  A closed issuance policy with the claim choices of `RequestSeal.JWT.Policy`.
+
+  Give `:signer` in place of `:key_source`. It contains a signing `:handle`,
+  its exact `:algorithm`, a `:kid` or `:absent`, and its assigned `:purpose` or
+  `:unassigned`. The signer remains in the caller's custody.
+  """
+  alias RequestSeal.JOSE.{Error, Support}
+  alias RequestSeal.JWT.Policy
+  import Support, only: [ensure: 2]
+
+  @enforce_keys ~w(profile issuer audience typ algorithms time subject jti timeout deny signer)a
+  @derive {Inspect, only: [:profile]}
+  defstruct @enforce_keys
+  @opaque t :: %__MODULE__{}
+
+  @doc "Validate an issuance policy without using the signing key."
+  @spec new(map()) :: {:ok, t()} | {:error, Error.t()}
+  def new(attrs) do
+    Support.safe(
+      fn ->
+        Policy.exact!(attrs, @enforce_keys)
+        Policy.common!(attrs)
+        signer = attrs.signer
+        Policy.exact!(signer, [:algorithm, :handle, :kid, :purpose])
+
+        ensure(
+          attrs.algorithms == [signer.algorithm] and
+            (signer.kid == :absent or Policy.kid?(signer.kid)),
+          :invalid_policy
+        )
+
+        Policy.custody!(signer.handle, signer.algorithm, signer.purpose, :sign)
+        {:ok, struct!(__MODULE__, attrs)}
+      end,
+      :invalid_policy
+    )
+  end
+
+  @doc false
+  def validate(%__MODULE__{} = policy), do: new(Map.from_struct(policy))
+  def validate(_), do: {:error, Error.new(:invalid_policy, :input)}
+end
