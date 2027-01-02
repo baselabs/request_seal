@@ -90,17 +90,27 @@ defmodule RequestSeal.JOSE.JWS do
   def sign(header, payload, signer, opts \\ []) do
     safe(fn ->
       {timeout, purpose, deny} = signing_options(opts, signer)
-      bytes(payload)
-      ensure(payload != "", :detached_payload)
-      {protected, h} = Header.serialize(header)
-      alg = selected(h, :jws, algorithms(:jws))
-      base = protected <> "." <> b64(payload)
-      bytes(base)
-      signature = Support.sign(signer, alg, base, timeout, purpose, deny)
-      compact = base <> "." <> b64(signature)
-      bytes(compact)
-      {:ok, compact}
+      sign_ordered(header, payload, signer, timeout, purpose, deny, nil)
     end)
+  end
+
+  @doc false
+  def sign_compact(header, payload, signer, context, purpose, deny, signature_limit) do
+    sign_ordered(header, payload, signer, context, purpose, deny, signature_limit)
+  end
+
+  defp sign_ordered(header, payload, signer, budget, purpose, deny, signature_limit) do
+    bytes(payload)
+    ensure(payload != "", :detached_payload)
+    {protected, h} = Header.serialize(header)
+    alg = selected(h, :jws, algorithms(:jws))
+    base = protected <> "." <> b64(payload)
+    bytes(base)
+    signature = Support.sign(signer, alg, base, budget, purpose, deny)
+    ensure(is_nil(signature_limit) or byte_size(signature) <= signature_limit, :limit)
+    compact = base <> "." <> b64(signature)
+    bytes(compact)
+    {:ok, compact}
   end
 
   @doc """
@@ -463,27 +473,37 @@ defmodule RequestSeal.JOSE.JWS do
 
       worker(
         p.timeout,
-        fn -> verify_internal(compact, source, p) end,
+        fn -> verify_internal(compact(compact, 3), source, p, nil) end,
         :invalid_signature,
         :crypto
       )
     end)
   end
 
-  defp verify_internal(compact, source, p) do
-    [protected, payload_wire, signature_wire] = compact(compact, 3)
+  @doc false
+  def verify_compact(compact, policy, context, {outer, protected, payload, signature}, admit) do
+    ensure(is_binary(compact), :invalid_serialization)
+    ensure(byte_size(compact) <= outer, :limit)
+    [h, p, s] = parts = compact(compact, 3)
+    ensure(byte_size(h) <= protected, :limit)
+    ensure(byte_size(p) <= payload, :limit)
+    ensure(byte_size(s) <= signature, :limit)
+    verify_internal(parts, :attached, policy, {context, admit})
+  end
+
+  defp verify_internal([protected, payload_wire, signature_wire], source, p, hook) do
     h = Header.parse(protected, p.protected.embedded_key)
     alg = selected(h, :jws, p.algorithms)
     read = if p.protected.embedded_key == :require, do: ~w(alg jwk), else: ~w(alg)
     protected!(h, p.protected.expected, p.protected.permitted, read)
+    if hook, do: elem(hook, 1).(h)
     embedded = if p.protected.embedded_key == :require, do: embedded!(h["jwk"], alg), else: nil
     {payload, payload_wire} = verification_payload(source, payload_wire)
     limit_bytes(byte_size(protected) + byte_size(payload_wire) + byte_size(signature_wire) + 2)
     signature = decode_signature(signature_wire)
     request = %{algorithm: alg, header: h}
     request = if embedded, do: Map.put(request, :embedded_key, embedded), else: request
-    entry = resolve(p.key_resolver, request)
-    ensure(Enum.sort(Map.keys(entry)) == [:algorithm, :key], :key_resolver_failed, :key)
+    {entry, purpose} = verification_key(p, request, hook)
     base = protected <> "." <> payload_wire
 
     key =
@@ -494,8 +514,6 @@ defmodule RequestSeal.JOSE.JWS do
         ensure(entry.key != :embedded, :key_resolver_failed, :key)
         entry.key
       end
-
-    purpose = Map.get(p, :require_issued_for)
 
     if purpose != nil do
       ensure(match?(%KeyHandle{issued_for: ^purpose}, key), :issued_for_mismatch, :key)
@@ -521,12 +539,36 @@ defmodule RequestSeal.JOSE.JWS do
         %RequestSeal.KeyHandle{} = handle ->
           ensure(handle.issued_for == purpose, :issued_for_mismatch, :key)
           opts = [timeout: p.timeout, issued_for: purpose, operation: :jws, deny: deny]
-          RequestSeal.Custody.verify(handle, base, signature, opts)
+          RequestSeal.Custody.verify_with_context(handle, base, signature, opts, context(hook))
       end
+
+    if hook && match?({:error, %{reason: :deadline_exceeded}}, result) do
+      fail(:deadline_exceeded, :crypto)
+    end
 
     check_verification!(result)
     {:ok, %Result{algorithm: alg, header: h, protected: protected, payload: payload}}
   end
+
+  defp verification_key(p, request, nil) do
+    entry = resolve(p.key_resolver, request)
+    ensure(Enum.sort(Map.keys(entry)) == [:algorithm, :key], :key_resolver_failed, :key)
+    {entry, Map.get(p, :require_issued_for)}
+  end
+
+  defp verification_key(p, request, {context, _admit}) do
+    case p.key_resolver.(request, context) do
+      {:ok, %{algorithm: algorithm, key: _, purpose: purpose} = entry} ->
+        ensure(algorithm == request.algorithm, :algorithm_mismatch, :key)
+        {entry, purpose}
+
+      {:error, %RequestSeal.JOSE.Error{reason: reason, layer: layer}} ->
+        fail(reason, layer)
+    end
+  end
+
+  defp context(nil), do: nil
+  defp context({context, _admit}), do: context
 
   defp verification_payload(:attached, payload_wire) do
     ensure(payload_wire != "", :detached_payload)

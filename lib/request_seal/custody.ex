@@ -552,7 +552,11 @@ defmodule RequestSeal.Custody do
   def sign(handle, bytes, opts \\ []), do: sign_screened(handle, bytes, nil, opts)
 
   @doc false
-  def sign_screened(handle, bytes, deny, opts) do
+  def sign_screened(handle, bytes, deny, opts),
+    do: sign_screened(handle, bytes, deny, opts, nil)
+
+  @doc false
+  def sign_screened(handle, bytes, deny, opts, context) do
     operation(
       handle,
       :sign,
@@ -561,7 +565,8 @@ defmodule RequestSeal.Custody do
         data!(bytes, max)
         [bytes, deny]
       end,
-      [:timeout, :max_bytes, :issued_for, :operation, :declared_digest]
+      [:timeout, :max_bytes, :issued_for, :operation, :declared_digest],
+      context
     )
   end
 
@@ -671,8 +676,12 @@ defmodule RequestSeal.Custody do
       :ok
   """
   @spec verify(KeyHandle.t(), binary(), binary(), keyword()) :: :ok | {:error, Error.t()}
-  def verify(handle, bytes, signature, opts \\ []) do
-    case verify_operation(handle, bytes, signature, :configured, opts) do
+  def verify(handle, bytes, signature, opts \\ []),
+    do: verify_with_context(handle, bytes, signature, opts, nil)
+
+  @doc false
+  def verify_with_context(handle, bytes, signature, opts, context) do
+    case verify_operation(handle, bytes, signature, :configured, opts, context) do
       {:ok, %PublicKey{}} -> :ok
       result -> result
     end
@@ -682,7 +691,7 @@ defmodule RequestSeal.Custody do
   def verify_bound(handle, bytes, signature, deny, opts),
     do: verify_operation(handle, bytes, signature, {:public, deny}, opts)
 
-  defp verify_operation(handle, bytes, signature, mode, opts) do
+  defp verify_operation(handle, bytes, signature, mode, opts, context \\ nil) do
     operation(
       handle,
       :verify,
@@ -701,7 +710,8 @@ defmodule RequestSeal.Custody do
 
         [bytes, signature, mode]
       end,
-      [:timeout, :max_bytes, :issued_for, :operation, :deny]
+      [:timeout, :max_bytes, :issued_for, :operation, :deny],
+      context
     )
   end
 
@@ -916,7 +926,7 @@ defmodule RequestSeal.Custody do
     )
   end
 
-  defp operation(handle, op, opts, args, allowed \\ [:timeout]) do
+  defp operation(handle, op, opts, args, allowed \\ [:timeout], parent \\ nil) do
     Support.safe(
       fn ->
         timeout = Support.timeout(opts, allowed)
@@ -963,11 +973,10 @@ defmodule RequestSeal.Custody do
         args = args.(max)
 
         context =
-          bind_context(
-            %Context{owner: self(), deadline: System.monotonic_time(:millisecond) + timeout},
-            handle
-          )
+          parent ||
+            %Context{owner: self(), deadline: System.monotonic_time(:millisecond) + timeout}
 
+        context = bind_context(context, handle)
         protocol = if(op in [:binding, :confirm], do: op, else: protocol)
         context = %{context | issued_for: purpose, operation: protocol, declared_digest: digest}
 

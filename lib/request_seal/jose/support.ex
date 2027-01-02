@@ -319,11 +319,14 @@ defmodule RequestSeal.JOSE.Support do
   end
 
   def worker(timeout, fun, fallback, layer) do
-    context = %Custody.Context{
-      owner: self(),
-      deadline: System.monotonic_time(:millisecond) + timeout
-    }
+    worker_until(deadline(timeout), fun, fallback, layer)
+  end
 
+  def deadline(timeout) do
+    %Custody.Context{owner: self(), deadline: System.monotonic_time(:millisecond) + timeout}
+  end
+
+  def worker_until(context, fun, fallback, layer) do
     case Custody.run(context, fn ->
            Process.flag(:sensitive, true)
            safe(fun, fallback, layer)
@@ -359,12 +362,21 @@ defmodule RequestSeal.JOSE.Support do
     end
   end
 
+  def sign(%KeyHandle{} = handle, alg, bytes, %Custody.Context{} = context, purpose, deny) do
+    sign_with_context(handle, alg, bytes, [issued_for: purpose, operation: :jws], deny, context)
+  end
+
   def sign(%KeyHandle{} = handle, alg, bytes, timeout, purpose, deny) do
+    opts = [timeout: timeout, issued_for: purpose, operation: :jws]
+    sign_with_context(handle, alg, bytes, opts, deny, nil)
+  end
+
+  def sign(_, _, _, _, _, _), do: fail(:invalid_options)
+
+  defp sign_with_context(handle, alg, bytes, opts, deny, context) do
     ensure(handle.algorithm == {:jws, alg}, :algorithm_mismatch, :key)
 
-    opts = [timeout: timeout, issued_for: purpose, operation: :jws]
-
-    case Custody.sign_screened(handle, bytes, deny, opts) do
+    case Custody.sign_screened(handle, bytes, deny, opts, context) do
       {:ok, signature} -> signature
       {:error, %{reason: :key_denied}} -> fail(:key_denied)
       {:error, %{reason: :key_fingerprint_unknown}} -> fail(:key_fingerprint_unknown)
@@ -372,6 +384,4 @@ defmodule RequestSeal.JOSE.Support do
       _ -> fail(:signer_failed, :crypto)
     end
   end
-
-  def sign(_, _, _, _, _, _), do: fail(:invalid_options)
 end
