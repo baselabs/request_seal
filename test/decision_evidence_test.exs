@@ -243,7 +243,7 @@ defmodule RequestSeal.DecisionEvidenceTest do
     {:ok, payload} = DecisionEvidence.encode(draft)
     compact = sign(ctx, payload)
     [header, _, signature] = String.split(compact, ".")
-    statement = :json.decode(payload)
+    statement = JSON.decode(payload, {6, 512, 12, 64})
     assert {:ok, _} = DecisionEvidence.review(compact, ctx.trust)
 
     for path <- paths(statement) do
