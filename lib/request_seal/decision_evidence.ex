@@ -81,10 +81,11 @@ defmodule RequestSeal.DecisionEvidence do
       ) do
     with {:ok, record} <- VerificationRecord.from_verification(result, opts),
          {:ok, bytes} <- VerificationRecord.encode(record) do
+      {_, record_digest} = VerificationRecord.parts(record)
       {replay, pending} = capture_replay(result.replay)
 
       entry = %{
-        "record_digest" => record.digest,
+        "record_digest" => record_digest,
         "created" => params["created"],
         "expires" => params["expires"],
         "freshness" => capture_freshness(result.freshness, decision.require_expires),
@@ -444,8 +445,8 @@ defmodule RequestSeal.DecisionEvidence do
     [pin] = trust.partner_thumbprints
     ensure(hash?(pin), :untrusted_partner)
     {:ok, record} = VerificationRecord.decode(bytes)
-    data = record.data
-    ensure(record.digest == entry["record_digest"])
+    {data, digest} = VerificationRecord.parts(record)
+    ensure(digest == entry["record_digest"])
     ensure(data["thumbprint"] == pin, :untrusted_partner)
     ensure(data["profile"] == %{"name" => "rfc9421", "revision" => "RFC9421"})
     {:ok, parsed} = SignatureBase.parse(decode_segment(data["base"], 1_048_576))

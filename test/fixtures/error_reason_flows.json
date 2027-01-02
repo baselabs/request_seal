@@ -340,11 +340,11 @@
   },
   {
     "file": "lib/request_seal/decision_evidence.ex",
-    "line": 548,
+    "line": 549,
     "expression": "reason",
     "kind": "decision_evidence",
     "allows": [],
-    "comment": "lib/request_seal/decision_evidence.ex:548: Forwards the closed evidence reason from the assertion call site."
+    "comment": "lib/request_seal/decision_evidence.ex:549: Forwards the closed evidence reason from the assertion call site."
   },
   {
     "file": "lib/request_seal/digest.ex",

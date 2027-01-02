@@ -171,6 +171,10 @@ defmodule RequestSeal.VerificationRecord do
     with {:ok, _} <- check(record, nil), do: :ok
   end
 
+  @doc false
+  @spec parts(t()) :: {map(), binary()}
+  def parts(%__MODULE__{data: data, digest: digest}), do: {data, digest}
+
   @doc """
   Return the unpadded Base64url SHA-256 of a canonical record object.
 
