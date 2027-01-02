@@ -168,6 +168,7 @@ defmodule RequestSeal.GuideJoseTest do
     assert Keyword.fetch!(binding, :detached_result).payload == "signed payload"
     assert Keyword.fetch!(binding, :quorum_result).payload == "signed payload"
     assert length(Keyword.fetch!(binding, :quorum_result).signer_thumbprints) == 2
+
     binding =
       E.eval(
         ~S'''
