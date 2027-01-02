@@ -20,6 +20,15 @@ defmodule RequestSeal.JWTReplayTest do
     def sweep({store, _}, now, context), do: ETS.sweep(store.ref, now, context)
   end
 
+  defmodule ObservedStore do
+    def claim({store, owner}, claim, context) do
+      send(owner, :claim_dispatched)
+      ETS.claim(store.ref, claim, context)
+    end
+
+    def sweep({store, _}, now, context), do: ETS.sweep(store.ref, now, context)
+  end
+
   setup do
     {:ok, handle} = Local.generate({:jws, "EdDSA"}, [])
     {:ok, key} = Custody.public_key(handle)
@@ -45,7 +54,8 @@ defmodule RequestSeal.JWTReplayTest do
       jti: {:claim, "acceptance", store},
       timeout: 5_000,
       deny: :none,
-      key_source: {:single, %{kid: "enrolled", key: key, algorithm: "EdDSA", purpose: :unassigned}}
+      key_source:
+        {:single, %{kid: "enrolled", key: key, algorithm: "EdDSA", purpose: :unassigned}}
     }
 
     %{handle: handle, attrs: attrs, store: store}
@@ -100,7 +110,10 @@ defmodule RequestSeal.JWTReplayTest do
 
   test "an expired token does not claim the ID", %{handle: handle, attrs: attrs} do
     policy = policy(attrs)
-    assert {:error, %{reason: :expired}} = JWT.verify(compact(handle, %{@body | "exp" => 110}), policy)
+
+    assert {:error, %{reason: :expired}} =
+             JWT.verify(compact(handle, %{@body | "exp" => 110}), policy)
+
     assert {:ok, _} = JWT.verify(compact(handle), policy)
   end
 
@@ -124,17 +137,27 @@ defmodule RequestSeal.JWTReplayTest do
     store: store
   } do
     maximum = 253_402_300_799
-    attrs = put_in(attrs.time.clock, fn -> maximum - 300 end)
+    observed = %Replay.Store{adapter: ObservedStore, ref: {store, self()}}
+    attrs = put_in(attrs.time.clock, fn -> maximum - 301 end)
+    policy = policy(%{attrs | jti: {:claim, "acceptance", observed}})
     claims = %{@body | "iat" => maximum - 310, "exp" => maximum - 299}
-    assert {:error, %{reason: :retention_exceeded}} = JWT.verify(compact(handle, claims), policy(attrs))
-    assert {:ok, 0} = store.adapter.sweep(store.ref, maximum, context())
+
+    assert {:error, %{reason: :retention_exceeded}} =
+             JWT.verify(compact(handle, claims), policy)
+
+    refute_received :claim_dispatched
+    assert {:ok, _} = JWT.verify(compact(handle, %{claims | "exp" => maximum - 300}), policy)
+    assert_received :claim_dispatched
   end
 
   test "expiry after claim refuses success and leaves the row", %{handle: handle, attrs: attrs} do
     token = compact(handle)
     reads = :atomics.new(1, [])
     clock = fn -> if :atomics.add_get(reads, 1, 1) == 1, do: 110, else: 140 end
-    assert {:error, %{reason: :expired}} = JWT.verify(token, policy(put_in(attrs.time.clock, clock)))
+
+    assert {:error, %{reason: :expired}} =
+             JWT.verify(token, policy(put_in(attrs.time.clock, clock)))
+
     assert {:error, %{reason: :replayed}} = JWT.verify(token, policy(attrs))
   end
 
@@ -200,7 +223,11 @@ defmodule RequestSeal.JWTReplayTest do
     assert {:error, %{reason: :invalid_policy}} = JWT.Policy.new(%{attrs | time: time})
   end
 
-  test "raising max age cannot reopen a swept token", %{handle: handle, attrs: attrs, store: store} do
+  test "raising max age cannot reopen a swept token", %{
+    handle: handle,
+    attrs: attrs,
+    store: store
+  } do
     token = compact(handle)
     first = put_in(attrs.time.max_age, 10)
     assert {:ok, _} = JWT.verify(token, policy(first))

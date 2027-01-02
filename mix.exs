@@ -34,6 +34,7 @@ defmodule RequestSeal.MixProject do
     "documentation/topics/security/quorum.md",
     "documentation/topics/security/key-discovery.md",
     "documentation/tutorials/jose.md",
+    "documentation/how-to/verifying-jwts.md",
     "documentation/topics/security/key-custody.md",
     "documentation/topics/security/key-generation-and-derivation.md",
     "documentation/how-to/json-object-content.md",
@@ -44,7 +45,6 @@ defmodule RequestSeal.MixProject do
     "documentation/how-to/reviewing-decision-evidence.md",
     "documentation/how-to/testing-your-integration.md",
     "documentation/how-to/verifying-releases.md",
-    "documentation/how-to/verifying-jwts.md",
     "documentation/topics/foundations/compatibility.md",
     "documentation/topics/conformance/corpus-format.md",
     "documentation/topics/foundations/glossary.md",
@@ -153,7 +153,12 @@ defmodule RequestSeal.MixProject do
           Discovery: ~r/^RequestSeal\.Discovery(\.|$)/,
           Replay: ~r/^RequestSeal\.(Replay|Idempotency|Journal)(\.|$)/,
           JOSE: ~r/^RequestSeal\.JOSE(\.|$)/,
-          JWT: ~r/^RequestSeal\.JWT(\.|$)/,
+          JWT: [
+            RequestSeal.JWT,
+            RequestSeal.JWT.Policy,
+            RequestSeal.JWT.SigningPolicy,
+            RequestSeal.JWT.Verification
+          ],
           "Web Bot Auth": ~r/^RequestSeal\.WebBotAuth(\.|$)/,
           Integrations: [
             ~r/^RequestSeal\.(Req|Finch|Plug|Ash|AshOnetime|Adapter)(\.|$)/,

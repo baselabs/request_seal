@@ -6,7 +6,8 @@ defmodule RequestSeal.JWT.Policy do
   `:audience` as `{:member, value}`, `{:sole, value}`, or `:absent`, and
   `:typ` as `{:exact, value}` or `:absent`. The `:subject` selection is
   `{:exact, value}`, `:required`, or `:not_required`. Select `:jti` as
-  `:required`, `:not_required`, or `{:claim, namespace, store}`. Give a nonempty list of exact `:algorithms`,
+  `:required`, `:not_required`, or `{:claim, namespace, store}`. Claiming
+  requires `time.exp: :required`. Give a nonempty list of exact `:algorithms`,
   `:timeout` in milliseconds, and `:deny` as a `RequestSeal.DenySet` or `:none`.
 
   The `:time` map requires `:clock` (a zero-arity function returning a Unix

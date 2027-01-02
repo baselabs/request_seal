@@ -388,6 +388,7 @@
     "type t/0"
   ],
   "RequestSeal.JWT.Verification": [
+    "type replay/0",
     "type t/0"
   ],
   "RequestSeal.Journal": [

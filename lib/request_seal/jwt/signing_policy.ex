@@ -5,6 +5,7 @@ defmodule RequestSeal.JWT.SigningPolicy do
   Give `:signer` in place of `:key_source`. It contains a signing `:handle`,
   its exact `:algorithm`, a `:kid` or `:absent`, and `:purpose` as
   `{:exact, value}` or `:unassigned`. The signer remains in the caller's custody.
+  Set `:jti` to `:required` or `:not_required` when issuing a token.
   """
   alias RequestSeal.DenySet
   alias RequestSeal.JOSE.{Error, Support}

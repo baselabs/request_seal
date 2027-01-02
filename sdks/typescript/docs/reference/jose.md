@@ -82,9 +82,56 @@ try {
 and carries cancellation. A successful `JwtVerification` records the profile,
 algorithm, and upper clock endpoint as `checkedAt`. Read the deeply frozen
 claims from `result.value.claims`. JSON serialization and inspection omit
-claims. The caller maps subjects, validates extra claims, and decides access
-and replay. See the [Elixir JWT guide](https://request-seal.hexdocs.pm/verifying-jwts.html)
+claims. The caller maps subjects, validates extra claims, and decides access.
+See the [Elixir JWT guide](https://request-seal.hexdocs.pm/verifying-jwts.html)
 for the corresponding enrollment and time rules.
+
+### Accept a token once
+
+Verification can use `jti: {mode: "claim", namespace, store}` when `time.exp` is
+`"required"`. Give every replica the same namespace bytes and an atomic store
+shared across replicas. Here `verifierAttrs` is the input to `JWT.policy`,
+`sharedStore` is the enrolled store, and `compact` is a signed token.
+
+```ts
+const namespace = new TextEncoder().encode("partner-intake");
+const policy = JWT.policy({
+  ...verifierAttrs, jti: { mode: "claim", namespace, store: sharedStore },
+});
+if (!policy.ok) throw policy.error;
+const result = await JWT.verify(compact, policy.value);
+if (!result.ok) throw result.error;
+if (result.value.replay !== "claimed") throw new Error("Expected one atomic claim");
+```
+
+The store holds each issuer and `jti` within the namespace until `exp + 300`, exclusive.
+A second valid presentation returns `core/replay.replayed`, including after key rotation.
+A claim survives any later refusal. If a store times out, the result is nonretryable because
+the store may have committed. A new attempt needs a newly issued token with a new `jti`.
+[RFC 7519, Section 4.1.7](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.7)
+
+### Use keys from a configured JWKS
+
+Use a [caller-owned discovery cache](../guides/key-discovery.md) and a `DiscoverySource` of type
+`"jwks_uri"`. Select one asymmetric JWS algorithm. When the publisher assigns its own key IDs,
+set `keyId: "directory"` in `jwksSettings`. The token must carry its ID in the protected header.
+
+```ts
+const source = DiscoverySource.create(jwksSettings);
+if (!source.ok) throw source.error;
+const policy = JWT.policy({
+  ...verifierAttrs, keySource: { mode: "discovery", source: source.value, cache, fetch: true },
+});
+if (!policy.ok) throw policy.error;
+const result = await JWT.verify(compact, policy.value);
+if (!result.ok) throw result.error;
+```
+
+Configure `fetch: false` to use fresh cached keys only. A missing or expired snapshot then
+refuses verification. The JWT clock and deadline apply to lookup, and the key must still
+be valid when verification finishes. Use the issuer's own JWKS URI or pinned keys when a
+publisher assigns issuer restrictions per key. Configure the URI from a trusted source.
+[RFC 8414, Section 2](https://www.rfc-editor.org/rfc/rfc8414.html#section-2)
 
 ## Signing
 

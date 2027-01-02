@@ -11,12 +11,15 @@ defmodule RequestSeal.JWT.Verification do
   defstruct @enforce_keys ++
               [crypto: :valid, replay: :not_required, authorization: :not_evaluated]
 
+  @typedoc "Whether verification atomically claimed the token ID."
+  @type replay :: :not_required | :claimed
+
   @type t :: %__MODULE__{
           profile: :jwt,
           algorithm: binary(),
           crypto: :valid,
           checked_at: non_neg_integer(),
-          replay: :not_required | :claimed,
+          replay: replay(),
           authorization: :not_evaluated,
           claims: %{binary() => term()}
         }

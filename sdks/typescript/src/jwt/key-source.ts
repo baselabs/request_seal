@@ -4,7 +4,7 @@ import {isDiscoveryCache, type DiscoveryCache} from '../discovery/cache.ts';
 import {isDiscoverySource, type DiscoverySource} from '../discovery/source.ts';
 import {joseError} from '../errors/types.ts';
 import {need} from '../jose/header.ts';
-import {err, type Result} from '../result.ts';
+import {err, ok, type Result} from '../result.ts';
 import {read, type JwtTimePolicy} from './time.ts';
 
 export type DiscoveryKeys = Readonly<{mode: 'discovery'; cache: DiscoveryCache; source: DiscoverySource; fetch: boolean}>;
@@ -42,6 +42,6 @@ export async function discover(entry: DiscoveryKeys, id: string | null, algorith
 /** Check the resolved key at the same sample as the final claims check. */
 export function checkKey(validity: Validity | undefined, [lower, upper]: readonly [number, number]): Result<number> {
   return validity === undefined || (validity.notBefore <= lower && upper < validity.expiresAt)
-    ? {ok: true, value: upper}
+    ? ok(upper)
     : err(joseError('unknown_key', 'key'));
 }

@@ -594,7 +594,7 @@ defmodule RequestSeal.JOSE.JWS do
     end
 
     check_verification!(result)
-    Map.get(entry, :validity)
+    if match?({%RequestSeal.Custody.Context{}, _}, hook), do: Map.get(entry, :validity), else: :ok
   end
 
   defp verification_key(p, request, {:json, _}), do: verification_key(p, request, nil)

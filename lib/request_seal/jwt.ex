@@ -28,8 +28,8 @@ defmodule RequestSeal.JWT do
     context = Support.deadline(timeout)
 
     case run(context, :invalid_signature, fn -> prepare(compact, policy, context) end) do
-      {:ok, {receipt, :not_required, _}} -> {:ok, receipt}
-      {:ok, {receipt, claim, recheck}} -> finish(receipt, claim, recheck, context)
+      {:ok, {facts, :not_required, _}} -> complete(facts, :not_required)
+      {:ok, {facts, claim, recheck}} -> finish(facts, claim, recheck, context)
       {:error, _} = error -> error
     end
   end
@@ -86,24 +86,29 @@ defmodule RequestSeal.JWT do
            window = Claims.validate!(claims, policy),
            {:ok, {_, checked_at}} <- checked(window, policy.time, validity),
            {:ok, claim} <- Replay.prepare(policy.jti, claims, window, checked_at) do
-        receipt = %Verification{
-          profile: policy.profile,
-          algorithm: result.algorithm,
-          checked_at: checked_at,
-          claims: claims
-        }
-
-        {:ok, {receipt, claim, {window, policy.time, validity}}}
+        facts = {policy.profile, result.algorithm, checked_at, claims}
+        {:ok, {facts, claim, {window, policy.time, validity}}}
       end
     end
   end
 
-  defp finish(receipt, claim, {window, time, validity}, context) do
+  defp finish({profile, algorithm, _, claims}, claim, {window, time, validity}, context) do
     Replay.finish(claim, context, fn ->
       with {:ok, {_, checked_at}} <- checked(window, time, validity) do
-        {:ok, %{receipt | checked_at: checked_at, replay: :claimed}}
+        complete({profile, algorithm, checked_at, claims}, :claimed)
       end
     end)
+  end
+
+  defp complete({profile, algorithm, checked_at, claims}, replay) do
+    {:ok,
+     %Verification{
+       profile: profile,
+       algorithm: algorithm,
+       checked_at: checked_at,
+       claims: claims,
+       replay: replay
+     }}
   end
 
   defp checked(window, time, validity) do

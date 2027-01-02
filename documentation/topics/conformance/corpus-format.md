@@ -152,8 +152,9 @@ replies. No network discovery or PostgreSQL service is required by the corpus.
 | `jwe.protected/v1` | `token` compact string; `policy` with `expected` ordered JSON pairs and `permitted` names | `{"accepted":true}` after protected admission; no decryption claim |
 | `jwe.decrypt_many/v1` | `items` with compact `token` strings and `expected` pairs, named custody `keys`, and indexed `resolver` outcomes | Positional `results`, each with tagged `index` and `plaintext` bytes or `rule_id` |
 | `key.import` | Public material and format | `{"valid":true,"public":{"thumbprint":"<RFC 7638 thumbprint>"}}` |
-| `jwt.verify/v1` | Signed compact JWT, enrolled key, claim policy and trusted clock | Algorithm, checked time, and authenticated claims or a rule ID |
+| `jwt.verify/v1` | Signed compact JWT, enrolled key or configured JWKS snapshot, claim policy and trusted clock | Algorithm, checked time, and authenticated claims or a rule ID |
 | `jwt.sign/v1` | Claims JSON, enrolled signing key and issuance policy | Protected header, claims and independent signature check or a rule ID |
+| `jwt.replay/v1` | Signed JWT, enrolled key, claim policy, trusted clock, and namespace byte tag | Real store outcomes, key byte tag and exclusive retention end, or a rule ID |
 | `jws.sign`, `jws.verify`, `jwe.decrypt`, `nested.decrypt` | Compact bytes or protected occurrence pairs, keys and pinned policy | Exact compact bytes or verified/decrypted `payload` |
 | `jws.sign_json/v1` | Payload, explicit serialization and detach flag, ordered signer keys and exact protected bytes | Exact JSON envelope bytes |
 | `jws.verify_json/v1` | JSON envelope bytes, explicit serialization, optional detached payload, and ordered pinned slot policies | Verified payload or one closed error |
@@ -267,6 +268,11 @@ JSON byte tag and compares decoded header and claim facts together with a separa
 check. The policies describe the issuer enrollment and trusted clock. Numeric facts use integer
 tags. The TypeScript runner reads these cases from the root corpus and checks their digests.
 Its published release pin continues to identify the installed package's corpus.
+
+Discovery cases describe the configured snapshot in `policy.discovery`, including its
+tagged `snapshot_at` clock and cache, revocation, or deny condition. Replay cases submit the
+same verified token twice through a real store and compare the store's observed key and
+retention values with independently calculated values.
 
 Native `jws.verify` cases state `policy.protected` explicitly with `expected` pairs, `permitted` and
 `embedded_key: "refuse" | "require"`. Their resolver descriptors select `embedded`, an actual

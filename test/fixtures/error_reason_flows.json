@@ -527,19 +527,19 @@
   },
   {
     "file": "lib/request_seal/jose/jws.ex",
-    "line": 612,
+    "line": 614,
     "expression": "reason",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/jws.ex:612: Forwards the bounded error from the configured compact key source."
+    "comment": "lib/request_seal/jose/jws.ex:614: Forwards the bounded error from the configured compact key source."
   },
   {
     "file": "lib/request_seal/jose/jws.ex",
-    "line": 613,
+    "line": 615,
     "expression": "reason",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/jws.ex:613: Forwards the bounded error from the configured compact key source."
+    "comment": "lib/request_seal/jose/jws.ex:615: Forwards the bounded error from the configured compact key source."
   },
   {
     "file": "lib/request_seal/jose/jws/json.ex",
@@ -760,11 +760,11 @@
   },
   {
     "file": "lib/request_seal/jwt.ex",
-    "line": 95,
+    "line": 126,
     "expression": "fallback",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jwt.ex:95: Forwards the compact worker fallback for verification or signing."
+    "comment": "lib/request_seal/jwt.ex:126: Forwards the compact worker fallback for verification or signing."
   },
   {
     "file": "lib/request_seal/message/validation.ex",

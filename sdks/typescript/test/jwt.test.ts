@@ -446,19 +446,30 @@ for (const [name, jti, reason] of [
     const store = value(api.createMemoryStore({maxEntries: 1}));
     const policy = value(api.JWT.policy(replayAttrs(p, store)));
     jwtRefused(await api.JWT.verify(await compact(handle, {...replayBody, jti}), policy), reason, 'jose');
-    assert.equal(value(await store.sweep(440, context())), 0);
+    assert.equal(value(await api.Replay.sweep(store, 440, context())), 0);
   });
 }
 
 test('JWT retention exceeding the maximum date never dispatches', async t => {
   const {handle, p} = await setup(t);
-  const store = value(api.createMemoryStore({maxEntries: 1}));
+  const inner = value(api.createMemoryStore({maxEntries: 1}));
+  let dispatched = 0;
+  const store = value(api.createReplayStore({
+    sweep: inner.sweep,
+    claim(request: api.ReplayClaim, c: api.Context) {
+      dispatched++;
+      return inner.claim(request, c);
+    },
+  }));
   const ceiling = 253_402_300_799;
-  p.time.clock = () => ceiling - 300;
+  p.time.clock = () => ceiling - 301;
   const policy = value(api.JWT.policy(replayAttrs(p, store)));
   const jwt = await compact(handle, {...replayBody, iat: ceiling - 310, exp: ceiling - 299});
   jwtRefused(await api.JWT.verify(jwt, policy), 'retention_exceeded', 'core');
-  assert.equal(value(await store.sweep(ceiling, context())), 0);
+  assert.equal(dispatched, 0);
+  const admissible = await compact(handle, {...replayBody, iat: ceiling - 310, exp: ceiling - 300});
+  assert.equal(value(await api.JWT.verify(admissible, policy)).replay, 'claimed');
+  assert.equal(dispatched, 1);
 });
 
 test('JWT expiry after the claim refuses success and preserves the row', async t => {
@@ -540,8 +551,8 @@ test('raising JWT max age cannot reopen a swept token', async t => {
     ...attrs, time: {...p.time, clock: () => now, iat: 'required', maxAge, skew},
   }));
   value(await api.JWT.verify(jwt, policy(110, 10)));
-  assert.equal(value(await store.sweep(111, context())), 0);
+  assert.equal(value(await api.Replay.sweep(store, 111, context())), 0);
   jwtRefused(await api.JWT.verify(jwt, policy(112, 60)), 'replayed', 'core');
-  assert.equal(value(await store.sweep(440, context())), 1);
+  assert.equal(value(await api.Replay.sweep(store, 440, context())), 1);
   jwtRefused(await api.JWT.verify(jwt, policy(440, 500, 300)), 'expired', 'core');
 });

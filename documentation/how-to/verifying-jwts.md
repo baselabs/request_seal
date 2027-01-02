@@ -46,12 +46,9 @@ try do
     deny: :none
   }
 
-  {:ok, verifier} =
-    JWT.Policy.new(
-      Map.put(rules, :key_source, {:pinned, %{
-        "partner-1" => %{algorithm: "EdDSA", key: key, purpose: :unassigned}
-      }})
-    )
+  pins = %{"partner-1" => %{algorithm: "EdDSA", key: key, purpose: :unassigned}}
+  verifier_attrs = Map.put(rules, :key_source, {:pinned, pins})
+  {:ok, verifier} = JWT.Policy.new(verifier_attrs)
 
   {:ok, issuer} =
     JWT.SigningPolicy.new(
@@ -101,11 +98,60 @@ issuer and use where the sender cannot issue these tokens for another recipient.
 `:required` or `:not_required` for the ID. A present ID is always checked as a bounded string.
 Issuance validates supplied claims, then checks their validity again after signing.
 
+## Accept a token once
+
+Use `{:claim, namespace, store}` for `:jti` with `time.exp: :required`. Give each replica the
+same namespace and a store that provides atomic claims across replicas. The example uses the
+same verifier attributes and signed token as above. Supply `shared_store` from your service's
+supervision and store configuration.
+
+```elixir
+claim = {:claim, "partner-intake", shared_store}
+
+{:ok, verifier} =
+  RequestSeal.JWT.Policy.new(%{verifier_attrs | jti: claim})
+
+{:ok, %{replay: :claimed}} = RequestSeal.JWT.verify(compact, verifier)
+{:error, %{reason: :replayed}} = RequestSeal.JWT.verify(compact, verifier)
+```
+
+The claim binds the verified issuer and `jti` within the namespace. Rotating the signing key
+does not reopen the ID. Each claim lasts until `exp + 300` seconds, exclusive, even when the
+verifier uses a shorter acceptance window. [RFC 7519, Section 4.1.7](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.7)
+
+A refusal before the store call leaves the ID available. After the store call, the row survives
+a later refusal such as expiry or timeout. A new attempt needs a newly issued token with a new
+`jti`. A store timeout is nonretryable because the store may already have committed the claim.
+See [Replay protection](../topics/security/replay-protection.md) for store and sweep setup.
+
+## Use keys from a configured JWKS
+
+Create the [discovery cache](../topics/security/key-discovery.md) under your supervision tree.
+Pass its `cache` reference and a trusted `jwks_uri` configuration as `jwks_settings`. Select
+one asymmetric algorithm and require the publisher to send its key ID in the protected header.
+Use `key_id: :directory` in the source when the publisher supplies its own key IDs.
+
+```elixir
+{:ok, source} = RequestSeal.Discovery.Source.new(jwks_settings)
+key_source = {:discovery, %{cache: cache, source: source, fetch: true}}
+{:ok, verifier} = RequestSeal.JWT.Policy.new(%{verifier_attrs | key_source: key_source})
+{:ok, verified} = RequestSeal.JWT.verify(compact, verifier)
+:valid = verified.crypto
+```
+
+Set `fetch: false` to use fresh cached keys only. A missing or expired snapshot then refuses
+verification. The JWT clock and deadline apply to lookup, and the resolved key must still be
+valid when verification finishes.
+
+Enroll a JWKS for one issuer. For key sets that attach issuer restrictions to individual keys,
+use the issuer's own JWKS URI or pin its keys. Obtain the URI from trusted configuration or
+independently validated metadata. [RFC 8414, Section 2](https://www.rfc-editor.org/rfc/rfc8414.html#section-2)
+
 ## Use the verified result
 
 Read successful claims explicitly from `verified.claims`. The result's inspection view omits
 claims. Decide how the subject maps to a local account, validate any extra claims your application
-uses, and make authorization and replay decisions in your application. A present `cnf` is refused,
+uses, and make authorization decisions in your application. A present `cnf` is refused,
 including when its value is JSON null.
 
 JWT uses attached compact JWS. It refuses every token that carries `jku`, so an issuer that always

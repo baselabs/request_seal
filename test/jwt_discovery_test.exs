@@ -35,7 +35,9 @@ defmodule RequestSeal.JWTDiscoveryTest do
   test "JWT verifies a key fetched from its configured TLS JWKS", fixture do
     {cache, source} = cache(fixture)
     jwt = compact(fixture.handle, fixture.kid)
-    assert {:ok, %{checked_at: 100, replay: :not_required}} = JWT.verify(jwt, policy(fixture, cache, source))
+
+    assert {:ok, %{checked_at: 100, replay: :not_required}} =
+             JWT.verify(jwt, policy(fixture, cache, source))
   end
 
   test "cache-only JWT cannot fetch a missing snapshot", fixture do
@@ -61,6 +63,7 @@ defmodule RequestSeal.JWTDiscoveryTest do
 
   test "discovery requires a protected kid", fixture do
     {cache, source} = cache(fixture)
+
     assert {:error, %{reason: :unknown_key, layer: :key}} =
              JWT.verify(compact(fixture.handle, nil), policy(fixture, cache, source))
 
@@ -126,8 +129,8 @@ defmodule RequestSeal.JWTDiscoveryTest do
     assert {:error, %{reason: :unknown_key, layer: :key}} = JWT.verify(jwt, policy)
     assert {:ok, _} = JWT.verify(jwt, policy(fixture, cache, source, fetch: false))
 
-    {:ok, key} =
-      RequestSeal.Fingerprint.digest("request-seal jwt replay v1", [@claims["iss"], @claims["jti"]])
+    fields = [@claims["iss"], @claims["jti"]]
+    {:ok, key} = RequestSeal.Fingerprint.digest("request-seal jwt replay v1", fields)
 
     assert :already_claimed =
              RequestSeal.Replay.claim(
@@ -185,7 +188,8 @@ defmodule RequestSeal.JWTDiscoveryTest do
   end
 
   defp policy(fixture, cache, source, options \\ []) do
-    {:ok, policy} = JWT.Policy.new(attrs(fixture, cache, source, Keyword.get(options, :fetch, true)))
+    fetch = Keyword.get(options, :fetch, true)
+    {:ok, policy} = JWT.Policy.new(attrs(fixture, cache, source, fetch))
     policy
   end
 
