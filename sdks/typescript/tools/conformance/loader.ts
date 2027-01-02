@@ -15,7 +15,7 @@ import {extraJoseSurface} from './jose-v2.ts';
 import {custodySurface} from './custody-surfaces.ts';
 import {quorumSurface} from './quorum-surface.ts';
 import {decisionCapture, decisionReview, recordCapture, recordReverify} from './record-surfaces.ts';
-import {jwtVerify, jwtSign} from './jwt-surfaces.ts';
+import {jwtVerify, jwtSign, jwtReplay} from './jwt-surfaces.ts';
 import {jwsJsonSurface} from './jws-json-surfaces.ts';
 import { readdir, readFile, lstat } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
@@ -185,6 +185,7 @@ export function surfaceRegistry(): ReadonlyMap<string, Surface> {
     ['quorum.verify/v1', quorumSurface, ['core']],
     ['jwt.verify/v1', jwtVerify, ['jose', 'core']],
     ['jwt.sign/v1', jwtSign, ['jose', 'core']],
+    ['jwt.replay/v1', jwtReplay, ['jose', 'core', 'replay']],
     ['jws.sign_json/v1', jwsJsonSurface('sign'), ['jose']],
     ['jws.verify_json/v1', jwsJsonSurface('verify'), ['jose']],
     ['verification_record.capture/v1', recordCapture, ['core']],
@@ -245,6 +246,7 @@ const outcomeFields: Readonly<Record<string, readonly string[]>> = {
   'jws.verify_quorum/v1': ['payload,signer_thumbprints'],
   'jwt.verify/v1': ['algorithm,checked_at,claims'],
   'jwt.sign/v1': ['claims,header,valid_signature'],
+  'jwt.replay/v1': ['first,key,retain_until,second'],
   'key_management.agree/v1': ['cek,encrypted_key,epk'],
   'key_management.aes_kw/v1': ['key_data', 'wrapped'],
   'key_management.ecdh_kdf/v1': ['output'],

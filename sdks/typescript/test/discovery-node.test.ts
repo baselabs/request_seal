@@ -9,6 +9,14 @@ import { gzipSync } from "node:zlib";
 import { peer, jwk, jwks, kid, type Peer } from "./support/discovery-peer.ts";
 import {
   DiscoverySource,
+  Custody,
+  JWT,
+  JWS,
+  DenySet,
+  createMemoryStore,
+  createReplayStore,
+  type Context,
+  type ReplayClaim,
   Discovery,
   createCache,
   PublicKey,
@@ -1912,3 +1920,166 @@ test(
     }
   },
 );
+
+async function jwtPeer(options: {alias?: boolean; delay?: number; keyEnd?: number; revoked?: boolean} = {}) {
+  const handle = value(await Custody.generate({jws: "EdDSA"}));
+  const key = value(await handle.publicKey()), thumbprint = value(await key.thumbprint());
+  const id = options.alias ? "published" : thumbprint;
+  let now = 100;
+  const clock = () => now;
+  const pub = await peer((_request, response) => {
+    const reply = () => {
+      response.writeHead(200, {"content-type": "application/jwk-set+json", "cache-control": "max-age=30"});
+      response.end(JSON.stringify({keys: [{...value(key.jwk()), kid: id, exp: options.keyEnd}]}));
+    };
+    if (options.delay) setTimeout(reply, options.delay);
+    else reply();
+  });
+  const {Discovery: nodeDiscovery} = await api();
+  const cache = value(createCache({clock, fetch: nodeDiscovery.fetch}));
+  const source = config(pub, {
+    keyId: options.alias ? "directory" : "thumbprint",
+    revoked: options.revoked ? [thumbprint] : [],
+  });
+  const attrs = {
+    profile: "jwt", issuer: "issuer.example", audience: "absent", typ: "absent",
+    algorithms: ["EdDSA"], subject: "not_required", jti: "not_required", timeout: 5000, deny: "none",
+    time: {clock, maxClockWidth: 0, skew: 0, exp: "required", iat: "optional", nbf: "optional", maxAge: "not_required", maxFutureExp: 300},
+    keySource: {mode: "discovery", cache, source, fetch: true},
+  };
+  return {
+    attrs, cache, source, thumbprint, id, pub,
+    setTime(second: number) { now = second; },
+    async token(kid: string | null = id) {
+      const h = [["alg", "EdDSA"]];
+      if (kid !== null) h.push(["kid", kid]);
+      const payload = new TextEncoder().encode(JSON.stringify({iss: attrs.issuer, exp: 140, jti: "id"}));
+      return value(await JWS.sign(h, payload, handle));
+    },
+    async close() { value(cache.close()); await handle.release(); await pub.close(); },
+  };
+}
+
+function jwtKeyRefused(result: Result<unknown>, reason: string) {
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.equal(result.error.kind, "jose");
+    assert.equal(result.error.reason, reason);
+    if (result.error.kind === "jose") assert.equal(result.error.layer, "key");
+  }
+}
+
+test("JWT resolves a protected ID over its configured TLS JWKS", async t => {
+  const f = await jwtPeer();
+  t.after(() => f.close());
+  const policy = value(JWT.policy(f.attrs));
+  assert.equal(value(await JWT.verify(await f.token(), policy)).checkedAt, 100);
+  assert.equal(f.pub.requests, 1);
+});
+
+test("JWT cache-only miss refuses without network activity", async t => {
+  const f = await jwtPeer();
+  t.after(() => f.close());
+  const policy = value(JWT.policy({...f.attrs, keySource: {...f.attrs.keySource, fetch: false}}));
+  jwtKeyRefused(await JWT.verify(await f.token(), policy), "key_resolver_failed");
+  assert.equal(f.pub.requests, 0);
+});
+
+test("JWT cache-only refuses an expired snapshot", async t => {
+  const f = await jwtPeer();
+  t.after(() => f.close());
+  value(await f.cache.refresh(f.source));
+  const policy = value(JWT.policy({...f.attrs, keySource: {...f.attrs.keySource, fetch: false}}));
+  const jwt = await f.token();
+  value(await JWT.verify(jwt, policy));
+  f.setTime(130);
+  jwtKeyRefused(await JWT.verify(jwt, policy), "key_resolver_failed");
+  assert.equal(f.pub.requests, 1);
+});
+
+test("JWT discovery requires a protected kid", async t => {
+  const f = await jwtPeer();
+  t.after(() => f.close());
+  jwtKeyRefused(await JWT.verify(await f.token(null), value(JWT.policy(f.attrs))), "unknown_key");
+  assert.equal(f.pub.requests, 0);
+});
+
+test("JWT discovery refuses an unknown kid", async t => {
+  const f = await jwtPeer();
+  t.after(() => f.close());
+  value(await f.cache.refresh(f.source));
+  const unknown = Buffer.alloc(32, 77).toString("base64url");
+  jwtKeyRefused(await JWT.verify(await f.token(unknown), value(JWT.policy(f.attrs))), "unknown_key");
+});
+
+test("JWT policy cannot enroll discovery with a symmetric algorithm", async t => {
+  const f = await jwtPeer();
+  t.after(() => f.close());
+  const result = JWT.policy({...f.attrs, algorithms: ["HS256"]});
+  assert.equal(result.ok ? "accepted" : result.error.reason, "invalid_policy");
+  assert.equal(f.pub.requests, 0);
+});
+
+test("JWT maps an explicitly revoked discovery thumbprint to key_denied", async t => {
+  const f = await jwtPeer({revoked: true});
+  t.after(() => f.close());
+  jwtKeyRefused(await JWT.verify(await f.token(), value(JWT.policy(f.attrs))), "key_denied");
+  assert.equal(f.pub.requests, 0);
+});
+
+test("JWT reports unknown_key when a revoked directory alias was removed", async t => {
+  const f = await jwtPeer({alias: true});
+  t.after(() => f.close());
+  const policy = value(JWT.policy(f.attrs)), jwt = await f.token();
+  value(await JWT.verify(jwt, policy));
+  value(f.cache.remove(f.source, f.thumbprint));
+  jwtKeyRefused(await JWT.verify(jwt, policy), "unknown_key");
+});
+
+test("JWT applies its deny set to a discovered key", async t => {
+  const f = await jwtPeer();
+  t.after(() => f.close());
+  const deny = value(DenySet.create([f.thumbprint]));
+  jwtKeyRefused(await JWT.verify(await f.token(), value(JWT.policy({...f.attrs, deny}))), "key_denied");
+});
+
+test("JWT checks the discovered interval again after a claim", async t => {
+  const f = await jwtPeer({keyEnd: 120});
+  t.after(() => f.close());
+  value(await f.cache.refresh(f.source));
+  const store = value(createMemoryStore({maxEntries: 1}));
+  const namespace = new Uint8Array([1]);
+  const jti = {mode: "claim", namespace, store};
+  const keySource = {...f.attrs.keySource, fetch: false};
+  let reads = 0;
+  const late = value(JWT.policy({...f.attrs, jti, keySource, time: {...f.attrs.time, clock: () => ++reads < 3 ? 100 : 120}}));
+  const jwt = await f.token();
+  jwtKeyRefused(await JWT.verify(jwt, late), "unknown_key");
+  const next = await JWT.verify(jwt, value(JWT.policy({...f.attrs, jti, keySource})));
+  assert.equal(next.ok ? "accepted" : next.error.reason, "replayed");
+});
+
+test("JWT TLS lookup, verification and replay share the caller deadline", async t => {
+  const f = await jwtPeer({delay: 200});
+  t.after(() => f.close());
+  const inner = value(createMemoryStore({maxEntries: 1}));
+  let deadline: number | undefined;
+  const store = value(createReplayStore({
+    sweep: inner.sweep,
+    async claim(claim: ReplayClaim, c: Context) {
+      deadline = c.deadline;
+      const outcome = await inner.claim(claim, c);
+      await new Promise<void>(resolve => setTimeout(resolve, 450));
+      return outcome;
+    },
+  }));
+  const jti = {mode: "claim", namespace: new Uint8Array([1]), store};
+  const policy = value(JWT.policy({...f.attrs, jti}));
+  const jwt = await f.token();
+  const context = value(withDeadline({timeoutMs: 550}));
+  const result = await JWT.verify(jwt, policy, {context});
+  assert.equal(f.pub.requests, 1);
+  assert.equal(deadline, context.deadline);
+  assert.equal(result.ok ? "accepted" : result.error.reason, "store_timeout");
+  assert.equal(!result.ok && result.error.retryable, false);
+});

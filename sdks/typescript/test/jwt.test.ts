@@ -71,8 +71,8 @@ test('every indexed root JWT case runs with its recorded digest', async () => {
     assert.equal(hash(contents), files.get(path), path);
     return contents;
   };
-  const source = 'sources/rfc7515/rfc7515.json';
-  const resources = resourcesFor(new Map([[source, read(source)]]));
+  const sources = ['sources/rfc7515/rfc7515.json', 'sources/rfc8037/rfc8037.json'];
+  const resources = resourcesFor(new Map(sources.map(source => [source, read(source)] as const)));
   const surfaces = surfaceRegistry();
   const disagreements: string[] = [];
   for (const {id, manifest, surface, class: classification} of cases) {

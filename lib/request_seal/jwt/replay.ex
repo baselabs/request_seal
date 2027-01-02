@@ -1,7 +1,7 @@
 defmodule RequestSeal.JWT.Replay do
   @moduledoc false
 
-  alias RequestSeal.{Error, Fingerprint, Replay}
+  alias RequestSeal.{Fingerprint, Replay}
   alias RequestSeal.Replay.{Claim, Operation, Store}
   import RequestSeal.JOSE.Support, only: [ensure: 2, fail: 1, safe: 3]
 
@@ -38,7 +38,7 @@ defmodule RequestSeal.JWT.Replay do
         fn ->
           case Replay.claim_with_context(store, claim, context) do
             :claimed -> check.()
-            :already_claimed -> {:error, Error.new(:replayed, :replay)}
+            :already_claimed -> {:error, RequestSeal.Error.new(:replayed, :replay)}
             {:error, _} = error -> error
           end
         end,

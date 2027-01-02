@@ -1,3 +1,5 @@
+Code.require_file("../discovery_peer_helper.exs", __DIR__)
+
 defmodule RequestSeal.Conformance.Surfaces do
   @moduledoc false
   alias RequestSeal.{
@@ -19,6 +21,9 @@ defmodule RequestSeal.Conformance.Surfaces do
   alias RequestSeal.Authority.Response
   alias RequestSeal.Conformance, as: C
   alias RequestSeal.Conformance.StructuredFields, as: F
+  alias RequestSeal.Discovery.{Cache, Source}
+  alias RequestSeal.DiscoveryPeer, as: Peer
+  alias RequestSeal.Replay.{ETS, Store}
   alias RequestSeal.StructuredFields, as: SF
   alias RequestSeal.StructuredFields.Value
   alias RequestSeal.JOSE.{JWS, JWE, Nested, KeyManagement}
@@ -63,6 +68,7 @@ defmodule RequestSeal.Conformance.Surfaces do
     "jws.verify" => :jws_verify,
     "jwt.verify/v1" => :jwt_verify,
     "jwt.sign/v1" => :jwt_sign,
+    "jwt.replay/v1" => :jwt_replay,
     "jws.verify_detached/v1" => :jws_verify_detached,
     "jws.sign_json/v1" => :jws_sign_json,
     "jws.verify_json/v1" => :jws_verify_json,
@@ -1065,6 +1071,55 @@ defmodule RequestSeal.Conformance.Surfaces do
   defp object_value(v) when is_list(v), do: Enum.map(v, &object_value/1)
   defp object_value(v), do: v
 
+  def jwt_verify(root, %{"inputs" => inputs, "policy" => %{"discovery" => opts} = policy}) do
+    jwk = C.load(root, inputs["key"]) |> Map.take(~w(kty crv x n e))
+    key = V.public(jwk)
+    {:ok, thumbprint} = PublicKey.thumbprint(key)
+    alias? = opts["mode"] == "alias-removed"
+    jwk = if alias?, do: Map.put(jwk, "kid", "published"), else: jwk
+
+    peer =
+      Peer.start(fn socket, _ ->
+        Peer.reply(socket, Peer.directory([jwk]), [
+          {"Content-Type", "application/jwk-set+json"},
+          {"Cache-Control", "max-age=30"}
+        ])
+      end)
+
+    initial = C.int(opts["snapshot_at"])
+    {:ok, cache} = Cache.start_link(clock: fn -> initial end)
+
+    try do
+      {:ok, source} =
+        Source.new(%{
+          type: :jwks_uri,
+          location: "https://localhost:#{peer.port}/keys",
+          cacerts: peer.cacerts,
+          permitted_addresses: [{127, 0, 0, 1}],
+          key_id: if(alias?, do: :directory, else: :thumbprint),
+          revoked: if(opts["mode"] == "revoked", do: [thumbprint], else: [])
+        })
+
+      if opts["mode"] not in ["missing", "revoked"] do
+        {:ok, _} = Cache.refresh(cache, source)
+      end
+
+      if alias?, do: :ok = Cache.remove(cache, source, thumbprint)
+      {:ok, deny} = RequestSeal.DenySet.new([thumbprint])
+
+      attrs =
+        policy
+        |> jwt_policy()
+        |> Map.put(:key_source, {:discovery, %{cache: cache, source: source, fetch: false}})
+        |> Map.put(:deny, if(opts["mode"] == "denied", do: deny, else: :none))
+
+      jwt_verified(root, inputs, attrs)
+    after
+      GenServer.stop(cache)
+      Peer.stop(peer)
+    end
+  end
+
   def jwt_verify(root, %{"inputs" => inputs, "policy" => policy}) do
     jwk = C.load(root, inputs["key"])
     [alg] = policy["algorithms"]
@@ -1072,6 +1127,10 @@ defmodule RequestSeal.Conformance.Surfaces do
     pin = %{key: key, kid: jwt_optional(policy["kid"]), algorithm: alg, purpose: :unassigned}
     attrs = Map.put(jwt_policy(policy), :key_source, {:single, pin})
 
+    jwt_verified(root, inputs, attrs)
+  end
+
+  defp jwt_verified(root, inputs, attrs) do
     with {:ok, enrolled} <- JWT.Policy.new(attrs),
          {:ok, result} <- JWT.verify(jwt_compact(C.load(root, inputs["compact"])), enrolled) do
       {:ok,
@@ -1080,6 +1139,52 @@ defmodule RequestSeal.Conformance.Surfaces do
          "checked_at" => C.number(result.checked_at),
          "claims" => jwt_numbers(result.claims)
        }}
+    end
+  end
+
+  defmodule ReplayObserver do
+    def claim({store, owner}, claim, context) do
+      result = ETS.claim(store.ref, claim, context)
+      if result == :claimed, do: send(owner, {store, claim})
+      result
+    end
+
+    def sweep({store, _}, now, context), do: ETS.sweep(store.ref, now, context)
+  end
+
+  def jwt_replay(root, %{"inputs" => inputs, "policy" => policy}) do
+    jwk = C.load(root, inputs["key"])
+    [alg] = policy["algorithms"]
+    key = if alg == "HS256", do: V.local({:jws, alg}, V.material(jwk)), else: V.public(jwk)
+    pin = %{key: key, kid: jwt_optional(policy["kid"]), algorithm: alg, purpose: :unassigned}
+    {:ok, owner} = ETS.start_link(max_entries: 1)
+    inner = ETS.store(owner)
+    store = %Store{adapter: ReplayObserver, ref: {inner, self()}}
+    namespace = C.bytes(inputs["namespace"])
+
+    try do
+      attrs = %{jwt_policy(policy) | jti: {:claim, namespace, store}}
+      token = jwt_compact(C.load(root, inputs["compact"]))
+
+      with {:ok, enrolled} <- JWT.Policy.new(Map.put(attrs, :key_source, {:single, pin})),
+           {:ok, %{replay: :claimed}} <- JWT.verify(token, enrolled),
+           {:error, %{reason: :replayed}} <- JWT.verify(token, enrolled) do
+        receive do
+          {^inner, claim} ->
+            {:ok,
+             %{
+               "key" => C.b64(claim.key),
+               "retain_until" => C.number(claim.retain_until),
+               "first" => "claimed",
+               "second" => "replayed"
+             }}
+        after
+          0 -> {:error, :missing_claim}
+        end
+      end
+    after
+      GenServer.stop(owner)
+      if alg == "HS256", do: Custody.release(key)
     end
   end
 

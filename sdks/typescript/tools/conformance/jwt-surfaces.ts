@@ -1,5 +1,8 @@
 import {createHmac, timingSafeEqual} from 'node:crypto';
-import {Custody, JWT, PublicKey, ok, type KeyHandle} from '../../src/index.ts';
+import {
+  Custody, DenySet, Discovery, DiscoverySource, JWT, PublicKey, createCache,
+  createMemoryStore, createReplayStore, ok, type KeyHandle, type ReplayClaim,
+} from '../../src/index.ts';
 import {publicMembers, type Jwk} from '../../src/custody/jwk.ts';
 import type {JoseValue} from '../../src/jose/object.ts';
 import {sourcePlain} from './wire.ts';
@@ -67,7 +70,7 @@ function policy(manifest: CorpusCase) {
   return {base, algorithm: attrs.algorithms[0] as string, kid: exact(attrs.kid)};
 }
 
-async function run(mode: 'sign' | 'verify', m: CorpusCase, resources: CorpusResources): Promise<SurfaceResult> {
+async function run(mode: 'sign' | 'verify' | 'replay', m: CorpusCase, resources: CorpusResources): Promise<SurfaceResult> {
   let handle: KeyHandle | undefined;
   try {
     const {base, algorithm, kid} = policy(m);
@@ -98,12 +101,15 @@ async function run(mode: 'sign' | 'verify', m: CorpusCase, resources: CorpusReso
     }
     const key = handle ? ok(handle) : await PublicKey.import(publicMembers(jwk));
     if (!key.ok) return key;
-    const enrolled = JWT.policy({...base, keySource: {mode: 'single', ...fields, key: key.value}});
+    const token = compact(m.inputs.compact, resources);
+    const direct = {...base, keySource: {mode: 'single', ...fields, key: key.value}};
+    if (mode === 'replay') return await replay(m, token, direct);
+    if (m.policy?.discovery && key.value instanceof PublicKey) {
+      return await discover(m, token, base, key.value);
+    }
+    const enrolled = JWT.policy(direct);
     if (!enrolled.ok) return enrolled;
-    const verified = await JWT.verify(compact(m.inputs.compact, resources), enrolled.value);
-    if (!verified.ok) return verified;
-    const result = verified.value;
-    return ok({facts: {algorithm: result.algorithm, checked_at: {int: String(result.checkedAt)}, claims: tagged(result.claims)}});
+    return await verify(token, enrolled.value);
   } catch {
     return invalid;
   } finally {
@@ -111,5 +117,79 @@ async function run(mode: 'sign' | 'verify', m: CorpusCase, resources: CorpusReso
   }
 }
 
+async function verify(token: string, enrolled: import('../../src/index.ts').JwtPolicy): Promise<SurfaceResult> {
+  const verified = await JWT.verify(token, enrolled);
+  if (!verified.ok) return verified;
+  const result = verified.value;
+  return ok({facts: {algorithm: result.algorithm, checked_at: {int: String(result.checkedAt)}, claims: tagged(result.claims)}});
+}
+
+async function replay(m: CorpusCase, token: string, base: ReturnType<typeof policy>['base']): Promise<SurfaceResult> {
+  const inner = createMemoryStore({maxEntries: 1});
+  if (!inner.ok) return inner;
+  const committed: ReplayClaim[] = [];
+  const store = createReplayStore({
+    sweep: inner.value.sweep,
+    async claim(claim: ReplayClaim, context: import('../../src/index.ts').Context) {
+      const result = await inner.value.claim(claim, context);
+      if (result.ok && result.value === 'claimed') committed.push(claim);
+      return result;
+    },
+  });
+  if (!store.ok) return store;
+  const jti = {mode: 'claim', namespace: bytes(m.inputs.namespace), store: store.value};
+  const enrolled = JWT.policy({...base, jti});
+  if (!enrolled.ok) return enrolled;
+  const first = await JWT.verify(token, enrolled.value);
+  if (!first.ok) return first;
+  const second = await JWT.verify(token, enrolled.value);
+  if (second.ok || second.error.reason !== 'replayed' || committed.length !== 1) return invalid;
+  const claim = committed[0]!;
+  return ok({facts: {
+    first: first.value.replay, second: second.error.reason,
+    key: {b64: Buffer.from(claim.key).toString('base64url')}, retain_until: {int: String(claim.retainUntil)},
+  }});
+}
+
+async function discover(m: CorpusCase, token: string, base: ReturnType<typeof policy>['base'], key: PublicKey): Promise<SurfaceResult> {
+  const opts = m.policy!.discovery as Record<string, unknown>;
+  const at = integer(opts.snapshot_at), alias = opts.mode === 'alias-removed';
+  const id = await key.thumbprint(), jwk = key.jwk();
+  if (!id.ok) return id;
+  if (!jwk.ok) return jwk;
+  const source = DiscoverySource.create({
+    type: 'jwks_uri', location: 'https://publisher.example/keys', keyId: alias ? 'directory' : 'thumbprint',
+    revoked: opts.mode === 'revoked' ? [id.value] : [],
+  });
+  if (!source.ok) return source;
+  const cache = createCache({clock: () => at});
+  if (!cache.ok) return cache;
+  try {
+    if (opts.mode !== 'missing' && opts.mode !== 'revoked') {
+      const body = new TextEncoder().encode(JSON.stringify({keys: [{...jwk.value, kid: alias ? 'published' : id.value}]}));
+      const snapshot = await Discovery.resolver.fromSnapshot(source.value, body, at, [
+        ['content-type', 'application/jwk-set+json'], ['cache-control', 'max-age=30'],
+      ]);
+      if (!snapshot.ok) return snapshot;
+      const warmed = await cache.value.refresh(source.value, snapshot.value);
+      if (!warmed.ok) return warmed;
+    }
+    if (alias) {
+      const removed = cache.value.remove(source.value, id.value);
+      if (!removed.ok) return removed;
+    }
+    const deny = DenySet.create([id.value]);
+    if (!deny.ok) return deny;
+    const enrolled = JWT.policy({
+      ...base, deny: opts.mode === 'denied' ? deny.value : 'none',
+      keySource: {mode: 'discovery', cache: cache.value, source: source.value, fetch: false},
+    });
+    return enrolled.ok ? await verify(token, enrolled.value) : enrolled;
+  } finally {
+    cache.value.close();
+  }
+}
+
 export const jwtVerify = (m: CorpusCase, resources: CorpusResources): Promise<SurfaceResult> => run('verify', m, resources);
 export const jwtSign = (m: CorpusCase, resources: CorpusResources): Promise<SurfaceResult> => run('sign', m, resources);
+export const jwtReplay = (m: CorpusCase, resources: CorpusResources): Promise<SurfaceResult> => run('replay', m, resources);
