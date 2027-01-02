@@ -1,6 +1,6 @@
-# Compact JOSE
+# JOSE
 
-This page lists the calls, policies, bounds, and errors of compact JWS, JWE, and nested tokens. The
+This page lists the calls, policies, bounds, and errors of JWS, JWE, and compact nested tokens. The
 [JOSE guide](../guides/jose.md) has complete programs.
 
 ## Verify and issue signed JWTs
@@ -441,6 +441,39 @@ size that the algorithm cannot produce skips the resolver and returns `decryptio
 `content` is `"binary"`, the default, or `"object"`. With `"object"` the authenticated plaintext is also
 decoded as one JSON object and returned as `object`, which is otherwise null. A plaintext that does not
 decode returns an `input` error and no plaintext.
+
+## JWE JSON serialization
+
+`JWE.encryptJson(protectedPairs, plaintext, recipients, options)` takes protected
+pairs, `Uint8Array` plaintext, and recipients with a `key` and optional `header`
+pairs. Set `serialization` to `"flattened"` for one recipient or `"general"` for
+1 to 32 recipients. The producer takes optional shared `unprotected` pairs,
+nonempty `Uint8Array` `aad`, `timeout`, `context`, `deny`, and `keyManagement`.
+
+`JWE.decryptJson(wire, policy, options)` takes the same policy as `JWE.decrypt`
+and reads UTF-8 bytes or a string. Set `serialization` and, for General, a
+zero-based `recipient` index supplied by local configuration. The optional
+`aad` policy takes `"absent"` (default), `"present"`, or `{ exact: bytes }`.
+The optional `context` supplies a parent deadline or cancellation signal.
+
+The default `keyManagement: "protected"` keeps `alg` and key-management
+parameters in the protected header. For `keyManagement: "pinnedUnprotected"`,
+choose a `recipientAlgorithm` from the open policy's allowlist. The peer can
+carry that `alg` in protected, shared, or recipient headers. `enc` stays protected.
+An ECDH producer in General form with more than one recipient requires
+`"pinnedUnprotected"` for its per-recipient ephemeral public keys.
+
+The envelope is limited to 1,048,576 UTF-8 bytes. Headers and additional
+authenticated data are each limited to 16,384 bytes. The encrypted key is limited
+to 1,024 bytes per recipient. Every header set for a recipient has distinct
+names. Direct key modes require one recipient. Selected-recipient failures
+share `decryption_failed`. Structural refusals and whole-call deadlines retain
+their own reasons.
+
+`JweJsonResult` carries the protected header, its exact encoded representation,
+algorithm, content encryption, serialization, plaintext and optional decoded
+`object`. `aad` returns a defensive copy of the authenticated bytes or `null`.
+Inspection shows the cryptographic and authorization status fields.
 
 ## Batch decryption
 

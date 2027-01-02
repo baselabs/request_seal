@@ -7,6 +7,7 @@
 - Convert P-256 and P-384 ECDSA signatures between DER and fixed-width `r || s` with `RequestSeal.Crypto.convert_ecdsa_signature/4`.
 - Sign and verify RFC 7523 client assertions and authorization grants with RFC 10070 audience rules. Support the signed, separately authenticated client subset of ID-JAG draft -06.
 - Sign and verify flattened and General JWS JSON, including detached payloads. General verification requires every configured signature.
+- Encrypt and decrypt flattened and General JWE JSON with optional additional authenticated data. General decryption opens one configured recipient.
 - Verify and issue signed compact JWTs under explicit issuer, audience, protected type, time, subject, and ID rules.
 - Accept a signed JWT once across replicas that share its replay store and namespace. Verify with keys from a configured JWKS.
 - Capture and review an operator-signed decision for one accepted HTTP request signature. Review can check the retained sender signature and compare supplied body bytes with its signed digest.

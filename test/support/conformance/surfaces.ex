@@ -74,6 +74,8 @@ defmodule RequestSeal.Conformance.Surfaces do
     "jws.verify_json/v1" => :jws_verify_json,
     "jws.verify_quorum/v1" => :jws_verify_quorum,
     "jwe.decrypt" => :jwe_decrypt,
+    "jwe.decrypt_json/v1" => :jwe_decrypt_json,
+    "jwe.encrypt_json/v1" => :jwe_encrypt_json,
     "jwe.protected/v1" => :jwe_protected,
     "jwe.decrypt_many/v1" => :jwe_decrypt_many,
     "nested.decrypt" => :nested_decrypt,
@@ -1562,6 +1564,85 @@ defmodule RequestSeal.Conformance.Surfaces do
       key_resolver: resolver
     }
   end
+
+  def jwe_decrypt_json(root, %{"inputs" => inputs, "policy" => settings}) do
+    with_jwe_json_key(root, settings, fn _key, alg, policy ->
+      opts = jwe_json_options(inputs, alg)
+      token = C.load(root, inputs["token"])
+      wire = RequestSeal.JOSE.Support.json_encode(jwe_json_mutation(token, inputs["mutation"]))
+      jwe_json_result(JWE.decrypt_json(wire, policy, opts))
+    end)
+  end
+
+  defp jwe_json_mutation(token, nil), do: token
+
+  defp jwe_json_mutation(token, "protected") do
+    header = token["protected"] |> V.b64() |> :json.decode()
+    changed = Map.update!(header, "kid", &(&1 <> "-changed"))
+    Map.put(token, "protected", changed |> RequestSeal.JOSE.Support.json_encode() |> V.enc())
+  end
+
+  defp jwe_json_mutation(token, field) when field in ~w(aad ciphertext tag) do
+    <<head, rest::binary>> = V.b64(token[field])
+    Map.put(token, field, V.enc(<<Bitwise.bxor(head, 1), rest::binary>>))
+  end
+
+  def jwe_encrypt_json(root, %{"inputs" => inputs, "policy" => settings}) do
+    with_jwe_json_key(root, settings, fn key, alg, policy ->
+      payload = C.bytes(inputs["payload"])
+      header = [{"alg", alg}, {"enc", settings["encryption"]}]
+      aad = if Map.has_key?(inputs, "aad"), do: [aad: C.bytes(inputs["aad"])], else: []
+      opts = [serialization: jwe_serialization(inputs["serialization"])] ++ aad
+
+      with {:ok, wire} <- JWE.encrypt_json(header, payload, [%{key: key}], opts) do
+        jwe_json_result(JWE.decrypt_json(wire, policy, jwe_json_options(inputs, alg)))
+      end
+    end)
+  end
+
+  defp with_jwe_json_key(root, settings, operation) do
+    alg = settings["algorithm"]
+    material = {:aes, V.b64(C.load(root, settings["key"])["k"])}
+    {:ok, key} = RequestSeal.Custody.Local.new({:jwe, alg}, material)
+
+    policy = %{
+      open_policy(fn _ -> {:ok, %{algorithm: alg, key: key}} end)
+      | algorithms: [alg],
+        encryption: [settings["encryption"]],
+        protected: %{expected: %{}, permitted: ["kid"]}
+    }
+
+    try do
+      operation.(key, alg, policy)
+    after
+      RequestSeal.Custody.release(key)
+    end
+  end
+
+  defp jwe_json_options(inputs, alg) do
+    form = jwe_serialization(inputs["serialization"])
+    opts = [serialization: form]
+    opts = if form == :general, do: opts ++ [recipient: C.int(inputs["recipient"])], else: opts
+
+    opts =
+      if inputs["placement"] == "pinned_unprotected",
+        do: opts ++ [key_management: :pinned_unprotected, recipient_algorithm: alg],
+        else: opts
+
+    if Map.has_key?(inputs, "aad"),
+      do: opts ++ [aad: {:exact, C.bytes(inputs["aad"])}],
+      else: opts
+  end
+
+  defp jwe_serialization("flattened"), do: :flattened
+  defp jwe_serialization("general"), do: :general
+
+  defp jwe_json_result({:ok, result}) do
+    {:ok,
+     %{"valid" => true, "payload" => C.b64(result.plaintext), "aad" => C.b64(result.aad || "")}}
+  end
+
+  defp jwe_json_result(error), do: error
 
   def jwe_protected(root, c) do
     i = c["inputs"]

@@ -32,6 +32,7 @@ const BOUNDS = Object.freeze({
     totalNameBytes: JSON_LIMITS.maxBytes, depth: JSON_LIMITS.maxDepth, embedded: ["refuse", "require"]},
   quorum: {reserved: ["alg", "kid", "jwk"], expected: true, permitted: 2048, nameBytes: Infinity, depth: Infinity, embedded: ["refuse"]},
   jwe: JWE,
+  jweJson: {...JWE, totalNameBytes: JSON_LIMITS.maxBytes},
   batch: {...JWE, expected: false},
 } satisfies Record<string, Bounds>);
 type Pending = Readonly<{value: unknown; level: number; put: (node: JsonNode) => void}>;

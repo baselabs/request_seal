@@ -1,6 +1,6 @@
 defmodule RequestSeal.JOSE.JWE do
   @moduledoc """
-  Compact RFC 7516 encryption with explicitly pinned algorithms and AES GCM.
+  RFC 7516 compact and JSON encryption with explicitly selected algorithms and AES GCM.
 
   `encrypt/4` generates a fresh content-encryption key (CEK) and IV and hands the
   CEK to an RSA public key or AES-KW handle. ECDH-ES instead
@@ -34,7 +34,7 @@ defmodule RequestSeal.JOSE.JWE do
   """
   alias RequestSeal.{Custody, DenySet, KeyHandle, PublicKey, JOSE}
   alias JOSE.{Header, KeyManagement, Support}
-  alias JOSE.JWE.Result
+  alias JOSE.JWE.{JSON, JsonResult, Open, Result}
   alias KeyManagement.Agreement
   @ecdh ~w(ECDH-ES ECDH-ES+A128KW ECDH-ES+A256KW)
   import Support
@@ -131,6 +131,238 @@ defmodule RequestSeal.JOSE.JWE do
       )
     end)
   end
+
+  @doc """
+  Encrypt content once for one or more recipients in flattened or General JWE JSON.
+
+  Set `:serialization` to `:flattened` or `:general`. Each recipient has a `:key`
+  and optional `:header` pairs. Options include shared `:unprotected` pairs,
+  nonempty binary `:aad`, `:timeout`, `:deny`, and `:key_management`.
+  The default `:protected` mode keeps key-management parameters in the protected
+  header. `:pinned_unprotected` permits recipient-specific algorithms and parameters.
+  """
+  @spec encrypt_json(JOSE.header(), binary(), [map()], keyword()) ::
+          {:ok, binary()} | {:error, JOSE.Error.t()}
+  def encrypt_json(header, plaintext, recipients, opts) do
+    started = System.monotonic_time(:millisecond)
+
+    safe(fn ->
+      allowed = [:serialization, :unprotected, :key_management, :aad, :timeout, :deny]
+      timeout = bounded_timeout(opts, allowed)
+      form = Keyword.get(opts, :serialization)
+      mode = Keyword.get(opts, :key_management, :protected)
+      deny = Keyword.get(opts, :deny)
+      ensure(form in [:flattened, :general], :invalid_options)
+      ensure(mode in [:protected, :pinned_unprotected], :invalid_options)
+      ensure(DenySet.valid?(deny), :invalid_options)
+      aad = producer_aad(opts)
+      bytes(plaintext)
+      ensure(is_list(recipients) and recipients != [], :invalid_options)
+      ensure(length(Enum.take(recipients, 33)) <= 32, :limit)
+      count = length(recipients)
+      ensure(form == :general or count == 1, :invalid_options)
+      {_, h} = Header.bounded_pairs(header, :unprotected)
+      {_, shared} = Header.bounded_pairs(Keyword.get(opts, :unprotected, []), :unprotected)
+      ensure(is_binary(h["enc"]), :invalid_header)
+      ensure(h["enc"] in encryption(), :algorithm_not_permitted)
+      JSON.check_shared(h, shared, mode)
+
+      rows =
+        Enum.map(recipients, fn row ->
+          prepare_recipient(row, h, shared, mode, count, deny)
+        end)
+
+      prepared = %{form: form, mode: mode, pairs: header, shared: shared, aad: aad, enc: h["enc"]}
+      producer_size(prepared, rows, byte_size(plaintext))
+      context = deadline(timeout, started)
+
+      worker_until(
+        context,
+        fn -> seal_json(prepared, rows, plaintext, context.deadline) end,
+        :signer_failed,
+        :crypto
+      )
+    end)
+  end
+
+  defp producer_aad(opts) do
+    if Keyword.has_key?(opts, :aad) do
+      aad = Keyword.get(opts, :aad)
+      ensure(is_binary(aad) and aad != "", :invalid_options)
+      ensure(byte_size(aad) <= 16_384, :limit)
+      b64(aad)
+    end
+  end
+
+  defp prepare_recipient(row, h, shared, mode, count, deny) do
+    ensure(is_map(row) and Map.has_key?(row, :key), :invalid_options)
+    ensure(Enum.sort(Map.keys(row)) in [[:key], [:header, :key]], :invalid_options)
+    {_, header} = Header.bounded_pairs(Map.get(row, :header, []), :unprotected)
+    alg = JSON.recipient_algorithm(h, shared, header, mode, count)
+    ensure(alg in algorithms(:jwe_encrypt), :algorithm_not_permitted)
+    parameters = Map.merge(h, Map.merge(shared, header))
+    ensure(not Map.has_key?(parameters, "epk"), :duplicate_member)
+
+    case DenySet.check(deny, if(is_struct(row.key, PublicKey), do: row.key)) do
+      :ok -> :ok
+      {:error, :key_denied} -> fail(:key_denied)
+      {:error, :key_fingerprint_unknown} -> fail(:key_fingerprint_unknown)
+    end
+
+    {key_width, epk, parties} = recipient_plan(alg, h["enc"], parameters, row.key, mode, count)
+
+    %{
+      alg: alg,
+      parameters: parameters,
+      key: row.key,
+      header: header,
+      key_width: key_width,
+      epk: epk,
+      parties: parties
+    }
+  end
+
+  defp recipient_plan(alg, enc, parameters, key, mode, count) when alg in @ecdh do
+    ensure(is_struct(key, PublicKey), :invalid_options)
+    Agreement.recipient!(alg, key)
+    ensure(mode != :protected or count == 1, :algorithm_not_permitted)
+    parties = Agreement.header_parties!(parameters)
+
+    epk =
+      case key.material do
+        {:x25519, _} ->
+          %{"kty" => "OKP", "crv" => "X25519", "x" => String.duplicate("A", 43)}
+
+        {:ec, curve, _} ->
+          coordinate = String.duplicate("A", if(curve == "P-384", do: 64, else: 43))
+          %{"kty" => "EC", "crv" => curve, "x" => coordinate, "y" => coordinate}
+
+        _ ->
+          fail(:algorithm_mismatch, :key)
+      end
+
+    {if(alg == "ECDH-ES", do: 0, else: width(enc) + 8), epk, parties}
+  end
+
+  defp recipient_plan(alg, _, _, %PublicKey{} = key, _, _) do
+    public!(key, alg)
+    {:rsa, n, _} = key.material
+    {byte_size(:binary.encode_unsigned(n)), nil, nil}
+  end
+
+  defp recipient_plan(alg, enc, _, %KeyHandle{} = handle, _, _) do
+    ensure(
+      alg in ~w(A128KW A256KW) and handle.algorithm == {:jwe, alg},
+      :algorithm_mismatch,
+      :key
+    )
+
+    ensure(:wrap in handle.capabilities, :signer_failed, :crypto)
+    {width(enc) + 8, nil, nil}
+  end
+
+  defp recipient_plan(_, _, _, _, _, _), do: fail(:invalid_options)
+
+  defp producer_size(spec, rows, plaintext_size) do
+    first = hd(rows)
+    placement = if spec.mode == :protected, do: :protected, else: :unprotected
+
+    pairs =
+      if spec.mode == :protected and first.epk != nil,
+        do: spec.pairs ++ [{"epk", first.epk}],
+        else: spec.pairs
+
+    {header, _} = Header.bounded_pairs(pairs, placement)
+
+    {entries, wrapped} =
+      Enum.map_reduce(rows, 0, fn row, size ->
+        h =
+          if spec.mode == :pinned_unprotected and row.epk != nil,
+            do: Map.put(row.header, "epk", row.epk),
+            else: row.header
+
+        Header.bounded_pairs(Map.to_list(h), :unprotected)
+        ek = if row.key_width == 0, do: nil, else: ""
+        {json_row(h, ek), size + encoded_width(row.key_width)}
+      end)
+
+    iv = :binary.copy("A", 16)
+    tag = :binary.copy("A", 22)
+    base = json_output(spec, b64(header), iv, "", tag, entries)
+    limit_bytes(byte_size(base) + wrapped + encoded_width(plaintext_size))
+  end
+
+  defp encoded_width(bytes), do: div(bytes * 4 + 2, 3)
+
+  defp seal_json(spec, rows, plaintext, deadline) do
+    initial_cek = if hd(rows).alg == "ECDH-ES", do: nil, else: random(width(spec.enc))
+
+    {entries, {cek, pairs}} =
+      Enum.map_reduce(rows, {initial_cek, spec.pairs}, fn row, {cek, pairs} ->
+        {cek, ek, additions} = json_wrap(row, spec.enc, cek, deadline)
+        encrypted_key!(row.alg, ek, row.parameters)
+        ek = if ek == "", do: nil, else: b64(ek)
+
+        if spec.mode == :protected,
+          do: {json_row(row.header, ek), {cek, pairs ++ Map.to_list(additions)}},
+          else: {json_row(Map.merge(row.header, additions), ek), {cek, pairs}}
+      end)
+
+    placement = if spec.mode == :protected, do: :protected, else: :unprotected
+    {header, _} = Header.bounded_pairs(pairs, placement)
+    protected = b64(header)
+    iv = random(12)
+    aad = JSON.associated_data(protected, spec.aad)
+    {ct, tag} = :crypto.crypto_one_time_aead(cipher(spec.enc), cek, iv, plaintext, aad, 16, true)
+    output = json_output(spec, protected, b64(iv), b64(ct), b64(tag), entries)
+    bytes(output)
+    {:ok, output}
+  end
+
+  defp json_wrap(%{alg: alg} = row, enc, cek, deadline) do
+    ensure(System.monotonic_time(:millisecond) < deadline, :deadline_exceeded, :crypto)
+
+    if alg in @ecdh do
+      case KeyManagement.agree_existing(alg, enc, row.key, row.parties, cek) do
+        {:ok, result} -> {result.cek, result.encrypted_key, result.header}
+        {:error, %JOSE.Error{} = error} -> fail(error.reason, error.layer)
+      end
+    else
+      {ek, additions} = wrap_recipient(alg, cek, row.parameters, row.key, deadline)
+      {cek, ek, additions}
+    end
+  end
+
+  defp json_row(h, ek) do
+    row = if h == %{}, do: %{}, else: %{"header" => h}
+    if ek == nil, do: row, else: Map.put(row, "encrypted_key", ek)
+  end
+
+  defp json_output(spec, protected, iv, ct, tag, rows) do
+    common = %{"protected" => protected, "iv" => iv, "ciphertext" => ct, "tag" => tag}
+    common = if spec.shared == %{}, do: common, else: Map.put(common, "unprotected", spec.shared)
+    common = if spec.aad == nil, do: common, else: Map.put(common, "aad", spec.aad)
+
+    root =
+      if spec.form == :flattened,
+        do: Map.merge(common, hd(rows)),
+        else: Map.put(common, "recipients", rows)
+
+    json_encode(root)
+  end
+
+  @doc """
+  Authenticate and open the configured recipient of a flattened or General JWE JSON envelope.
+
+  `:serialization` is required. General requires a caller-configured zero-based
+  `:recipient` index. Flattened selects its only recipient. `:aad` defaults to
+  `:absent`; choose `:present` or `{:exact, bytes}` to require authenticated AAD.
+  For `:pinned_unprotected`, set both `:key_management` and the exact
+  `:recipient_algorithm` from the local algorithm allowlist.
+  """
+  @spec decrypt_json(binary(), map(), keyword()) ::
+          {:ok, JsonResult.t()} | {:error, JOSE.Error.t()}
+  def decrypt_json(wire, policy, opts), do: Open.open_json(wire, policy, opts)
 
   defp encrypt_internal(header, plaintext, recipient, deadline, deny) do
     h = Header.from_pairs(header)
@@ -236,7 +468,7 @@ defmodule RequestSeal.JOSE.JWE do
   ## Parameters
 
     * `compact` - at most 1,048,576 bytes, exactly five canonical unpadded
-      Base64url segments. JSON serializations reject. Protected JSON is at most
+      Base64url segments. Use `decrypt_json/3` for JSON serialization. Protected JSON is at most
       16,384 bytes (21,846 encoded), depth four, with at most 64 entries per
       object/array, bounded integers, no floats and no duplicate members.
       The content IV is 12 bytes and tag 16 bytes; ciphertext is bounded by

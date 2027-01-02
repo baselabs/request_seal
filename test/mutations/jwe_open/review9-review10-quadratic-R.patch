@@ -1,6 +1,6 @@
 --- a/lib/request_seal/jose/jwe/coordinator.ex
 +++ b/lib/request_seal/jose/jwe/coordinator.ex
-@@ -479,5 +479,13 @@
+@@ -493,5 +493,13 @@
    def expiry(:d, _phase), do: {:deadline_exceeded, :crypto, nil}
 
    defp expire_r(s) do
@@ -13,4 +13,4 @@
 +    )
 +
      {positions, admissions, resolutions, settled} =
-       expire_positions(:maps.to_list(map_get(:positions, s)), {[], 0, 0, 0})
+       expire_positions(:maps.to_list(map_get(:positions, s)), {[], 0, 0, 0}, s)

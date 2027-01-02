@@ -1,11 +1,11 @@
 defmodule RequestSeal.JOSE.JWE.Worker do
   @moduledoc false
   import :erlang, only: [map_get: 2]
-  alias RequestSeal.JOSE.JWE.{Bounds, Codec, Result}
+  alias RequestSeal.JOSE.JWE.{Bounds, Codec, JSON, JsonResult, Result}
   alias RequestSeal.KeyHandle
   @failure_batch 4
 
-  def run(tag, parent, address, w, lo, hi, r, d, _mode) do
+  def run(tag, parent, address, w, lo, hi, r, d, mode) do
     :erlang.process_flag(:sensitive, true)
 
     try do
@@ -21,6 +21,7 @@ defmodule RequestSeal.JOSE.JWE.Worker do
         hi: hi,
         r: r,
         d: d,
+        mode: mode,
         p: p,
         positions: positions,
         groups: %{},
@@ -50,6 +51,7 @@ defmodule RequestSeal.JOSE.JWE.Worker do
         result =
           case row do
             {:failed, error} -> {:error, error}
+            {:json, wire, expected, opts} -> JSON.admit(wire, expected, p, opts)
             {expected, split} -> Codec.admit(split, expected, p)
           end
 
@@ -122,6 +124,9 @@ defmodule RequestSeal.JOSE.JWE.Worker do
         {^tag, :answer, i, refusal} when is_atom(refusal) ->
           loop(answer(s, i, refusal))
 
+        {^tag, :resolve_expired, i} ->
+          loop(resolve_expired(s, i))
+
         {^tag, :member, i, g, pid, u, count} ->
           loop(member(s, i, g, pid, u, count))
 
@@ -179,7 +184,8 @@ defmodule RequestSeal.JOSE.JWE.Worker do
               %{s | positions: :maps.remove(i, map_get(:positions, s))}
 
             {_, refusal}
-            when refusal in [:unknown_key, :algorithm_mismatch, :key_resolver_failed] ->
+            when map_get(:mode, s) != :json and
+                   refusal in [:unknown_key, :algorithm_mismatch, :key_resolver_failed] ->
               send(map_get(:parent, s), {map_get(:tag, s), :resolved, i, {:error, refusal, :key}})
               %{s | positions: :maps.remove(i, map_get(:positions, s))}
 
@@ -200,6 +206,17 @@ defmodule RequestSeal.JOSE.JWE.Worker do
         else
           s
         end
+
+      :error ->
+        s
+    end
+  end
+
+  defp resolve_expired(s, i) do
+    case :maps.find(i, map_get(:positions, s)) do
+      {:ok, position} ->
+        prepared = map_get(:fallback, position) || fallback(map_get(:token, position))
+        finish_position(s, i, %{position | fallback: prepared}, :error)
 
       :error ->
         s
@@ -441,7 +458,7 @@ defmodule RequestSeal.JOSE.JWE.Worker do
   def authenticate(token, {:ok, prepared}, delivery, p) do
     {plaintext, success} = aead(token, prepared, delivery)
 
-    if is_binary(plaintext) and success do
+    if is_binary(plaintext) and success and aad_matches?(token) do
       object =
         if map_get(:content, p) == :object,
           do: Codec.object(plaintext, map_get(:max_plaintext, p)),
@@ -449,15 +466,7 @@ defmodule RequestSeal.JOSE.JWE.Worker do
 
       case object do
         {:ok, object} ->
-          {{:ok,
-            %Result{
-              algorithm: map_get(:alg, token),
-              encryption: map_get(:enc, token),
-              header: header(map_get(:protected, token)),
-              protected: map_get(:protected, token),
-              plaintext: plaintext,
-              object: object
-            }}, :ok}
+          {{:ok, result(token, plaintext, object)}, :ok}
 
         error ->
           {error, :ok}
@@ -465,6 +474,33 @@ defmodule RequestSeal.JOSE.JWE.Worker do
     else
       {Codec.error(:decryption_failed, :crypto), :failed}
     end
+  end
+
+  defp aad_matches?(%{json: {_, aad, expected}}), do: JSON.aad_matches?(aad, expected)
+  defp aad_matches?(_), do: true
+
+  defp result(%{json: {form, aad, _}} = token, plaintext, object) do
+    %JsonResult{
+      serialization: form,
+      algorithm: map_get(:alg, token),
+      encryption: map_get(:enc, token),
+      header: header(map_get(:protected, token)),
+      protected: map_get(:protected, token),
+      plaintext: plaintext,
+      object: object,
+      aad: aad
+    }
+  end
+
+  defp result(token, plaintext, object) do
+    %Result{
+      algorithm: map_get(:alg, token),
+      encryption: map_get(:enc, token),
+      header: header(map_get(:protected, token)),
+      protected: map_get(:protected, token),
+      plaintext: plaintext,
+      object: object
+    }
   end
 
   defp header(protected) do
@@ -487,11 +523,11 @@ defmodule RequestSeal.JOSE.JWE.Worker do
     cipher = Codec.cipher(map_get(:enc, token))
     iv = map_get(:iv, token)
     ct = map_get(:ct, token)
-    protected = map_get(:protected, token)
+    additional_data = :maps.get(:additional_data, token, map_get(:protected, token))
     tag = map_get(:tag, token)
 
     try do
-      {:crypto.crypto_one_time_aead(cipher, key, iv, ct, protected, tag, false), success}
+      {:crypto.crypto_one_time_aead(cipher, key, iv, ct, additional_data, tag, false), success}
     catch
       _, _ -> {nil, false}
     end

@@ -439,11 +439,19 @@
   },
   {
     "file": "lib/request_seal/jose/jwe.ex",
-    "line": 153,
+    "line": 328,
     "expression": "error.reason",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/jwe.ex:153: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/jose/jwe.ex:328: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+  },
+  {
+    "file": "lib/request_seal/jose/jwe.ex",
+    "line": 385,
+    "expression": "error.reason",
+    "kind": "jose",
+    "allows": [],
+    "comment": "lib/request_seal/jose/jwe.ex:385: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/jose/jwe/codec.ex",
@@ -463,67 +471,91 @@
   },
   {
     "file": "lib/request_seal/jose/jwe/codec.ex",
-    "line": 226,
+    "line": 250,
     "expression": "reason",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/jwe/codec.ex:226: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/jose/jwe/codec.ex:250: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/jose/jwe/codec.ex",
-    "line": 321,
+    "line": 345,
     "expression": "reason",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/jwe/codec.ex:321: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/jose/jwe/codec.ex:345: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/jose/jwe/codec.ex",
-    "line": 392,
+    "line": 416,
     "expression": ":erlang . map_get ( :reason , e )",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/jwe/codec.ex:392: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/jose/jwe/codec.ex:416: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/jose/jwe/codec.ex",
-    "line": 455,
+    "line": 456,
     "expression": "reason",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/jwe/codec.ex:455: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/jose/jwe/codec.ex:456: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+  },
+  {
+    "file": "lib/request_seal/jose/jwe/json.ex",
+    "line": 24,
+    "expression": "map_get ( :reason , error )",
+    "kind": "jose",
+    "allows": [],
+    "comment": "lib/request_seal/jose/jwe/json.ex:24: Forwards a closed protected-header or envelope codec reason before custody."
+  },
+  {
+    "file": "lib/request_seal/jose/jwe/json.ex",
+    "line": 65,
+    "expression": "reason",
+    "kind": "jose",
+    "allows": [],
+    "comment": "lib/request_seal/jose/jwe/json.ex:65: Forwards a closed protected-header or envelope codec reason before custody."
   },
   {
     "file": "lib/request_seal/jose/jwe/open.ex",
-    "line": 61,
+    "line": 60,
     "expression": "reason",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/jwe/open.ex:61: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/jose/jwe/open.ex:60: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/jose/jwe/open.ex",
-    "line": 130,
+    "line": 125,
     "expression": "reason",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/jwe/open.ex:130: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/jose/jwe/open.ex:125: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/jose/jwe/open.ex",
-    "line": 360,
+    "line": 194,
     "expression": "reason",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/jwe/open.ex:360: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/jose/jwe/open.ex:194: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/jose/jwe/open.ex",
-    "line": 398,
+    "line": 435,
     "expression": "reason",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/jwe/open.ex:398: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/jose/jwe/open.ex:435: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+  },
+  {
+    "file": "lib/request_seal/jose/jwe/open.ex",
+    "line": 473,
+    "expression": "reason",
+    "kind": "jose",
+    "allows": [],
+    "comment": "lib/request_seal/jose/jwe/open.ex:473: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/jose/jws.ex",
@@ -672,35 +704,35 @@
   },
   {
     "file": "lib/request_seal/jose/support.ex",
-    "line": 332,
+    "line": 350,
     "expression": "fallback",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/support.ex:332: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/jose/support.ex:350: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/jose/support.ex",
-    "line": 335,
+    "line": 353,
     "expression": "fallback",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/support.ex:335: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/jose/support.ex:353: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/jose/support.ex",
-    "line": 343,
+    "line": 361,
     "expression": "fallback",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/support.ex:343: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/jose/support.ex:361: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/jose/support.ex",
-    "line": 345,
+    "line": 363,
     "expression": "fallback",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/support.ex:345: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/jose/support.ex:363: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/journal.ex",

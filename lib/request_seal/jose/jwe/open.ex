@@ -3,22 +3,85 @@ defmodule RequestSeal.JOSE.JWE.Open do
   alias RequestSeal.JOSE.JWE.{Bounds, Codec, Guard}
 
   def open(input, policy, mode) when mode in [:single, :batch] do
+    open(input, policy, mode, nil, nil)
+  end
+
+  def open_json(input, policy, options) do
+    started = Bounds.now()
+
+    try do
+      allowed = [:serialization, :recipient, :key_management, :recipient_algorithm, :aad]
+      RequestSeal.JOSE.Support.bounded_options(options, allowed)
+
+      form = Keyword.get(options, :serialization)
+      Codec.ensure(form in [:flattened, :general], :invalid_options)
+      index = Keyword.get(options, :recipient)
+
+      if form == :general do
+        Codec.ensure(is_integer(index) and index in 0..31, :invalid_options)
+      else
+        Codec.ensure(not Keyword.has_key?(options, :recipient), :invalid_options)
+      end
+
+      mode = Keyword.get(options, :key_management, :protected)
+      Codec.ensure(mode in [:protected, :pinned_unprotected], :invalid_options)
+      pin = Keyword.get(options, :recipient_algorithm)
+
+      if mode == :pinned_unprotected do
+        Codec.ensure(is_binary(pin) and byte_size(pin) <= 32, :invalid_options)
+      else
+        Codec.ensure(not Keyword.has_key?(options, :recipient_algorithm), :invalid_options)
+      end
+
+      aad = Keyword.get(options, :aad, :absent)
+
+      case aad do
+        mode when mode in [:absent, :present] ->
+          :ok
+
+        {:exact, bytes} when is_binary(bytes) ->
+          Codec.ensure(byte_size(bytes) > 0, :invalid_options)
+          Codec.ensure(byte_size(bytes) <= 16_384, :limit)
+
+        _ ->
+          Codec.fail(:invalid_options)
+      end
+
+      format = %{
+        serialization: form,
+        recipient: index || 0,
+        key_management: mode,
+        recipient_algorithm: pin,
+        aad: aad
+      }
+
+      open(input, policy, :json, started, format)
+    catch
+      :throw, {:jose_error, reason, layer} -> Codec.error(reason, layer)
+      _, _ -> Codec.error(:internal_failure, :internal)
+    end
+  end
+
+  defp open(input, policy, mode, started, format) do
     try do
       budgets(policy)
       {p, expected} = separate(policy, mode)
       Codec.ensure(Bounds.within?(p, Bounds.policy_words()), :invalid_policy)
 
-      if mode == :single,
+      if mode != :batch,
         do:
           Codec.ensure(
             Bounds.within?(expected, Bounds.item_words(), Bounds.binary_bytes()),
             :invalid_policy
           )
 
-      started = Bounds.now()
+      started = started || Bounds.now()
       r = started + policy.resolve_timeout * 1_000
       d = started + policy.timeout * 1_000
       f = d + Bounds.finalization()
+
+      if mode == :json and Bounds.now() >= d, do: Codec.fail(:deadline_exceeded, :crypto)
+
       tag = make_ref()
       address = :erlang.alias()
       flag = :atomics.new(2, [])
@@ -41,6 +104,7 @@ defmodule RequestSeal.JOSE.JWE.Open do
         d: d,
         f: f,
         mode: mode,
+        format: format,
         notice: nil,
         down: nil,
         reply: nil,
@@ -116,7 +180,7 @@ defmodule RequestSeal.JOSE.JWE.Open do
 
   defp run(s, input, p, expected) do
     try do
-      count = if s.mode == :single, do: 1, else: count(input, 0, count_limit(p))
+      count = if s.mode == :batch, do: count(input, 0, count_limit(p)), else: 1
       current = bootstrap(s, input, p, expected, count)
       {outcome, current} = wait(current)
       wait_end(Bounds.now())
@@ -210,8 +274,8 @@ defmodule RequestSeal.JOSE.JWE.Open do
     protected = :maps.get(:protected, p, nil)
     Codec.ensure(is_map(protected), :invalid_policy)
     expected = :maps.get(:expected, protected, nil)
-    if mode == :single, do: Codec.ensure(is_map_key(protected, :expected), :invalid_policy)
-    stripped = if mode == :single, do: :maps.remove(:expected, protected), else: protected
+    if mode != :batch, do: Codec.ensure(is_map_key(protected, :expected), :invalid_policy)
+    stripped = if mode == :batch, do: protected, else: :maps.remove(:expected, protected)
     {:maps.put(:protected, stripped, p), expected}
   end
 
@@ -244,6 +308,17 @@ defmodule RequestSeal.JOSE.JWE.Open do
           cond do
             count in [:over_cap, :improper] ->
               :ok
+
+            s.mode == :json ->
+              token =
+                cond do
+                  not is_binary(input) -> nil
+                  byte_size(input) > 1_048_576 -> :oversized
+                  true -> input
+                end
+
+              if continue?(s), do: send(pid, {tag, :item, 0, s.format, token, expected})
+              send(pid, {tag, :input_end})
 
             s.mode == :single ->
               token = if is_binary(input), do: input, else: nil
@@ -369,7 +444,7 @@ defmodule RequestSeal.JOSE.JWE.Open do
 
   defp materialize({:results, n}, s) do
     results = results(0, n, s, [])
-    if s.mode == :single, do: hd(results), else: {:ok, results}
+    if s.mode == :batch, do: {:ok, results}, else: hd(results)
   end
 
   defp materialize(error, _), do: error
@@ -420,6 +495,8 @@ defmodule RequestSeal.JOSE.JWE.Open do
       0 -> if notice != nil and :ets.info(notice, :owner) == self(), do: :ets.delete(notice)
     end
   end
+
+  defp emit(%{mode: :json}, _), do: :ok
 
   defp emit(s, answer) do
     # Prepare every measurement before publishing any event. Telemetry itself

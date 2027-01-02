@@ -151,6 +151,8 @@ replies. No network discovery or PostgreSQL service is required by the corpus.
 | `key_management.agree/v1` | `alg`, `enc`, `recipient` JWK pairs, `recipient_private` JWK pairs/source ref, `ephemeral_private` byte tag, optional `cek` byte tag for +KW, decoded `apu`/`apv` byte tags | `cek`, `encrypted_key` byte tags and `epk` JWK pairs |
 | `jose.decode_object/v1` | JSON `bytes` byte tag and tagged `max_bytes` | Decoded `object` with exact integers tagged, or a bounded JOSE `rule_id` |
 | `jwe.protected/v1` | `token` compact string; `policy` with `expected` ordered JSON pairs and `permitted` names | `{"accepted":true}` after protected admission; no decryption claim |
+| `jwe.decrypt_json/v1` | `token` bytes, `serialization`, General `recipient`, optional `placement` and exact `aad`; policy sets `algorithm`, `encryption` and `key` | Authenticated `payload` and decoded `aad` bytes, or a refusal rule |
+| `jwe.encrypt_json/v1` | `payload` bytes, `serialization`, General `recipient`, optional `aad`; policy sets `algorithm`, `encryption` and `key` | Fresh encryption checked by authenticated open, comparing `payload` and `aad` bytes |
 | `jwe.decrypt_many/v1` | `items` with compact `token` strings and `expected` pairs, named custody `keys`, and indexed `resolver` outcomes | Positional `results`, each with tagged `index` and `plaintext` bytes or `rule_id` |
 | `key.import` | Public material and format | `{"valid":true,"public":{"thumbprint":"<RFC 7638 thumbprint>"}}` |
 | `jwt.verify/v1` | Signed compact JWT, enrolled key or configured JWKS snapshot, claim policy and trusted clock | Algorithm, checked time, authenticated claims, and the result profile for named cases, or a rule ID |

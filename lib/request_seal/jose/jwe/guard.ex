@@ -8,7 +8,7 @@ defmodule RequestSeal.JOSE.JWE.Guard do
           pid(),
           reference(),
           reference(),
-          :single | :batch,
+          :single | :batch | :json,
           integer(),
           integer(),
           integer(),

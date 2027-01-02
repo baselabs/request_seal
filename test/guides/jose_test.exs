@@ -208,6 +208,56 @@ defmodule RequestSeal.GuideJoseTest do
 
     assert Keyword.fetch!(binding, :json_result).payload == "artifact manifest"
     assert length(Keyword.fetch!(binding, :json_result).signatures) == 1
-    E.assert_fences("documentation/tutorials/jose.md", 8)
+
+    binding =
+      E.eval(
+        ~S'''
+        {:ok, first} = RequestSeal.Custody.Local.generate({:jwe, "A256KW"}, [])
+        {:ok, second} = RequestSeal.Custody.Local.generate({:jwe, "A256KW"}, [])
+
+        {:ok, sealed} =
+          RequestSeal.JOSE.JWE.encrypt_json(
+            [{"alg", "A256KW"}, {"enc", "A128GCM"}],
+            "artifact manifest",
+            [%{key: first}, %{key: second}],
+            serialization: :general,
+            aad: "manifest version 3"
+          )
+
+        policy = %{
+          algorithms: ["A256KW"],
+          encryption: ["A128GCM"],
+          max_plaintext: 1_024,
+          timeout: 5_000,
+          resolve_timeout: 1_000,
+          unwrap_timeout: 1_000,
+          protected: %{expected: %{}, permitted: []},
+          key_resolver: fn _ -> {:ok, %{algorithm: "A256KW", key: second}} end
+        }
+
+        options = [serialization: :general, recipient: 1, aad: {:exact, "manifest version 3"}]
+        {:ok, opened} = RequestSeal.JOSE.JWE.decrypt_json(sealed, policy, options)
+
+        changed =
+          sealed
+          |> :json.decode()
+          |> Map.put("aad", Base.url_encode64("manifest version 4", padding: false))
+          |> :json.encode()
+          |> IO.iodata_to_binary()
+
+        {:error, %{reason: :decryption_failed}} =
+          RequestSeal.JOSE.JWE.decrypt_json(changed, policy, options)
+
+        :ok = RequestSeal.Custody.release(first)
+        :ok = RequestSeal.Custody.release(second)
+        ''',
+        binding,
+        "documentation/tutorials/jose.md",
+        9
+      )
+
+    assert Keyword.fetch!(binding, :opened).plaintext == "artifact manifest"
+    assert Keyword.fetch!(binding, :opened).aad == "manifest version 3"
+    E.assert_fences("documentation/tutorials/jose.md", 9)
   end
 end

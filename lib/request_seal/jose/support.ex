@@ -40,10 +40,28 @@ defmodule RequestSeal.JOSE.Support do
 
   def timeout(opts, allowed \\ [:timeout]) do
     options(opts, allowed)
+    timeout_value(opts)
+  end
+
+  def bounded_timeout(opts, allowed) do
+    bounded_options(opts, allowed)
+    timeout_value(opts)
+  end
+
+  defp timeout_value(opts) do
     t = Keyword.get(opts, :timeout, 5000)
     ensure(is_integer(t) and t in 1..300_000, :invalid_options)
     t
   end
+
+  def bounded_options(opts, allowed) do
+    ensure(bounded_list?(opts, length(allowed)), :invalid_options)
+    options(opts, allowed)
+  end
+
+  defp bounded_list?([], _), do: true
+  defp bounded_list?([_ | rest], left) when left > 0, do: bounded_list?(rest, left - 1)
+  defp bounded_list?(_, _), do: false
 
   def options(opts, allowed) do
     ensure(is_list(opts) and Keyword.keyword?(opts), :invalid_options)

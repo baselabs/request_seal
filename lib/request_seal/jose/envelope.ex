@@ -1,31 +1,32 @@
 defmodule RequestSeal.JOSE.Envelope do
   @moduledoc false
   alias RequestSeal.JOSE.JWE.Codec
-  import RequestSeal.JOSE.Support
+  import RequestSeal.JOSE.JWE.Codec, only: [ensure: 2, fail: 1]
 
   # Envelope framing allows large known base64url fields. Individual consumers
   # bound those fields and call ignored/1 for extensions they do not read.
   def read(input) do
-    bytes(input)
+    ensure(is_binary(input), :invalid_serialization)
+    ensure(byte_size(input) <= 1_048_576, :limit)
     ensure(Codec.utf8?(input), :invalid_serialization)
 
     {value, _, rest} =
       :json.decode(input, {0, 0, nil}, %{
         null: nil,
-        integer: &number(:integer, &1),
-        float: &number(:float, &1),
-        object_start: &start(&1, %{}),
-        array_start: &start(&1, []),
-        object_push: &member/3,
-        array_push: &item/2,
+        integer: fn lexeme -> number(:integer, lexeme) end,
+        float: fn lexeme -> number(:float, lexeme) end,
+        object_start: fn parent -> start(parent, %{}) end,
+        array_start: fn parent -> start(parent, []) end,
+        object_push: fn name, value, acc -> member(name, value, acc) end,
+        array_push: fn value, acc -> item(value, acc) end,
         object_finish: fn {_, _, members}, parent -> {members, parent} end,
-        array_finish: fn {_, _, items}, parent -> {Enum.reverse(items), parent} end
+        array_finish: fn {_, _, items}, parent -> {:lists.reverse(items), parent} end
       })
 
     ensure(is_map(value) and Codec.whitespace?(rest), :invalid_serialization)
     value
-  rescue
-    _ -> fail(:invalid_serialization)
+  catch
+    :error, _ -> fail(:invalid_serialization)
   end
 
   defp start({depth, _, _}, values) do
@@ -36,7 +37,7 @@ defmodule RequestSeal.JOSE.Envelope do
   defp member(name, value, {depth, count, members}) do
     ensure(count < 64 and byte_size(name) <= 16_384, :limit)
     ensure(not is_map_key(members, name), :duplicate_member)
-    {depth, count + 1, Map.put(members, name, value)}
+    {depth, count + 1, :maps.put(name, value, members)}
   end
 
   defp item(value, {depth, count, items}) do
@@ -49,47 +50,77 @@ defmodule RequestSeal.JOSE.Envelope do
     {kind, lexeme}
   end
 
-  def extensions(object, known) do
-    Enum.each(object, fn {name, value} ->
-      if name not in known, do: ignored(value)
-    end)
+  def extensions(object, known), do: extensions_rows(:maps.to_list(object), known)
+
+  defp extensions_rows([], _), do: :ok
+
+  defp extensions_rows([{name, value} | rest], known) do
+    if not :lists.member(name, known), do: ignored(value)
+    extensions_rows(rest, known)
   end
 
   defp ignored(value) when is_binary(value), do: ensure(byte_size(value) <= 16_384, :limit)
-  defp ignored(value) when is_map(value), do: Enum.each(value, fn {_, x} -> ignored(x) end)
-  defp ignored(value) when is_list(value), do: Enum.each(value, &ignored/1)
+  defp ignored(value) when is_map(value), do: extensions_rows(:maps.to_list(value), [])
+  defp ignored([head | tail]), do: ignored_list(head, tail)
   defp ignored(_value), do: :ok
+
+  defp ignored_list(head, tail) do
+    ignored(head)
+    ignored(tail)
+  end
 
   def header(value) do
     ensure(is_map(value), :invalid_header)
-    header = header_value(value, 0)
-    ensure(byte_size(json_encode(header)) <= 16_384, :limit)
+    {header, _} = header_value(value, 0, 16_384)
     header
   end
 
-  defp header_value(value, depth) when is_map(value) do
+  defp header_value(value, depth, bytes) when is_map(value) do
     ensure(depth < 4, :limit)
-    Map.new(value, fn {name, member} -> {name, header_value(member, depth + 1)} end)
+    header_pairs(:maps.to_list(value), depth + 1, spend(bytes, 2), %{})
   end
 
-  defp header_value(value, depth) when is_list(value) do
+  defp header_value(value, depth, bytes) when is_list(value) do
     ensure(depth < 4, :limit)
-    Enum.map(value, &header_value(&1, depth + 1))
+    header_items(value, depth + 1, spend(bytes, 2), [])
   end
 
-  defp header_value({:integer, lexeme}, _) do
+  defp header_value({:integer, lexeme}, _, bytes) do
     ensure(byte_size(lexeme) <= 16, :limit)
-    value = String.to_integer(lexeme)
+    value = :erlang.binary_to_integer(lexeme)
     ensure(value in -999_999_999_999_999..999_999_999_999_999, :limit)
-    value
+    {value, spend(bytes, :erlang.iolist_size(:json.encode(value)))}
   end
 
-  defp header_value({:float, _}, _), do: fail(:invalid_header)
+  defp header_value({:float, _}, _, _), do: fail(:invalid_header)
 
-  defp header_value(value, _) when is_binary(value) do
+  defp header_value(value, _, bytes) when is_binary(value) do
     ensure(byte_size(value) <= 16_384, :limit)
-    value
+    {value, spend(bytes, :erlang.iolist_size(:json.encode(value)))}
   end
 
-  defp header_value(value, _), do: value
+  defp header_value(nil, _, bytes), do: {nil, spend(bytes, 4)}
+  defp header_value(true, _, bytes), do: {true, spend(bytes, 4)}
+  defp header_value(false, _, bytes), do: {false, spend(bytes, 5)}
+
+  defp header_pairs([], _, bytes, acc), do: {acc, bytes}
+
+  defp header_pairs([{name, member} | rest], depth, bytes, acc) do
+    punctuation = if rest == [], do: 1, else: 2
+    {_, bytes} = header_value(name, depth, spend(bytes, punctuation))
+    {value, bytes} = header_value(member, depth, bytes)
+    header_pairs(rest, depth, bytes, :maps.put(name, value, acc))
+  end
+
+  defp header_items([], _, bytes, acc), do: {:lists.reverse(acc), bytes}
+
+  defp header_items([member | rest], depth, bytes, acc) do
+    {value, bytes} = header_value(member, depth, spend(bytes, if(rest == [], do: 0, else: 1)))
+    header_items(rest, depth, bytes, [value | acc])
+  end
+
+  defp spend(bytes, used) do
+    ensure(used <= bytes, :limit)
+    bytes - used
+  end
 end

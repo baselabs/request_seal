@@ -117,4 +117,51 @@ else if (mode === 'verify') {
       }
     }
   }
+} else if (mode === 'jwe-json-make' || mode === 'jwe-json-open') {
+  const {payload, aad, recipients} = JSON.parse(readFileSync(input));
+  const contents = Buffer.from(payload, 'base64url'), associated = Buffer.from(aad, 'base64url');
+  if (mode === 'jwe-json-make') {
+    const keys = await Promise.all(recipients.map(({key: {d, p, q, dp, dq, qi, ...publicKey}, algorithm}) =>
+      jose.importJWK(publicKey, algorithm)));
+    const single = await new jose.FlattenedEncrypt(contents).setProtectedHeader({alg: recipients[0].algorithm, enc: 'A128GCM'})
+      .setAdditionalAuthenticatedData(associated).encrypt(keys[0]);
+    const producer = new jose.GeneralEncrypt(contents).setProtectedHeader({enc: 'A128GCM'}).setAdditionalAuthenticatedData(associated);
+    for (const [i, {algorithm}] of recipients.entries()) {
+      producer.addRecipient(keys[i]).setUnprotectedHeader({alg: algorithm, kid: 'peer-label'});
+    }
+    const general = await producer.encrypt();
+    const damaged = structuredClone(general);
+    const damagedIndex = recipients.length - 1;
+    const bytes = Buffer.from(damaged.recipients[damagedIndex].encrypted_key, 'base64url');
+    bytes[0] ^= 1;
+    damaged.recipients[damagedIndex].encrypted_key = b64(bytes);
+    writeFileSync(output, JSON.stringify([
+      {serialization: 'flattened', wire: single}, {serialization: 'general', wire: general},
+      {serialization: 'general', wire: damaged, damagedIndex},
+    ]));
+  } else {
+    const keys = await Promise.all(recipients.map(({key, algorithm}) => jose.importJWK(key, algorithm)));
+    const rows = JSON.parse(readFileSync(output));
+    assert.equal(rows.length, 8);
+    for (const {serialization, wire, damagedIndex} of rows) {
+      if (serialization === 'flattened') {
+        const opened = await jose.flattenedDecrypt(wire, keys[0], {keyManagementAlgorithms: [recipients[0].algorithm]});
+        assert.equal(b64(opened.plaintext), payload);
+        assert.equal(opened.additionalAuthenticatedData && b64(opened.additionalAuthenticatedData), wire.aad);
+        continue;
+      }
+      const {recipients: slots, ...shared} = wire;
+      assert.equal(slots.length, keys.length);
+      for (const [i, slot] of slots.entries()) {
+        const isolated = {...shared, recipients: [slot]};
+        const attempt = jose.generalDecrypt(isolated, keys[i], {keyManagementAlgorithms: [recipients[i].algorithm]});
+        if (i === damagedIndex) await assert.rejects(attempt);
+        else {
+          const opened = await attempt;
+          assert.equal(b64(opened.plaintext), payload);
+          assert.equal(b64(opened.additionalAuthenticatedData), aad);
+        }
+      }
+    }
+  }
 } else throw new Error('mode');

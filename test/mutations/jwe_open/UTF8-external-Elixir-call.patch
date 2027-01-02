@@ -1,7 +1,7 @@
 --- a/lib/request_seal/jose/jwe/codec.ex
 +++ b/lib/request_seal/jose/jwe/codec.ex
-@@ -179,6 +179,6 @@
-     ensure(byte_size(x) <= Bounds.permitted_name_bytes(), :invalid_policy)
+@@ -204,6 +204,6 @@
+       end
 
      ensure(
 -      utf8?(x) and not :lists.member(x, seen) and not :lists.member(x, @reserved),

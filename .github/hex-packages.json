@@ -127,6 +127,8 @@
       "lib/request_seal/jose/jwe/codec.ex",
       "lib/request_seal/jose/jwe/coordinator.ex",
       "lib/request_seal/jose/jwe/guard.ex",
+      "lib/request_seal/jose/jwe/json.ex",
+      "lib/request_seal/jose/jwe/json_result.ex",
       "lib/request_seal/jose/jwe/open.ex",
       "lib/request_seal/jose/jwe/preflight.ex",
       "lib/request_seal/jose/jwe/resolver.ex",

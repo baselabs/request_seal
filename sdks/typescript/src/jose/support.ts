@@ -78,11 +78,11 @@ export function isTimeout(value: unknown): value is number {
 }
 const COMMON = ["algorithms", "timeout", "key_resolver", "protected"] as const;
 type CommonInput = Readonly<Partial<Record<typeof COMMON[number], unknown>>>;
-function common(p: CommonInput, allowed: readonly string[], kind: "jws" | "jwsJson" | "jwe" | "batch"): Common {
+function common(p: CommonInput, allowed: readonly string[], kind: "jws" | "jwsJson" | "jwe" | "jweJson" | "batch"): Common {
   const { timeout, key_resolver } = p;
   need(isTimeout(timeout) && typeof key_resolver === "function", "invalid_policy");
   return {
-    algorithms: list(p.algorithms, allowed, kind === "jwsJson"),
+    algorithms: list(p.algorithms, allowed, kind === "jwsJson" || kind === "jweJson"),
     timeout,
     key_resolver: key_resolver as Common["key_resolver"],
     protected: protectedPolicy(p.protected, kind),
@@ -109,10 +109,11 @@ function whole(value: unknown, maximum: number): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= maximum;
 }
 /** Copy and check a JWE policy before the first await. */
-export function jwePolicy(input: unknown): JwePolicy {
-  const r = snapshotOptions(input, [...JWE_MEMBERS, "content"]);
+export function jwePolicy(input: unknown, json = false): JwePolicy {
+  const snapshot = json ? snapshotData : snapshotOptions;
+  const r = snapshot(input, [...JWE_MEMBERS, "content"]);
   need(r.ok, "invalid_policy");
-  return Object.freeze(jweMembers(r.value, "jwe"));
+  return Object.freeze(jweMembers(r.value, json ? "jweJson" : "jwe"));
 }
 /** Copy and check the policy of a batch before the first await. */
 export function batchPolicy(input: unknown): BatchPolicy {
@@ -125,9 +126,9 @@ export function batchPolicy(input: unknown): BatchPolicy {
   );
   return Object.freeze({ ...jweMembers(r.value, "batch"), max_tokens, max_total_input, max_total_plaintext });
 }
-function jweMembers(p: JweInput, kind: "jwe" | "batch"): JwePolicy {
+function jweMembers(p: JweInput, kind: "jwe" | "jweJson" | "batch"): JwePolicy {
   need(JWE_MEMBERS.every((k) => Object.hasOwn(p, k)), "invalid_policy");
-  const shared = common(p, JWE_ALGORITHMS, kind), encryption = list(p.encryption, ENCRYPTION);
+  const shared = common(p, JWE_ALGORITHMS, kind), encryption = list(p.encryption, ENCRYPTION, kind === "jweJson");
   const { max_plaintext, resolve_timeout, unwrap_timeout } = p;
   const content = Object.hasOwn(p, "content") ? p.content : "binary";
   need(whole(max_plaintext, JOSE_MAX_PLAINTEXT_BYTES), "invalid_policy");

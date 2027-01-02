@@ -13,6 +13,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 from processes import install_signal_handlers, run, temporary_directory
 
@@ -108,6 +109,42 @@ def check_jws_json(temp, node, env):
     print("PASS flattened and General JWS JSON exchange with both pinned JOSE peers", flush=True)
 
 
+def check_jwe_json(temp, node, env):
+    rsa = json.loads((ROOT / "corpus/sources/rfc7516/rfc7516.json").read_bytes())["key"]
+    ec = json.loads(RFC7515.read_bytes())["A.3"]["key"]
+
+    def encoded(data):
+        return base64.urlsafe_b64encode(data).decode().rstrip("=")
+
+    fixture = temp / "jwe-json-input.json"
+    fixture.write_text(json.dumps({
+        "payload": encoded(b"JWE JSON peer exchange\0\xff"),
+        "aad": encoded(b"RFC 7516 additional authenticated data\0"),
+        "recipients": [
+            {"algorithm": "A256KW", "key": {"kty": "oct", "k": encoded(secrets.token_bytes(32))}},
+            {"algorithm": "RSA-OAEP-256", "key": {k: v for k, v in rsa.items() if k != "alg"}},
+            {"algorithm": "ECDH-ES+A256KW", "key": {k: v for k, v in ec.items() if k not in ("alg", "use", "key_ops")}},
+            {"algorithm": "A256KW", "key": {"kty": "oct", "k": encoded(secrets.token_bytes(32))}},
+        ],
+    }))
+    npm, erl = temp / "jwe-json-npm.json", temp / "jwe-json-erlang.json"
+    erlang = ["mix", "run", ROOT / "scripts/jose_libraries/erlang_jwe_json.exs"]
+    run(node + ["jwe-json-make", fixture, npm], env=env, timeout=60)
+    run(erlang + ["jwe-json-make", fixture, erl], env=env, cwd=temp, timeout=60)
+    combined = temp / "jwe-json-peers.json"
+    combined.write_text(json.dumps(json.loads(npm.read_bytes()) + json.loads(erl.read_bytes())))
+    elixir, typescript = temp / "jwe-json-elixir.json", temp / "jwe-json-typescript.json"
+    run(["mix", "run", "--no-start", ROOT / "scripts/jose_libraries/request_seal_jwe_json.exs",
+         fixture, combined, elixir], env=env, timeout=60)
+    run(["node", "--experimental-strip-types", "--no-warnings",
+         ROOT / "scripts/jose_libraries/request_seal_jwe_json.ts",
+         fixture, combined, typescript], env=env, timeout=60)
+    combined.write_text(json.dumps(json.loads(elixir.read_bytes()) + json.loads(typescript.read_bytes())))
+    run(node + ["jwe-json-open", fixture, combined], env=env, timeout=60)
+    run(erlang + ["jwe-json-open", fixture, combined], env=env, cwd=temp, timeout=60)
+    print("PASS JWE JSON peer exchange for each configured recipient", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--generate", action="store_true")
@@ -137,6 +174,7 @@ def main():
         run(erlang + ["verify", produced, "-"], env=env, cwd=temp, timeout=300)
         check_jwt(temp, node, erlang, env)
         check_jws_json(temp, node, env)
+        check_jwe_json(temp, node, env)
         print("PASS both directions: npm jose 6.2.17 and Erlang jose 1.11.13; isolated tools removed", flush=True)
 
 

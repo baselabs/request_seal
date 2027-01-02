@@ -1,11 +1,11 @@
 --- a/lib/request_seal/jose/jwe/coordinator.ex
 +++ b/lib/request_seal/jose/jwe/coordinator.ex
-@@ -424,7 +424,7 @@
+@@ -430,7 +430,7 @@
      {g, %{s | groups: :maps.put(g, group, map_get(:groups, s))}}
    end
 
--  def result_phase?(phase), do: phase in [:resolved, :refused, :width]
-+  def result_phase?(phase), do: phase in [:unadmitted, :ready, :resolved, :refused, :width]
+-  def result_phase?(phase), do: phase in [:resolved, :refused, :width, :fallback]
++  def result_phase?(phase), do: phase in [:unadmitted, :ready, :resolved, :refused, :width, :fallback]
 
    defp result(s, i, reason, layer, auth) do
      case :maps.find(i, map_get(:positions, s)) do

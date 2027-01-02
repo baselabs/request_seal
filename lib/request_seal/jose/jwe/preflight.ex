@@ -53,7 +53,8 @@ defmodule RequestSeal.JOSE.JWE.Preflight do
     Codec.unit(flag, d)
 
     receive do
-      {^tag, :policy, p} -> Codec.policy(p, mode == :batch, flag, d)
+      {^tag, :policy, p} ->
+        Codec.policy(p, if(mode == :json, do: :json, else: mode == :batch), flag, d)
     after
       Bounds.remaining(d) ->
         Codec.unit(flag, d)
@@ -72,7 +73,7 @@ defmodule RequestSeal.JOSE.JWE.Preflight do
         Codec.fail(:invalid_serialization)
 
       {^tag, :count, n} when is_integer(n) and n >= 0 ->
-        Codec.ensure(mode == :single or n <= :erlang.map_get(:max_tokens, p), :limit)
+        Codec.ensure(mode != :batch or n <= :erlang.map_get(:max_tokens, p), :limit)
         # No checkpoint or receive separates the timestamp from the report.
         tc = Bounds.now()
         if tc >= d, do: throw(:preflight_deadline)
@@ -95,6 +96,20 @@ defmodule RequestSeal.JOSE.JWE.Preflight do
       Bounds.remaining(d) ->
         Codec.unit(flag, d)
         intake(tag, flag, d, mode, p, n, n, rows, input, plaintext)
+    end
+  end
+
+  defp intake(tag, flag, d, :json, p, 1, 0, [], 0, 0) do
+    Codec.unit(flag, d)
+
+    receive do
+      {^tag, :item, 0, format, token, expected} ->
+        row = json_row(flag, d, p, format, token, expected)
+        intake(tag, flag, d, :json, p, 1, 1, [{0, row}], 0, 0)
+    after
+      Bounds.remaining(d) ->
+        Codec.unit(flag, d)
+        intake(tag, flag, d, :json, p, 1, 0, [], 0, 0)
     end
   end
 
@@ -137,6 +152,24 @@ defmodule RequestSeal.JOSE.JWE.Preflight do
         Codec.unit(flag, d)
         intake(tag, flag, d, mode, p, n, i, rows, input, plaintext)
     end
+  end
+
+  defp json_row(flag, d, p, format, token, expected) do
+    Codec.unit(flag, d)
+    protected = :erlang.map_get(:protected, p)
+    pin = :erlang.map_get(:recipient_algorithm, format)
+
+    case Codec.expected(expected, :erlang.map_get(:permitted, protected), :json) do
+      {:ok, _} -> :ok
+      {:error, _} -> Codec.fail(:invalid_policy)
+    end
+
+    algorithms = :erlang.map_get(:algorithms, p)
+    Codec.ensure(pin == nil or :lists.member(pin, algorithms), :invalid_options)
+    Codec.ensure(token != :oversized, :limit)
+    Codec.ensure(is_binary(token), :invalid_serialization)
+    Codec.unit(flag, d)
+    {:json, token, expected, format}
   end
 
   defp validate(kind, _, _, _) when kind != :exact, do: Codec.error(:invalid_serialization)

@@ -339,8 +339,13 @@
   ],
   "RequestSeal.JOSE.JWE": [
     "function decrypt/2",
+    "function decrypt_json/3",
     "function decrypt_many/2",
-    "function encrypt/4"
+    "function encrypt/4",
+    "function encrypt_json/4"
+  ],
+  "RequestSeal.JOSE.JWE.JsonResult": [
+    "type t/0"
   ],
   "RequestSeal.JOSE.JWE.Result": [
     "type t/0"

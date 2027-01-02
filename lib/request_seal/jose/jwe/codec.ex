@@ -16,7 +16,8 @@ defmodule RequestSeal.JOSE.JWE.Codec do
   def error(reason, layer \\ :input),
     do: {:error, %Error{reason: reason, layer: layer, retryable: reason == :deadline_exceeded}}
 
-  def policy(p, batch, flag, deadline) do
+  def policy(p, mode, flag, deadline) do
+    batch = mode == true
     unit(flag, deadline)
 
     keys = [
@@ -106,7 +107,8 @@ defmodule RequestSeal.JOSE.JWE.Codec do
       :invalid_policy
     )
 
-    names(:erlang.map_get(:permitted, protected), [], flag, deadline)
+    remaining = if mode == :json, do: Bounds.permitted_name_bytes(), else: :unlimited
+    names(:erlang.map_get(:permitted, protected), [], flag, deadline, remaining)
 
     if batch do
       unit(flag, deadline)
@@ -144,7 +146,7 @@ defmodule RequestSeal.JOSE.JWE.Codec do
     end
   end
 
-  def expected(value, permitted) do
+  def expected(value, permitted, mode \\ :compact) do
     try do
       ensure(is_map(value), :invalid_policy)
       tree(value)
@@ -154,7 +156,8 @@ defmodule RequestSeal.JOSE.JWE.Codec do
         :invalid_policy
       )
 
-      encoded = :erlang.iolist_to_binary(:json.encode(value))
+      input = if mode == :json, do: json_nulls(value), else: value
+      encoded = :erlang.iolist_to_binary(:json.encode(input))
       ensure(byte_size(encoded) <= 16_384, :invalid_policy)
       depth(encoded, 0, false, false)
       {:ok, encoded}
@@ -162,6 +165,19 @@ defmodule RequestSeal.JOSE.JWE.Codec do
       :throw, {:jose_error, _, _} -> error(:invalid_policy)
     end
   end
+
+  defp json_nulls(nil), do: :null
+  defp json_nulls(value) when is_map(value), do: json_null_pairs(:maps.to_list(value), %{})
+  defp json_nulls(value) when is_list(value), do: json_null_items(value, [])
+  defp json_nulls(value), do: value
+
+  defp json_null_pairs([], acc), do: acc
+
+  defp json_null_pairs([{name, value} | rest], acc),
+    do: json_null_pairs(rest, :maps.put(name, json_nulls(value), acc))
+
+  defp json_null_items([], acc), do: :lists.reverse(acc)
+  defp json_null_items([head | tail], acc), do: json_null_items(tail, [json_nulls(head) | acc])
 
   defp selection([], _, []), do: fail(:invalid_policy)
   defp selection([], _, _), do: :ok
@@ -173,21 +189,29 @@ defmodule RequestSeal.JOSE.JWE.Codec do
 
   defp selection(_, _, _), do: fail(:invalid_policy)
 
-  defp names([], _, _, _), do: :ok
+  defp names([], _, _, _, _), do: :ok
 
-  defp names([x | xs], seen, flag, deadline) when is_binary(x) and length(seen) < 64 do
+  defp names([x | xs], seen, flag, deadline, remaining) when is_binary(x) and length(seen) < 64 do
     unit(flag, deadline)
     ensure(byte_size(x) <= Bounds.permitted_name_bytes(), :invalid_policy)
+
+    remaining =
+      if remaining == :unlimited do
+        remaining
+      else
+        ensure(byte_size(x) <= remaining, :invalid_policy)
+        remaining - byte_size(x)
+      end
 
     ensure(
       utf8?(x) and not :lists.member(x, seen) and not :lists.member(x, @reserved),
       :invalid_policy
     )
 
-    names(xs, [x | seen], flag, deadline)
+    names(xs, [x | seen], flag, deadline, remaining)
   end
 
-  defp names(_, _, _, _), do: fail(:invalid_policy)
+  defp names(_, _, _, _, _), do: fail(:invalid_policy)
 
   def expected_key?(key, permitted) when is_binary(key),
     do: not :lists.member(key, @reserved) and not :lists.member(key, permitted)
@@ -392,13 +416,7 @@ defmodule RequestSeal.JOSE.JWE.Codec do
           {:error, e} -> fail(:erlang.map_get(:reason, e), :erlang.map_get(:layer, e))
         end
 
-      ensure(not is_map_key(h, "zip"), :compression_unsupported)
-      ensure(not is_map_key(h, "crit"), :unsupported_critical_header)
-
-      ensure(
-        not :lists.any(fn k -> is_map_key(h, k) end, ~w(jku x5u jwk b64)),
-        :unsupported_header
-      )
+      forbidden_headers(h)
 
       alg = :maps.get("alg", h, nil)
       enc = :maps.get("enc", h, nil)
@@ -419,24 +437,7 @@ defmodule RequestSeal.JOSE.JWE.Codec do
       ensure(byte_size(ct) <= :erlang.map_get(:max_plaintext, p), :limit)
       {params, read} = params(alg, h)
 
-      ensure(
-        :lists.all(
-          fn k ->
-            :lists.member(k, read) or is_map_key(expected, k) or
-              :lists.member(k, :erlang.map_get(:permitted, :erlang.map_get(:protected, p)))
-          end,
-          :maps.keys(h)
-        ),
-        :unexpected_member
-      )
-
-      ensure(
-        :lists.all(
-          fn {k, v} -> is_map_key(h, k) and :maps.get(k, h) === v end,
-          :maps.to_list(expected)
-        ),
-        :protected_mismatch
-      )
+      protected_members(h, expected, p, read)
 
       {:ok,
        %{
@@ -456,10 +457,42 @@ defmodule RequestSeal.JOSE.JWE.Codec do
     end
   end
 
+  def forbidden_headers(h) do
+    ensure(not is_map_key(h, "zip"), :compression_unsupported)
+    ensure(not is_map_key(h, "crit"), :unsupported_critical_header)
+
+    ensure(
+      not :lists.any(fn k -> is_map_key(h, k) end, ~w(jku x5u jwk b64)),
+      :unsupported_header
+    )
+  end
+
+  def protected_members(h, expected, p, read) do
+    permitted = :erlang.map_get(:permitted, :erlang.map_get(:protected, p))
+
+    ensure(
+      :lists.all(
+        fn k ->
+          :lists.member(k, read) or is_map_key(expected, k) or :lists.member(k, permitted)
+        end,
+        :maps.keys(h)
+      ),
+      :unexpected_member
+    )
+
+    ensure(
+      :lists.all(
+        fn {k, v} -> is_map_key(h, k) and :maps.get(k, h) === v end,
+        :maps.to_list(expected)
+      ),
+      :protected_mismatch
+    )
+  end
+
   # Admission and successful results decode the same authenticated protected bytes.
   def header(protected), do: object(decode(protected), 16_384)
 
-  defp params(alg, h) when alg in ~w(A128GCMKW A256GCMKW) do
+  def params(alg, h) when alg in ~w(A128GCMKW A256GCMKW) do
     iv = decode(:maps.get("iv", h, nil))
     ensure(byte_size(iv) == 12, :invalid_iv)
     tag = decode(:maps.get("tag", h, nil))
@@ -467,10 +500,10 @@ defmodule RequestSeal.JOSE.JWE.Codec do
     {%{iv: iv, tag: tag}, ~w(alg enc iv tag)}
   end
 
-  defp params(alg, h) when alg in ~w(ECDH-ES ECDH-ES+A128KW ECDH-ES+A256KW),
+  def params(alg, h) when alg in ~w(ECDH-ES ECDH-ES+A128KW ECDH-ES+A256KW),
     do: {ecdh_params(alg, h), ~w(alg enc epk apu apv)}
 
-  defp params(_, _), do: {%{}, ~w(alg enc)}
+  def params(_, _), do: {%{}, ~w(alg enc)}
 
   def ecdh_params(alg, h) do
     parties = parties(h)
@@ -556,15 +589,15 @@ defmodule RequestSeal.JOSE.JWE.Codec do
        0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFFFF0000000000000000FFFFFFFF,
        0xB3312FA7E23EE7E4988E056BE3F82D19181D9C6EFE8141120314088F5013875AC656398D8A2ED19D2A85C8EDD3EC2AEF}
 
-  defp width_valid?(alg, ek, enc) when alg in ~w(A128KW A256KW ECDH-ES+A128KW ECDH-ES+A256KW),
+  def width_valid?(alg, ek, enc) when alg in ~w(A128KW A256KW ECDH-ES+A128KW ECDH-ES+A256KW),
     do: byte_size(ek) == width(enc) + 8
 
-  defp width_valid?(alg, ek, _) when alg in ["dir", "ECDH-ES"], do: ek == ""
+  def width_valid?(alg, ek, _) when alg in ["dir", "ECDH-ES"], do: ek == ""
 
-  defp width_valid?(alg, ek, enc) when alg in ~w(A128GCMKW A256GCMKW),
+  def width_valid?(alg, ek, enc) when alg in ~w(A128GCMKW A256GCMKW),
     do: byte_size(ek) == width(enc)
 
-  defp width_valid?(_, ek, _), do: byte_size(ek) in 256..1024
+  def width_valid?(_, ek, _), do: byte_size(ek) in 256..1024
   def width("A128GCM"), do: 16
   def width("A256GCM"), do: 32
   def cipher("A128GCM"), do: :aes_128_gcm

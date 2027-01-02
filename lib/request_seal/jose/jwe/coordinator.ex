@@ -10,7 +10,7 @@ defmodule RequestSeal.JOSE.JWE.Coordinator do
           :ets.tid(),
           reference(),
           reference(),
-          :single | :batch,
+          :single | :batch | :json,
           integer(),
           integer(),
           pos_integer()
@@ -378,7 +378,8 @@ defmodule RequestSeal.JOSE.JWE.Coordinator do
     case :maps.find(i, map_get(:positions, s)) do
       {:ok, %{phase: :ready, result: nil} = p} ->
         if Bounds.before?(Bounds.now(), map_get(:r, s)) do
-          :erlang.exit(map_get(:resolver, p), :kill)
+          if map_get(:mode, s) != :json or map_get(:resolver, p) != nil,
+            do: :erlang.exit(map_get(:resolver, p), :kill)
 
           case outcome do
             {:ok, digest} when is_binary(digest) and byte_size(digest) == 32 ->
@@ -429,7 +430,7 @@ defmodule RequestSeal.JOSE.JWE.Coordinator do
     {g, %{s | groups: :maps.put(g, group, map_get(:groups, s))}}
   end
 
-  def result_phase?(phase), do: phase in [:resolved, :refused, :width]
+  def result_phase?(phase), do: phase in [:resolved, :refused, :width, :fallback]
 
   defp result(s, i, reason, layer, auth) do
     case :maps.find(i, map_get(:positions, s)) do
@@ -493,7 +494,7 @@ defmodule RequestSeal.JOSE.JWE.Coordinator do
 
   defp expire_r(s) do
     {positions, admissions, resolutions, settled} =
-      expire_positions(:maps.to_list(map_get(:positions, s)), {[], 0, 0, 0})
+      expire_positions(:maps.to_list(map_get(:positions, s)), {[], 0, 0, 0}, s)
 
     # An early resolution barrier owns its original U, including when its
     # resolver notices arrive after R. R still closes unresolved callbacks.
@@ -515,21 +516,31 @@ defmodule RequestSeal.JOSE.JWE.Coordinator do
 
   # Rebuild the position map once. Updating the large coordinator map and its
   # HAMT for every expired index adds allocations to the deadline critical path.
-  defp expire_positions([], acc), do: acc
+  defp expire_positions([], acc, _), do: acc
 
-  defp expire_positions([{i, p} | rest], {positions, admissions, resolutions, settled}) do
+  defp expire_positions([{i, p} | rest], {positions, admissions, resolutions, settled}, s) do
     case p do
       %{phase: :unadmitted, result: nil} ->
         p = terminal(expiry(:r, :unadmitted))
-        expire_positions(rest, {[{i, p} | positions], admissions + 1, resolutions, settled + 1})
+        updated = {[{i, p} | positions], admissions + 1, resolutions, settled + 1}
+        expire_positions(rest, updated, s)
 
       %{phase: :ready, result: nil} ->
         if map_get(:resolver, p) != nil, do: :erlang.exit(map_get(:resolver, p), :kill)
-        p = terminal(expiry(:r, :ready))
-        expire_positions(rest, {[{i, p} | positions], admissions, resolutions + 1, settled + 1})
+
+        {p, settled} =
+          if map_get(:mode, s) == :json do
+            {pid, _, _, alive} = :maps.get(map_get(:w, p), map_get(:workers, s))
+            if alive, do: send(pid, {map_get(:tag, s), :resolve_expired, i})
+            {%{p | phase: :fallback}, settled}
+          else
+            {terminal(expiry(:r, :ready)), settled + 1}
+          end
+
+        expire_positions(rest, {[{i, p} | positions], admissions, resolutions + 1, settled}, s)
 
       _ ->
-        expire_positions(rest, {[{i, p} | positions], admissions, resolutions, settled})
+        expire_positions(rest, {[{i, p} | positions], admissions, resolutions, settled}, s)
     end
   end
 

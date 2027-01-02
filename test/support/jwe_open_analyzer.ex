@@ -1,10 +1,13 @@
 defmodule RequestSeal.Test.JWEOpenAnalyzer do
   @moduledoc false
+  alias RequestSeal.JOSE.Envelope
+
   alias RequestSeal.JOSE.JWE.{
     Bounds,
     Codec,
     Coordinator,
     Guard,
+    JSON,
     Open,
     Preflight,
     Resolver,
@@ -12,7 +15,7 @@ defmodule RequestSeal.Test.JWEOpenAnalyzer do
     Worker
   }
 
-  @library [Guard, Coordinator, Preflight, Worker, Bounds, Codec]
+  @library [Guard, Coordinator, Preflight, Worker, Bounds, Codec, JSON, Envelope]
   @roles %{
     Guard => :guard,
     Coordinator => :library,
@@ -55,6 +58,8 @@ defmodule RequestSeal.Test.JWEOpenAnalyzer do
     {:erlang, :system_info, 1} => "bound range count by online schedulers",
     {:erlang, :fun_info, 2} => "bounded walk includes closure environment",
     {:erlang, :iolist_to_binary, 1} => "bounded JSON serialization",
+    {:erlang, :iolist_size, 1} => "measure one bounded decoded header scalar",
+    {:erlang, :binary_to_integer, 1} => "convert a JSON integer of at most 16 bytes",
     {:erlang, :error, 1} => "library exception contained at role entry",
     {:erlang, :error, 2} => "library exception contained at role entry",
     {:erlang, :throw, 1} => "closed preflight or codec refusal",
@@ -131,7 +136,7 @@ defmodule RequestSeal.Test.JWEOpenAnalyzer do
       {Guard, :sweep, 3},
       {Coordinator, :receive_one, 1},
       {Coordinator, :resolved, 3},
-      {Coordinator, :expire_positions, 2},
+      {Coordinator, :expire_positions, 3},
       {Coordinator, :finish_group, 4},
       {Coordinator, :kill_groups, 1},
       {Coordinator, :dead_positions, 4},
@@ -263,7 +268,17 @@ defmodule RequestSeal.Test.JWEOpenAnalyzer do
     validate_forms!([bytes, acc])
 
     Enum.each(fields, fn
-      {:map_field_assoc, _, {:atom, _, key}, fun} when key in [:object_push, :array_push] ->
+      {:map_field_assoc, _, {:atom, _, key}, fun}
+      when key in [
+             :integer,
+             :float,
+             :object_start,
+             :array_start,
+             :object_push,
+             :array_push,
+             :object_finish,
+             :array_finish
+           ] ->
         literal_fun!(fun)
 
       field ->

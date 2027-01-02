@@ -3,7 +3,7 @@ defmodule RequestSeal.JOSE do
   Bounded JOSE envelopes over OTP cryptography.
 
   `RequestSeal.JOSE.JWS` signs and verifies compact and JSON RFC 7515 envelopes.
-  `RequestSeal.JOSE.JWE` encrypts and decrypts compact RFC 7516 envelopes.
+  `RequestSeal.JOSE.JWE` encrypts and decrypts compact and JSON RFC 7516 envelopes.
   `RequestSeal.JOSE.Nested` verifies one JWS inside one JWE. Each call selects
   algorithms explicitly and handles only the envelope. Use `RequestSeal.JWT`
   for issuer-bound verification and validation of a signed JWT's claims.

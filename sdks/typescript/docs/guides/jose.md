@@ -1,6 +1,6 @@
 # Signed and encrypted tokens (JOSE)
 
-The JOSE API signs and encrypts compact tokens: `JWS` for signatures, `JWE` for encryption, and `Nested` for a signed token inside an encrypted one. It follows [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515.html) and [RFC 7516](https://www.rfc-editor.org/rfc/rfc7516.html), and it takes the same position as the HTTP side: you state what you accept, and nothing in the token chooses an algorithm or a key. The [JOSE reference](../reference/jose.md) lists every option and bound.
+Use `JWS` for signatures and `JWE` for encryption in compact and JSON form. Use `Nested` for a compact signed token inside a compact encrypted token. Set your policy before reading a token. The [JOSE reference](../reference/jose.md) lists the options and bounds for [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515.html) and [RFC 7516](https://www.rfc-editor.org/rfc/rfc7516.html).
 
 JWS verification checks a signature over the payload. JWE decryption checks ciphertext integrity for the selected recipient; anyone with that recipient's public encryption key can create a JWE, so decryption alone does not identify a sender. Neither operation reads JWT claims, so it does not check `iss`, `aud`, or `exp` for you. Do that after a successful verify, following [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html).
 
@@ -90,7 +90,7 @@ must(await signer.release());
 
 ## What the parser refuses
 
-Compact tokens are limited to 1,048,576 bytes and protected headers to 16,384 bytes, depth four, and 64 members per object. A protected header with a duplicate member name at any depth is refused. The headers `crit`, `zip`, `jku`, `x5u`, and `b64` are refused whatever their value (`unsupported_critical_header` for `crit`, `compression_unsupported` for `zip`, `unsupported_header` for the rest), so a token cannot compress its content or point at a key URL. `jwk` is refused too, unless a JWS policy requires it. Verify a compact JWS with an external payload using `JWS.verifyDetached`. Use the [JWS JSON functions](#exchange-a-jws-in-json-form) for JSON envelopes. The received protected bytes are never reserialized before verification.
+Compact tokens are limited to 1,048,576 bytes and protected headers to 16,384 bytes, depth four, and 64 members per object. A protected header with a duplicate member name at any depth is refused. The headers `crit`, `zip`, `jku`, `x5u`, and `b64` are refused whatever their value (`unsupported_critical_header` for `crit`, `compression_unsupported` for `zip`, `unsupported_header` for the rest), so a token cannot compress its content or point at a key URL. `jwk` is refused too, unless a JWS policy requires it. Verify a compact JWS with an external payload using `JWS.verifyDetached`. Use the [JWS JSON functions](#exchange-a-jws-in-json-form) or [JWE JSON functions](#exchange-a-jwe-in-json-form) for JSON envelopes. Verification uses the exact received protected bytes.
 
 ## A complete example
 
@@ -423,6 +423,52 @@ and original encoded protected segment of each verified slot.
 The envelope and each signing input are limited to 1 MiB. A detached envelope
 must also fit with the encoded payload member restored. The operation shares
 one deadline across every signature.
+
+## Exchange a JWE in JSON form
+
+Use `JWE.encryptJson` and `JWE.decryptJson` for [RFC 7516 JSON serialization](https://www.rfc-editor.org/rfc/rfc7516.html#section-7.2).
+General encryption sends the same content to several recipients. General
+decryption opens one configured recipient. Its zero-based index comes from the
+caller's configuration. Flattened uses a single recipient and takes no index.
+
+```ts
+import assert from "node:assert/strict";
+import { Custody, JWE, encodeBase64Url, ok, type Result } from "@request-seal/core";
+
+const must = <T>(r: Result<T>): T => { if (!r.ok) assert.fail(JSON.stringify(r.error)); return r.value; };
+const text = new TextEncoder();
+const selector = { jwe: "A256KW" };
+const first = must(await Custody.generate(selector));
+const second = must(await Custody.generate(selector));
+const aad = text.encode("manifest version 3");
+const wire = must(await JWE.encryptJson(
+  [["alg", "A256KW"], ["enc", "A128GCM"]],
+  text.encode("artifact manifest"),
+  [{ key: first }, { key: second }],
+  { serialization: "general", aad },
+));
+const policy = {
+  algorithms: ["A256KW"], encryption: ["A128GCM"], max_plaintext: 1024,
+  timeout: 5000, resolve_timeout: 1000, unwrap_timeout: 1000,
+  protected: { expected: {}, permitted: [] },
+  key_resolver: () => ok({ algorithm: "A256KW", key: second }),
+};
+const options = { serialization: "general", recipient: 1, aad: { exact: aad } };
+const opened = must(await JWE.decryptJson(wire, policy, options));
+assert.deepEqual(opened.plaintext, text.encode("artifact manifest"));
+assert.deepEqual(opened.aad, aad);
+
+const changed = JSON.stringify({ ...JSON.parse(wire), aad: encodeBase64Url(text.encode("manifest version 4")) });
+const refused = await JWE.decryptJson(changed, policy, options);
+assert.ok(!refused.ok && refused.error.reason === "decryption_failed");
+must(await first.release());
+must(await second.release());
+```
+
+By default the open policy requires that the wire omit `aad`. Choose `"present"`
+to require authenticated AAD or `{ exact: bytes }` to require a specific value.
+See the [JWE JSON reference](../reference/jose.md#jwe-json-serialization) for
+recipient algorithm placement and bounds.
 
 ## Where to go next
 

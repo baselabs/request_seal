@@ -1,8 +1,8 @@
-import {denoInspection, snapshotMembers} from "../brand.ts";
+import {deepFreeze, denoInspection, snapshotData, snapshotList, snapshotMembers} from "../brand.ts";
 import { encodeJson, type JsonNode } from "../json.ts";
-import { encodeUtf8, now } from "../runtime.ts";
+import { decodeUtf8Fatal, encodeUtf8, now } from "../runtime.ts";
 import { encodeBase64Url, decodeBase64Url } from "../bytes.ts";
-import { releaseContext, remainingMs, run, withDeadline, type Context } from "../context.ts";
+import { releaseContext, remainingMs, run, withDeadline, withDeadlineFrom, type Context } from "../context.ts";
 import { JWE_ENCRYPTION_ALGORITHMS, resolveAlgorithm, type Spec } from "../crypto/algorithm.ts";
 import { agreementKey, isAgreementCurve } from "../crypto/curve.ts";
 import {
@@ -18,8 +18,8 @@ import { isKeyHandle, unwrapGroup, unwrapHeld, wrapHeld, type KeyHandle, type Un
 import { binaryByteLength, boundedBinary } from "../crypto/primitive.ts";
 import { lanes } from "../custody/support.ts";
 import { JOSE_MAX_COMPACT_BYTES } from "../constants.ts";
-import { screened, type DenySet } from "../deny_set.ts";
-import { bindPublicKey, isPublicKey, type PublicKey } from "../public_key.ts";
+import { denyOption, screened, type DenySet } from "../deny_set.ts";
+import { bindPublicKey, isPublicKey, rsaSignatureWidth, type PublicKey } from "../public_key.ts";
 import { confineContentKey, type UnwrappedKey } from "../custody/content_key.ts";
 import type { Jwk } from "../custody/jwk.ts";
 import { joseError, isRequestSealError, type JoseError } from "../errors/types.ts";
@@ -35,8 +35,11 @@ import {
   need,
   fail,
   safe,
+  snapshotHeader,
   type Header,
 } from "./header.ts";
+import { binary, utf8Size, wireBytes } from "./envelope.ts";
+import * as json from "./jwe-json.ts";
 import { decodeObject, type JoseObject } from "./object.ts";
 import { admitMembers, itemExpected, type ProtectedPolicy } from "./protected.ts";
 import {
@@ -45,6 +48,7 @@ import {
   context,
   encryptionOptions,
   jwePolicy,
+  isTimeout,
   resolution,
   selected,
   bounded,
@@ -119,6 +123,76 @@ export class JweResult {
 }
 Object.freeze(JweResult.prototype);
 Object.freeze(JweResult);
+
+const jsonResults = new WeakSet<object>();
+
+/** Check the private brand of an authenticated JWE JSON result. */
+export function isJweJsonResult(value: unknown): value is JweJsonResult {
+  return typeof value === "object" && value !== null && jsonResults.has(value);
+}
+
+/** Authenticated content and protected metadata from the configured JWE JSON recipient. */
+export class JweJsonResult {
+  /** The selected JSON serialization. */
+  readonly serialization: "flattened" | "general";
+  /** The configured key-management algorithm. */
+  readonly algorithm: string;
+  /** The authenticated content-encryption algorithm. */
+  readonly encryption: string;
+  /** The decoded protected members. */
+  readonly header: Header;
+  /** The exact received protected segment. */
+  readonly protected: string;
+  /** The decoded plaintext under `content: "object"`, otherwise null. */
+  readonly object: JoseObject | null;
+  /** The selected recipient's content authenticated successfully. */
+  readonly recipient_integrity = "valid";
+  /** Content authentication carries no sender binding. */
+  readonly origin = "unbound";
+  /** A principal remains unattributed. */
+  readonly principal = "unattributed";
+  /** Application authorization remains unevaluated. */
+  readonly authorization = "not_evaluated";
+  #plaintext: Uint8Array<ArrayBuffer>;
+  #aad: Uint8Array<ArrayBuffer> | null;
+
+  constructor(t: object, serialization: JweJsonResult["serialization"], algorithm: string, encryption: string,
+    header: Header, protectedPart: string, plaintext: Uint8Array, object: JoseObject | null, aad: Uint8Array | null) {
+    if (t !== token) throw new TypeError("Invalid JWE JSON result construction");
+    this.serialization = serialization;
+    this.algorithm = algorithm;
+    this.encryption = encryption;
+    this.header = header;
+    this.protected = protectedPart;
+    this.object = object;
+    this.#plaintext = new Uint8Array(plaintext);
+    this.#aad = aad === null ? null : new Uint8Array(aad);
+    jsonResults.add(this);
+    Object.freeze(this);
+  }
+
+  /** Return a defensive copy of the authenticated plaintext. */
+  get plaintext(): Uint8Array<ArrayBuffer> {
+    return new Uint8Array(this.#plaintext);
+  }
+
+  /** Return a defensive copy of the additional authenticated data, or null when absent. */
+  get aad(): Uint8Array<ArrayBuffer> | null {
+    return this.#aad === null ? null : new Uint8Array(this.#aad);
+  }
+
+  /** Return the cryptographic and authorization status fields. */
+  toJSON(): unknown {
+    return Object.freeze({recipient_integrity: this.recipient_integrity, origin: this.origin,
+      principal: this.principal, authorization: this.authorization});
+  }
+
+  [Symbol.for("nodejs.util.inspect.custom")](): unknown { return this.toJSON(); }
+  [Symbol.for("Deno.customInspect")](render?: unknown): unknown { return denoInspection(render, this.toJSON()); }
+}
+Object.freeze(JweJsonResult.prototype);
+Object.freeze(JweJsonResult);
+
 function bits(enc: string): 128 | 256 {
   return enc === "A128GCM" ? 128 : 256;
 }
@@ -178,7 +252,7 @@ function possibleWidth(spec: Spec, enc: string, ek: Uint8Array): boolean {
 /** A content key for one encryption, its encrypted form, and the members it adds to the header. */
 type Recipient = Readonly<{ cek: Uint8Array<ArrayBuffer>; ek: Uint8Array<ArrayBuffer>; additions: Header }>;
 /** Agree with an EC or X25519 key through a fresh ephemeral key, whose public half joins the header. */
-async function agree(spec: Spec, enc: string, h: Header, key: PublicKey): Promise<Recipient> {
+async function agree(spec: Spec, enc: string, h: Header, key: PublicKey, sharedKey?: Uint8Array<ArrayBuffer>): Promise<Recipient> {
   const named = parties(h);
   need(bindPublicKey(key, { jwe: spec.jose }).ok, "algorithm_mismatch", "key");
   const jwk = take(key.jwk());
@@ -187,7 +261,7 @@ async function agree(spec: Spec, enc: string, h: Header, key: PublicKey): Promis
   const length = bits(enc), derivation = { ...named, ...agreedIdentity(spec, enc, length) };
   try {
     const own = await ephemeralKey(jwk.crv);
-    const made = await agreeTo(spec, jwk, derivation, own, () => random(length / 8));
+    const made = await agreeTo(spec, jwk, derivation, own, () => sharedKey ?? random(length / 8));
     const pairs = Object.entries(own.epk) as [string, string][];
     return { cek: made.contentKey, ek: made.encryptedKey, additions: [["epk", { kind: "object", pairs }]] };
   } catch (e) {
@@ -290,6 +364,168 @@ export async function encrypt(
     return result;
   });
 }
+
+type JsonRecipient = Readonly<{
+  spec: Spec;
+  key: PublicKey | KeyHandle;
+  header: Header;
+  parameters: Header;
+  width: number;
+  epkWidth?: number;
+}>;
+
+function jsonRecipient(input: unknown, h: Header, shared: Header, enc: string, mode: json.Placement, count: number): JsonRecipient {
+  const captured = snapshotData(input, ["key", "header"]);
+  need(captured.ok, "invalid_options");
+  const {key} = captured.value;
+  const header = Object.hasOwn(captured.value, "header") ? snapshotHeader(captured.value.header, "unprotected").header : [];
+  const parameters = [...h, ...shared, ...header];
+  const alg = json.recipientHeader(h, shared, header, mode, count);
+  need(JWE_ENCRYPTION_ALGORITHMS.includes(alg), "algorithm_not_permitted");
+  const spec = specOf(alg);
+  need(!parameters.some(([name]) => name === "epk"), "duplicate_member");
+  if (spec.family === "kw") {
+    need(isKeyHandle(key), "invalid_options");
+    const held = resolveAlgorithm(key.algorithm, true);
+    need(held.ok && held.value.id === spec.id, "algorithm_mismatch", "key");
+    need(key.capabilities.includes("wrap"), "signer_failed", "crypto");
+    return {spec, key, header, parameters, width: bits(enc) / 8 + 8};
+  }
+  need(isPublicKey(key), "invalid_options");
+  need(bindPublicKey(key, {jwe: alg}).ok, "algorithm_mismatch", "key");
+  if (spec.family === "rsa") return {spec, key, header, parameters, width: rsaSignatureWidth(key) ?? 1024};
+  need(mode !== "protected" || count === 1, "algorithm_not_permitted");
+  parties(parameters);
+  const {crv} = take(key.jwk());
+  need(isAgreementCurve(crv), "algorithm_mismatch", "key");
+  const coordinate = "A".repeat(crv === "P-384" ? 64 : 43);
+  const placeholder = crv === "X25519" ? {kty: "OKP", crv, x: coordinate} : {kty: "EC", crv, x: coordinate, y: coordinate};
+  return {spec, key, header, parameters, width: spec.width === 0 ? 0 : bits(enc) / 8 + 8,
+    epkWidth: JSON.stringify(placeholder).length};
+}
+
+function headerText(header: Header): string {
+  return decodeUtf8Fatal(take(encodeJson({kind: "object", pairs: header}, {acceptNoncharacters: true})));
+}
+
+function rowText(header: string | undefined, encryptedKey: string | undefined): string {
+  const members = [];
+  if (header !== undefined) members.push(`"header":${header}`);
+  if (encryptedKey !== undefined) members.push(`"encrypted_key":"${encryptedKey}"`);
+  return members.join(",");
+}
+
+function jsonOutput(form: json.Serialization, common: readonly string[], rows: readonly string[]): string {
+  const recipients = form === "flattened" ? rows : [`"recipients":[${rows.map(row => "{" + row + "}").join(",")}]`];
+  return "{" + [...common, ...recipients.filter(row => row !== "")].join(",") + "}";
+}
+
+function jsonMembers(protectedPart: string, shared: Header, aad: string | undefined, iv: string, ct: string, tag: string): string[] {
+  const members = [`"protected":"${protectedPart}"`, `"iv":"${iv}"`, `"ciphertext":"${ct}"`, `"tag":"${tag}"`];
+  if (shared.length) members.push(`"unprotected":${headerText(shared)}`);
+  if (aad !== undefined) members.push(`"aad":"${aad}"`);
+  return members;
+}
+
+function jsonSize(form: json.Serialization, h: Header, shared: Header, aad: string | undefined, width: number,
+  recipients: readonly JsonRecipient[], mode: json.Placement): void {
+  const encoded = (size: number): number => Math.ceil(size * 4 / 3);
+  const addition = (header: Header, epkWidth: number | undefined): number => {
+    if (epkWidth === undefined) return 0;
+    need(header.length < 64, "limit");
+    return epkWidth + (header.length ? 7 : 6);
+  };
+  const protectedSize = utf8Size(headerText(h), 16_384) + addition(h, mode === "protected" ? recipients[0]!.epkWidth : undefined);
+  need(protectedSize <= 16_384, "limit");
+  let extra = encoded(protectedSize) + encoded(width);
+  const rows = recipients.map(row => {
+    const growing = mode === "pinnedUnprotected" ? row.epkWidth : undefined;
+    const header = row.header.length || growing !== undefined ? headerText(row.header) : undefined;
+    const size = (header === undefined ? 0 : utf8Size(header, 16_384)) + addition(row.header, growing);
+    need(size <= 16_384, "limit");
+    extra += (row.width ? encoded(row.width) : 0) + addition(row.header, growing);
+    return rowText(header, row.width ? "" : undefined);
+  });
+  const fixed = jsonOutput(form, jsonMembers("", shared, aad, "A".repeat(16), "", "A".repeat(22)), rows);
+  need(utf8Size(fixed, JOSE_MAX_COMPACT_BYTES) + extra <= JOSE_MAX_COMPACT_BYTES, "limit");
+}
+
+/** Encrypt content once for one or more recipients in flattened or General JWE JSON. */
+export async function encryptJson(protectedPairs: unknown, plaintext: unknown, recipients: unknown, options: unknown): Promise<Result<string>> {
+  const started = now();
+  return publicSafe(async () => {
+    const captured = snapshotData(options, ["serialization", "keyManagement", "unprotected", "aad", "timeout", "deny", "context"]);
+    need(captured.ok, "invalid_options");
+    const opts = captured.value, form = json.serialization(opts.serialization), mode = json.placement(opts);
+    const timeout = Object.hasOwn(opts, "timeout") ? opts.timeout : 5000, deny = denyOption(opts);
+    need(isTimeout(timeout) && deny !== undefined, "invalid_options");
+    const aad = Object.hasOwn(opts, "aad") ? encodeBase64Url(json.aadBytes(opts.aad)) : undefined;
+    const c = context(Object.hasOwn(opts, "context") ? {context: opts.context} : {}, timeout, started);
+    let data: Uint8Array<ArrayBuffer> | undefined;
+    try {
+      const initial = snapshotHeader(protectedPairs, "unprotected").header;
+      const enc = headerValue(initial, "enc");
+      need(typeof enc === "string", "invalid_header");
+      need(ENCRYPTION.includes(enc), "algorithm_not_permitted");
+      const shared = Object.hasOwn(opts, "unprotected") ? snapshotHeader(opts.unprotected, "unprotected").header : [];
+      json.checkShared(initial, shared, mode);
+      need(Array.isArray(recipients) && recipients.length > 0, "invalid_options");
+      need(recipients.length <= json.MAX_RECIPIENTS, "limit");
+      const list = snapshotList(recipients, json.MAX_RECIPIENTS, true);
+      need(list !== undefined && (form === "general" || list.length === 1), "invalid_options");
+      const rows = list.map(row => jsonRecipient(row, initial, shared, enc, mode, list.length));
+      const owned = binary(plaintext, JOSE_MAX_COMPACT_BYTES);
+      data = owned;
+      jsonSize(form, initial, shared, aad, data.length, rows, mode);
+      return await bounded(c, async () => {
+        let cek: Uint8Array<ArrayBuffer> | undefined;
+        try {
+          for (const row of rows) {
+            const denial = await screened(deny, row.key);
+            if (denial) fail(denial);
+            alive(c);
+          }
+          let h = initial;
+          const output: string[] = [];
+          const iv = random(12);
+          for (const row of rows) {
+            let ek: Uint8Array<ArrayBuffer>, header = row.header;
+            if (row.spec.family === "ecdh") {
+              if (row.spec.width !== 0) cek ??= random(bits(enc) / 8);
+              const made = await agree(row.spec, enc, row.parameters, row.key as PublicKey, cek);
+              cek = made.cek;
+              ek = made.ek;
+              if (mode === "protected") h = [...h, ...made.additions];
+              else header = [...header, ...made.additions];
+            } else {
+              cek ??= random(bits(enc) / 8);
+              ek = isPublicKey(row.key) ? await encryptKey(row.spec, cek, row.key) : await wrapKey(row.spec, cek, row.key, c, {});
+            }
+            alive(c);
+            need(possibleWidth(row.spec, enc, ek), "decryption_failed", "crypto");
+            output.push(rowText(header.length ? headerText(header) : undefined, ek.length ? encodeBase64Url(ek) : undefined));
+          }
+          const protectedPart = encodeBase64Url(encodeUtf8(headerText(h)));
+          const contentKey = await primitive.encryptionKey(cek!);
+          alive(c);
+          const sealed = await primitive.aesEncrypt(contentKey, owned, iv,
+            encodeUtf8(json.associatedData(protectedPart, aad)));
+          alive(c);
+          const wire = jsonOutput(form, jsonMembers(protectedPart, shared, aad, encodeBase64Url(iv),
+            encodeBase64Url(sealed.subarray(0, -16)), encodeBase64Url(sealed.subarray(-16))), output);
+          utf8Size(wire, JOSE_MAX_COMPACT_BYTES);
+          return ok(wire);
+        } finally {
+          cek?.fill(0);
+        }
+      }, "signer_failed");
+    } finally {
+      data?.fill(0);
+      releaseContext(c);
+    }
+  });
+}
+
 type Admitted = Readonly<{
   protected: string;
   header: Header;
@@ -299,10 +535,18 @@ type Admitted = Readonly<{
   iv: Uint8Array<ArrayBuffer>;
   /** The ciphertext and its tag, as the content cipher takes them. */
   sealed: Uint8Array<ArrayBuffer>;
-  spec: Spec;
+  spec: Spec | null;
   params: UnwrapParams | null;
   possible: boolean;
+  json?: Readonly<{ format: json.JsonOptions; aad: Uint8Array<ArrayBuffer> | null; additionalData: string }>;
 }>;
+
+function sealedContent(ciphertext: Uint8Array<ArrayBuffer>, tag: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> {
+  const sealed = new Uint8Array(ciphertext.length + 16);
+  sealed.set(ciphertext);
+  sealed.set(tag, ciphertext.length);
+  return sealed;
+}
 /** Every check that needs no key, in the order of their reasons. */
 function admit(framed: Result<readonly string[]>, p: JwePolicy, members: ProtectedPolicy): Admitted {
   const parts = take(framed),
@@ -319,11 +563,24 @@ function admit(framed: Result<readonly string[]>, p: JwePolicy, members: Protect
   need(ciphertext.length <= p.max_plaintext, "limit");
   const spec = specOf(alg), { read, params } = recipientParameters(spec, enc, h);
   admitMembers(h, members, read);
-  const sealed = new Uint8Array(ciphertext.length + 16);
-  sealed.set(ciphertext);
-  sealed.set(tag, ciphertext.length);
+  const sealed = sealedContent(ciphertext, tag);
   // An impossible width is not reported: it takes the fallback path of a wrong key.
   return { protected: protectedPart, header: h, alg, enc, ek, iv, sealed, spec, params, possible: possibleWidth(spec, enc, ek) };
+}
+
+function admitJson(wire: Uint8Array<ArrayBuffer>, p: JwePolicy, format: json.JsonOptions): Admitted {
+  const {h, enc, shared, row, protectedPart, iv, tag, ciphertext, aad, additionalData} =
+    json.admitEnvelope(wire, format, p.max_plaintext, p.encryption);
+  const alg = row?.alg ?? "", ek = row?.ek ?? new Uint8Array();
+  const spec = row && p.algorithms.includes(alg) && (format.algorithm === null || alg === format.algorithm) ? specOf(alg) : null;
+  const reading = spec ? safe(() => recipientParameters(spec, enc, [...h, ...shared, ...row!.header])) : undefined;
+  // Placement already restricts the reserved parameters. Only the protected
+  // view participates in the caller's member policy and in the resolver request.
+  const reserved = ["alg", "enc", "epk", "apu", "apv", "iv", "tag"];
+  admitMembers(h, p.protected, reserved);
+  return { protected: protectedPart, header: take(deepFreeze(h)), alg, enc, ek, iv,
+    sealed: sealedContent(ciphertext, tag), spec, params: reading?.ok ? reading.value.params : null,
+    possible: spec !== null && reading?.ok === true && possibleWidth(spec, enc, ek), json: {format, aad, additionalData} };
 }
 /** What the telemetry events report after the operation ends. */
 type Facts = { authentication?: "ok" | "failed"; unwrapMs?: number };
@@ -332,15 +589,15 @@ function keyRequest(t: Admitted): KeyRequest {
   return Object.freeze({ algorithm: t.alg, encryption: t.enc, header: t.header });
 }
 /** Read the handle from a resolver's answer, which holds exactly the token's algorithm and a key. */
-function resolvedKey(answer: unknown, alg: string): KeyHandle {
-  const entry = resolution(answer, alg), handle = entry.key;
+function resolvedKey(answer: unknown, alg: string, strict = false): KeyHandle {
+  const entry = resolution(answer, alg, strict), handle = entry.key;
   need(Object.keys(entry).length === 2 && isKeyHandle(handle), "key_resolver_failed", "key");
   return handle;
 }
 /** Whether the handle can unwrap the key of this token. */
 function fits(handle: KeyHandle, t: Admitted): boolean {
   const held = resolveAlgorithm(handle.algorithm, true);
-  return held.ok && held.value.id === t.spec.id && handle.capabilities.includes("unwrap");
+  return held.ok && held.value.id === t.spec?.id && handle.capabilities.includes("unwrap");
 }
 function unwrapRequest(t: Admitted): UnwrapRequest {
   const length = bits(t.enc);
@@ -364,26 +621,37 @@ async function prepareFallback(enc: string, c: Context): Promise<UnwrappedKey | 
   return r.ok ? r.value : undefined;
 }
 /** Run the one content decryption of a token. Only a delivered key opens it, also when the fallback authenticates. */
-async function authenticate(
+async function authenticate<T>(
   t: Admitted, delivered: UnwrappedKey | undefined, fallback: UnwrappedKey, p: JwePolicy, c: Context,
   inTime: () => void, report: (outcome: "ok" | "failed") => void,
-): Promise<Result<JweResult>> {
+  result: (t: Admitted, plaintext: Uint8Array<ArrayBuffer>, object: JoseObject | null) => T,
+): Promise<Result<T>> {
   const r = await (delivered ?? fallback).decrypt(
     t.sealed,
-    { iv: t.iv, additionalData: encodeUtf8(t.protected), tagLength: 128 },
+    { iv: t.iv, additionalData: encodeUtf8(t.json?.additionalData ?? t.protected), tagLength: 128 },
     c,
   );
   try {
-    const plaintext = r.ok && delivered ? r.value : undefined;
+    const plaintext = r.ok && delivered && (!t.json || json.aadMatches(t.json.aad, t.json.format.aad)) ? r.value : undefined;
     const object = plaintext && p.content === "object" ? safe(() => decodeObject(plaintext, p.max_plaintext)) : undefined;
     inTime();
     report(plaintext ? "ok" : "failed");
     if (!plaintext) return err(joseError("decryption_failed", "crypto"));
     if (object && !object.ok) return object;
-    return ok(new JweResult(token, t.alg, t.enc, t.header, t.protected, plaintext, object ? object.value : null));
+    return ok(result(t, plaintext, object ? object.value : null));
   } finally {
     if (r.ok) r.value.fill(0);
   }
+}
+
+function compactResult(t: Admitted, plaintext: Uint8Array<ArrayBuffer>, object: JoseObject | null): JweResult {
+  return new JweResult(token, t.alg, t.enc, t.header, t.protected, plaintext, object);
+}
+
+function jsonResult(t: Admitted, plaintext: Uint8Array<ArrayBuffer>, object: JoseObject | null): JweJsonResult {
+  const authenticated = t.json!;
+  return new JweJsonResult(token, authenticated.format.serialization, t.alg, t.enc, t.header, t.protected,
+    plaintext, object, authenticated.aad);
 }
 /** The bounded error of an operation that threw. */
 function opened(e: unknown): JoseError {
@@ -394,40 +662,47 @@ function opened(e: unknown): JoseError {
  * that starts when resolution completes, and everything at the total. Each limit is compared with the
  * clock after the step settles, because a step that blocks the thread is late although no timer fired.
  */
-async function open(
-  framed: Result<readonly string[]>,
+async function open<T>(
+  intake: () => Admitted,
   p: JwePolicy,
   c: Context,
   start: number,
   facts: Facts,
-): Promise<Result<JweResult>> {
+  result: (t: Admitted, plaintext: Uint8Array<ArrayBuffer>, object: JoseObject | null) => T,
+  json = false,
+): Promise<Result<T>> {
   const resolveBy = start + p.resolve_timeout, end = start + p.timeout;
   const inTime = (): void => need(now() < end && remainingMs(c) > 0, "deadline_exceeded", "crypto");
   const phases: Context[] = [], owned: UnwrappedKey[] = [];
-  const phase = (timeoutMs: number): Context => {
-    const child = take(withDeadline({ timeoutMs, parent: c }));
+  const phase = (timeoutMs: number, started?: number): Context => {
+    const child = take(withDeadlineFrom({ timeoutMs, parent: c }, started));
     phases.push(child);
     return child;
   };
   try {
-    const resolving = phase(p.resolve_timeout);
+    const resolving = phase(p.resolve_timeout, json ? start : undefined);
     // Let the caller's turn end first. Time that it blocks counts against admission.
     await undefined;
-    const admitted = safe(() => admit(framed, p, p.protected));
+    const admitted = safe(intake);
     inTime();
     need(now() < resolveBy, "deadline_exceeded");
     const t = take(admitted);
     let delivery: Promise<UnwrappedKey | undefined> | undefined;
     if (t.possible) {
       const { key_resolver } = p, request = keyRequest(t);
-      const answered = await run<unknown>(resolving, async () => ok(await key_resolver(request, resolving)));
-      const resolved = answered.ok ? safe(() => resolvedKey(answered.value, t.alg)) : undefined;
+      const answered = await run<unknown>(resolving, async () => {
+        if (json) alive(resolving);
+        return ok(await key_resolver(request, resolving));
+      });
+      const resolved = answered.ok ? safe(() => resolvedKey(answered.value, t.alg, json)) : undefined;
       const completed = now();
       inTime();
-      need(completed < resolveBy && resolved !== undefined, "key_resolver_failed", "key");
-      const handle = take(resolved);
-      // Custody starts now. The fallback key is prepared beside it, not on its time.
-      delivery = deliver(handle, t, phase(p.unwrap_timeout), completed + p.unwrap_timeout, facts);
+      if (!json) need(completed < resolveBy && resolved !== undefined, "key_resolver_failed", "key");
+      if (completed < resolveBy && resolved !== undefined && (resolved.ok || !json)) {
+        const handle = take(resolved);
+        // Custody starts now. The fallback key is prepared beside it, not on its time.
+        delivery = deliver(handle, t, phase(p.unwrap_timeout, json ? completed : undefined), completed + p.unwrap_timeout, facts);
+      }
     }
     const fallback = await prepareFallback(t.enc, c);
     if (fallback) owned.push(fallback);
@@ -435,7 +710,7 @@ async function open(
     if (delivered) owned.push(delivered);
     inTime();
     need(fallback !== undefined, "entropy_failure", "crypto");
-    return await authenticate(t, delivered, fallback, p, c, inTime, outcome => {facts.authentication = outcome;});
+    return await authenticate(t, delivered, fallback, p, c, inTime, outcome => {facts.authentication = outcome;}, result);
   } catch (e) {
     return err(opened(e));
   } finally {
@@ -469,10 +744,29 @@ export async function decrypt(
     const p = jwePolicy(inputPolicy),
       c = context(options, p.timeout),
       facts: Facts = {};
-    const result = await open(compact(input, 5), p, c, start, facts);
+    const framed = compact(input, 5);
+    const result = await open(() => admit(framed, p, p.protected), p, c, start, facts, compactResult);
     if (facts.authentication) emitContentAuthentication(facts.authentication);
     if (facts.unwrapMs !== undefined) emitUnwrap(facts.unwrapMs);
     return result;
+  });
+}
+
+/** Open one configured recipient of flattened or General JWE JSON, with an optional authenticated AAD policy. */
+export async function decryptJson(input: unknown, inputPolicy: unknown, options: unknown): Promise<Result<JweJsonResult>> {
+  const start = now();
+  return publicSafe(async () => {
+    const {format, contextOptions} = json.openOptions(options);
+    const p = jwePolicy(inputPolicy, true);
+    need(format.algorithm === null || p.algorithms.includes(format.algorithm), "invalid_options");
+    const c = context(contextOptions, p.timeout, start);
+    try {
+      alive(c);
+      const wire = wireBytes(input, JOSE_MAX_COMPACT_BYTES);
+      return await open(() => admitJson(wire, p, format), p, c, start, {}, jsonResult, true);
+    } finally {
+      releaseContext(c);
+    }
   });
 }
 /** One item of a batch while the call works on it. */
@@ -623,7 +917,7 @@ class Batch {
         if (this.#closed) return;
         this.#results[index] = await authenticate(t, delivered, fallback, this.#p, this.#c, this.#inTime, outcome => {
           if (!this.#closed) this.#facts.authentications.push(outcome);
-        });
+        }, compactResult);
       });
     } catch (e) {
       this.#refuse(index, opened(e));
@@ -794,13 +1088,20 @@ export async function decryptMany(
     return result;
   });
 }
-/** Compact JWE encryption and authenticated decryption operations. */
+/** Compact and JSON JWE encryption and authenticated decryption operations. */
 export const JWE = Object.freeze({
   /** Encrypt content into compact JWE using explicit key-management and content algorithms. */
   encrypt,
   /** Authenticate and decrypt compact JWE under an explicit policy. */
   decrypt,
+  /** Encrypt content once for one or more recipients in flattened or General JWE JSON. */
+  encryptJson,
+  /** Open the configured recipient of a flattened or General JWE JSON envelope. */
+  decryptJson,
   /** Authenticate and decrypt a bounded list of compact JWEs, with one custody call for each key handle. */
   decryptMany,
   /** Check the private brand of the operation result. */
-  isResult: isJweResult });
+  isResult: isJweResult,
+  /** Check the private brand of a JSON operation result. */
+  isJsonResult: isJweJsonResult,
+});

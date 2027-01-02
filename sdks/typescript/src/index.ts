@@ -52,7 +52,7 @@ export {decodeJoseObject, type JoseObject, type JoseValue} from './jose/object.t
 export {JWT, isJwtVerification, type JwtVerification} from './jwt/index.ts';
 export type {JwtPolicy, JwtSigningPolicy} from './jwt/policy.ts';
 export type {JwtTimePolicy} from './jwt/time.ts';
-export {JWE, type JweResult, isJweResult} from './jose/jwe.ts';
+export {JWE, type JweResult, isJweResult, type JweJsonResult, isJweJsonResult} from './jose/jwe.ts';
 export {Nested,isNestedResult,type NestedResult} from './jose/nested.ts';
 export {Claim, Replay, createClaim, isReplayClaim, isReplayReceipt, isReplayPending, createReplayStore, isReplayStore} from './replay/index.ts';
 export {createMemoryStore} from './replay/memory.ts';

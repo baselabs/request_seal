@@ -104,14 +104,19 @@ defmodule RequestSeal.JOSE.KeyManagement do
       worker(
         5_000,
         fn ->
-          {_public, ephemeral} = :crypto.generate_key(:ecdh, Agreement.native(recipient))
           cek = if alg == "ECDH-ES", do: nil, else: random(div(Agreement.content_bits(enc), 8))
-          Agreement.run(alg, enc, recipient, params_in, ephemeral, cek)
+          agree_existing(alg, enc, recipient, params_in, cek)
         end,
         :decryption_failed,
         :crypto
       )
     end)
+  end
+
+  @doc false
+  def agree_existing(alg, enc, recipient, params_in, cek) do
+    {_public, ephemeral} = :crypto.generate_key(:ecdh, Agreement.native(recipient))
+    Agreement.run(alg, enc, recipient, params_in, ephemeral, cek)
   end
 
   @doc """

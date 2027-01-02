@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 Follow this tutorial to sign and encrypt JOSE envelopes in Elixir. It builds a compact JWS,
 encrypts it inside a JWE, and verifies both envelopes before reading the payload. It also covers
-flattened and General JWS JSON.
+flattened and General JWS and JWE JSON.
 
 Install RequestSeal from the [README](../../README.md#installation), then run these blocks in
 `iex -S mix`; no framework is needed. Sources:
@@ -147,7 +147,7 @@ members and floats reject. Compression, the `jku` and `x5u` key headers,
 is uninterpreted and must be named by the protected-member policy. To check a compact JWS whose
 payload travels separately, use
 [`verify_detached/3`](#inspect-verify-detached-bytes-or-require-a-quorum).
-Use the [JWS JSON functions](#exchange-a-jws-in-json-form) for JSON envelopes.
+Use the [JWS JSON functions](#exchange-a-jws-in-json-form) or [JWE JSON functions](#exchange-a-jwe-in-json-form) for JSON envelopes.
 
 These raw JOSE calls authenticate envelopes. For issuer binding, JWT claim rules, and freshness, use the [JWT guide](../how-to/verifying-jwts.md). Tests use Node WebCrypto as an independent verifier, in addition to published vectors and local cryptography.
 
@@ -414,3 +414,64 @@ Use one `timeout` in milliseconds for the whole operation.
 
 For fresh keys use [generation and derivation](../topics/security/key-generation-and-derivation.md);
 for changed 1.x call shapes see [the 2.0 upgrade](../how-to/upgrading-to-2.0.md).
+
+
+## Exchange a JWE in JSON form
+
+Use `RequestSeal.JOSE.JWE.encrypt_json/4` and `RequestSeal.JOSE.JWE.decrypt_json/3`
+for [RFC 7516 JSON serialization](https://www.rfc-editor.org/rfc/rfc7516.html#section-7.2).
+General encryption sends the same content to several recipients. General
+decryption opens one configured recipient. Its zero-based index comes from
+the caller's configuration. Flattened uses a single recipient and takes no index.
+
+The default AAD policy requires that the wire omit `aad`. Use `:present` to require
+authenticated AAD or `{:exact, bytes}` to require its exact decoded value. Add AAD
+to the producer as nonempty bytes. The open result releases the plaintext and
+decoded AAD after authentication and the AAD policy check.
+
+```elixir
+{:ok, first} = RequestSeal.Custody.Local.generate({:jwe, "A256KW"}, [])
+{:ok, second} = RequestSeal.Custody.Local.generate({:jwe, "A256KW"}, [])
+
+{:ok, sealed} =
+  RequestSeal.JOSE.JWE.encrypt_json(
+    [{"alg", "A256KW"}, {"enc", "A128GCM"}],
+    "artifact manifest",
+    [%{key: first}, %{key: second}],
+    serialization: :general,
+    aad: "manifest version 3"
+  )
+
+policy = %{
+  algorithms: ["A256KW"],
+  encryption: ["A128GCM"],
+  max_plaintext: 1_024,
+  timeout: 5_000,
+  resolve_timeout: 1_000,
+  unwrap_timeout: 1_000,
+  protected: %{expected: %{}, permitted: []},
+  key_resolver: fn _ -> {:ok, %{algorithm: "A256KW", key: second}} end
+}
+
+options = [serialization: :general, recipient: 1, aad: {:exact, "manifest version 3"}]
+{:ok, opened} = RequestSeal.JOSE.JWE.decrypt_json(sealed, policy, options)
+
+changed =
+  sealed
+  |> :json.decode()
+  |> Map.put("aad", Base.url_encode64("manifest version 4", padding: false))
+  |> :json.encode()
+  |> IO.iodata_to_binary()
+
+{:error, %{reason: :decryption_failed}} =
+  RequestSeal.JOSE.JWE.decrypt_json(changed, policy, options)
+
+:ok = RequestSeal.Custody.release(first)
+:ok = RequestSeal.Custody.release(second)
+```
+
+The default `key_management: :protected` requires a protected `alg`. To open
+a peer envelope that uses an unprotected `alg`, set
+`key_management: :pinned_unprotected` and choose `recipient_algorithm` from
+your existing allowlist. The resolver receives the protected header and the
+configured algorithm. Unprotected labels do not select the recipient.

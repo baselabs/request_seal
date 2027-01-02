@@ -17,6 +17,7 @@ import {quorumSurface} from './quorum-surface.ts';
 import {decisionCapture, decisionReview, recordCapture, recordReverify} from './record-surfaces.ts';
 import {jwtVerify, jwtSign, jwtReplay} from './jwt-surfaces.ts';
 import {jwsJsonSurface} from './jws-json-surfaces.ts';
+import {jweJsonSurface} from './jwe-json-surfaces.ts';
 import { readdir, readFile, lstat } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -188,6 +189,8 @@ export function surfaceRegistry(): ReadonlyMap<string, Surface> {
     ['jwt.sign/v1', jwtSign, ['jose', 'core']],
     ['jwt.replay/v1', jwtReplay, ['jose', 'core', 'replay']],
     ['jws.sign_json/v1', jwsJsonSurface('sign'), ['jose']],
+    ['jwe.decrypt_json/v1', jweJsonSurface(false), ['jose']],
+    ['jwe.encrypt_json/v1', jweJsonSurface(true), ['jose']],
     ['jws.verify_json/v1', jwsJsonSurface('verify'), ['jose']],
     ['verification_record.capture/v1', recordCapture, ['core']],
     ['verification_record.reverify/v1', recordReverify, ['verification_record']],
@@ -243,6 +246,8 @@ const outcomeFields: Readonly<Record<string, readonly string[]>> = {
   'idempotency.fingerprint/v1': ['fingerprint'],
   'jose.decode_object/v1': ['object'],
   'jwe.decrypt_many/v1': ['results'],
+  'jwe.decrypt_json/v1': ['aad,payload,valid'],
+  'jwe.encrypt_json/v1': ['aad,payload,valid'],
   'jwe.protected/v1': ['accepted'],
   'jws.verify_quorum/v1': ['payload,signer_thumbprints'],
   'jwt.verify/v1': ['algorithm,checked_at,claims', 'algorithm,checked_at,claims,profile'],
