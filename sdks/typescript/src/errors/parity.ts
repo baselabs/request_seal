@@ -1930,6 +1930,31 @@ const entries = [
     "kind": "replay",
     "reason": "externally_managed",
     "rule_id": "replay/externally_managed"
+  },
+  {
+    "kind": "decision_evidence",
+    "reason": "invalid_evidence",
+    "rule_id": "decision_evidence/invalid_evidence"
+  },
+  {
+    "kind": "decision_evidence",
+    "reason": "not_captured",
+    "rule_id": "decision_evidence/not_captured"
+  },
+  {
+    "kind": "decision_evidence",
+    "reason": "unsupported_kind",
+    "rule_id": "decision_evidence/unsupported_kind"
+  },
+  {
+    "kind": "decision_evidence",
+    "reason": "untrusted_operator",
+    "rule_id": "decision_evidence/untrusted_operator"
+  },
+  {
+    "kind": "decision_evidence",
+    "reason": "untrusted_partner",
+    "rule_id": "decision_evidence/untrusted_partner"
   }
 ] as const;
 
@@ -3343,6 +3368,28 @@ const retryableRules = {
       "value": false
     },
     "not_accepted": {
+      "kind": "constant",
+      "value": false
+    }
+  },
+  "decision_evidence": {
+    "invalid_evidence": {
+      "kind": "constant",
+      "value": false
+    },
+    "not_captured": {
+      "kind": "constant",
+      "value": false
+    },
+    "unsupported_kind": {
+      "kind": "constant",
+      "value": false
+    },
+    "untrusted_operator": {
+      "kind": "constant",
+      "value": false
+    },
+    "untrusted_partner": {
       "kind": "constant",
       "value": false
     }

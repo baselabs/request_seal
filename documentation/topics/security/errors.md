@@ -349,3 +349,11 @@ module's `reason` type. Each module documents their meanings.
 `:invalid_outcome`, `:journal_corrupt`, `:already_answered`, `:signer_mismatch`,
 `:signing_failed`, `:store_unavailable`, `:store_indeterminate`, `:store_timeout`,
 `:store_full`, `:store_failed`.
+
+### RequestSeal.DecisionEvidence
+
+- `:invalid_evidence` - The decision statement or supplied review input fails authentication or a format or consistency check.
+- `:not_captured` - The result does not carry eligible captured request evidence or its directory resolution does not match.
+- `:unsupported_kind` - The statement names a decision kind this reader does not support.
+- `:untrusted_operator` - The operator key is missing or differs from the independently trusted key.
+- `:untrusted_partner` - An attachment has no matching independently trusted partner pin.

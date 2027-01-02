@@ -1,5 +1,5 @@
 export { ok, err, type Result } from './result.ts';
-export type { RequestSealError, CoreError, CoreDetail, SimpleError, CustodyError, DiscoveryError, JoseError, ReplayError, IdempotencyError, JournalError, VerificationRecordError, AdapterError } from './errors/types.ts';
+export type { RequestSealError, CoreError, CoreDetail, SimpleError, CustodyError, DiscoveryError, JoseError, ReplayError, IdempotencyError, JournalError, VerificationRecordError, DecisionEvidenceError, AdapterError } from './errors/types.ts';
 export { isRequestSealError, ruleId } from './errors/types.ts';
 export { ELIXIR_ERROR_PIN, ERROR_PARITY, RULE_IDS, type ParityEntry, type ErrorKind, type Reason, type Layer } from './errors/parity.ts';
 export {byteString, encodeBase64, encodeBase64Url, decodeBase64, decodeBase64Url} from './bytes.ts';
@@ -35,6 +35,8 @@ export type {Signer,SignatureSpec,SigningSpec,SigningParameters} from './sign.ts
 export {verify} from './verify.ts';
 export {isVerification,serializeVerification} from './verification.ts';
 export {VerificationRecord,isVerificationRecord,type VerificationRecordOptions} from './verification_record.ts';
+export {DecisionEvidence} from './decision_evidence.ts';
+export type {DecisionEvidenceDraft, DecisionEvidenceOptions, DecisionEvidenceReport, DecisionEvidenceTrust} from './decision_evidence.ts';
 export {Quorum,isQuorum} from './quorum/policy.ts';
 export type {QuorumMode,QuorumUnit,QuorumBinding,QuorumSlot,QuorumReplayPolicy} from './quorum/policy.ts';
 export {verifyQuorum} from './quorum/evaluation.ts';

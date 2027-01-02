@@ -278,6 +278,8 @@ whether verification checked a bound. The same interval input works with Web Bot
 
 ## Retain a public-key verification record
 
+To record why the request passed verification, use [decision evidence](../how-to/reviewing-decision-evidence.md).
+
 Run the [verification records notebook](../../livebooks/verification-records.livemd) to capture
 and reverify a signature in Livebook.
 

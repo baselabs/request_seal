@@ -190,6 +190,15 @@
     "function deliver/3",
     "type t/0"
   ],
+  "RequestSeal.DecisionEvidence": [
+    "function encode/1",
+    "function from_verification/2",
+    "function records/2",
+    "function review/3",
+    "function spend/1",
+    "type reason/0",
+    "type t/0"
+  ],
   "RequestSeal.DenySet": [
     "function check/2",
     "function new/1",

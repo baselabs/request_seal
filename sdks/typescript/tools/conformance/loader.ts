@@ -14,7 +14,7 @@ import {extendedSurfaces} from './extended-surfaces.ts';
 import {extraJoseSurface} from './jose-v2.ts';
 import {custodySurface} from './custody-surfaces.ts';
 import {quorumSurface} from './quorum-surface.ts';
-import {recordCapture, recordReverify} from './record-surfaces.ts';
+import {decisionCapture, decisionReview, recordCapture, recordReverify} from './record-surfaces.ts';
 import { readdir, readFile, lstat } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -115,7 +115,7 @@ export function resolvePointer(root: JsonNode, pointer: string): JsonNode {
   }
   return node;
 }
-function resourcesFor(files: ReadonlyMap<string, Uint8Array>): CorpusResources {
+export function resourcesFor(files: ReadonlyMap<string, Uint8Array>): CorpusResources {
   return {
     read(path) {
       const bytes = safePath(path) && path.startsWith('sources/') ? files.get(path) : undefined;
@@ -183,6 +183,8 @@ export function surfaceRegistry(): ReadonlyMap<string, Surface> {
     ['quorum.verify/v1', quorumSurface, ['core']],
     ['verification_record.capture/v1', recordCapture, ['core']],
     ['verification_record.reverify/v1', recordReverify, ['verification_record']],
+    ['decision_evidence.capture/v1', decisionCapture, ['core', 'decision_evidence']],
+    ['decision_evidence.review/v1', decisionReview, ['decision_evidence']],
     ['replay.commitment/v1', replayCommitment, ['core']],
     ['idempotency.fingerprint/v1', idempotencyFingerprint, ['fingerprint']],
     ...['structured_fields.parse','structured_fields.serialize','message.validate','signature_base.build'].map(name =>
@@ -227,6 +229,7 @@ const outcomeFields: Readonly<Record<string, readonly string[]>> = {
   'custody.mac/v1': ['tag'],
   'custody.purpose/v1': ['signature'],
   'custody.seed_check/v1': ['thumbprint'],
+  'decision_evidence.review/v1': ['body,observation,sender_verified,verdict'],
   'discovery.body': ['found'],
   'hpke.derive_key_pair/v1': ['pk,sk'],
   'idempotency.fingerprint/v1': ['fingerprint'],

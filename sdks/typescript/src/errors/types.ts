@@ -22,10 +22,12 @@ export type IdempotencyError = Readonly<{kind: 'idempotency'; reason: Reason<'id
 export type JournalError = Readonly<{kind: 'journal'; reason: Reason<'journal'>; retryable: false}>;
 /** A refused verification or an invalid verification record. It gives no further detail. */
 export type VerificationRecordError = Readonly<{kind: 'verification_record'; reason: Reason<'verification_record'>; retryable: false}>;
+/** A bounded decision evidence refusal. */
+export type DecisionEvidenceError = Readonly<{kind: 'decision_evidence'; reason: Reason<'decision_evidence'>; retryable: false}>;
 /** A bounded adapter failure with stage, attempt, and optional source. */
 export type AdapterError = Readonly<{kind: 'adapter'; reason: Reason<'adapter'>; adapter: 'req' | 'finch' | 'plug' | 'node-http' | 'fetch'; stage: 'attach' | 'capture' | 'sign' | 'transport' | 'verify' | 'scope'; attempt: number; source: CoreError | CustodyError | SimpleError<'message'> | null; correlation: string; retryable: false}>;
 /** The union of all branded, bounded public error families. */
-export type RequestSealError = CoreError | { [K in SimpleKind]: SimpleError<K> }[SimpleKind] | CustodyError | DiscoveryError | JoseError | ReplayError | IdempotencyError | JournalError | VerificationRecordError | AdapterError;
+export type RequestSealError = CoreError | { [K in SimpleKind]: SimpleError<K> }[SimpleKind] | CustodyError | DiscoveryError | JoseError | ReplayError | IdempotencyError | JournalError | VerificationRecordError | DecisionEvidenceError | AdapterError;
 const errors = new WeakSet<object>();
 const addError = errors.add.bind(errors), hasError = errors.has.bind(errors);
 const random = globalThis.crypto.getRandomValues.bind(globalThis.crypto);
@@ -95,6 +97,7 @@ export function replayError(reason: Reason<'replay'>): ReplayError { return free
 export function idempotencyError(reason: Reason<'idempotency'>): IdempotencyError { return freeze({kind: 'idempotency', reason: reasonFor('idempotency', reason), retryable: false}); }
 export function journalError(reason: Reason<'journal'>): JournalError { return freeze({kind: 'journal', reason: reasonFor('journal', reason), retryable: false}); }
 export function verificationRecordError(reason: Reason<'verification_record'>): VerificationRecordError { return freeze({kind: 'verification_record', reason: reasonFor('verification_record', reason), retryable: false}); }
+export function decisionEvidenceError(reason: Reason<'decision_evidence'>): DecisionEvidenceError { return freeze({kind: 'decision_evidence', reason: reasonFor('decision_evidence', reason), retryable: false}); }
 export function adapterError(reason: Reason<'adapter'>, adapter: AdapterError['adapter'], stage: AdapterError['stage'], attempt: number, source: AdapterError['source'] = null): AdapterError {
   reason = reasonFor('adapter', reason);
   if (!['req', 'finch', 'plug', 'node-http', 'fetch'].includes(adapter)) throw new TypeError('Unknown adapter');

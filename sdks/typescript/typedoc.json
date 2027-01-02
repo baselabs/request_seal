@@ -31,6 +31,14 @@
   ],
   "intentionallyNotExported": [
     "WEB_BOT_AUTH_PROFILE",
-    "Proof"
+    "Proof",
+    "EvidenceBody",
+    "EvidenceContent",
+    "EvidenceEntry",
+    "EvidenceFreshness",
+    "EvidenceReplay",
+    "EvidenceSection",
+    "EvidenceSender",
+    "EvidenceStatement"
   ]
 }

@@ -587,6 +587,34 @@ defmodule RequestSeal.Digest do
     end)
   end
 
+  @doc false
+  def parse_signed(wire) do
+    wire
+    |> StructuredFields.parse_selected(schema(:bytes), Map.keys(@algorithms))
+    |> validate_parsed(:bytes)
+  end
+
+  @doc false
+  def compare_signed(kind, bytes, expected) do
+    protect(fn ->
+      with {:ok, state} <- init(kind, supported(expected)),
+           {:ok, updated} <- update(state, bytes),
+           do: compare(updated, expected)
+    end)
+  end
+
+  @doc false
+  def covers?(%Value{value: {:string, name}, parameters: params}, kind, section) do
+    expected = if kind == :content, do: "content-digest", else: "repr-digest"
+    permitted = if section == :trailers, do: ["tr", "sf"], else: ["sf"]
+
+    name == expected and
+      Enum.all?(params, fn {key, value} -> key in permitted and value == {:boolean, true} end) and
+      List.keymember?(params, "tr", 0) == (section == :trailers)
+  end
+
+  def covers?(_, _, _), do: false
+
   defp compare(state, expected) do
     names = supported(expected)
     ensure(names != [], :unsupported_algorithm)

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Capture, encode, and review decision evidence for one accepted HTTP request signature. TypeScript uses the same statement and retained record bytes as Elixir.
+
 ## 0.7.0 - 2027-01-01
 
 ### Breaking

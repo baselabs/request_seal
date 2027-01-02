@@ -107,6 +107,10 @@ defmodule RequestSeal.StructuredFields do
         )
       end)
 
+  @doc false
+  def parse_selected(bytes, schema, keys),
+    do: protect(fn -> parse_bytes(bytes, schema, setup(schema, [unique_keys: keys], true)) end)
+
   defp parse_bytes(bytes, schema, state) do
     ensure(is_binary(bytes), :syntax)
     ensure(byte_size(bytes) <= state.limits.max_bytes, :limit)

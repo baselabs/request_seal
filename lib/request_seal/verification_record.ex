@@ -36,12 +36,12 @@ defmodule RequestSeal.VerificationRecord do
 
   alias RequestSeal.{Crypto, Profile, PublicKey, SignatureBase, SignatureFields, Verification}
   alias RequestSeal.Discovery.{Resolution, Source}
+  alias RequestSeal.VerificationRecord.JSON
 
   @max_bytes 2_097_152
   @max_base 1_048_576
   @max_signature 1024
   @max_second 253_402_300_799
-  @safe_integer 9_007_199_254_740_991
   @max_selector_integer 999_999_999_999_999
   @max_atom_bytes 1020
   @reserved_packages ~w(request_seal request-seal rfc9421 web_bot_auth web-bot-auth)
@@ -140,18 +140,10 @@ defmodule RequestSeal.VerificationRecord do
   """
   @spec decode(binary()) :: {:ok, t()} | {:error, :invalid_record}
   def decode(bytes) when is_binary(bytes) and byte_size(bytes) <= @max_bytes do
-    :ok = json_bound(bytes, 0, false, 0)
+    envelope = JSON.decode(bytes, {8, 1024, 16, 256})
 
-    {envelope, _, <<>>} =
-      :json.decode(bytes, nil, %{
-        null: nil,
-        integer: &decimal/1,
-        float: fn _ -> throw(:invalid_record) end,
-        object_push: &object_member/3,
-        array_push: &array_item/2
-      })
-
-    with %{"record" => data, "digest" => digest} when map_size(envelope) == 2 <- envelope,
+    with %{"record" => data, "digest" => digest} <- envelope,
+         true <- map_size(envelope) == 2,
          record = %__MODULE__{data: data, digest: digest},
          {:ok, ^bytes} <- check(record, bytes) do
       {:ok, record}
@@ -190,7 +182,7 @@ defmodule RequestSeal.VerificationRecord do
       "RBNvo1WzZ4oRRq0W9-hknpT7T8If536DEMBg9hyq_4o"
   """
   @spec digest(map()) :: binary()
-  def digest(data) when is_map(data), do: b64(:crypto.hash(:sha256, canonical(data)))
+  def digest(data) when is_map(data), do: b64(:crypto.hash(:sha256, JSON.encode(data)))
   def digest(_), do: raise(ArgumentError)
 
   defp check(%__MODULE__{data: data, digest: digest} = record, original)
@@ -219,7 +211,7 @@ defmodule RequestSeal.VerificationRecord do
          algorithm = decode_algorithm(algorithm),
          true <- SignatureFields.algorithm?(algorithm),
          true <- SignatureFields.parameters(inner)["alg"] in [nil, algorithm],
-         bytes = canonical(%{"record" => data, "digest" => digest}),
+         bytes = JSON.encode(%{"record" => data, "digest" => digest}),
          true <- byte_size(bytes) <= @max_bytes and (original == nil or original == bytes),
          :ok <- Crypto.verify(algorithm, base, signature, key) do
       {:ok, bytes}
@@ -417,86 +409,4 @@ defmodule RequestSeal.VerificationRecord do
   end
 
   defp unb64(_, _), do: :error
-
-  defp canonical(data), do: data |> json(0) |> IO.iodata_to_binary()
-
-  defp json(_, depth) when depth > 32, do: raise(ArgumentError)
-  defp json(nil, _), do: "null"
-  defp json(true, _), do: "true"
-  defp json(false, _), do: "false"
-
-  defp json(n, _) when is_integer(n) and abs(n) <= @safe_integer,
-    do: Integer.to_string(n)
-
-  defp json(s, _) when is_binary(s) do
-    unless String.valid?(s), do: raise(ArgumentError)
-    [?", Regex.replace(~r/[\x00-\x1f"\\]/, s, &escape/1), ?"]
-  end
-
-  defp json(values, depth) when is_list(values),
-    do: ["[", Enum.intersperse(Enum.map(values, &json(&1, depth + 1)), ","), "]"]
-
-  defp json(object, depth) when is_map(object) and not is_struct(object) do
-    members =
-      object
-      |> Enum.sort_by(fn {name, _} ->
-        unless is_binary(name) and String.valid?(name), do: raise(ArgumentError)
-        :unicode.characters_to_binary(name, :utf8, {:utf16, :big})
-      end)
-      |> Enum.map(fn {name, value} -> [json(name, depth + 1), ":", json(value, depth + 1)] end)
-
-    ["{", Enum.intersperse(members, ","), "}"]
-  end
-
-  defp json(_, _), do: raise(ArgumentError)
-
-  defp escape(<<8>>), do: "\\b"
-  defp escape(<<9>>), do: "\\t"
-  defp escape(<<10>>), do: "\\n"
-  defp escape(<<12>>), do: "\\f"
-  defp escape(<<13>>), do: "\\r"
-  defp escape(<<34>>), do: "\\\""
-  defp escape(<<92>>), do: "\\\\"
-  defp escape(byte), do: "\\u00" <> Base.encode16(byte, case: :lower)
-
-  defp decimal(bytes) when byte_size(bytes) <= 17 do
-    value = String.to_integer(bytes)
-    if abs(value) <= @safe_integer, do: value, else: throw(:invalid_record)
-  end
-
-  defp decimal(_), do: throw(:invalid_record)
-
-  defp object_member(name, value, acc) do
-    if length(acc) >= 16 or List.keymember?(acc, name, 0), do: throw(:invalid_record)
-    [{name, value} | acc]
-  end
-
-  defp array_item(value, acc) do
-    if length(acc) >= 256, do: throw(:invalid_record)
-    [value | acc]
-  end
-
-  # A record has at most nine containers at depth four, including the envelope.
-  # The covered list has at most 256 entries and the largest object has ten members.
-  # Bound nesting and total containers before the JSON decoder allocates them.
-  defp json_bound(<<>>, 0, false, _), do: :ok
-
-  defp json_bound(<<?\\, _, rest::binary>>, depth, true, nodes),
-    do: json_bound(rest, depth, true, nodes)
-
-  defp json_bound(<<?", rest::binary>>, depth, quoted, nodes),
-    do: json_bound(rest, depth, not quoted, nodes)
-
-  defp json_bound(<<byte, rest::binary>>, depth, false, nodes) when byte in [123, 91] do
-    if depth >= 8 or nodes >= 1024, do: throw(:invalid_record)
-    json_bound(rest, depth + 1, false, nodes + 1)
-  end
-
-  defp json_bound(<<byte, rest::binary>>, depth, false, nodes) when byte in [125, 93] do
-    if depth <= 0, do: throw(:invalid_record)
-    json_bound(rest, depth - 1, false, nodes)
-  end
-
-  defp json_bound(<<_, rest::binary>>, depth, quoted, nodes),
-    do: json_bound(rest, depth, quoted, nodes)
 end

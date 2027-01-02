@@ -7,13 +7,13 @@ import * as subtle from './crypto/subtle.ts';
 import {parseAddress} from './discovery/address.ts';
 import {isResolution, type Resolution} from './discovery/body.ts';
 import {verificationRecordError} from './errors/types.ts';
-import {decodeJson, type JsonNode} from './json.ts';
+import {canonical, decodeRecordJson, isObject, type Data} from './verification_record_json.ts';
 import {importRecordKey, recordKey, verifyPublicKey} from './public_key.ts';
 import {RESERVED_PACKAGES, sameBytes} from './replay/frame.ts';
 import {err, ok, type Result} from './result.ts';
 import {encodeUtf8} from './runtime.ts';
 import {parseSignatureBase} from './signature-base/index.ts';
-import {boundedText, parameters} from './signature-fields.ts';
+import {parameters} from './signature-fields.ts';
 import {isVerification, verificationEvidence, type Verification} from './verification.ts';
 
 const MAX_BYTES = 2_097_152;
@@ -23,8 +23,6 @@ const MAX_MEMBERS = 16;
 const MAX_ITEMS = 256;
 const MAX_ORIGIN_BYTES = 8192;
 const MAX_SELECTOR_BYTES = 1020;
-const MAX_DIGEST_DEPTH = 32;
-type Data = Readonly<Record<string, unknown>>;
 
 function refuse(): never {
   throw new TypeError('Invalid record');
@@ -35,46 +33,6 @@ function ensure(value: unknown): asserts value {
 const invalid = <T>() => err<T>(verificationRecordError('invalid_record'));
 const notAccepted = <T>() => err<T>(verificationRecordError('not_accepted'));
 
-function isObject(value: unknown): value is Data {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const prototype: unknown = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-/** The own enumerable data property, or a refusal for an accessor, a hole, or a hidden member. */
-function member(value: object, name: string | symbol): unknown {
-  const descriptor = Object.getOwnPropertyDescriptor(value, name);
-  ensure(typeof name === 'string' && descriptor?.enumerable && Object.hasOwn(descriptor, 'value'));
-  return descriptor.value;
-}
-/** RFC 8785 text. An unsupported value refuses; nothing is coerced. */
-function canonical(value: unknown, depth = 0): string {
-  ensure(depth <= MAX_DIGEST_DEPTH);
-  if (value === null || typeof value === 'boolean') return String(value);
-  if (typeof value === 'number') {
-    ensure(Number.isSafeInteger(value));
-    return String(value); // Negative zero becomes "0", as RFC 8785 Section 3.2.2.3 requires.
-  }
-  if (typeof value === 'string') {
-    ensure(boundedText(value, Infinity));
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    ensure(Object.getPrototypeOf(value) === Array.prototype);
-    const length: number = value.length;
-    // Every own key is an index or `length`, so a sparse or extended array refuses.
-    ensure(Reflect.ownKeys(value).length === length + 1);
-    const items: string[] = [];
-    for (let i = 0; i < length; i++) items.push(canonical(member(value, String(i)), depth + 1));
-    return '[' + items.join(',') + ']';
-  }
-  ensure(isObject(value));
-  const names = Reflect.ownKeys(value);
-  ensure(names.every((name) => typeof name === 'string'));
-  // The default order compares UTF-16 code units, as RFC 8785 Section 3.2.3 requires.
-  const members = (names as string[]).sort().map((name) =>
-    canonical(name, depth + 1) + ':' + canonical(member(value, name), depth + 1));
-  return '{' + members.join(',') + '}';
-}
 async function sha256(text: string): Promise<string> {
   return encodeBase64Url(new Uint8Array(await subtle.digest('SHA-256', encodeUtf8(text))));
 }
@@ -86,34 +44,6 @@ function encoded(value: unknown, maximum: number): Uint8Array<ArrayBuffer> {
 function closed(value: unknown, names: readonly string[]): Data {
   ensure(isObject(value) && Object.keys(value).length === names.length && names.every((name) => Object.hasOwn(value, name)));
   return value;
-}
-
-/** Nesting and container counts, before the JSON decoder allocates anything for them. */
-function bounded(bytes: Uint8Array): boolean {
-  let depth = 0, containers = 0, quoted = false;
-  for (let i = 0; i < bytes.length; i++) {
-    const byte = bytes[i]!;
-    if (quoted && byte === 0x5c) i++;
-    else if (byte === 0x22) quoted = !quoted;
-    else if (!quoted && (byte === 0x7b || byte === 0x5b)) {
-      if (depth++ >= MAX_DEPTH || containers++ >= MAX_CONTAINERS) return false;
-    } else if (!quoted && (byte === 0x7d || byte === 0x5d)) {
-      if (depth-- <= 0) return false;
-    }
-  }
-  return depth === 0 && !quoted;
-}
-/** Plain values of a decoded tree. Only integers are numbers in a record. */
-function plain(node: JsonNode): unknown {
-  if (node === null || typeof node !== 'object') return node;
-  if (node.kind === 'number') {
-    ensure(node.lexeme.length <= 17 && /^-?[0-9]+$/.test(node.lexeme));
-    return Number(node.lexeme);
-  }
-  if (node.kind === 'array') return Object.freeze(node.items.map(plain));
-  const out = Object.create(null) as Record<string, unknown>;
-  for (const [name, value] of node.pairs) out[name] = plain(value);
-  return Object.freeze(out);
 }
 
 function selectorText(value: unknown): value is string {
@@ -213,6 +143,11 @@ const branded = new WeakSet<object>();
 const token = Object.freeze({});
 let contents!: (record: VerificationRecord) => readonly [data: Data, digest: string];
 /** Check the private brand of a verification record. */
+/** Internal access to the data of a validated record. */
+export function retainedRecord(record: VerificationRecord): readonly [Data, string] {
+  return contents(record);
+}
+
 export function isVerificationRecord(value: unknown): value is VerificationRecord {
   return typeof value === 'object' && value !== null && branded.has(value);
 }
@@ -296,13 +231,10 @@ export class VerificationRecord {
     try {
       ensure(boundedBinary(bytes, MAX_BYTES));
       const owned = new Uint8Array(bytes);
-      ensure(bounded(owned));
-      const decoded = decodeJson(owned, {
-        maxBytes: MAX_BYTES, maxDepth: MAX_DEPTH, maxMembers: MAX_MEMBERS, maxArrayLength: MAX_ITEMS, maxStringBytes: MAX_BYTES,
-        rejectDuplicates: true, acceptNoncharacters: true,
-      });
-      ensure(decoded.ok);
-      const {digest, record} = closed(plain(decoded.value.node), ['digest', 'record']);
+      const {digest, record} = closed(decodeRecordJson(owned, {
+        maxBytes: MAX_BYTES, maxDepth: MAX_DEPTH, maxContainers: MAX_CONTAINERS,
+        maxMembers: MAX_MEMBERS, maxArrayLength: MAX_ITEMS,
+      }), ['digest', 'record']);
       ensure(typeof digest === 'string' && isObject(record) && sameBytes(await checked(record, digest), owned));
       return ok(new VerificationRecord(token, record, digest));
     } catch {

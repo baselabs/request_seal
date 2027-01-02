@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { ERROR_PARITY, ERROR_RETRYABLE, ELIXIR_ERROR_PIN } from '../src/errors/parity.ts';
-import { coreError, custodyError, discoveryError, joseError, adapterError, messageError, structuredFieldsError, signatureBaseError, digestError, fingerprintError, cryptoError, replayError, idempotencyError, journalError, verificationRecordError, isRequestSealError } from '../src/errors/types.ts';
+import { coreError, custodyError, discoveryError, joseError, adapterError, messageError, structuredFieldsError, signatureBaseError, digestError, fingerprintError, cryptoError, replayError, idempotencyError, journalError, verificationRecordError, decisionEvidenceError, isRequestSealError } from '../src/errors/types.ts';
 import { renderParity } from '../scripts/render-parity.ts';
 
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/elixir-reasons-77ba2b1.json', import.meta.url), 'utf8'));
 const elixirOnly = ['crypto/certificate_not_valid_at', 'crypto/invalid_certificate_chain', 'jose/internal.internal_failure'];
-const supplement = ['core/input.body_unavailable', 'core/replay.limit', 'replay/externally_managed'];
+const supplement = ['core/input.body_unavailable', 'core/replay.limit', 'decision_evidence/invalid_evidence', 'decision_evidence/not_captured', 'decision_evidence/unsupported_kind', 'decision_evidence/untrusted_operator', 'decision_evidence/untrusted_partner', 'replay/externally_managed'];
 
 test('the pinned Elixir vocabulary and TypeScript supplement account for every rule', () => {
   assert.equal(ELIXIR_ERROR_PIN, '77ba2b1f9affd7d58eeb95856279fc0396afc2c3');
@@ -46,7 +46,7 @@ test('error shapes, closed fields, branding and retryability match the pinned st
   assert.throws(() => adapterError('invalid_request', 'req', 'capture', 0, {bytes: new Uint8Array([1])} as never), TypeError);
 });
 test('stored-response, journal and record errors are branded, frozen and carry only a nonretryable reason', () => {
-  for (const error of [idempotencyError('legacy_response'), journalError('journal_corrupt'), verificationRecordError('invalid_record')]) {
+  for (const error of [idempotencyError('legacy_response'), journalError('journal_corrupt'), verificationRecordError('invalid_record'), decisionEvidenceError('invalid_evidence')]) {
     assert.ok(isRequestSealError(error));
     assert.ok(Object.isFrozen(error));
     assert.deepEqual(Object.keys(error), ['kind', 'reason', 'retryable']);

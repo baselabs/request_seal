@@ -41,6 +41,7 @@ defmodule RequestSeal.MixProject do
     "documentation/how-to/key-rotation.md",
     "documentation/how-to/service-profile.md",
     "documentation/how-to/journaled-requests.md",
+    "documentation/how-to/reviewing-decision-evidence.md",
     "documentation/how-to/testing-your-integration.md",
     "documentation/how-to/verifying-releases.md",
     "documentation/topics/foundations/compatibility.md",
@@ -136,6 +137,7 @@ defmodule RequestSeal.MixProject do
             RequestSeal.SignatureBase.Error,
             RequestSeal.Telemetry,
             RequestSeal.VerificationRecord,
+            RequestSeal.DecisionEvidence,
             RequestSeal.Fingerprint,
             ~r/^RequestSeal\.(StructuredFields|Digest|Crypto|AcceptSignature)(\.|$)/
           ],

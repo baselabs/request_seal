@@ -5,6 +5,7 @@ defmodule RequestSeal.VerificationRecordTest do
 
   alias RequestSeal.{Conformance, Custody, DenySet, PublicKey, VerificationRecord}
   alias RequestSeal.Conformance.Surfaces
+  alias RequestSeal.DecisionEvidence
   alias RequestSeal.Discovery.Resolution
 
   @root "corpus"
@@ -224,13 +225,165 @@ defmodule RequestSeal.VerificationRecordTest do
                directory: %{resolution | origin: "https://other.example"}
              )
 
-    Agent.update(keys, fn _ -> [] end)
-    assert {:ok, removed} = Discovery.fetch(source, [])
-    assert :error = KeySet.lookup(removed, thumbprint, ["ed25519"])
+    {:ok, operator} = Custody.Local.generate({:jws, "EdDSA"}, issued_for: :decision_evidence)
+    {:ok, first_operator_key} = Custody.public_key(operator)
+    {:ok, store} = RequestSeal.Replay.ETS.start_link(max_entries: 8)
+    first = decision_epoch(set, store, handle, thumbprint, operator, "before")
+    assert :ok = Custody.release(operator)
+
+    {:ok, next_partner} = Custody.Local.generate("ed25519", [])
+    {:ok, next_key} = Custody.public_key(next_partner)
+    {:ok, next_jwk} = PublicKey.export(next_key, :jwk)
+    {:ok, next_pin} = PublicKey.thumbprint(next_key)
+
+    {second_operator_key, second, third} =
+      with_ssh_operator(fn ssh_operator, ssh_key ->
+        second = decision_epoch(set, store, handle, thumbprint, ssh_operator, "custodian")
+        Agent.update(keys, fn _ -> [next_jwk] end)
+        assert {:ok, rotated} = Discovery.fetch(source, [])
+        assert :error = KeySet.lookup(rotated, thumbprint, ["ed25519"])
+        third = decision_epoch(rotated, store, next_partner, next_pin, ssh_operator, "directory")
+        {ssh_key, second, third}
+      end)
+
+    assert :ok = Custody.release(next_partner)
+    assert :ok = Custody.release(handle)
+    assert :ok = GenServer.stop(store)
     assert :ok = Peer.stop(peer)
     assert :ok = VerificationRecord.reverify(explicit)
-    assert :ok = Custody.release(handle)
+
+    for {{pending, claimed, records}, operator_key, partner_pin} <- [
+          {first, first_operator_key, thumbprint},
+          {second, second_operator_key, thumbprint},
+          {third, second_operator_key, next_pin}
+        ] do
+      trust = %{operator_key: operator_key, partner_thumbprints: [partner_pin]}
+      observed = Map.put(trust, :statement_digest, compact_digest(claimed))
+
+      assert {:ok, %{verdict: :accepted, observation: :identified, sender: sender}} =
+               DecisionEvidence.review(claimed, observed, records: records)
+
+      assert sender.thumbprint == partner_pin
+
+      assert {:ok, %{verdict: :replay_claim_pending, sender: :withheld}} =
+               DecisionEvidence.review(pending, trust)
+
+      assert {:error, :invalid_evidence} =
+               DecisionEvidence.review(pending, observed, records: records)
+    end
+
+    {_, first_claimed, first_records} = first
+    {_, _, third_records} = third
+    wrong_operator = %{operator_key: second_operator_key, partner_thumbprints: [thumbprint]}
+    wrong_partner = %{operator_key: first_operator_key, partner_thumbprints: [next_pin]}
+
+    assert {:error, :untrusted_operator} =
+             DecisionEvidence.review(first_claimed, wrong_operator, records: first_records)
+
+    assert {:error, :untrusted_partner} =
+             DecisionEvidence.review(first_claimed, wrong_partner, records: first_records)
+
+    assert {:error, :invalid_evidence} =
+             DecisionEvidence.review(
+               first_claimed,
+               %{operator_key: first_operator_key, partner_thumbprints: [thumbprint]},
+               records: third_records
+             )
   end
+
+  defp decision_epoch(set, store, partner, thumbprint, operator, nonce) do
+    alias RequestSeal.{Discovery, Message, Policy}
+    alias RequestSeal.Discovery.KeySet
+    alias RequestSeal.JOSE.JWS
+
+    {:ok, resolution} = KeySet.lookup(set, thumbprint, ["ed25519"])
+    resolver = Discovery.resolver(set, algorithms: ["ed25519"])
+
+    {:ok, policy} =
+      Policy.new(%{
+        algorithms: ["ed25519"],
+        components: ~s[("@method")],
+        key_resolver: resolver,
+        freshness: %{
+          clock: fn -> System.system_time(:second) end,
+          max_age: 60,
+          skew: 2,
+          require_expires: false
+        },
+        content: :not_required,
+        replay: %{
+          scope: :key,
+          identifier: :nonce,
+          namespace: "orders",
+          store: RequestSeal.Replay.ETS.store(store),
+          timeout: 1_000,
+          spend: :caller
+        }
+      })
+
+    now = System.system_time(:second)
+    input = ~s[("@method");created=#{now};keyid="#{thumbprint}";nonce="#{nonce}"]
+    {:ok, message} = Message.request("GET", "https://example.com/", [], nil)
+    spec = %{label: "sig", algorithm: "ed25519", signature_input: input}
+    {:ok, signed} = RequestSeal.sign(message, spec, partner)
+    {:ok, verified} = RequestSeal.verify(signed, policy, label: "sig", capture: true)
+    {:ok, pending} = DecisionEvidence.from_verification(verified, directory: resolution)
+    {:ok, _, claimed} = DecisionEvidence.spend(pending)
+    {:ok, records} = DecisionEvidence.records(claimed, :full)
+    {:ok, key} = Custody.public_key(operator)
+    {:ok, kid} = PublicKey.thumbprint(key)
+    header = [{"alg", "EdDSA"}, {"kid", kid}, {"typ", "request-seal-decision-evidence+jws"}]
+
+    [pending_jws, claimed_jws] =
+      for draft <- [pending, claimed] do
+        {:ok, payload} = DecisionEvidence.encode(draft)
+        {:ok, compact} = JWS.sign(header, payload, operator, issued_for: :decision_evidence)
+        compact
+      end
+
+    {pending_jws, claimed_jws, records}
+  end
+
+  defp with_ssh_operator(fun) do
+    alias RequestSeal.SystemCommand
+
+    dir = Path.join(System.tmp_dir!(), "rs-e-#{System.unique_integer([:positive])}")
+    File.mkdir!(dir)
+    File.chmod!(dir, 0o700)
+    socket = Path.join(dir, "agent")
+    key_file = Path.join(dir, "operator")
+    {owner, pid} = SystemCommand.agent(socket)
+
+    try do
+      assert {_, 0} =
+               SystemCommand.run("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key_file])
+
+      assert {_, 0} =
+               SystemCommand.run("ssh-add", [key_file],
+                 env: [{"SSH_AUTH_SOCK", socket}, {"SSH_AGENT_PID", pid}],
+                 stderr_to_stdout: true
+               )
+
+      ["ssh-ed25519", wire | _] = File.read!(key_file <> ".pub") |> String.split()
+      <<11::32, "ssh-ed25519", 32::32, raw::binary-size(32)>> = Base.decode64!(wire)
+      {:ok, key} = PublicKey.import({:ed25519, raw}, :raw)
+
+      {:ok, operator} =
+        Custody.SSHAgent.new({:jws, "EdDSA"}, socket, key, issued_for: :decision_evidence)
+
+      try do
+        fun.(operator, key)
+      after
+        :ok = Custody.release(operator)
+      end
+    after
+      :ok = SystemCommand.stop_agent(owner)
+      File.rm_rf!(dir)
+    end
+  end
+
+  defp compact_digest(bytes),
+    do: Base.url_encode64(:crypto.hash(:sha256, bytes), padding: false)
 
   test "record validation rejects changed crypto and key identity even with recomputed digest" do
     for name <- ~w(bad-signature bad-base bad-thumbprint noncanonical nested-key-wrapper) do

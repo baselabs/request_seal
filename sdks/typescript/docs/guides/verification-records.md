@@ -4,6 +4,8 @@ A verification record is proof of one accepted signature: the public key, the ex
 
 Records need a public-key algorithm. An HMAC secret can make signatures as well as check them, so an HMAC signature proves nothing to a third party, and `capture` refuses it.
 
+To record why a request passed verification, use the [decision evidence guide](../../../../documentation/how-to/reviewing-decision-evidence.md).
+
 ## Make, store, and check a record
 
 Pass `capture: true` to `verify`, make the record from the result, and store its bytes. Later, compare the stored bytes with what you kept elsewhere, and check the signature again.

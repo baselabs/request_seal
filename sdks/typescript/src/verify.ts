@@ -20,7 +20,7 @@ import { isKeyHandle, verifyExactKey, type KeyHandle } from "./key_handle.ts";
 import { isPublicKey, type PublicKey } from "./public_key.ts";
 import { KeyIdentity, identitySalt, isKeyIdentity, saltedBy } from "./key_identity.ts";
 import { buildWithComponents } from "./signature-base/index.ts";
-import { digestField, checkDigest, isDigestState, type DigestFacts } from "./digest.ts";
+import { digestField, checkDigest, coversDigest, isDigestState, type DigestFacts } from "./digest.ts";
 import {
   label,
   pairedDictionaries,
@@ -86,22 +86,8 @@ export async function authenticationPreflight(input: InnerList, components: Inne
 }
 /** The signature must cover the whole digest field in the section the policy names. */
 function digestCoverage(input: InnerList, policy: ContentPolicy): void {
-  const name = policy.kind === "content" ? "content-digest" : "repr-digest";
   ensure(
-    input.value.some(
-      (item) =>
-        item.value.value === name &&
-        item.parameters.every(
-          ([k, v]) =>
-            (policy.section === "trailers" ? ["tr", "sf"] : ["sf"]).includes(
-              k,
-            ) &&
-            v.kind === "boolean" &&
-            v.value === true,
-        ) &&
-        item.parameters.some(([k]) => k === "tr") ===
-          (policy.section === "trailers"),
-    ),
+    input.value.some(item => coversDigest(item, policy.kind, policy.section)),
     "digest_not_covered",
     "content",
   );
@@ -339,6 +325,7 @@ export async function verifyLabel(
   options: unknown,
   parsed?: ParsedSignature,
   profile: ReplayFacts["profile"] = Object.freeze({name: "rfc9421"}),
+  decisionOrigin?: "rfc9421",
 ): Promise<Result<Verification>> {
   try {
     // Reserved stamps have their own bounded reason even when other options reject.
@@ -391,7 +378,7 @@ export async function verifyLabel(
       ensure(inputs.has(a.label), "unknown_label", "fields");
       input = inputs.get(a.label)!; signature = signatures.get(a.label)! as Item;
     }
-    const evidence = await checkLabel(m, policy, a.label, {input, signature}, c.value, profile, a);
+    const evidence = await checkLabel(m, policy, a.label, {input, signature}, c.value, profile, a, undefined, decisionOrigin);
     return ok(evidence.verification);
   } catch (e) {
     if (isRequestSealError(e) && e.kind === "custody" && e.reason === "deadline_exceeded") return err(e);
@@ -408,6 +395,7 @@ export async function checkLabel(
   profile: ReplayFacts["profile"],
   options: Readonly<Record<string, unknown>>,
   shared?: SharedChecks,
+  decisionOrigin?: "rfc9421",
 ): Promise<LabelEvidence> {
   ensure(validInner(input), "invalid_signature_input", "fields");
   const params = parameters(input);
@@ -543,6 +531,12 @@ export async function checkLabel(
     key: proven,
     base: new Uint8Array(base.value.bytes),
     signature: new Uint8Array(signature.value.value as Uint8Array),
+    ...(decisionOrigin ? {decision: Object.freeze({
+      origin: decisionOrigin,
+      kind: m.kind,
+      requireExpires: policy.freshness === "not_evaluated" ? null : policy.freshness.requireExpires,
+      section: rule === "not_required" ? null : rule.section,
+    })} : {}),
   }) : undefined;
   const result = completed({
     label: name,
@@ -584,5 +578,5 @@ export async function checkLabel(
  */
 export function verify(message: unknown, policy: unknown, options: unknown): Promise<Result<Verification>> {
   // The public entry carries the telemetry span; internal per-label calls do not.
-  return span("verify", () => verifyLabel(message, policy, options), r => r.ok ? "ok" : "error", r => r.ok ? undefined : r.error);
+  return span("verify", () => verifyLabel(message, policy, options, undefined, undefined, "rfc9421"), r => r.ok ? "ok" : "error", r => r.ok ? undefined : r.error);
 }

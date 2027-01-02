@@ -5,6 +5,7 @@ defmodule RequestSeal.Conformance.Surfaces do
     Body,
     Crypto,
     Custody,
+    DecisionEvidence,
     FieldOccurrence,
     Message,
     Policy,
@@ -51,6 +52,8 @@ defmodule RequestSeal.Conformance.Surfaces do
     "custody.derive/v1" => :custody_derive,
     "custody.purpose/v1" => :custody_purpose,
     "custody.admission_commitment/v1" => :admission_commitment,
+    "decision_evidence.capture/v1" => :decision_capture,
+    "decision_evidence.review/v1" => :decision_review,
     "key_management.aes_kw/v1" => :aes_kw,
     "key_management.ecdh_kdf/v1" => :ecdh_kdf,
     "key_management.agree/v1" => :agree,
@@ -589,6 +592,61 @@ defmodule RequestSeal.Conformance.Surfaces do
     case RequestSeal.VerificationRecord.reverify(C.bytes(c["inputs"]["record"])) do
       :ok -> {:ok, %{"valid" => true}}
       {:error, :invalid_record} -> {:error, "verification_record/invalid_record"}
+    end
+  end
+
+  def decision_capture(root, c) do
+    i = c["inputs"]
+    message = case_message(root, i)
+
+    with {:ok, p} <- policy(root, c["policy"]),
+         {:ok, result} <- RequestSeal.verify(message, p, label: i["label"], capture: true),
+         {:ok, draft} <- DecisionEvidence.from_verification(result),
+         {:ok, bytes} <- DecisionEvidence.encode(draft) do
+      {:ok, %{"bytes" => C.b64(bytes)}}
+    end
+  end
+
+  def decision_review(_root, %{"inputs" => i}) do
+    {:ok, operator} = PublicKey.import(i["operator_key"], :jwk)
+    trust = %{operator_key: operator}
+    records = if i["record"], do: [C.bytes(i["record"])], else: []
+
+    trust =
+      if i["partner_pin"],
+        do: Map.put(trust, :partner_thumbprints, [i["partner_pin"]]),
+        else: trust
+
+    trust =
+      if i["statement_digest"],
+        do: Map.put(trust, :statement_digest, i["statement_digest"]),
+        else: trust
+
+    bodies =
+      case i["body_kind"] do
+        "content" -> %{0 => {:content, C.bytes(i["body"])}}
+        "representation" -> %{0 => {:representation, C.bytes(i["body"])}}
+        nil -> %{}
+      end
+
+    compact =
+      case i["compact"] do
+        [header, payload, signature] -> Enum.join([header, payload, signature], ".")
+        bare_record -> bare_record
+      end
+
+    case DecisionEvidence.review(compact, trust, records: records, bodies: bodies) do
+      {:ok, report} ->
+        {:ok,
+         %{
+           "verdict" => Atom.to_string(report.verdict),
+           "sender_verified" => report.sender != :withheld,
+           "body" => Atom.to_string(report.body),
+           "observation" => Atom.to_string(report.observation)
+         }}
+
+      {:error, reason} ->
+        {:error, "decision_evidence/#{reason}"}
     end
   end
 

@@ -24,6 +24,26 @@ const supplement: {entry: Entry; explanation: string}[] = [
     entry: {kind: 'replay', reason: 'externally_managed', rule_id: 'replay/externally_managed'},
     explanation: 'The Elixir sweep port returns a bare atom outside the Replay.Error union.',
   },
+  {
+    entry: {kind: 'decision_evidence', reason: 'invalid_evidence', rule_id: 'decision_evidence/invalid_evidence'},
+    explanation: 'The decision statement or supplied review input fails authentication or a format or consistency check.',
+  },
+  {
+    entry: {kind: 'decision_evidence', reason: 'not_captured', rule_id: 'decision_evidence/not_captured'},
+    explanation: 'The result does not carry eligible captured request evidence or its directory resolution does not match.',
+  },
+  {
+    entry: {kind: 'decision_evidence', reason: 'unsupported_kind', rule_id: 'decision_evidence/unsupported_kind'},
+    explanation: 'The statement names a decision kind this reader does not support.',
+  },
+  {
+    entry: {kind: 'decision_evidence', reason: 'untrusted_operator', rule_id: 'decision_evidence/untrusted_operator'},
+    explanation: 'The operator key is missing or differs from the independently trusted key.',
+  },
+  {
+    entry: {kind: 'decision_evidence', reason: 'untrusted_partner', rule_id: 'decision_evidence/untrusted_partner'},
+    explanation: 'An attachment has no matching independently trusted partner pin.',
+  },
 ];
 
 /** Map the extracted Elixir vocabulary onto the errors exposed by TypeScript. */
@@ -46,6 +66,6 @@ export function parityData(fixture: Fixture) {
     kind, Object.fromEntries(Object.entries(rules).filter(([reason]) => reasons.get(kind)?.has(reason))),
   ]));
   for (const {entry: {kind, reason}} of supplement)
-    retryable[kind]![reason] ??= {kind: 'constant', value: false};
+    (retryable[kind] ??= {})[reason] ??= {kind: 'constant', value: false};
   return {entries, retryable};
 }

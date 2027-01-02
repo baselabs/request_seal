@@ -381,3 +381,8 @@ Results are frozen on construction. `deepFreeze` returns a Result containing a s
 | core | input | body_unavailable | core/input.body_unavailable |
 | core | replay | limit | core/replay.limit |
 | replay |  | externally_managed | replay/externally_managed |
+| decision_evidence |  | invalid_evidence | decision_evidence/invalid_evidence |
+| decision_evidence |  | not_captured | decision_evidence/not_captured |
+| decision_evidence |  | unsupported_kind | decision_evidence/unsupported_kind |
+| decision_evidence |  | untrusted_operator | decision_evidence/untrusted_operator |
+| decision_evidence |  | untrusted_partner | decision_evidence/untrusted_partner |

@@ -46,6 +46,12 @@ export type VerificationEvidence = Readonly<{
   /** The exact signature base. */
   base: Uint8Array<ArrayBuffer>;
   signature: Uint8Array<ArrayBuffer>;
+  decision?: Readonly<{
+    origin: "rfc9421";
+    kind: "request" | "response";
+    requireExpires: boolean | null;
+    section: "headers" | "trailers" | null;
+  }>;
 }>;
 const verifications = new WeakSet<object>();
 const captured = new WeakMap<object, VerificationEvidence>();

@@ -51,6 +51,8 @@ defmodule RequestSeal.Authentication do
 
       ensure(Map.has_key?(inputs, label), :unknown_label, :fields)
 
+      opts = Map.put(opts, :decision_origin, :rfc9421)
+
       {result, _cache} =
         verify_label(message, policy, label, inputs[label], signatures[label], opts, %{})
 
@@ -168,11 +170,27 @@ defmodule RequestSeal.Authentication do
 
                 signature_facts =
                   if Map.get(opts, :capture, false) do
-                    Map.put(signature_facts, :record_material, %{
+                    material = %{
                       key: public,
                       base: bytes,
                       signature: signature_bytes
-                    })
+                    }
+
+                    material =
+                      case opts do
+                        %{decision_origin: :rfc9421} ->
+                          Map.put(material, :decision, %{
+                            origin: :rfc9421,
+                            kind: message.kind,
+                            require_expires: decision_option(policy.freshness, :require_expires),
+                            section: decision_option(policy.content, :section)
+                          })
+
+                        _ ->
+                          material
+                      end
+
+                    Map.put(signature_facts, :record_material, material)
                   else
                     signature_facts
                   end
@@ -199,6 +217,9 @@ defmodule RequestSeal.Authentication do
         {error, cache}
     end
   end
+
+  defp decision_option(policy, key) when is_map(policy), do: Map.get(policy, key)
+  defp decision_option(_, _), do: nil
 
   defp key_evidence?(policy, opts),
     do: match?(%{scope: :key}, policy.replay) or Map.has_key?(opts, :quorum_replay)
@@ -781,20 +802,8 @@ defmodule RequestSeal.Authentication do
   end
 
   defp content_coverage(input, policy) do
-    name = if policy.kind == :content, do: "content-digest", else: "repr-digest"
-
     ensure(
-      Enum.any?(input.value, fn
-        %Value{value: {:string, ^name}, parameters: params} ->
-          # Full field coverage, not a dictionary key, related request or binary wrap.
-          permitted = if policy.section == :trailers, do: ["tr", "sf"], else: ["sf"]
-
-          Enum.all?(params, fn {key, value} -> key in permitted and value == {:boolean, true} end) and
-            List.keymember?(params, "tr", 0) == (policy.section == :trailers)
-
-        _ ->
-          false
-      end),
+      Enum.any?(input.value, &Digest.covers?(&1, policy.kind, policy.section)),
       :digest_not_covered,
       :content
     )

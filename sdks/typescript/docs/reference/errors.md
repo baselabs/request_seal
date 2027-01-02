@@ -475,3 +475,11 @@ Returned by the Node HTTP and Fetch adapters. `stage` names the step and `attemp
 | `adapter/unsupported_delivery` | The response cannot be signed as delivered: headers already sent, an informational status, or pending cookies covered. | Sign before writing the response. |
 | `adapter/untrusted_proxy` | The socket peer is not in `trustedProxies`. | Reject. Configure only infrastructure proxies whose addresses and forwarding behavior you control. |
 | `adapter/unverified` | The request has no successful `verifyRequest` result. | Capture and verify the request before binding its scope. |
+
+## decision_evidence
+
+- `decision_evidence/invalid_evidence` - The decision statement or supplied review input fails authentication or a format or consistency check.
+- `decision_evidence/not_captured` - The result does not carry eligible captured request evidence or its directory resolution does not match.
+- `decision_evidence/unsupported_kind` - The statement names a decision kind this reader does not support.
+- `decision_evidence/untrusted_operator` - The operator key is missing or differs from the independently trusted key.
+- `decision_evidence/untrusted_partner` - An attachment has no matching independently trusted partner pin.

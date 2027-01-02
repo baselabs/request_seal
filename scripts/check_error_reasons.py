@@ -12,12 +12,15 @@ import re
 
 ROOT = Path(__file__).resolve().parents[1]
 KINDS = ('core', 'signature_base', 'jose', 'custody', 'replay', 'discovery',
-         'digest', 'message', 'adapter', 'crypto', 'structured_fields', 'idempotency', 'journal')
+         'digest', 'message', 'adapter', 'crypto', 'structured_fields', 'idempotency', 'journal',
+         'decision_evidence')
 MODULES = {kind: 'RequestSeal.' + ('' if kind == 'core' else {
     'signature_base': 'SignatureBase', 'jose': 'JOSE', 'structured_fields': 'StructuredFields'
 }.get(kind, kind.title()) + '.') + 'Error' for kind in KINDS}
 ERROR_FILES = {kind: 'lib/request_seal/' + ('' if kind == 'core' else kind + '/') + 'error.ex'
                for kind in KINDS}
+MODULES['decision_evidence'] = 'RequestSeal.DecisionEvidence'
+ERROR_FILES['decision_evidence'] = 'lib/request_seal/decision_evidence.ex'
 # One primary helper vocabulary per source family. Explicit foreign Error structs
 # and qualified constructor calls below always override the primary family.
 FAMILIES = {
@@ -31,6 +34,7 @@ FAMILIES = {
                 'lib/request_seal/custody/*.ex'],
     'idempotency': ['lib/request_seal/idempotency.ex', 'lib/request_seal/idempotency/*.ex'],
     'journal': ['lib/request_seal/journal.ex', 'lib/request_seal/journal/*.ex'],
+    'decision_evidence': [ERROR_FILES['decision_evidence']],
     'replay': ['lib/request_seal/replay.ex', 'lib/request_seal/replay/*.ex'],
     'discovery': ['lib/request_seal/discovery.ex', 'lib/request_seal/discovery/*.ex'],
     'digest': ['lib/request_seal/digest.ex'],
@@ -143,6 +147,7 @@ def source_reasons(source, kind, path="", flows=None):
             if receiver.endswith('Validation'): target = 'message'
             index = None
             if name in ('fail', 'error') and (not receiver or receiver.endswith(('Support', 'Signing', 'Codec', 'Validation'))): index = 0
+            if name == 'refuse' and kind == 'decision_evidence': index = 0
             if name == 'new' and receiver.endswith('Error'): index = 0
             if name == 'ensure' and (not receiver or receiver.endswith(('Support', 'Signing', 'Codec'))): index = 1
             if name == 'construct' and receiver.endswith('Validation'): index = 3
@@ -174,6 +179,8 @@ def source_reasons(source, kind, path="", flows=None):
                 end = next((j for j in range(begin+1, len(tail)) if tail[j] in ('def', 'defp', '@', 'end')), len(tail))
                 emitted['core' if name == 'authentication_reason' else kind].update(reason_values(tail[begin+1:end]))
         # Literal throw helpers carry a tag followed by their error reason.
+        if kind == 'decision_evidence' and ts[i:i+2] == ['{', ':error'] and ts[i+2:i+3] == [',']:
+            emitted[kind].update(reason_values(ts[i+3:i+4]))
         if token == 'throw' and ts[i+1:i+3] == ['(', '{']:
             fields = arguments(ts, i+2)
             tags = {':replay_error': 'replay', ':signature_base': 'signature_base',
@@ -264,4 +271,4 @@ if __name__ == '__main__':
     errors, _ = check()
     if errors:
         raise SystemExit('\n'.join(errors))
-    print('PASS: thirteen error vocabularies match source, closed types, and guide exactly')
+    print(f'PASS: {len(KINDS)} error vocabularies match source, closed types, and guide exactly')

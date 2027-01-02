@@ -138,6 +138,19 @@ export function parseDigest(bytes: unknown): Result<Dictionary> {
   const r = sfParse("dictionary", bytes, { schema });
   return r.ok ? validate(r.value as Dictionary) : r;
 }
+/** Internal parser for a digest field retained in signed bytes. */
+export function parseSignedDigest(bytes: Uint8Array): Result<Dictionary> {
+  const r = sfParse("dictionary", bytes, { schema, uniqueKeys: Object.keys(algorithms) });
+  return r.ok ? validate(r.value as Dictionary) : r;
+}
+/** Internal whole-field coverage rule for live verification and retained bases. */
+export function coversDigest(item: Item, kind: DigestKind, section: "headers" | "trailers"): boolean {
+  const name = kind === "content" ? "content-digest" : "repr-digest";
+  const allowed = section === "trailers" ? ["tr", "sf"] : ["sf"];
+  return item.value.value === name &&
+    item.parameters.every(([k, v]) => allowed.includes(k) && v.kind === "boolean" && v.value) &&
+    item.parameters.some(([k]) => k === "tr") === (section === "trailers");
+}
 /** Serialize and validate a digest dictionary. */
 export function serializeDigest(value: unknown): Result<Uint8Array> {
   const r = sfSerialize(value, { schema });
@@ -372,6 +385,34 @@ export function digestField(
       : r;
   return validate(r.value as Dictionary);
 }
+/** Compare all supported members of a validated signed digest against supplied bytes. */
+export async function compareSignedDigest(bytes: Uint8Array, expected: Dictionary): Promise<Result<true>> {
+  try {
+    const names = expected.value.filter(([name]) => Object.hasOwn(algorithms, name)).map(([name]) => name);
+    const actual = await digest(bytes, names);
+    return actual.ok ? compareDigest(expected, actual.value) : actual;
+  } catch (e) {
+    return err(error(e, "invalid_state"));
+  }
+}
+function compareDigest(expected: Dictionary, actual: Uint8Array): Result<true> {
+  const parsed = parseDigest(actual);
+  if (!parsed.ok) return parsed;
+  const computed = new Map(parsed.value.value);
+  for (const [name, item] of expected.value)
+    if (Object.hasOwn(algorithms, name)) {
+      const member = computed.get(name);
+      ensure(member, "uncomputed_algorithm");
+      ensure(
+        equal(
+          (item as Item).value.value as Uint8Array,
+          (member as Item).value.value as Uint8Array,
+        ),
+        "mismatch",
+      );
+    }
+  return ok(true);
+}
 /** Check required digest fields against retained bytes or an incremental state. */
 export async function checkDigest(
   message: unknown,
@@ -430,21 +471,8 @@ export async function checkDigest(
       ? await state.finish()
       : await digest(body.bytes, names, { maxBytes: max });
     if (!actual.ok) return actual;
-    const parsed = parseDigest(actual.value);
-    if (!parsed.ok) return parsed;
-    const computed = new Map(parsed.value.value);
-    for (const [name, item] of expected.value)
-      if (Object.hasOwn(algorithms, name)) {
-        const member = computed.get(name);
-        ensure(member, "uncomputed_algorithm");
-        ensure(
-          equal(
-            (item as Item).value.value as Uint8Array,
-            (member as Item).value.value as Uint8Array,
-          ),
-          "mismatch",
-        );
-      }
+    const checked = compareDigest(expected, actual.value);
+    if (!checked.ok) return checked;
     return ok(
       Object.freeze({
         kind: kind === "content" ? "content-digest" : "repr-digest",

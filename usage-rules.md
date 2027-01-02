@@ -92,6 +92,8 @@ dependencies.
     `reverify/1`. Keep the record or its digest in trusted storage. Do not treat a reverified record
     as current authorization or use capture with HMAC. See
     [verification records](documentation/tutorials/signing-and-verifying.md#retain-a-public-key-verification-record).
+    For offline review of the operator’s freshness, digest, and replay decision, follow
+    [the decision evidence guide](documentation/how-to/reviewing-decision-evidence.md).
 18. Frame fields under a purpose-specific domain with
     `RequestSeal.Fingerprint.digest("example intent v1", [method, target, body])`. Maintain the
     domain and field order across callers. Concatenating variable-length fields loses their

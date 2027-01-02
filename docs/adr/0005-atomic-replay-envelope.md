@@ -21,9 +21,9 @@ Verification has a deliberate external commit point. A caller that retries after
 
 For single-label verification, one claim covers the selected signature's
 authenticated components and parameters. Labels do not enter identity.
-Required Web Bot Auth replay accepts exactly one selected signature. A message with
-several, nested or not, rejects as `:unexpected_signature` at `:policy` before any claim, and
-verifies only with `replay: :not_required`.
+A Web Bot Auth replay policy with a caller-supplied commitment accepts one selected
+signature. A library-built replay policy can submit a shared claim for the selected signatures
+when they agree on the replay identity and scope.
 [RFC 9421 Section 7.2.2](https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2.2)
 defines the nonce boundary. [ADR 0043](0043-quorum-replay-commitment.md)
 defines the composite claim for `RequestSeal.verify_quorum/3`.
