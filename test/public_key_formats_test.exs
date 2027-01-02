@@ -118,8 +118,12 @@ defmodule RequestSeal.PublicKeyFormatsTest do
 
   test "PSS-only public key export cannot become ordinary RSA" do
     pem = File.read!("test/fixtures/crypto/rsa_pss_public.pem")
-    assert {:ok, key} = PublicKey.import(pem, :pem)
-    assert {:ok, _der} = PublicKey.export(key, :der)
+    # The fixture names rsaEncryption. RFC 4055 Section 3.1 gives the PSS-only identifier.
+    assert {:ok, %{material: {:rsa, n, e}} = rsa} = PublicKey.import(pem, :pem)
+    assert {:ok, _cose} = PublicKey.export(rsa, :cose_key)
+    assert {:ok, key} = PublicKey.import({:rsa_pss, n, e}, :raw)
+    assert {:ok, der} = PublicKey.export(key, :der)
+    assert {:ok, ^key} = PublicKey.import(der, :der)
     assert {:error, %Crypto.Error{reason: :unsupported_format}} = PublicKey.export(key, :cose_key)
   end
 
