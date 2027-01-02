@@ -12,6 +12,7 @@ type Presence = 'required' | 'optional';
 
 /** Trusted clock and whole-second bounds for JWT claim admission. */
 export type JwtTimePolicy = Readonly<{
+  /** Read the trusted clock: an exact Unix second, or the bounds that contain the true time. */
   clock: () => ClockReading;
   maxClockWidth: number;
   skew: number;
