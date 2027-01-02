@@ -3,7 +3,7 @@ defmodule RequestSeal.JWT.Replay do
 
   alias RequestSeal.{Fingerprint, Replay}
   alias RequestSeal.Replay.{Claim, Operation, Store}
-  import RequestSeal.JOSE.Support, only: [ensure: 2, fail: 1, safe: 3]
+  import RequestSeal.JOSE.Support, only: [ensure: 2, fail: 1, fail: 2, safe: 3]
 
   @domain "request-seal jwt replay v1"
   @max_skew 300
