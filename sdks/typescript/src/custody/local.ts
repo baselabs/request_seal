@@ -83,7 +83,7 @@ export class LocalPort<A extends HeldAlgorithm> {
   #withheld: Keys | undefined;
   readonly #lifetime = new Lifetime();
   readonly #retained: Omit<Retained<A>, keyof Keys>;
-  constructor({key, verification, publicKey, ...retained}: Retained<A> {
+  constructor({key, verification, publicKey, ...retained}: Retained<A>) {
     this.#key = key;
     this.#verify = verification;
     this.#public = publicKey;
