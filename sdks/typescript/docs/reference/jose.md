@@ -129,8 +129,8 @@ if (!result.ok) throw result.error;
 
 Configure `fetch: false` to use fresh cached keys only. A missing or expired snapshot then
 refuses verification. The JWT clock and deadline apply to lookup, and the key must still
-be valid when verification finishes. Use the issuer's own JWKS URI or pinned keys when a
-publisher assigns issuer restrictions per key. Configure the URI from a trusted source.
+be valid when verification finishes. JWT refuses a key set with per-key `issuer` members.
+Use the issuer's own JWKS URI or pinned keys. Configure the URI from a trusted source.
 [RFC 8414, Section 2](https://www.rfc-editor.org/rfc/rfc8414.html#section-2)
 
 ## Signing

@@ -83,7 +83,10 @@ defmodule RequestSeal.JWTReplayTest do
     {:ok, other} = Local.generate({:jws, "EdDSA"}, [])
     {:ok, key} = Custody.public_key(other)
     assert {:ok, _} = JWT.verify(compact(handle), policy(attrs))
-    assert {:error, %{reason: :replayed}} = JWT.verify(compact(other), policy(rotate(attrs, key)))
+    rotated = policy(rotate(attrs, key, "rotated"))
+
+    assert {:error, %{reason: :replayed}} =
+             JWT.verify(compact(other, @body, "rotated"), rotated)
   end
 
   test "a different namespace is independent", %{handle: handle, attrs: attrs, store: store} do
@@ -239,8 +242,9 @@ defmodule RequestSeal.JWTReplayTest do
     assert {:error, %{reason: :expired}} = JWT.verify(token, policy(%{attrs | time: later}))
   end
 
-  defp compact(handle, claims \\ @body) do
-    {:ok, token} = JWS.sign(@header, IO.iodata_to_binary(:json.encode(claims)), handle)
+  defp compact(handle, claims \\ @body, kid \\ "enrolled") do
+    header = List.keyreplace(@header, "kid", 0, {"kid", kid})
+    {:ok, token} = JWS.sign(header, IO.iodata_to_binary(:json.encode(claims)), handle)
     token
   end
 
@@ -251,8 +255,8 @@ defmodule RequestSeal.JWTReplayTest do
     policy
   end
 
-  defp rotate(attrs, key) do
+  defp rotate(attrs, key, kid \\ "enrolled") do
     {:single, pin} = attrs.key_source
-    %{attrs | key_source: {:single, %{pin | key: key}}}
+    %{attrs | key_source: {:single, %{pin | key: key, kid: kid}}}
   end
 end

@@ -1,6 +1,6 @@
 import {snapshotData} from '../brand.ts';
 import type {Context} from '../context.ts';
-import {isDiscoveryCache, type DiscoveryCache} from '../discovery/cache.ts';
+import {isDiscoveryCache, resolveIssuerKeys, type DiscoveryCache} from '../discovery/cache.ts';
 import {isDiscoverySource, type DiscoverySource} from '../discovery/source.ts';
 import {joseError} from '../errors/types.ts';
 import {need} from '../jose/header.ts';
@@ -23,7 +23,7 @@ export function discoverySource(input: unknown, algorithms: readonly string[]): 
 /** Resolve the protected ID using the existing cache under the JWT deadline. */
 export async function discover(entry: DiscoveryKeys, id: string | null, algorithm: string, time: JwtTimePolicy, c: Context) {
   if (id === null) return err(joseError('unknown_key', 'key'));
-  const resolved = await entry.cache.resolve(entry.source, id, {
+  const resolved = await resolveIssuerKeys(entry.cache, entry.source, id, {
     algorithms: [{jws: algorithm}], fetch: entry.fetch, context: c,
     clock: () => {
       const clock = read(time);

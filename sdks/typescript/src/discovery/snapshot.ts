@@ -109,6 +109,8 @@ export async function fromResource(
       fetchedLower: at[0],
       finalUrl: sourceUrl(location).href,
       redirected,
+      issuerRestricted: source.type === "jwks_uri" && Array.isArray(doc.keys) &&
+        doc.keys.some((key: object) => Object.hasOwn(key, "issuer")),
       freshness: freshnessHeaders(fs),
     };
     const keys = validKeys(facts, source, at);

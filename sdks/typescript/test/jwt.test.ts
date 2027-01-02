@@ -408,9 +408,11 @@ test('JWT replay survives rotating the enrolled key', async t => {
   const a = await setup(t), b = await setup(t);
   const store = value(api.createMemoryStore({maxEntries: 2}));
   const first = value(api.JWT.policy(replayAttrs(a.p, store)));
-  const second = value(api.JWT.policy(replayAttrs(b.p, store)));
+  const rotated = {...b.p, keySource: {...b.p.keySource, kid: exact('rotated')}};
+  const second = value(api.JWT.policy(replayAttrs(rotated, store)));
+  const rotatedHeader = header.map(pair => pair[0] === 'kid' ? ['kid', 'rotated'] : pair);
   value(await api.JWT.verify(await compact(a.handle, replayBody), first));
-  jwtRefused(await api.JWT.verify(await compact(b.handle, replayBody), second), 'replayed', 'core');
+  jwtRefused(await api.JWT.verify(await compact(b.handle, replayBody, rotatedHeader), second), 'replayed', 'core');
 });
 
 test('JWT replay separates namespaces', async t => {

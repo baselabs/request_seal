@@ -139,7 +139,7 @@ function keySource(input: unknown, algorithms: readonly string[]): Keys {
     need(Object.keys(fields).length === 5 && ['kid', 'key', 'algorithm', 'purpose'].every(key => Object.hasOwn(fields, key)), 'invalid_policy');
     return Object.freeze({mode: 'single', kid: keyId(fields.kid), entry: entry({key: fields.key, algorithm: fields.algorithm, purpose: fields.purpose}, algorithms)});
   }
-  if (fields.mode === 'discovery') return discoverySource(input, algorithms);
+  if (fields.mode === 'discovery') return discoverySource(fields, algorithms);
   need(fields.mode === 'pinned' && Object.keys(fields).length === 2, 'invalid_policy');
   const entries = snapshotMembers(fields.entries, 32);
   need(entries && entries.length > 0, 'invalid_policy');

@@ -19,8 +19,6 @@ import {
   type ReplayClaim,
   Discovery,
   createCache,
-  PublicKey,
-  encodeBase64,
   remainingMs,
   withDeadline,
   ok,
@@ -1921,7 +1919,7 @@ test(
   },
 );
 
-async function jwtPeer(options: {alias?: boolean; delay?: number; keyEnd?: number; revoked?: boolean} = {}) {
+async function jwtPeer(options: {alias?: boolean; delay?: number; keyEnd?: number; revoked?: boolean; keyIssuer?: string} = {}) {
   const handle = value(await Custody.generate({jws: "EdDSA"}));
   const key = value(await handle.publicKey()), thumbprint = value(await key.thumbprint());
   const id = options.alias ? "published" : thumbprint;
@@ -1930,7 +1928,7 @@ async function jwtPeer(options: {alias?: boolean; delay?: number; keyEnd?: numbe
   const pub = await peer((_request, response) => {
     const reply = () => {
       response.writeHead(200, {"content-type": "application/jwk-set+json", "cache-control": "max-age=30"});
-      response.end(JSON.stringify({keys: [{...value(key.jwk()), kid: id, exp: options.keyEnd}]}));
+      response.end(JSON.stringify({keys: [{...value(key.jwk()), kid: id, exp: options.keyEnd, issuer: options.keyIssuer}]}));
     };
     if (options.delay) setTimeout(reply, options.delay);
     else reply();
@@ -2041,6 +2039,16 @@ test("JWT applies its deny set to a discovered key", async t => {
   t.after(() => f.close());
   const deny = value(DenySet.create([f.thumbprint]));
   jwtKeyRefused(await JWT.verify(await f.token(), value(JWT.policy({...f.attrs, deny}))), "key_denied");
+});
+
+test("JWT refuses a JWKS that restricts keys to individual issuers", async t => {
+  const f = await jwtPeer({keyIssuer: "other.example"});
+  t.after(() => f.close());
+  const jwt = await f.token();
+  jwtKeyRefused(await JWT.verify(jwt, value(JWT.policy(f.attrs))), "key_resolver_failed");
+  value(await f.cache.resolve(f.source, f.id, {fetch: false}));
+  const cached = value(JWT.policy({...f.attrs, keySource: {...f.attrs.keySource, fetch: false}}));
+  jwtKeyRefused(await JWT.verify(jwt, cached), "key_resolver_failed");
 });
 
 test("JWT checks the discovered interval again after a claim", async t => {

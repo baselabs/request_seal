@@ -53,7 +53,10 @@ try do
   {:ok, issuer} =
     JWT.SigningPolicy.new(
       Map.put(rules, :signer, %{
-        algorithm: "EdDSA", handle: handle, kid: "partner-1", purpose: {:exact, :partner_jwt}
+        algorithm: "EdDSA",
+        handle: handle,
+        kid: "partner-1",
+        purpose: {:exact, :partner_jwt}
       })
     )
 
@@ -143,8 +146,8 @@ Set `fetch: false` to use fresh cached keys only. A missing or expired snapshot 
 verification. The JWT clock and deadline apply to lookup, and the resolved key must still be
 valid when verification finishes.
 
-Enroll a JWKS for one issuer. For key sets that attach issuer restrictions to individual keys,
-use the issuer's own JWKS URI or pin its keys. Obtain the URI from trusted configuration or
+Enroll a JWKS for one issuer. JWT refuses key sets that attach an `issuer` member to individual
+keys. Use the issuer's own JWKS URI or pin its keys. Obtain the URI from trusted configuration or
 independently validated metadata. [RFC 8414, Section 2](https://www.rfc-editor.org/rfc/rfc8414.html#section-2)
 
 ## Use the verified result

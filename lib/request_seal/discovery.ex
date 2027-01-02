@@ -181,7 +181,9 @@ defmodule RequestSeal.Discovery do
       clock = Keyword.get(opts, :clock, fn -> System.system_time(:second) end)
 
       Support.run(min(timeout, source.timeout), fn deadline ->
-        fetch_source(source, clock, deadline, nil, nil)
+        with {:ok, {%KeySet{} = set, _}} <- fetch_source(source, clock, deadline, nil, nil) do
+          {:ok, set}
+        end
       end)
     end)
   end
@@ -597,21 +599,25 @@ defmodule RequestSeal.Discovery do
     # single validator for the composite would misidentify the representation.
     stored_etag = if source.type != :cimd, do: response_etag(fields)
 
-    {:ok,
-     %KeySet{
-       source: source,
-       origin: origin,
-       keys: keys,
-       fetched_at: now,
-       expires_at: expires,
-       freshness_fields: if(stored_etag != nil, do: freshness_fields(fields)),
-       revision: Base.url_encode64(:crypto.hash(:sha256, key_bytes), padding: false),
-       proof: proof,
-       proof_facts: proof_facts,
-       etag: stored_etag,
-       validator_uri: if(stored_etag != nil, do: location),
-       address: address
-     }}
+    set = %KeySet{
+      source: source,
+      origin: origin,
+      keys: keys,
+      fetched_at: now,
+      expires_at: expires,
+      freshness_fields: if(stored_etag != nil, do: freshness_fields(fields)),
+      revision: Base.url_encode64(:crypto.hash(:sha256, key_bytes), padding: false),
+      proof: proof,
+      proof_facts: proof_facts,
+      etag: stored_etag,
+      validator_uri: if(stored_etag != nil, do: location),
+      address: address
+    }
+
+    restricted =
+      source.type == :jwks_uri and Enum.any?(document["keys"], &is_map_key(&1, "issuer"))
+
+    {:ok, {set, restricted}}
   end
 
   defp resource(uri, source, deadline, redirects, etag) do

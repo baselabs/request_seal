@@ -154,11 +154,15 @@ defmodule RequestSeal.Discovery.Cache do
   @spec resolve(GenServer.server(), Source.t(), binary(), keyword()) ::
           {:ok, RequestSeal.Discovery.Resolution.t()} | {:error, Error.t()}
   def resolve(cache, source, keyid, opts \\ []) do
-    resolve_with_deadline(cache, source, keyid, opts, nil)
+    resolve_with_deadline(cache, source, keyid, opts, nil, false)
   end
 
   @doc false
-  def resolve_with_deadline(cache, source, keyid, opts, parent_deadline) do
+  def resolve_issuer_keys(cache, source, keyid, opts, deadline) do
+    resolve_with_deadline(cache, source, keyid, opts, deadline, true)
+  end
+
+  defp resolve_with_deadline(cache, source, keyid, opts, parent_deadline, single_issuer?) do
     Support.safe(
       fn ->
         Source.validate!(source)
@@ -184,10 +188,14 @@ defmodule RequestSeal.Discovery.Cache do
         Support.run_until(deadline, fn deadline ->
           clock = Keyword.get_lazy(opts, :clock, fn -> call(cache, :clock, :infinity) end)
           interval = Support.interval(clock, deadline)
-          request = {:resolve, source, keyid, algorithms, clock, deadline, interval, fetch}
+
+          request =
+            {:resolve, source, keyid, algorithms, clock, deadline, interval, fetch,
+             single_issuer?}
 
           case call(cache, request, :infinity) do
-            {:fresh, set, generation} ->
+            {:fresh, set, generation, restricted} ->
+              ensure(not single_issuer? or not restricted, :invalid_key_set)
               current = Support.interval(clock, deadline)
               call(cache, {:fresh, set, keyid, algorithms, current, generation}, :infinity)
 
@@ -357,6 +365,7 @@ defmodule RequestSeal.Discovery.Cache do
        pending: %{},
        removed: %{},
        invalidations: %{},
+       issuer_restricted: %{},
        enrolled: MapSet.new()
      }}
   end
@@ -365,7 +374,7 @@ defmodule RequestSeal.Discovery.Cache do
   def handle_call(:clock, _, state), do: {:reply, state.clock, state}
 
   def handle_call(
-        {:resolve, source, keyid, algorithms, clock, deadline, interval, fetch},
+        {:resolve, source, keyid, algorithms, clock, deadline, interval, fetch, single_issuer?},
         from,
         state
       ) do
@@ -390,6 +399,11 @@ defmodule RequestSeal.Discovery.Cache do
 
           cond do
             snapshot != nil and not KeySet.expired?(snapshot, keyid, lower) ->
+              ensure(
+                not single_issuer? or not issuer_restricted?(state, source),
+                :invalid_key_set
+              )
+
               {:reply, lookup(snapshot, keyid, algorithms, interval), state}
 
             not fetch ->
@@ -477,14 +491,14 @@ defmodule RequestSeal.Discovery.Cache do
 
             :invalidate ->
               state = cancel(source, state)
+              restricted = Map.delete(Map.get(state, :issuer_restricted, %{}), source)
 
               {:reply, :ok,
-               %{
-                 state
-                 | entries: Map.delete(state.entries, source),
-                   failures: Map.delete(state.failures, source),
-                   invalidations: Map.put(state.invalidations, source, make_ref())
-               }}
+               state
+               |> Map.put(:entries, Map.delete(state.entries, source))
+               |> Map.put(:failures, Map.delete(state.failures, source))
+               |> Map.put(:issuer_restricted, restricted)
+               |> Map.put(:invalidations, Map.put(state.invalidations, source, make_ref()))}
           end
         end,
         :source_unavailable
@@ -628,6 +642,10 @@ defmodule RequestSeal.Discovery.Cache do
   defp removed?(state, source, kid),
     do: MapSet.member?(Map.get(state.removed, source, MapSet.new()), kid)
 
+  # Snapshots retained across a code upgrade may have no issuer provenance.
+  defp issuer_restricted?(state, source),
+    do: get_in(state, [:issuer_restricted, source]) != false
+
   @impl true
   def handle_info({:fetched, source, token, result}, state) do
     case Map.get(state.pending, source) do
@@ -688,28 +706,26 @@ defmodule RequestSeal.Discovery.Cache do
             |> reject_removed(Map.get(state.removed, source, MapSet.new()))
             |> KeySet.map_keys(&Map.put(&1, :address, fresh.address))
 
-          {:ok,
-           %{
-             stored
-             | etag: fresh.etag,
-               fetched_at: fresh.fetched_at,
-               expires_at: fresh.expires_at,
-               freshness_fields: fresh.freshness_fields,
-               address: fresh.address,
-               keys: keys
-           }}
+          set = %{
+            stored
+            | etag: fresh.etag,
+              fetched_at: fresh.fetched_at,
+              expires_at: fresh.expires_at,
+              freshness_fields: fresh.freshness_fields,
+              address: fresh.address,
+              keys: keys
+          }
+
+          {:ok, {set, issuer_restricted?(state, source)}}
 
         {{:ok, {:not_modified, _}}, _} ->
           # No stored representation survived (for example an invalidation that
           # raced the fetch); a 304 cannot reconstruct one.
           {:error, Error.new(:source_unavailable)}
 
-        {{:ok, %KeySet{source: %Source{}} = set}, _} ->
-          {:ok,
-           %{
-             set
-             | keys: reject_removed(set.keys, Map.get(state.removed, source, MapSet.new()))
-           }}
+        {{:ok, {%KeySet{source: %Source{}} = set, restricted}}, _} ->
+          keys = reject_removed(set.keys, Map.get(state.removed, source, MapSet.new()))
+          {:ok, {%{set | keys: keys}, restricted}}
 
         {{:ok, _}, _} ->
           {:error, Error.new(:invalid_key_set)}
@@ -723,8 +739,11 @@ defmodule RequestSeal.Discovery.Cache do
 
       reply =
         case {result, request} do
-          {{:ok, set}, :resolve} ->
-            {:fresh, set, Map.get(state.invalidations, source)}
+          {{:ok, {set, restricted}}, :resolve} ->
+            {:fresh, set, Map.get(state.invalidations, source), restricted}
+
+          {{:ok, {set, _}}, :refresh} ->
+            {:ok, set}
 
           {result, _} ->
             result
@@ -733,25 +752,37 @@ defmodule RequestSeal.Discovery.Cache do
       GenServer.reply(from, reply)
     end)
 
-    {entries, failures} =
+    previous_restrictions = Map.get(state, :issuer_restricted, %{})
+
+    {entries, failures, restrictions} =
       case {result, observed} do
-        {{:ok, set}, {_, now}} ->
+        {{:ok, {set, restricted}}, {_, now}} ->
           entries =
             if set.expires_at > max(now, set.fetched_at),
               do: Map.put(state.entries, source, {:positive, set}),
               else: Map.delete(state.entries, source)
 
-          {entries, Map.delete(state.failures, source)}
+          restrictions =
+            if Map.has_key?(entries, source),
+              do: Map.put(previous_restrictions, source, restricted),
+              else: Map.delete(previous_restrictions, source)
+
+          {entries, Map.delete(state.failures, source), restrictions}
 
         {_, {lower, _}} when source.type != :cimd and source.negative_ttl > 0 ->
-          {state.entries, Map.put(state.failures, source, lower + source.negative_ttl)}
+          failures = Map.put(state.failures, source, lower + source.negative_ttl)
+          {state.entries, failures, previous_restrictions}
 
         _ ->
-          {state.entries, Map.delete(state.failures, source)}
+          {state.entries, Map.delete(state.failures, source), previous_restrictions}
       end
 
     {:noreply,
-     %{state | entries: entries, failures: failures, pending: Map.delete(state.pending, source)}}
+     state
+     |> Map.put(:entries, entries)
+     |> Map.put(:failures, failures)
+     |> Map.put(:issuer_restricted, restrictions)
+     |> Map.put(:pending, Map.delete(state.pending, source))}
   end
 
   defp fresh_lookup(set, keyid, algorithms, {_, now} = interval) do

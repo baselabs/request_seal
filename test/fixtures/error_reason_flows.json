@@ -356,11 +356,11 @@
   },
   {
     "file": "lib/request_seal/discovery.ex",
-    "line": 672,
+    "line": 678,
     "expression": "% Error { reason : :unexpected_status , retryable : code in 5 0 0 . . 5 9 9 }",
     "kind": "discovery",
     "allows": [],
-    "comment": "lib/request_seal/discovery.ex:672: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/discovery.ex:678: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/discovery/source.ex",

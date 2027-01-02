@@ -1,7 +1,6 @@
-Code.require_file("../discovery_peer_helper.exs", __DIR__)
-
 defmodule RequestSeal.Conformance.Surfaces do
   @moduledoc false
+  @compile {:no_warn_undefined, RequestSeal.DiscoveryPeer}
   alias RequestSeal.{
     Authority,
     Body,
@@ -1072,11 +1071,17 @@ defmodule RequestSeal.Conformance.Surfaces do
   defp object_value(v), do: v
 
   def jwt_verify(root, %{"inputs" => inputs, "policy" => %{"discovery" => opts} = policy}) do
+    Code.require_file("../discovery_peer_helper.exs", __DIR__)
     jwk = C.load(root, inputs["key"]) |> Map.take(~w(kty crv x n e))
     key = V.public(jwk)
     {:ok, thumbprint} = PublicKey.thumbprint(key)
-    alias? = opts["mode"] == "alias-removed"
+    alias? = opts["mode"] in ["alias", "alias-removed"]
     jwk = if alias?, do: Map.put(jwk, "kid", "published"), else: jwk
+
+    jwk =
+      if opts["mode"] == "issuer-restricted",
+        do: Map.put(jwk, "issuer", "other.example"),
+        else: jwk
 
     peer =
       Peer.start(fn socket, _ ->
@@ -1104,7 +1109,7 @@ defmodule RequestSeal.Conformance.Surfaces do
         {:ok, _} = Cache.refresh(cache, source)
       end
 
-      if alias?, do: :ok = Cache.remove(cache, source, thumbprint)
+      if opts["mode"] == "alias-removed", do: :ok = Cache.remove(cache, source, thumbprint)
       {:ok, deny} = RequestSeal.DenySet.new([thumbprint])
 
       attrs =

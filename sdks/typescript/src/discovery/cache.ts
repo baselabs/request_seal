@@ -69,7 +69,7 @@ export type DiscoveryCache = Readonly<{
   close: () => Result<true>;
 }>;
 const caches = new WeakSet<object>();
-type DecidedResolve = (s: unknown, kid: unknown, input: unknown, decision: unknown) => Promise<Result<Resolution>>;
+type DecidedResolve = (s: unknown, kid: unknown, input: unknown, decision?: unknown, singleIssuer?: boolean) => Promise<Result<Resolution>>;
 const decided = new WeakMap<object, DecidedResolve>();
 /**
  * Internal to the resolver bridge, not exported from the package: resolve with the
@@ -78,6 +78,10 @@ const decided = new WeakMap<object, DecidedResolve>();
  */
 export function resolveOnClock(cache: DiscoveryCache, s: unknown, kid: unknown, input: unknown, decision: unknown): Promise<Result<Resolution>> {
   return decided.get(cache)!(s, kid, input, decision);
+}
+/** Internal JWT lookup over a JWKS enrolled for one issuer. */
+export function resolveIssuerKeys(cache: DiscoveryCache, source: DiscoverySource, kid: string, options: unknown): Promise<Result<Resolution>> {
+  return decided.get(cache)!(source, kid, options, undefined, true);
 }
 /** Check the private brand of a discovery cache. */
 export function isDiscoveryCache(v: unknown): v is DiscoveryCache {
@@ -329,7 +333,7 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
         }
       }
     }
-    async function resolveWith(s: unknown, kid: unknown, input: unknown, decision?: unknown): Promise<Result<Resolution>> {
+    async function resolveWith(s: unknown, kid: unknown, input: unknown, decision?: unknown, singleIssuer = false): Promise<Result<Resolution>> {
         try {
           ensure(!closed, "source_unavailable");
           ensure(isDiscoverySource(s), "invalid_source");
@@ -361,8 +365,10 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
           ensure(e.source.keyId === "directory" ||
             (!e.removed.has(kid) && !e.source.revoked.includes(kid)), "revoked_key");
           const [lower, upper] = now;
-          if (e.set && upper < e.set.expiresAt && !expired(e.set, kid, lower))
+          if (e.set && upper < e.set.expiresAt && !expired(e.set, kid, lower)) {
+            ensure(!singleIssuer || !setFacts(e.set).issuerRestricted, "invalid_key_set");
             return await lookup(e.set, kid, choices, decisionNow);
+          }
           ensure(fetch, "not_cached");
           ensure(
             e.failureUntil === undefined || upper >= e.failureUntil,
@@ -382,6 +388,7 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
             e.source.keyId === "directory" || !e.removed.has(kid),
             "revoked_key",
           );
+          ensure(!singleIssuer || !setFacts(fetched.value).issuerRestricted, "invalid_key_set");
           return await lookup(
             filter(fetched.value, e),
             kid,
@@ -445,7 +452,7 @@ export function createCache(input: unknown = {}): Result<DiscoveryCache> {
       },
     };
     caches.add(out);
-    decided.set(out, (src, kid, input, decision) => resolveWith(src, kid, input, decision));
+    decided.set(out, resolveWith);
     return ok(inspectable(out, { kind: "DiscoveryCache" }));
   } catch (e) {
     return failure(e, "invalid_options");

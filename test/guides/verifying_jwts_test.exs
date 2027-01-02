@@ -1,3 +1,5 @@
+Code.require_file("../support/discovery_peer_helper.exs", __DIR__)
+
 defmodule RequestSeal.GuideVerifyingJWTsTest do
   use ExUnit.Case, async: true
 
@@ -50,7 +52,10 @@ defmodule RequestSeal.GuideVerifyingJWTsTest do
         {:ok, issuer} =
           JWT.SigningPolicy.new(
             Map.put(rules, :signer, %{
-              algorithm: "EdDSA", handle: handle, kid: "partner-1", purpose: {:exact, :partner_jwt}
+              algorithm: "EdDSA",
+              handle: handle,
+              kid: "partner-1",
+              purpose: {:exact, :partner_jwt}
             })
           )
 

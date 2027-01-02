@@ -115,6 +115,20 @@ defmodule RequestSeal.JWTDiscoveryTest do
              JWT.verify(compact(fixture.handle, fixture.kid), verifier)
   end
 
+  test "JWT refuses a JWKS that restricts keys to individual issuers", fixture do
+    fixture = %{fixture | jwk: Map.put(fixture.jwk, "issuer", "other.example")}
+    {cache, source} = cache(fixture)
+    jwt = compact(fixture.handle, fixture.kid)
+
+    assert {:error, %{reason: :key_resolver_failed}} =
+             JWT.verify(jwt, policy(fixture, cache, source))
+
+    assert {:ok, _} = Cache.resolve(cache, source, fixture.kid, fetch: false)
+
+    assert {:error, %{reason: :key_resolver_failed}} =
+             JWT.verify(jwt, policy(fixture, cache, source, fetch: false))
+  end
+
   test "a discovered key must remain valid at the final clock sample", fixture do
     fixture = %{fixture | jwk: Map.put(fixture.jwk, "exp", 120)}
     {cache, source} = cache(fixture)

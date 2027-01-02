@@ -77,6 +77,10 @@ async function run(mode: 'sign' | 'verify' | 'replay', m: CorpusCase, resources:
     const material = resources.reference(m.inputs.key);
     if (!material.ok) return invalid;
     const jwk = sourcePlain(material.value) as Jwk;
+    if (mode === 'verify' && m.policy?.discovery) {
+      const key = await PublicKey.import(publicMembers(jwk));
+      return key.ok ? await discover(m, compact(m.inputs.compact, resources), base, key.value) : key;
+    }
     if (algorithm === 'HS256') {
       const local = await Custody.local({jws: algorithm}, jwk);
       if (!local.ok) return local;
@@ -104,9 +108,6 @@ async function run(mode: 'sign' | 'verify' | 'replay', m: CorpusCase, resources:
     const token = compact(m.inputs.compact, resources);
     const direct = {...base, keySource: {mode: 'single', ...fields, key: key.value}};
     if (mode === 'replay') return await replay(m, token, direct);
-    if (m.policy?.discovery && key.value instanceof PublicKey) {
-      return await discover(m, token, base, key.value);
-    }
     const enrolled = JWT.policy(direct);
     if (!enrolled.ok) return enrolled;
     return await verify(token, enrolled.value);
@@ -153,7 +154,7 @@ async function replay(m: CorpusCase, token: string, base: ReturnType<typeof poli
 
 async function discover(m: CorpusCase, token: string, base: ReturnType<typeof policy>['base'], key: PublicKey): Promise<SurfaceResult> {
   const opts = m.policy!.discovery as Record<string, unknown>;
-  const at = integer(opts.snapshot_at), alias = opts.mode === 'alias-removed';
+  const at = integer(opts.snapshot_at), alias = opts.mode === 'alias' || opts.mode === 'alias-removed';
   const id = await key.thumbprint(), jwk = key.jwk();
   if (!id.ok) return id;
   if (!jwk.ok) return jwk;
@@ -166,7 +167,9 @@ async function discover(m: CorpusCase, token: string, base: ReturnType<typeof po
   if (!cache.ok) return cache;
   try {
     if (opts.mode !== 'missing' && opts.mode !== 'revoked') {
-      const body = new TextEncoder().encode(JSON.stringify({keys: [{...jwk.value, kid: alias ? 'published' : id.value}]}));
+      const key = {...jwk.value, kid: alias ? 'published' : id.value,
+        ...(opts.mode === 'issuer-restricted' ? {issuer: 'other.example'} : {})};
+      const body = new TextEncoder().encode(JSON.stringify({keys: [key]}));
       const snapshot = await Discovery.resolver.fromSnapshot(source.value, body, at, [
         ['content-type', 'application/jwk-set+json'], ['cache-control', 'max-age=30'],
       ]);
@@ -174,7 +177,7 @@ async function discover(m: CorpusCase, token: string, base: ReturnType<typeof po
       const warmed = await cache.value.refresh(source.value, snapshot.value);
       if (!warmed.ok) return warmed;
     }
-    if (alias) {
+    if (opts.mode === 'alias-removed') {
       const removed = cache.value.remove(source.value, id.value);
       if (!removed.ok) return removed;
     }

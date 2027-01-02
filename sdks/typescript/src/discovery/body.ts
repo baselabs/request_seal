@@ -86,6 +86,7 @@ type SetFacts = Readonly<{
   fetchedLower: number;
   finalUrl: string;
   redirected: boolean;
+  issuerRestricted: boolean;
   freshness: Headers;
 }>;
 /** What selects a key, without the HTTP facts of its response. */

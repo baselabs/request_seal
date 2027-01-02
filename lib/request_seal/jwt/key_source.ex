@@ -26,7 +26,7 @@ defmodule RequestSeal.JWT.KeySource do
         context
       ) do
     result =
-      Cache.resolve_with_deadline(
+      Cache.resolve_issuer_keys(
         entry.cache,
         entry.source,
         kid,

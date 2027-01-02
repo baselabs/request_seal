@@ -27,6 +27,9 @@ defmodule RequestSeal.JWT.Replay do
            }),
          {:ok, key} <- Fingerprint.digest(@domain, [claims["iss"], claims["jti"]]) do
       {:ok, {store, %Claim{namespace: namespace, key: key, retain_until: until}}}
+    else
+      {:error, :invalid_input} -> fail(:invalid_signature, :crypto)
+      {:error, _} = error -> error
     end
   end
 

@@ -1,6 +1,6 @@
 import {snapshotData} from '../brand.ts';
 import type {Context} from '../context.ts';
-import {coreError} from '../errors/types.ts';
+import {coreError, joseError} from '../errors/types.ts';
 import {Fingerprint} from '../fingerprint.ts';
 import {need} from '../jose/header.ts';
 import {boundedReplayBytes, createClaim, retainUntil} from '../replay/claim.ts';
@@ -31,7 +31,9 @@ export async function prepare(policy: ReplayPolicy, issuer: string, jti: string,
   const retain = retainUntil({created: null, expires: exp, maxAge: null, skew: maxSkew});
   if (!retain.ok) return retain;
   const key = await Fingerprint.digest(domain, [encodeUtf8(issuer), encodeUtf8(jti)]);
-  return key.ok ? createClaim({namespace: policy.namespace, key: key.value, retainUntil: retain.value}) : key;
+  return key.ok
+    ? createClaim({namespace: policy.namespace, key: key.value, retainUntil: retain.value})
+    : err(joseError('invalid_signature', 'crypto'));
 }
 
 /** Keep the final sample under the replay deadline after dispatch. */
