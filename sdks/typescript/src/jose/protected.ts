@@ -37,7 +37,7 @@ const BOUNDS = Object.freeze({
 type Pending = Readonly<{value: unknown; level: number; put: (node: JsonNode) => void}>;
 type Expected = Readonly<{expected: ProtectedPolicy["expected"]; bytes: number}>;
 /** Copy the expected object into an owned tree and count its JSON bytes. The byte limit also ends a cyclic value. */
-function expectedMembers(input: unknown, {depth, reserved}: Bounds, permitted: ReadonlySet<string>): Expected {
+function expectedMembers(input: unknown, {depth, reserved, totalNameBytes}: Bounds, permitted: ReadonlySet<string>): Expected {
   let size = 0;
   const spend = (count: number): void => {
     size += count;
@@ -61,7 +61,7 @@ function expectedMembers(input: unknown, {depth, reserved}: Bounds, permitted: R
       spend(number.lexeme.length);
       put(number);
     } else if (Array.isArray(value)) {
-      const source = snapshotList(value, JSON_LIMITS.maxArrayLength), items: JsonNode[] = [];
+      const source = snapshotList(value, JSON_LIMITS.maxArrayLength, totalNameBytes !== undefined), items: JsonNode[] = [];
       need(source !== undefined && level <= depth, "invalid_policy");
       spend(2 + Math.max(0, source.length - 1));
       put({kind: "array", items});
@@ -81,7 +81,7 @@ function expectedMembers(input: unknown, {depth, reserved}: Bounds, permitted: R
   return {expected: new Map(tree.pairs), bytes: size};
 }
 function permittedNames(input: unknown, {permitted, nameBytes, reserved, totalNameBytes}: Bounds): ReadonlySet<string> {
-  const names = snapshotList(input, permitted), copied = new Set<string>();
+  const names = snapshotList(input, permitted, totalNameBytes !== undefined), copied = new Set<string>();
   need(names !== undefined, "invalid_policy");
   let total = 0;
   for (const name of names) {

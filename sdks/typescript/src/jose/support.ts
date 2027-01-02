@@ -65,7 +65,7 @@ function list(input: unknown, allowed: readonly string[], strict = false): reado
     Array.isArray(input) && input.length > 0 && input.length <= 16,
     "invalid_policy",
   );
-  const copied = strict ? snapshotList(input, allowed.length) : Array.from(input);
+  const copied = strict ? snapshotList(input, allowed.length, true) : Array.from(input);
   need(
     copied !== undefined && new Set(copied).size === copied.length &&
       copied.every((x) => typeof x === "string" && allowed.includes(x)),
@@ -211,12 +211,13 @@ export function alive(c: Context): void {
  * Read a resolver's answer once. Its algorithm must be the token's. The caller checks the other members, so an
  * `unwrap` member of another shape is refused after a different algorithm.
  */
-export function resolution(result: unknown, algorithm: string): Resolution {
-  const r = snapshotOptions(result, ["ok", "value", "error"]);
+export function resolution(result: unknown, algorithm: string, strict = false): Resolution {
+  const snapshot = strict ? snapshotData : snapshotOptions;
+  const r = snapshot(result, ["ok", "value", "error"]);
   need(r.ok, "key_resolver_failed", "key");
   if (r.value.ok === false) fail(discoveryKeyOutcome(r.value.error) ?? "unknown_key", "key");
   need(r.value.ok === true && Object.hasOwn(r.value, "value"), "key_resolver_failed", "key");
-  const entry = snapshotOptions(r.value.value, ["algorithm", "key", "unwrap"]);
+  const entry = snapshot(r.value.value, ["algorithm", "key", "unwrap"]);
   // An entry without an algorithm is malformed. A mismatch names a present, different one.
   need(entry.ok && Object.hasOwn(entry.value, "algorithm"), "key_resolver_failed", "key");
   need(entry.value.algorithm === algorithm, "algorithm_mismatch", "key");
@@ -226,6 +227,7 @@ export async function resolve(
   { key_resolver }: JwsPolicy,
   request: KeyRequest,
   c: Context,
+  strict = false,
 ): Promise<Resolution> {
   let result: unknown;
   try {
@@ -234,7 +236,7 @@ export async function resolve(
     fail("key_resolver_failed", "key");
   }
   alive(c);
-  return resolution(result, request.algorithm);
+  return resolution(result, request.algorithm, strict);
 }
 /** Draw fresh bytes. Any failure of the generator is `entropy_failure`. */
 export function random(length: number): Uint8Array<ArrayBuffer> {

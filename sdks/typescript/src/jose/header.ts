@@ -294,7 +294,7 @@ export function snapshotHeader(input: unknown, placement: "protected" | "unprote
   const names = new Set<string>();
   spend(delimiters(source.length) + source.length);
   const raw = source.map(item => {
-    const pair = snapshotList(item, 2);
+    const pair = snapshotList(item, 2, true);
     need(pair?.length === 2 && typeof pair[0] === "string", "invalid_header");
     need(!names.has(pair[0]), "duplicate_member");
     names.add(pair[0]);
@@ -310,7 +310,7 @@ export function snapshotHeader(input: unknown, placement: "protected" | "unprote
 function headerList(value: unknown, maximum: number): readonly unknown[] {
   need(Array.isArray(value), "invalid_header");
   need(value.length <= maximum, "limit");
-  const items = snapshotList(value, maximum);
+  const items = snapshotList(value, maximum, true);
   need(items !== undefined, "invalid_header");
   return items;
 }

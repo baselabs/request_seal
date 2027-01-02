@@ -383,6 +383,10 @@ A successful `JwsJsonResult` returns the payload once and an ordered
 `signatures` list with the selected algorithm, decoded protected header,
 and original encoded protected segment of each verified slot.
 
+The envelope and each signing input are limited to 1 MiB. A detached envelope
+must also fit with the encoded payload member restored. The operation shares
+one deadline across every signature.
+
 ## Where to go next
 
 - [Key custody](key-custody.md) explains handles, purposes, deadlines, and SSH agent custody.

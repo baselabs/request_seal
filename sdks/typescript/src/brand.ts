@@ -18,11 +18,13 @@ export function viewed<T extends object>(value: T, view: () => unknown): T {
   return Object.freeze(value);
 }
 /** Copy an array of at most `max` own data elements. Holes and accessors refuse. */
-export function snapshotList(input: unknown, max: number): readonly unknown[] | undefined {
+export function snapshotList(input: unknown, max: number, strict = false): readonly unknown[] | undefined {
   try {
     if (!Array.isArray(input)) return undefined;
     const count: number = input.length, items: unknown[] = [];
     if (count > max) return undefined;
+    if (strict && (Object.getPrototypeOf(input) !== Array.prototype || Reflect.ownKeys(input).length !== count + 1))
+      return undefined;
     for (let i = 0; i < count; i++) {
       const element = Object.getOwnPropertyDescriptor(input, i);
       if (!element || !Object.hasOwn(element, 'value')) return undefined;

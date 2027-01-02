@@ -15,16 +15,18 @@ export function utf8Size(input: string, max: number): number {
   return count;
 }
 
-export function binary(input: unknown, max: number): Uint8Array<ArrayBuffer> {
-  need(input instanceof Uint8Array, "invalid_serialization");
+type InputReason = "invalid_serialization" | "invalid_header";
+
+export function binary(input: unknown, max: number, reason: InputReason = "invalid_serialization"): Uint8Array<ArrayBuffer> {
+  need(input instanceof Uint8Array, reason);
   need(binaryByteLength(input) <= max, "limit");
   return new Uint8Array(input);
 }
 
-export function wireBytes(input: unknown, max: number): Uint8Array<ArrayBuffer> {
-  if (typeof input !== "string") return binary(input, max);
+export function wireBytes(input: unknown, max: number, reason: InputReason = "invalid_serialization"): Uint8Array<ArrayBuffer> {
+  if (typeof input !== "string") return binary(input, max, reason);
   utf8Size(input, max);
-  need(input.isWellFormed(), "invalid_serialization");
+  need(input.isWellFormed(), reason);
   return encodeUtf8(input);
 }
 

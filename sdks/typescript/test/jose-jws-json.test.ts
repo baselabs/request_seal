@@ -188,6 +188,10 @@ test('JSON rejects callback signers and descriptors with accessors without runni
   refused(await api.JWS.verifyJson(signed, policyWithGetter, flat), inputRule('invalid_policy'));
   const optionsWithGetter = {get serialization() { invoked++; return 'flattened'; }};
   refused(await api.JWS.verifyJson(signed, input, optionsWithGetter), inputRule('invalid_options'));
+  const resolverWithGetter = {...input, key_resolver: () => api.ok({
+    algorithm: 'EdDSA', get key() { invoked++; return signer.key; },
+  })};
+  refused(await api.JWS.verifyJson(signed, resolverWithGetter, flat), 'jose/key.key_resolver_failed');
   assert.equal(invoked, 0);
 });
 
@@ -206,6 +210,23 @@ test('wrong signature width refuses both before resolution and from a real signi
   const invalid = value(api.createKeyHandle(ed, port, ['sign']));
   t.after(() => invalid.release());
   refused(await api.JWS.signJson(payload, [{...signer, key: invalid}], flat), cryptoRule('invalid_signature'));
+});
+
+test('RSA signer output must match its disclosed modulus width', async t => {
+  const vectors = JSON.parse(readFileSync(new URL('sources/rfc7515/rfc7515.json', root), 'utf8')) as {
+    'A.2': {key: unknown};
+  };
+  const alg = {jws: 'RS256'} as const;
+  const key = value(await api.Custody.local(alg, vectors['A.2'].key));
+  t.after(() => key.release());
+  const port = custodian(() => key, 'none', [], {sign: async (...args) => {
+    const signed = await key.sign(...args);
+    return signed.ok ? api.ok(signed.value.slice(1)) : signed;
+  }});
+  const short = value(api.createKeyHandle(alg, port, ['sign']));
+  t.after(() => short.release());
+  const signer = {key: short, protected: {pairs: [['alg', 'RS256']]}};
+  refused(await api.JWS.signJson(text.encode('payload'), [signer], flat), cryptoRule('invalid_signature'));
 });
 
 test('bounds count actual UTF-8, extension bytes and depth, and producer header bytes', async t => {
@@ -253,4 +274,77 @@ test('every General signature uses the same absolute deadline', async t => {
   refused(await api.JWS.verifyJson(wire, {timeout: 250, signatures: [slow, slow]}, general), cryptoRule('deadline_exceeded'));
   assert.equal(seen.length, 2);
   assert.equal(seen[0], seen[1]);
+});
+
+test('General signing sends every handle the same absolute deadline', async t => {
+  const {key, signer, payload} = await fixture(t);
+  const seen: number[] = [];
+  const port = custodian(() => key, 'none', [], {sign: async (alg, data, context, request) => {
+    seen.push(context.deadline);
+    await new Promise<void>(resolve => setTimeout(resolve, 150));
+    return key.sign(alg, data, context, request);
+  }});
+  const handle = value(api.createKeyHandle(ed, port, ['sign']));
+  t.after(() => handle.release());
+  const slow = {...signer, key: handle};
+  refused(await api.JWS.signJson(payload, [slow, slow], {...general, timeout: 250}), cryptoRule('deadline_exceeded'));
+  assert.equal(seen.length, 2);
+  assert.equal(seen[0], seen[1]);
+});
+
+test('attached and detached producers share the same inclusive envelope byte ceiling', async t => {
+  const {key, input} = await fixture(t);
+  const signer = {key, protected: {pairs: [['alg', 'EdDSA']]}};
+  const payload = new Uint8Array(786319), over = new Uint8Array(payload.length + 1);
+  const attached = value(await api.JWS.signJson(payload, [signer], flat));
+  assert.equal(text.encode(attached).length, 1_048_576);
+  assert.deepEqual(value(await api.JWS.verifyJson(attached, input, flat)).payload, payload);
+  refused(await api.JWS.signJson(over, [signer], flat), inputRule('limit'));
+  const wire = value(await api.JWS.signJson(payload, [signer], {...flat, detached: true}));
+  assert.deepEqual(value(await api.JWS.verifyJson(wire, input, {...flat, detachedPayload: payload})).payload, payload);
+  refused(await api.JWS.verifyJson(wire, input, {...flat, detachedPayload: over}), inputRule('limit'));
+});
+
+test('protected header, collections, scalar lexemes and signature width caps are independent', async t => {
+  const {key, input, payload, signer, object, signed} = await fixture(t);
+  const protectedJson = '{"alg":"EdDSA"}'.padEnd(16384, ' ');
+  const wire = value(await api.JWS.signJson(payload, [{key, protected: {json: protectedJson}}], flat));
+  const at = JSON.parse(wire) as {protected: string};
+  assert.equal(at.protected.length, 21846);
+  assert.ok((await api.JWS.verifyJson(wire, input, flat)).ok);
+  refused(await api.JWS.signJson(payload, [{key, protected: {json: protectedJson + ' '}}], flat), inputRule('limit'));
+  refused(await api.JWS.verifyJson(JSON.stringify({...at, protected: api.encodeBase64Url(text.encode(protectedJson + ' '))}), input, flat), inputRule('limit'));
+
+  for (const [size, expected] of [[1024, cryptoRule('invalid_signature')], [1025, inputRule('limit')]] as const) {
+    refused(await api.JWS.verifyJson(JSON.stringify({...object, signature: api.encodeBase64Url(new Uint8Array(size))}), input, flat), expected);
+  }
+  for (const [header, over] of [
+    [Array.from({length: 64}, (_, i) => [String(i), i]), Array.from({length: 65}, (_, i) => [String(i), i])],
+    [[['x', [[[1]]]]], [['x', [[[[1]]]]]]],
+    [[['x', 999999999999999]], [['x', 1000000000000000]]],
+  ]) {
+    const token = value(await api.JWS.signJson(payload, [{...signer, header}], flat));
+    assert.ok((await api.JWS.verifyJson(token, input, flat)).ok);
+    refused(await api.JWS.signJson(payload, [{...signer, header: over}], flat), inputRule('limit'));
+  }
+  const extension = signed.slice(0, -1) + ',"number":';
+  assert.ok((await api.JWS.verifyJson(extension + '9'.repeat(16384) + '}', input, flat)).ok);
+  refused(await api.JWS.verifyJson(extension + '9'.repeat(16385) + '}', input, flat), inputRule('limit'));
+});
+
+test('configured policy and producer slot counts have independent caps', async t => {
+  const {signer, signed, payload, input, slot} = await fixture(t);
+  const names = Array.from({length: 64}, (_, i) => String(i));
+  const policy = {...input, protected: {...input.protected, permitted: names}};
+  assert.ok((await api.JWS.verifyJson(signed, policy, flat)).ok);
+  refused(await api.JWS.verifyJson(signed, {...policy, protected: {...policy.protected, permitted: [...names, 'extra']}}, flat),
+    inputRule('invalid_policy'));
+  const withExpected = (size: number) => ({...input, protected: {...input.protected, expected: {x: 'a'.repeat(size)}}});
+  refused(await api.JWS.verifyJson(signed, withExpected(16376), flat), inputRule('protected_mismatch'));
+  refused(await api.JWS.verifyJson(signed, withExpected(16377), flat), inputRule('invalid_policy'));
+  const signers = Array.from({length: 32}, () => signer), slots = Array.from({length: 32}, () => slot);
+  const wire = value(await api.JWS.signJson(payload, signers, general));
+  assert.equal(value(await api.JWS.verifyJson(wire, {timeout: 5000, signatures: slots}, general)).signatures.length, 32);
+  refused(await api.JWS.signJson(payload, [...signers, signer], general), inputRule('limit'));
+  refused(await api.JWS.verifyJson(wire, {timeout: 5000, signatures: [...slots, slot]}, general), inputRule('invalid_policy'));
 });

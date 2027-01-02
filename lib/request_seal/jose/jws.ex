@@ -578,6 +578,12 @@ defmodule RequestSeal.JOSE.JWS do
 
         %RequestSeal.KeyHandle{} = handle ->
           ensure(handle.issued_for == purpose, :issued_for_mismatch, :key)
+
+          if match?({:json, _}, hook) do
+            public = JSON.rsa_public_key(handle, alg, context(hook))
+            JSON.check_signature_width(alg, signature, public)
+          end
+
           opts = [timeout: p.timeout, issued_for: purpose, operation: :jws, deny: deny]
           RequestSeal.Custody.verify_with_context(handle, base, signature, opts, context(hook))
       end

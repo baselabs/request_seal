@@ -46,13 +46,15 @@ defmodule RequestSeal.JOSE.JWS.JSON do
     signed =
       Enum.map(rows, fn {%{"protected" => protected} = entry, alg, key, purpose} ->
         base = JWS.signing_input(protected, payload_wire)
+        public = rsa_public_key(key, alg, context)
         signature = sign(key, alg, base, context, purpose, deny)
         ensure(byte_size(signature) <= 1_024, :limit)
-        check_signature_width(alg, signature, nil)
+        check_signature_width(alg, signature, public)
         Map.put(entry, "signature", b64(signature))
       end)
 
-    output = json_encode(envelope(serialization, if(detached, do: nil, else: payload_wire), signed))
+    payload = if detached, do: nil, else: payload_wire
+    output = json_encode(envelope(serialization, payload, signed))
     {:ok, bytes(output)}
   end
 
@@ -82,6 +84,7 @@ defmodule RequestSeal.JOSE.JWS.JSON do
     placement!(h, header, :refuse)
     alg = selected(h, :jws, algorithms(:jws))
     ensure(key.algorithm == {:jws, alg}, :algorithm_mismatch, :key)
+    ensure(:sign in key.capabilities, :signer_failed, :crypto)
 
     row = %{"protected" => protected}
     row = if map_size(header) == 0, do: row, else: Map.put(row, "header", header)
@@ -256,6 +259,16 @@ defmodule RequestSeal.JOSE.JWS.JSON do
     )
   end
 
+  def rsa_public_key(handle, alg, context) when alg in @rsa do
+    case Custody.public_key_with_context(handle, context) do
+      {:ok, %PublicKey{} = key} -> key
+      {:error, %{reason: :deadline_exceeded}} -> fail(:deadline_exceeded, :crypto)
+      _ -> nil
+    end
+  end
+
+  def rsa_public_key(_, _, _), do: nil
+
   defp width(alg) do
     case RequestSeal.Crypto.Algorithm.resolve({:jws, alg}) do
       {_, {:rsa, _, _, _}} -> nil
@@ -291,11 +304,15 @@ defmodule RequestSeal.JOSE.JWS.JSON do
   defp policies(:general, _), do: fail(:invalid_policy)
 
   defp slot_policy(p) do
-    ensure(is_map(p) and map_size(p) <= 6, :invalid_policy)
-    ensure(is_map(p[:protected]) and map_size(p.protected) == 3, :invalid_policy)
+    ensure(is_map(p) and not is_struct(p) and map_size(p) <= 6, :invalid_policy)
+    protected = Map.get(p, :protected)
+    ensure(
+      is_map(protected) and not is_struct(protected) and map_size(protected) == 3,
+      :invalid_policy
+    )
 
     ensure(
-      match?({:ok, _}, safe(fn -> {:ok, Header.encoded_size(p.protected[:expected], 0)} end)),
+      match?({:ok, _}, safe(fn -> {:ok, Header.encoded_size(protected[:expected], 0)} end)),
       :invalid_policy
     )
 

@@ -153,7 +153,7 @@ defmodule RequestSeal.MixProject do
           ],
           Discovery: ~r/^RequestSeal\.Discovery(\.|$)/,
           Replay: ~r/^RequestSeal\.(Replay|Idempotency|Journal)(\.|$)/,
-          "JWS": ~r/^RequestSeal\.JOSE\.JWS(\.|$)/,
+          JWS: ~r/^RequestSeal\.JOSE\.JWS(\.|$)/,
           JOSE: ~r/^RequestSeal\.JOSE(\.|$)/,
           JWT: ~r/^RequestSeal\.JWT(\.|$)/,
           "Web Bot Auth": ~r/^RequestSeal\.WebBotAuth(\.|$)/,

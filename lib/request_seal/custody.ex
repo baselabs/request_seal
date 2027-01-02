@@ -759,6 +759,10 @@ defmodule RequestSeal.Custody do
   @spec public_key(KeyHandle.t()) :: {:ok, PublicKey.t()} | {:error, Error.t()}
   def public_key(handle), do: operation(handle, :public_key, [], fn _max -> [] end)
 
+  @doc false
+  def public_key_with_context(handle, context),
+    do: operation(handle, :public_key, [], fn _max -> [] end, [], context)
+
   @doc """
   Resolve internal trusted equivalence; keep the value out of general results.
 

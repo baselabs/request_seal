@@ -1,7 +1,7 @@
 import { encodeUtf8 } from "../runtime.ts";
 import type { Context } from "../context.ts";
 import { screened, type DenySet } from "../deny_set.ts";
-import { isKeyHandle, signScreened } from "../key_handle.ts";
+import { isKeyHandle, signScreened, type KeyHandle } from "../key_handle.ts";
 import { bindPublicKey, isPublicKey, PublicKey, rsaSignatureWidth, verifyPublicKey } from "../public_key.ts";
 import { resolveAlgorithm } from "../crypto/algorithm.ts";
 import { snapshotOptions } from "../brand.ts";
@@ -15,6 +15,12 @@ import { selected, bounded, alive, ok, err, type JwsPolicy } from "./support.ts"
 export function signingInput(protectedPart: string, payload: string): string {
   need(protectedPart.length + 1 + payload.length <= JOSE_MAX_COMPACT_BYTES, "limit");
   return protectedPart + "." + payload;
+}
+
+export async function heldRsaWidth(handle: KeyHandle, c: Context): Promise<number | undefined> {
+  const read = await handle.publicKey(c);
+  alive(c);
+  return read.ok ? rsaSignatureWidth(read.value) : undefined;
 }
 
 export function signInput(
@@ -136,6 +142,10 @@ export async function verifyInput(
     const spec = resolveAlgorithm(key.algorithm, true);
     need(spec.ok && spec.value.id === "jws:" + alg, "algorithm_mismatch", "key");
     need(key.issuedFor === purpose, "issued_for_mismatch", "key");
+    if (json && spec.value.family === "rsa") {
+      const width = await heldRsaWidth(key, c);
+      need(width === undefined || signature.length === width, "invalid_signature", "crypto");
+    }
     const checked = await key.verify({ jws: alg }, signature, base, c, { issuedFor: purpose, operation: "jws", deny: p.deny });
     alive(c);
     const refusal = checked.ok ? undefined : checked.error.reason;

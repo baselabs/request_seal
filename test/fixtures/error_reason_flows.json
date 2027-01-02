@@ -202,7 +202,7 @@
   },
   {
     "file": "lib/request_seal/custody.ex",
-    "line": 1333,
+    "line": 1337,
     "expression": "reason",
     "kind": "custody",
     "allows": [
@@ -227,11 +227,11 @@
       "limit",
       "unavailable"
     ],
-    "comment": "lib/request_seal/custody.ex:1333: Provider reason is normalized through Custody.Error.new/1 and its closed @reasons allowlist."
+    "comment": "lib/request_seal/custody.ex:1337: Provider reason is normalized through Custody.Error.new/1 and its closed @reasons allowlist."
   },
   {
     "file": "lib/request_seal/custody.ex",
-    "line": 1334,
+    "line": 1338,
     "expression": "reason",
     "kind": "custody",
     "allows": [
@@ -256,7 +256,7 @@
       "limit",
       "unavailable"
     ],
-    "comment": "lib/request_seal/custody.ex:1334: Provider reason is normalized through Custody.Error.new/1 and its closed @reasons allowlist."
+    "comment": "lib/request_seal/custody.ex:1338: Provider reason is normalized through Custody.Error.new/1 and its closed @reasons allowlist."
   },
   {
     "file": "lib/request_seal/custody/gate.ex",
@@ -527,52 +527,52 @@
   },
   {
     "file": "lib/request_seal/jose/jws.ex",
-    "line": 606,
+    "line": 612,
     "expression": "reason",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/jws.ex:606: Forwards the bounded error from the configured compact key source."
+    "comment": "lib/request_seal/jose/jws.ex:612: Forwards the bounded error from the configured compact key source."
   },
   {
     "file": "lib/request_seal/jose/jws.ex",
-    "line": 607,
+    "line": 613,
     "expression": "reason",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/jws.ex:607: Forwards the bounded error from the configured compact key source."
+    "comment": "lib/request_seal/jose/jws.ex:613: Forwards the bounded error from the configured compact key source."
   },
   {
     "file": "lib/request_seal/jose/jws/json.ex",
-    "line": 313,
+    "line": 330,
     "expression": "shape_error",
     "kind": "jose",
     "allows": [
       "invalid_options",
       "invalid_policy"
     ],
-    "comment": "lib/request_seal/jose/jws/json.ex:313: Projects a bounded descriptor or policy size or shape refusal."
+    "comment": "lib/request_seal/jose/jws/json.ex:330: Projects a bounded descriptor or policy size or shape refusal."
   },
   {
     "file": "lib/request_seal/jose/jws/json.ex",
-    "line": 318,
+    "line": 335,
     "expression": "limit_error",
     "kind": "jose",
     "allows": [
       "invalid_policy",
       "limit"
     ],
-    "comment": "lib/request_seal/jose/jws/json.ex:318: Projects a bounded descriptor or policy size or shape refusal."
+    "comment": "lib/request_seal/jose/jws/json.ex:335: Projects a bounded descriptor or policy size or shape refusal."
   },
   {
     "file": "lib/request_seal/jose/jws/json.ex",
-    "line": 323,
+    "line": 340,
     "expression": "shape_error",
     "kind": "jose",
     "allows": [
       "invalid_options",
       "invalid_policy"
     ],
-    "comment": "lib/request_seal/jose/jws/json.ex:323: Projects a bounded descriptor or policy size or shape refusal."
+    "comment": "lib/request_seal/jose/jws/json.ex:340: Projects a bounded descriptor or policy size or shape refusal."
   },
   {
     "file": "lib/request_seal/jose/key_management/agreement.ex",

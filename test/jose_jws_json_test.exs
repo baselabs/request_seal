@@ -1,6 +1,6 @@
 defmodule RequestSeal.JOSE.JWSJsonTest do
   use ExUnit.Case, async: true
-  alias RequestSeal.{Crypto, KeyHandle, PublicKey}
+  alias RequestSeal.{Custody, KeyHandle, PublicKey}
   alias RequestSeal.Custody.Local
   alias RequestSeal.JOSE.{Error, JWS}
   alias RequestSeal.JOSE.JWS.JsonResult
@@ -12,9 +12,22 @@ defmodule RequestSeal.JOSE.JWSJsonTest do
   @max 1_048_576
 
   defmodule ShortSignature do
-    def sign(ref, alg, input, _) do
-      {:ok, signature} = Crypto.sign(alg, input, {:ed25519, ref.()})
-      {:ok, binary_part(signature, 0, 63)}
+    def sign(ref, _, input, context) do
+      handle = ref.()
+      {:ok, signature} = Custody.gate_sign(handle, input, context)
+      {:ok, binary_part(signature, 0, byte_size(signature) - 1)}
+    end
+
+    def public_key(ref), do: Custody.public_key(ref.())
+    def identity(_), do: {:error, :unavailable}
+  end
+
+  defmodule ObservedSigner do
+    def sign(ref, _, bytes, context) do
+      {handle, owner, marker} = ref.()
+      send(owner, {marker, context.deadline})
+      Process.sleep(150)
+      RequestSeal.Custody.gate_sign(handle, bytes, context)
     end
 
     def public_key(_), do: {:error, :no_public_key}
@@ -86,7 +99,8 @@ defmodule RequestSeal.JOSE.JWSJsonTest do
       assert {:ok, %JsonResult{payload: ""}} = JWS.verify_json(signed, policy, opts)
 
       if detached do
-        assert {:error, %Error{reason: :detached_payload}} = JWS.verify_json(signed, policy, @flat)
+        assert {:error, %Error{reason: :detached_payload}} =
+                 JWS.verify_json(signed, policy, @flat)
 
         present = signed |> :json.decode() |> Map.put("payload", "") |> wire()
 
@@ -102,7 +116,7 @@ defmodule RequestSeal.JOSE.JWSJsonTest do
     assert {:error, %Error{reason: :signer_failed}} = JWS.sign_json("", [signer], @flat)
   end
 
-  test "General returns every pinned signature in order and admits all policies before resolution" do
+  test "General admits every policy before resolution and returns pinned slots in order" do
     {left, raw_left_policy, payload, _} = create()
     {right, raw_right_policy, _, _} = create()
     right = %{right | protected: {:pairs, [{"alg", "EdDSA"}, {"kid", "right"}]}}
@@ -142,7 +156,7 @@ defmodule RequestSeal.JOSE.JWSJsonTest do
     assert_received {^ref, _}
   end
 
-  test "duplicate and mixed members refuse before resolution and an unprotected kid stays inert" do
+  test "duplicate and mixed members refuse and an unprotected kid stays inert" do
     {_, policy, payload, signed} = create()
     {observing, ref} = observe(policy)
     object = :json.decode(signed)
@@ -211,11 +225,21 @@ defmodule RequestSeal.JOSE.JWSJsonTest do
              JWS.sign_json(payload, [%{signer | key: callback}], @flat)
 
     refute_received :unexpected_callback
-    {_, seed} = :crypto.generate_key(:eddsa, :ed25519)
-    {:ok, bad} = KeyHandle.new(ShortSignature, @alg, [:sign], fn -> seed end)
+    {:ok, bad} = KeyHandle.new(ShortSignature, @alg, [:sign], fn -> signer.key end)
 
     assert {:error, %Error{reason: :invalid_signature, layer: :crypto}} =
              JWS.sign_json(payload, [%{signer | key: bad}], @flat)
+  end
+
+  test "RSA signer output must match its disclosed modulus width" do
+    fixture = RequestSeal.JOSEVectors.fixture("rfc7515.json")["A.2"]
+    alg = {:jws, "RS256"}
+    {:ok, key} = Local.import(alg, fixture["key"], :jwk)
+    {:ok, short} = KeyHandle.new(ShortSignature, alg, [:sign], fn -> key end)
+    signer = %{key: short, protected: {:pairs, [{"alg", "RS256"}]}}
+
+    assert {:error, %Error{reason: :invalid_signature, layer: :crypto}} =
+             JWS.sign_json("payload", [signer], @flat)
   end
 
   test "envelope, unknown extensions and header bounds are inclusive in UTF-8 bytes" do
@@ -242,8 +266,10 @@ defmodule RequestSeal.JOSE.JWSJsonTest do
       assert {:error, %Error{reason: :limit}} = JWS.verify_json(wire(over), policy, @flat)
     end
 
+    depth_six = Enum.reduce(1..6, nil, fn _, x -> [x] end)
+
     for {at, over} <- [
-          {Enum.reduce(1..6, nil, fn _, x -> [x] end), Enum.reduce(1..7, nil, fn _, x -> [x] end)},
+          {depth_six, [depth_six]},
           {List.duplicate(nil, 64), List.duplicate(nil, 65)}
         ] do
       assert {:ok, _} = JWS.verify_json(wire(Map.put(object, "extension", at)), policy, @flat)
@@ -254,7 +280,8 @@ defmodule RequestSeal.JOSE.JWSJsonTest do
 
     bound = String.duplicate("é", 8_188)
     assert byte_size(wire(%{"x" => bound})) == 16_384
-    assert {:ok, token} = JWS.sign_json(payload, [Map.put(signer, :header, [{"x", bound}])], @flat)
+    descriptor = Map.put(signer, :header, [{"x", bound}])
+    assert {:ok, token} = JWS.sign_json(payload, [descriptor], @flat)
     assert {:ok, _} = JWS.verify_json(token, policy, @flat)
 
     assert {:error, %Error{reason: :limit}} =
@@ -266,6 +293,99 @@ defmodule RequestSeal.JOSE.JWSJsonTest do
 
     assert {:error, %Error{reason: :invalid_policy}} =
              JWS.verify_json(signed, put_in(policy.protected.permitted, ["x" | names]), @flat)
+  end
+
+  test "the signed and detached envelope share the inclusive byte ceiling" do
+    {signer, policy, _, _} = create()
+    minimal = %{signer | protected: {:pairs, [{"alg", "EdDSA"}]}}
+    payload = :binary.copy("p", 786_319)
+
+    assert {:ok, attached} = JWS.sign_json(payload, [minimal], @flat)
+    assert byte_size(attached) == @max
+    assert {:ok, %JsonResult{payload: ^payload}} = JWS.verify_json(attached, policy, @flat)
+
+    assert {:error, %Error{reason: :limit}} =
+             JWS.sign_json(payload <> "p", [minimal], @flat)
+
+    assert {:ok, detached} =
+             JWS.sign_json(payload, [minimal], detached: true, serialization: :flattened)
+
+    assert {:ok, %JsonResult{payload: ^payload}} =
+             JWS.verify_json(detached, policy,
+               detached_payload: payload,
+               serialization: :flattened
+             )
+
+    assert {:error, %Error{reason: :limit}} =
+             JWS.verify_json(detached, policy,
+               detached_payload: payload <> "p",
+               serialization: :flattened
+             )
+  end
+
+  test "protected header bytes, member depth, and signature bytes have independent bounds" do
+    {signer, policy, payload, signed} = create()
+    protected = ~s({"alg":"EdDSA"})
+    at = protected <> :binary.copy(" ", 16_384 - byte_size(protected))
+    assert {:ok, wire} = JWS.sign_json(payload, [%{signer | protected: {:json, at}}], @flat)
+    assert {:ok, _} = JWS.verify_json(wire, policy, @flat)
+    object = :json.decode(wire)
+    assert byte_size(object["protected"]) == 21_846
+    over = wire(%{object | "protected" => enc(at <> " ")})
+    assert {:error, %Error{reason: :limit}} = JWS.verify_json(over, policy, @flat)
+
+    assert {:error, %Error{reason: :limit}} =
+             JWS.sign_json(payload, [%{signer | protected: {:json, at <> " "}}], @flat)
+
+    members = for n <- 1..64, do: {Integer.to_string(n), n}
+
+    for {boundary, over} <- [
+          {members, [{"extra", nil} | members]},
+          {[{"x", [[[1]]]}], [{"x", [[[[1]]]]}]},
+          {[{"x", 999_999_999_999_999}], [{"x", 1_000_000_000_000_000}]}
+        ] do
+      assert {:ok, token} = JWS.sign_json(payload, [Map.put(signer, :header, boundary)], @flat)
+      assert {:ok, _} = JWS.verify_json(token, policy, @flat)
+
+      assert {:error, %Error{reason: :limit}} =
+               JWS.sign_json(payload, [Map.put(signer, :header, over)], @flat)
+    end
+
+    object = :json.decode(signed)
+    max_signature = wire(%{object | "signature" => enc(:binary.copy(<<0>>, 1_024))})
+    over_signature = wire(%{object | "signature" => enc(:binary.copy(<<0>>, 1_025))})
+    assert {:error, %Error{reason: :invalid_signature}} =
+             JWS.verify_json(max_signature, policy, @flat)
+
+    assert {:error, %Error{reason: :limit}} = JWS.verify_json(over_signature, policy, @flat)
+  end
+
+  test "configured policy and producer slot counts have independent caps" do
+    {signer, policy, payload, signed} = create()
+    names = Enum.map(1..64, &Integer.to_string/1)
+    allowed = put_in(policy.protected.permitted, names)
+    assert {:ok, _} = JWS.verify_json(signed, allowed, @flat)
+
+    assert {:error, %Error{reason: :invalid_policy}} =
+             JWS.verify_json(signed, put_in(policy.protected.permitted, ["extra" | names]), @flat)
+
+    max_expected = %{"x" => :binary.copy("a", 16_376)}
+    at = put_in(policy.protected.expected, max_expected)
+    over = put_in(policy.protected.expected, %{"x" => max_expected["x"] <> "a"})
+    assert {:error, %Error{reason: :protected_mismatch}} = JWS.verify_json(signed, at, @flat)
+    assert {:error, %Error{reason: :invalid_policy}} = JWS.verify_json(signed, over, @flat)
+
+    signers = List.duplicate(signer, 32)
+    slots = List.duplicate(Map.delete(policy, :timeout), 32)
+    assert {:ok, general} = JWS.sign_json(payload, signers, @general)
+    assert {:ok, %JsonResult{signatures: evidence}} =
+             JWS.verify_json(general, %{timeout: 5_000, signatures: slots}, @general)
+
+    assert length(evidence) == 32
+    assert {:error, %Error{reason: :limit}} = JWS.sign_json(payload, [signer | signers], @general)
+
+    too_many = %{timeout: 5_000, signatures: [hd(slots) | slots]}
+    assert {:error, %Error{reason: :invalid_policy}} = JWS.verify_json(general, too_many, @general)
   end
 
   test "General shares one verification deadline across slots" do
@@ -288,5 +408,19 @@ defmodule RequestSeal.JOSE.JWSJsonTest do
 
     assert_received {^ref, worker}
     assert_received {^ref, ^worker}
+  end
+
+  test "General shares one signing deadline across slots" do
+    {signer, _, payload, _} = create()
+    owner = self()
+    ref = make_ref()
+    {:ok, key} = KeyHandle.new(ObservedSigner, @alg, [:sign], fn -> {signer.key, owner, ref} end)
+    slow = %{signer | key: key}
+
+    assert {:error, %Error{reason: :deadline_exceeded, retryable: true}} =
+             JWS.sign_json(payload, [slow, slow], serialization: :general, timeout: 250)
+
+    assert_received {^ref, deadline}
+    assert_received {^ref, ^deadline}
   end
 end

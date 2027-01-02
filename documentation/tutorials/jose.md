@@ -403,5 +403,10 @@ The result's `signatures` list includes each selected algorithm, decoded
 protected header, and original encoded protected segment. Inspection shows
 only verification status.
 
+The envelope and each signing input are limited to 1 MiB. Detached envelopes
+must also fit that limit with the encoded payload member restored. Each header
+is limited to 16 KiB, four container levels, and 64 entries per container.
+Use one `timeout` in milliseconds for the whole operation.
+
 For fresh keys use [generation and derivation](../topics/security/key-generation-and-derivation.md);
 for changed 1.x call shapes see [the 2.0 upgrade](../how-to/upgrading-to-2.0.md).

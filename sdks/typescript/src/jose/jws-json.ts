@@ -1,8 +1,9 @@
 import { decodeBase64Url, encodeBase64Url } from "../bytes.ts";
 import { denoInspection, snapshotData, snapshotList } from "../brand.ts";
 import { JSON_LIMITS, JOSE_MAX_COMPACT_BYTES } from "../constants.ts";
-import { releaseContext } from "../context.ts";
+import { isContext, releaseContext } from "../context.ts";
 import { resolveAlgorithm } from "../crypto/algorithm.ts";
+import { binaryByteLength } from "../crypto/primitive.ts";
 import { denyOption } from "../deny_set.ts";
 import type { JsonNode, JsonObject } from "../json.ts";
 import { isKeyHandle, type KeyHandle } from "../key_handle.ts";
@@ -12,7 +13,7 @@ import type { Result } from "../result.ts";
 import { decodeUtf8Fatal, now } from "../runtime.ts";
 import { binary, extensions, objectNode, read, utf8Size, wireBytes } from "./envelope.ts";
 import { headerValue, json, need, snapshotHeader, take, unprotectedHeader, type Header } from "./header.ts";
-import { admitVerification, embeddedKey, protectedHeader, signingInput, signInput, verifyInput } from "./jws-operations.ts";
+import { admitVerification, embeddedKey, heldRsaWidth, signingInput, signInput, verifyInput } from "./jws-operations.ts";
 import { alive, bounded, context, isTimeout, JWS_ALGORITHMS, jwsPolicy, ok, publicSafe, resolve, selected, type JwsPolicy } from "./support.ts";
 
 const MAX_PAYLOAD = 786_432, MAX_SIGNATURE = 1_024, MAX_SLOTS = 32;
@@ -105,6 +106,7 @@ function signer(input: unknown, payloadWire: string): Signer {
   checkPlacement(h.header, unprotected?.header ?? [], false);
   const alg = selected(h.header, JWS_ALGORITHMS), spec = resolveAlgorithm(key.algorithm);
   need(spec.ok && spec.value.id === "jws:" + alg, "algorithm_mismatch", "key");
+  need(key.capabilities.includes("sign"), "signer_failed", "crypto");
   return {
     protected: part,
     ...(unprotected?.header.length ? {header: decodeUtf8Fatal(unprotected.bytes)} : {}),
@@ -113,7 +115,7 @@ function signer(input: unknown, payloadWire: string): Signer {
 }
 
 function exactHeader(input: unknown): Readonly<{bytes: Uint8Array<ArrayBuffer>; header: Header}> {
-  const raw = wireBytes(input, JSON_LIMITS.maxBytes);
+  const raw = wireBytes(input, JSON_LIMITS.maxBytes, "invalid_header");
   return {bytes: raw, header: take(json(raw))};
 }
 
@@ -151,7 +153,7 @@ export async function signJson(payload: unknown, signers: unknown, options: unkn
     try {
       need(Array.isArray(signers) && signers.length > 0, "invalid_options");
       need(signers.length <= MAX_SLOTS, "limit");
-      const captured = snapshotList(signers, MAX_SLOTS);
+      const captured = snapshotList(signers, MAX_SLOTS, true);
       need(captured !== undefined && (form === "general" || captured.length === 1), "invalid_options");
       const bytes = binary(payload, MAX_PAYLOAD);
       let payloadWire: string;
@@ -166,9 +168,10 @@ export async function signJson(payload: unknown, signers: unknown, options: unkn
         for (const row of rows) {
           alive(c);
           const base = signingInput(row.protected, payloadWire);
+          const width = row.width ?? await heldRsaWidth(row.key, c);
           const signed = await signInput(base, row.algorithm, row.key, c, row.issuedFor, deny, signature => {
             need(signature.length <= MAX_SIGNATURE, "limit");
-            validWidth(row.width, signature);
+            validWidth(width, signature);
             return encodeBase64Url(signature);
           });
           signatures.push(take(signed));
@@ -190,7 +193,7 @@ function policies(form: Serialization, input: unknown): readonly [number, readon
   }
   const captured = snapshotData(input, ["timeout", "signatures"]);
   need(captured.ok && isTimeout(captured.value.timeout), "invalid_policy");
-  const timeout = captured.value.timeout, slots = snapshotList(captured.value.signatures, MAX_SLOTS);
+  const timeout = captured.value.timeout, slots = snapshotList(captured.value.signatures, MAX_SLOTS, true);
   need(slots !== undefined && slots.length > 0, "invalid_policy");
   return [timeout, slots.map(slot => jwsPolicy(slot, {slotTimeout: timeout}))];
 }
@@ -225,11 +228,16 @@ function validWidth(width: number | undefined, signature: Uint8Array<ArrayBuffer
   need(signature.length > 0 && (width === undefined || signature.length === width), "invalid_signature", "crypto");
 }
 
+function segment(value: string, maximum: number): Uint8Array<ArrayBuffer> {
+  utf8Size(value, maximum);
+  need(!/[^A-Za-z0-9_-]/.test(value), "invalid_base64");
+  return take(decodeBase64Url(value));
+}
+
 function admit(row: Row, policy: JwsPolicy, payloadWire: string) {
   need(row.protected.length + 1 + payloadWire.length <= JOSE_MAX_COMPACT_BYTES, "limit");
-  utf8Size(row.protected, 21846);
   utf8Size(row.signature, 1366);
-  const h = protectedHeader(row.protected, policy);
+  const h = take(json(segment(row.protected, 21846), policy.protected.embedded === "require" ? "require" : "refuse"));
   let unprotected: Header = [];
   if (row.header !== undefined) {
     need(objectNode(row.header), "invalid_header");
@@ -238,22 +246,22 @@ function admit(row: Row, policy: JwsPolicy, payloadWire: string) {
   checkPlacement(h, unprotected, policy.protected.embedded === "require");
   const algorithm = admitVerification(h, policy);
   const spec = take(resolveAlgorithm({jws: algorithm}));
-  const signature = take(decodeBase64Url(row.signature));
+  const signature = segment(row.signature, 1366);
   validWidth(spec.width || undefined, signature);
   return {evidence: Object.freeze({algorithm, header: h, protected: row.protected}), signature, policy};
 }
 
-function payloadFrom(root: JsonObject, detached: Uint8Array<ArrayBuffer> | undefined, size: number) {
+function payloadFrom(root: JsonObject, detached: Uint8Array<ArrayBuffer> | "over_limit" | undefined, size: number) {
   const part = headerValue(root.pairs, "payload");
   if (detached !== undefined) {
     need(part === undefined, "unexpected_payload");
+    need(detached !== "over_limit", "limit");
     need(size + 13 + encodedSize(detached.length) <= JOSE_MAX_COMPACT_BYTES, "limit");
     return {payload: detached, wire: encodeBase64Url(detached)};
   }
   need(part !== undefined, "detached_payload");
   need(typeof part === "string", "invalid_serialization");
-  utf8Size(part, JOSE_MAX_COMPACT_BYTES);
-  return {payload: take(decodeBase64Url(part)), wire: part};
+  return {payload: segment(part, JOSE_MAX_COMPACT_BYTES), wire: part};
 }
 
 /**
@@ -267,19 +275,21 @@ export async function verifyJson(input: unknown, inputPolicy: unknown, options: 
     const captured = snapshotData(options, ["serialization", "detachedPayload", "context"]);
     need(captured.ok, "invalid_options");
     const opts = captured.value, form = serialization(opts.serialization);
-    const hasDetached = Object.hasOwn(opts, "detachedPayload");
-    need(!hasDetached || opts.detachedPayload instanceof Uint8Array, "invalid_options");
+    const detachedInput = opts.detachedPayload;
+    need(!Object.hasOwn(opts, "detachedPayload") || detachedInput instanceof Uint8Array, "invalid_options");
+    need(!Object.hasOwn(opts, "context") || isContext(opts.context), "invalid_options");
     const [timeout, slots] = policies(form, inputPolicy);
     const c = context(Object.hasOwn(opts, "context") ? {context: opts.context} : {}, timeout, started);
     let detached: Uint8Array<ArrayBuffer> | undefined;
     try {
       const bytes = wireBytes(input, JOSE_MAX_COMPACT_BYTES);
-      // Capture caller bytes synchronously, but apply their independent cap at payload admission.
-      if (hasDetached) detached = binary(opts.detachedPayload, MAX_PAYLOAD);
+      // Capture caller bytes synchronously before a resolver can observe the request.
+      const oversize = detachedInput instanceof Uint8Array && binaryByteLength(detachedInput) > MAX_PAYLOAD;
+      if (detachedInput instanceof Uint8Array && !oversize) detached = binary(detachedInput, MAX_PAYLOAD);
       return await bounded(c, async () => {
         const root = read(bytes), entries = rows(form, root);
         need(entries.length === slots.length, "quorum_not_met", "crypto");
-        const {payload, wire} = payloadFrom(root, detached, bytes.length);
+        const {payload, wire} = payloadFrom(root, oversize ? "over_limit" : detached, bytes.length);
         try {
           const admitted = entries.map((row, i) => admit(row, slots[i]!, wire));
           const embedded: (PublicKey | undefined)[] = [];
@@ -294,7 +304,7 @@ export async function verifyJson(input: unknown, inputPolicy: unknown, options: 
             const key = embedded[i];
             const entry = await resolve(policy, {
               algorithm: evidence.algorithm, header: evidence.header, ...(key ? {embedded_key: key} : {}),
-            }, c);
+            }, c, true);
             need(Object.keys(entry).length === 2 && Object.hasOwn(entry, "key"), "key_resolver_failed", "key");
             await verifyInput(evidence.protected, wire, signature, evidence.algorithm, key,
               {key: entry.key, purpose: policy.requireIssuedFor}, policy, c, true, true);
