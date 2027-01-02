@@ -268,7 +268,7 @@ defmodule RequestSeal.JOSE.JWE.Codec do
 
   defp tree_list(_, _, _), do: fail(:invalid_header)
 
-  defp whitespace?(bytes), do: first_non_whitespace(bytes, 0) == :nomatch
+  def whitespace?(bytes), do: first_non_whitespace(bytes, 0) == :nomatch
 
   # Validate one word before skipping a repeated run in native code. The
   # common prefix of bytes and its eight-byte tail proves repetition of that
