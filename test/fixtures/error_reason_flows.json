@@ -503,19 +503,19 @@
   },
   {
     "file": "lib/request_seal/jose/jwe/json.ex",
-    "line": 24,
+    "line": 25,
     "expression": "map_get ( :reason , error )",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/jwe/json.ex:24: Forwards a closed protected-header or envelope codec reason before custody."
+    "comment": "lib/request_seal/jose/jwe/json.ex:25: Forwards a closed protected-header or envelope codec reason before custody."
   },
   {
     "file": "lib/request_seal/jose/jwe/json.ex",
-    "line": 65,
+    "line": 66,
     "expression": "reason",
     "kind": "jose",
     "allows": [],
-    "comment": "lib/request_seal/jose/jwe/json.ex:65: Forwards a closed protected-header or envelope codec reason before custody."
+    "comment": "lib/request_seal/jose/jwe/json.ex:66: Forwards a closed protected-header or envelope codec reason before custody."
   },
   {
     "file": "lib/request_seal/jose/jwe/open.ex",
