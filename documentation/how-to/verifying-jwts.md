@@ -108,11 +108,9 @@ claims. Decide how the subject maps to a local account, validate any extra claim
 uses, and make authorization and replay decisions in your application. A present `cnf` is refused,
 including when its value is JSON null.
 
-JWT uses attached compact JWS and refuses tokens with `jku`, including tokens that carry
-that header as documented by [SAP XSUAA](https://sap.github.io/cloud-sdk/docs/js/guides/retrieve-jwt).
-Use a separate policy for each issuer spelling you accept, for example the two spellings
-documented for [Google ID tokens](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token).
-Choose the policy from trusted context.
+JWT uses attached compact JWS. It refuses every token that carries `jku`, so an issuer that always
+sends that header is not supported. Use a separate policy for each issuer spelling you accept, and
+choose the policy from trusted context.
 
 Raw `RequestSeal.JOSE.JWS.verify/2` authenticates the envelope and leaves claim validation to the
 caller. [RFC 8725, Section 3](https://www.rfc-editor.org/rfc/rfc8725.html#section-3)

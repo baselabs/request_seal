@@ -123,6 +123,7 @@ defmodule RequestSeal.JWTTest do
                JWT.Policy.new(%{attrs | typ: {:exact, reserved}})
 
       header = List.keyreplace(@header, "typ", 0, {"typ", reserved})
+
       assert {:error, %{reason: :protected_mismatch}} =
                JWT.verify(compact(handle, @claims, header), policy(attrs))
     end
@@ -166,6 +167,7 @@ defmodule RequestSeal.JWTTest do
     attrs: attrs
   } do
     forged_header = ~s({"alg":"none","typ":"example+jwt","kid":"enrolled"})
+
     assert {:error, %{reason: :algorithm_not_permitted}} =
              JWT.verify(exact(handle, forged_header, :json.encode(@claims)), policy(attrs))
   end
@@ -174,6 +176,7 @@ defmodule RequestSeal.JWTTest do
     p = policy(attrs)
     thumbprint = String.duplicate("t", 128)
     assert {:ok, _} = JWT.verify(compact(handle, @claims, @header ++ [{"x5t", thumbprint}]), p)
+
     assert {:ok, _} =
              JWT.verify(compact(handle, @claims, @header ++ [{"x5t#S256", thumbprint}]), p)
 
@@ -424,7 +427,9 @@ defmodule RequestSeal.JWTTest do
       result = RequestSeal.Conformance.Surfaces.run("corpus", manifest)
 
       case manifest["class"] do
-        "verify_only" -> assert result == {:ok, manifest["expected"]}
+        "verify_only" ->
+          assert result == {:ok, manifest["expected"]}
+
         "rejection" ->
           assert {:error, error} = result
           assert C.rule_id(error) == manifest["expected"]["rule_id"]
