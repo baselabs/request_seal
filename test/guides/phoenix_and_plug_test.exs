@@ -307,6 +307,7 @@ defmodule RequestSeal.GuidePhoenixAndPlugTest do
     assert verified_response.signature.crypto == :valid
     E.assert_received_request()
     E.assert_rejected_request(binding)
+
     example =
       E.eval(
         ~S'''

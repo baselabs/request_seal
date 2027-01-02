@@ -526,6 +526,7 @@ defmodule RequestSeal.PlugTransport do
         else: options
 
     {:ok, socket} = transport.connect(~c"127.0.0.1", uri.port, options, 2000)
+
     if transport == :ssl and protocol != :http1 do
       {:ok, ^alpn} = :ssl.negotiated_protocol(socket)
     end

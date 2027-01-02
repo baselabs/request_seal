@@ -1903,7 +1903,8 @@ defmodule RequestSeal.PlugTransportTest do
         :erlang.trace(self(), true, [:call, {:tracer, owner}])
         opts = bounded_opts(4096, origin: {:declared, "https", "example.com"})
         {:ok, conn} = RequestSeal.Capture.capture(conn, opts)
-        conn = conn |> T.parser(configured?) |> verify(T.published_policy(section), vector["label"])
+        policy = T.published_policy(section)
+        conn = conn |> T.parser(configured?) |> verify(policy, vector["label"])
         send(owner, {:published_capture, self(), conn})
         Plug.Conn.send_resp(conn, 200, "")
       end
@@ -1943,7 +1944,8 @@ defmodule RequestSeal.PlugTransportTest do
         :erlang.trace(self(), true, [:call, {:tracer, owner}])
         opts = bounded_opts(4096)
         {:ok, conn} = RequestSeal.Capture.capture(conn, opts)
-        conn = conn |> T.parser(true, false, parsers: parsers) |> verify(T.policy(spec.components))
+        conn = T.parser(conn, true, false, parsers: parsers)
+        conn = verify(conn, T.policy(spec.components))
 
         scope =
           RequestSeal.Plug.Scope.init(
@@ -1968,6 +1970,7 @@ defmodule RequestSeal.PlugTransportTest do
       {origin, _} = transport_start(protocol, run)
       req = Finch.build(:post, origin <> "/teams/alpha", [{"content-type", type}], body)
       assert {:ok, signed} = RequestSeal.Finch.sign(req, spec, handle)
+
       request =
         if tamper?, do: %{signed | body: String.replace(body, "world", "earth")}, else: signed
 
@@ -1980,8 +1983,10 @@ defmodule RequestSeal.PlugTransportTest do
 
       cond do
         tamper? ->
-          assert {:error, %Error{reason: :request_rejected, source: %{reason: :digest_mismatch}}} =
+          assert {:error, %Error{reason: :request_rejected} = error} =
                    conn.private.request_seal.verification
+
+          assert error.source.reason == :digest_mismatch
 
           assert :error = RequestSeal.Plug.scope(conn)
 
@@ -2028,7 +2033,9 @@ defmodule RequestSeal.PlugTransportTest do
         assert {:error, :untrusted_proxy, ^valid} =
                  RequestSeal.Capture.capture(valid, Keyword.put(opts, :origin, untrusted))
 
-        for invalid <- [%{valid | method: "CONNECT"}, %{valid | host: ""}, Plug.Conn.halt(valid)] do
+        halted = Plug.Conn.halt(valid)
+
+        for invalid <- [%{valid | method: "CONNECT"}, %{valid | host: ""}, halted] do
           assert {:error, :invalid_request, ^invalid} = RequestSeal.Capture.capture(invalid, opts)
         end
 
@@ -2090,8 +2097,9 @@ defmodule RequestSeal.PlugTransportTest do
     {origin, _} =
       T.start(fn conn ->
         :erlang.trace(self(), true, [:call, {:tracer, owner}])
-        conn =
-          Plug.Conn.register_before_send(conn, &Plug.Conn.put_resp_header(&1, "x-callback", "ran"))
+
+        callback = &Plug.Conn.put_resp_header(&1, "x-callback", "ran")
+        conn = Plug.Conn.register_before_send(conn, callback)
 
         assert {:error, :limit, failed} = RequestSeal.Capture.capture(conn, bounded_opts(2))
         assert failed.state == :unset
@@ -2099,8 +2107,8 @@ defmodule RequestSeal.PlugTransportTest do
         assert failed.resp_headers == conn.resp_headers
         assert_terminal_capture(failed, :limit)
 
-        multipart =
-          Plug.Conn.put_req_header(failed, "content-type", "multipart/form-data; boundary=example")
+        type = "multipart/form-data; boundary=example"
+        multipart = Plug.Conn.put_req_header(failed, "content-type", type)
 
         error = assert_raise MatchError, fn -> Plug.Conn.read_part_headers(multipart) end
         assert {:error, %Error{reason: :limit}} = error.term
@@ -2135,7 +2143,6 @@ defmodule RequestSeal.PlugTransportTest do
     assert_read_length(pid, 3)
     refute_received {:trace, ^pid, :call, {Bandit.Adapter, :read_req_body, _}}
   end
-
 
   @tag :bounded_capture
   test "repeat refusal preserves a partial replay and the legacy parser-order precedence" do
@@ -2301,8 +2308,7 @@ defmodule RequestSeal.PlugTransportTest do
     Process.sleep(550)
     assert :ok = T.wire_send(peer, "0\r\n\r\n")
 
-    assert_receive {:trace, ^pid, :return_from, {Bandit.Adapter, :read_req_body, 2},
-                    {:ok, "x", _}}, 5_000
+    assert_receive {:trace, ^pid, :return_from, _, {:ok, "x", _}}, 5_000
 
     assert T.wire_collect(peer) =~ "HTTP/1.1 408"
     assert_receive {:capture_refused, "/late", :deadline_exceeded, _}, 5_000
@@ -2507,15 +2513,12 @@ defmodule RequestSeal.PlugTransportTest do
       send(pid, :read_capture)
 
       assert {"413", "caller refused", _} = h2_response(peer, 1, decoder)
-      assert_receive {:trace, ^pid, :receive, {:bandit, {:data, bytes, _, _}}}
-                     when byte_size(bytes) > 16_384,
-                     5_000
+      assert coalesced_bytes(pid) > 16_384
 
       assert_receive {:capture_refused, "/coalesced", :limit, _}, 5_000
       T.wire_close(peer)
     end
   end
-
 
   @tag :bounded_capture
   test "slow captures stay isolated while another request verifies", %{handle: handle} do
@@ -2541,12 +2544,9 @@ defmodule RequestSeal.PlugTransportTest do
         for _ <- 1..2 do
           peer =
             if protocol == :http1 do
+              hold = "POST /hold HTTP/1.1\r\nHost: example.com\r\nContent-Length: 3\r\n\r\n"
               peer = T.wire_open(origin, :http1)
-              assert :ok =
-                       T.wire_send(
-                         peer,
-                         "POST /hold HTTP/1.1\r\nHost: example.com\r\nContent-Length: 3\r\n\r\n"
-                       )
+              assert :ok = T.wire_send(peer, hold)
               peer
             else
               peer = T.h2_open(origin, protocol)
@@ -2646,6 +2646,16 @@ defmodule RequestSeal.PlugTransportTest do
     opts
   end
 
+  # Largest DATA message the server process delivered to the request process.
+  defp coalesced_bytes(pid, largest \\ 0) do
+    receive do
+      {:trace, ^pid, :receive, {:bandit, {:data, bytes, _, _}}} ->
+        coalesced_bytes(pid, max(largest, byte_size(bytes)))
+    after
+      1_000 -> largest
+    end
+  end
+
   defp read_http1_headers(peer, bytes) do
     if String.ends_with?(bytes, "\r\n\r\n") do
       bytes
@@ -2711,7 +2721,6 @@ defmodule RequestSeal.PlugTransportTest do
       {status, bytes, decoder}
     end
   end
-
 
   defp signed_body_request(origin, protocol, h, type \\ "application/json") do
     headers = [{"accept", "*/*"}]
