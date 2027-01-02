@@ -856,7 +856,7 @@
   },
   {
     "file": "lib/request_seal/replay.ex",
-    "line": 366,
+    "line": 409,
     "expression": "reason",
     "kind": "core",
     "allows": [
@@ -864,11 +864,11 @@
       "missing_replay_identifier",
       "limit"
     ],
-    "comment": "lib/request_seal/replay.ex:366: Forwards the closed scope, identifier, and size refusals from the replay key builder."
+    "comment": "lib/request_seal/replay.ex:409: Forwards the closed scope, identifier, and size refusals from the replay key builder."
   },
   {
     "file": "lib/request_seal/replay.ex",
-    "line": 526,
+    "line": 573,
     "expression": "reason",
     "kind": "core",
     "allows": [
@@ -879,19 +879,19 @@
       "expired",
       "too_old"
     ],
-    "comment": "lib/request_seal/replay.ex:526: Forwards bounded errors from Freshness.read/1 and Freshness.recheck/2."
+    "comment": "lib/request_seal/replay.ex:573: Forwards bounded errors from Freshness.read/1 and Freshness.recheck/2."
   },
   {
     "file": "lib/request_seal/replay.ex",
-    "line": 659,
+    "line": 708,
     "expression": "reason",
     "kind": "replay",
     "allows": [],
-    "comment": "lib/request_seal/replay.ex:659: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/replay.ex:708: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/replay.ex",
-    "line": 660,
+    "line": 709,
     "expression": "authentication_reason ( reason )",
     "kind": "core",
     "allows": [
@@ -905,19 +905,19 @@
       "maintenance_overdue",
       "store_failed"
     ],
-    "comment": "lib/request_seal/replay.ex:660: authentication_reason/1 preserves bounded replay refusals and maps other store errors to store_failed."
+    "comment": "lib/request_seal/replay.ex:709: authentication_reason/1 preserves bounded replay refusals and maps other store errors to store_failed."
   },
   {
     "file": "lib/request_seal/replay.ex",
-    "line": 719,
+    "line": 768,
     "expression": "reason",
     "kind": "replay",
     "allows": [],
-    "comment": "lib/request_seal/replay.ex:719: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
+    "comment": "lib/request_seal/replay.ex:768: Forwards the bounded reason from the helper call sites or an existing error; adds no new reason."
   },
   {
     "file": "lib/request_seal/replay.ex",
-    "line": 721,
+    "line": 770,
     "expression": "reason",
     "kind": "core",
     "allows": [
@@ -925,7 +925,7 @@
       "missing_replay_identifier",
       "limit"
     ],
-    "comment": "lib/request_seal/replay.ex:721: Forwards the closed scope, identifier, and size refusals from the replay key builder."
+    "comment": "lib/request_seal/replay.ex:770: Forwards the closed scope, identifier, and size refusals from the replay key builder."
   },
   {
     "file": "lib/request_seal/signature_base.ex",

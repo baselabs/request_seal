@@ -23,6 +23,50 @@ async function database(t: {skip(reason: string): void}, run: (a: Pool, b: Pool,
   try {await a.query(value(pg.ddl(table))); await a.query(value(pg.ddlIndex(table))); await run(a, b, table, pg, query);}
   finally {try {await a.query(`DROP TABLE IF EXISTS "${table}"`);} finally {await Promise.all([a.end(), b.end()]);}}
 }
+test('derived claims share committed replay state across PostgreSQL pools', live, async t => {
+  await database(t, async (a, b, table, pg, query) => {
+    const namespace = new Uint8Array([1]);
+    const commitment = ({signer, nonce}: {signer: string; nonce: string}) =>
+      api.ok(new TextEncoder().encode(JSON.stringify([signer, nonce])));
+    const replay = (pool: Pool) => ({namespace, commitment, store: value(pg.createStore({table, query: query(pool)})), timeoutMs: 5000});
+    const facts = {signer: 'sender-one', nonce: 'same-nonce'};
+    const results = await Promise.all([api.Replay.claimDerived(replay(a), facts, 100), api.Replay.claimDerived(replay(b), facts, 100)]);
+    assert.equal(results.filter(result => result.ok && api.isReplayReceipt(result.value)).length, 1);
+    assert.equal(results.filter(result => !result.ok && result.error.kind === 'core' && result.error.reason === 'replayed' && result.error.layer === 'replay').length, 1);
+
+    const other = await api.Replay.claimDerived(replay(b), {...facts, signer: 'sender-two'}, 100);
+    assert.ok(other.ok && api.isReplayReceipt(other.value));
+    assert.equal(value(await api.Replay.sweep(replay(a).store, 100, context())), 2);
+    const expired = await api.Replay.claimDerived(replay(a), facts, 100);
+    assert.ok(!expired.ok && expired.error.kind === 'core' && expired.error.reason === 'store_failed' && expired.error.layer === 'replay');
+  });
+});
+
+test('derived claim returns a replay timeout against a PostgreSQL uniqueness lock', live, async t => {
+  await database(t, async (a, b, table, pg) => {
+    const holder = await b.connect();
+    const signals: {store?: AbortSignal; commitment?: AbortSignal} = {};
+    const store = value(pg.createStore({table, query: async (sql: string, params: readonly string[], c: {signal: AbortSignal}) => {
+      signals.store = c.signal;
+      return (await a.query(sql, [...params])).rowCount;
+    }}));
+    const commitment = (key: Uint8Array, c: api.Context) => { signals.commitment = c.signal; return api.ok(key); };
+    const replay = {namespace: new Uint8Array([1]), commitment, store, timeoutMs: 500};
+    const key = new Uint8Array([2]);
+    try {
+      await holder.query('BEGIN');
+      await holder.query(`INSERT INTO "${table}" VALUES (decode('01','hex'),decode('02','hex'),100)`);
+      const result = await api.Replay.claimDerived(replay, key, 100);
+      assert.ok(!result.ok && result.error.kind === 'core' && result.error.reason === 'store_timeout' && result.error.layer === 'replay');
+      assert.ok(signals.store);
+      assert.equal(signals.store, signals.commitment);
+      assert.ok(signals.store.aborted);
+    } finally {
+      try { await holder.query('ROLLBACK'); } finally { holder.release(); }
+    }
+  });
+});
+
 test('PostgreSQL adapter validates identifiers and returns the exact DDL', async () => {
   const pg = await adapter();
   const ddl = value(pg.ddl('replay'));

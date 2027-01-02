@@ -143,6 +143,30 @@ the signature label. Return `Result<Uint8Array>` with 1 to 256 bytes.
 The caller defines security scope and uniqueness. A namespace must use one freshness bound:
 duplicate claims never extend retention. A caller key is kept until its signature ends.
 
+## Claim a key in your own profile
+
+`Replay.claimDerived(settings, facts, retainUntil, context?)` returns a `Promise<Result<ReplayReceipt>>`.
+Authenticate the message and check freshness first. Pass its authenticated signer and nonce in
+`facts`. A nonce alone lets one signer block another.
+
+| Setting | Accepted value |
+| --- | --- |
+| `namespace` | `Uint8Array` of 1 to 256 bytes, copied on entry |
+| `commitment` | `(facts, context) => Result<Uint8Array> \| Promise<Result<Uint8Array>>`, with 1 to 256 key bytes on success |
+| `store` | Atomic replay store |
+| `timeoutMs` | Integer from 1 to 300,000 milliseconds for the commitment and store together |
+
+Use these four own data properties. The commitment receives `facts` unchanged. An optional branded
+parent `context` can shorten the deadline or cancel the operation. `retainUntil` is an exclusive
+Unix second from `Number.MIN_SAFE_INTEGER` through 253,402,300,799. Negative and other past safe
+integers pass input validation. The store applies its sweep cutoff independently of wall time.
+`Claim.create` also accepts `bigint` for raw claims.
+
+Invalid inputs return `core/input.invalid_options`. A rejected or malformed commitment returns
+`core/replay.commitment_failed`. A missed deadline returns `core/replay.store_timeout`. A duplicate
+returns `core/replay.replayed`. Store failures use the same replay reasons as built-in verification.
+See the [runnable example](../guides/replay-protection.md#claim-a-key-in-your-own-profile).
+
 ## Spend a claim after checking the request
 
 Set `spend: "caller"` in the replay policy to derive a `ReplayPending` in

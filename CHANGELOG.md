@@ -4,6 +4,7 @@
 
 ### Added
 
+- Derive and atomically claim a replay key for a custom authenticated profile with `RequestSeal.Replay.claim_derived/3`.
 - Import and export SEC 1 compressed P-256 and P-384 public points and deterministic COSE_Key public keys with `RequestSeal.PublicKey`.
 - Sign and verify JWS and pinned-key JWTs using the exact JWS algorithm name `Ed25519` from RFC 9864.
 - Convert P-256 and P-384 ECDSA signatures between DER and fixed-width `r || s` with `RequestSeal.Crypto.convert_ecdsa_signature/4`.

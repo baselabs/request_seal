@@ -8,6 +8,13 @@ import { documentationFences, executeFence, extractFences, runtime } from "./sup
 
 const fences = documentationFences();
 const selected = fences.filter(fence => fence.runtime === runtime);
+test("the replay guide runs its derived claim example on Node", () => {
+  const samples = fences.filter(fence => fence.file === "docs/guides/replay-protection.md");
+  assert.equal(samples.length, 6);
+  assert.ok(samples.some(fence => fence.runtime === "node" && !fence.excerpt &&
+    fence.source.includes("await verify(") && fence.source.includes("Replay.claimDerived(")));
+});
+
 test("each OAuth assertion profile has a complete Node program", () => {
   const samples = fences.filter(fence => fence.file === "docs/guides/oauth-assertions.md");
   assert.equal(samples.length, 3);

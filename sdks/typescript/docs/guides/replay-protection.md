@@ -114,6 +114,70 @@ const key = must(await Replay.key(first, accepted, { principal: "customer-42" },
 assert.equal(key.length, 32);
 ```
 
+## Claim a key in your own profile
+
+Authenticate the message and check freshness before calling `Replay.claimDerived`. Give the
+commitment callback the authenticated signer and signed nonce. A key based only on the nonce lets
+one signer block another. Use a namespace for the profile and its freshness rules.
+
+This program signs and verifies a request under [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html),
+then claims the signer and nonce in memory.
+
+```ts
+import assert from "node:assert/strict";
+import { Custody, Message, Policy, Replay, createMemoryStore, isReplayReceipt, ok, sign, verify, type Result } from "@request-seal/core";
+
+function must<T>(result: Result<T>): T {
+  assert.ok(result.ok, JSON.stringify(result));
+  return result.value;
+}
+
+const signer = must(await Custody.generate("ed25519"));
+try {
+  const trustedKey = must(await signer.publicKey());
+  const signerId = must(await trustedKey.thumbprint());
+  const components = '("@method" "@authority" "@path")';
+  const policy = must(Policy.create({
+    algorithms: ["ed25519"], components,
+    keyResolver: ({keyid}: {keyid: string | null}) =>
+      ok(keyid === "sender" ? {algorithm: "ed25519", key: trustedKey} : null),
+    freshness: {clock: () => Math.floor(Date.now() / 1000), maxAge: 60, skew: 0, requireExpires: true},
+    content: "not_required",
+    replay: "not_required",
+  }));
+  const request = must(await Message.request("GET", "https://api.example.com/jobs", [], ""));
+  const signed = must(await sign(request, {
+    label: "sig", algorithm: "ed25519", components, keyid: "sender", expiresIn: 60,
+  }, signer));
+  const verified = must(await verify(signed, policy, {label: "sig"}));
+  const nonce = verified.signature.parameters.find(([name]) => name === "nonce")?.[1];
+  assert.ok(nonce?.kind === "string");
+  assert.ok(verified.freshness !== "not_evaluated" && verified.freshness.checked);
+  const {created, expires, maxAge, skew} = verified.freshness;
+  const retainUntil = must(Replay.retainUntil({created, expires, maxAge, skew}));
+
+  const encode = new TextEncoder();
+  const settings = {
+    namespace: encode.encode("custom-jobs-profile"),
+    commitment: async ({signer, nonce}: {signer: string; nonce: string}) => {
+      const input = encode.encode(JSON.stringify([signer, nonce]));
+      return ok(new Uint8Array(await crypto.subtle.digest("SHA-256", input)));
+    },
+    store: must(createMemoryStore({maxEntries: 100})),
+    timeoutMs: 1000,
+  };
+  const facts = {signer: signerId, nonce: nonce.value};
+  assert.ok(isReplayReceipt(must(await Replay.claimDerived(settings, facts, retainUntil))));
+  const repeated = await Replay.claimDerived(settings, facts, retainUntil);
+  assert.ok(!repeated.ok && repeated.error.kind === "core" && repeated.error.reason === "replayed");
+} finally {
+  must(await signer.release());
+}
+```
+
+The callback and store share one deadline. An optional parent context can shorten it. See the
+[replay reference](../reference/replay.md#claim-a-key-in-your-own-profile) for settings and bounds.
+
 ## PostgreSQL store
 
 Several processes need a shared store. `@request-seal/core/replay-postgres` builds one

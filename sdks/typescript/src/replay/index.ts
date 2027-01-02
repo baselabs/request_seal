@@ -1,6 +1,6 @@
 import { claim, sweep, createReplayStore } from './store.ts';
 import { retainUntil, claimRow } from './claim.ts';
-import { spend } from './verification.ts';
+import { claimDerived, spend } from './verification.ts';
 import { pair } from './pair.ts';
 import { key } from './key.ts';
 export { Claim, createClaim, isReplayClaim } from './claim.ts';
@@ -11,6 +11,8 @@ export { createReplayStore, isReplayStore } from './store.ts';
 export const Replay = Object.freeze({
   /** Atomically reserve the claim or report that it was already claimed. */
   claim,
+  /** Derive and atomically claim a replay key from already authenticated facts. */
+  claimDerived,
   /** Recheck freshness and atomically spend the claim returned by verification. */
   spend,
   /** Remove expired replay claims and return the removal count. */

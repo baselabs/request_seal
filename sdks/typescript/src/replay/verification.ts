@@ -1,13 +1,14 @@
-import { snapshotOptions } from "../brand.ts";
-import { withDeadline, releaseContext, remainingMs, run, type Context } from "../context.ts";
+import { snapshotData, snapshotOptions } from "../brand.ts";
+import { isContext, withDeadline, releaseContext, remainingMs, run, type Context } from "../context.ts";
 import { coreError } from "../errors/types.ts";
 import { readClocks, checkFreshness, type ClockReading, type FreshnessWindow } from "../freshness.ts";
+import { timeoutMs as validateTimeout } from "../numbers.ts";
 import type { ReplayClaim, ReplayPending, ReplayReceipt, ReplayStore } from "../replay-port.ts";
 import { err, ok, type Result } from "../result.ts";
 import { emit, monotonicMs } from "../telemetry.ts";
-import { boundedReplayBytes, createClaim } from "./claim.ts";
+import { boundedReplayBytes, createClaim, validRetention } from "./claim.ts";
 import { createReceipt } from "./receipt.ts";
-import { claim as submitClaim } from "./store.ts";
+import { claim as submitClaim, createReplayStore } from "./store.ts";
 
 type ReplaySettings = Readonly<{
   namespace: Uint8Array;
@@ -74,6 +75,46 @@ export function callbackKey<F>(
   };
 }
 
+/** Atomically claim a caller key after message authentication and freshness checks. */
+export async function claimDerived<F>(
+  settings: Readonly<{
+    /** Namespace bytes, 1 to 256 bytes. */
+    namespace: Uint8Array;
+    /** Derive 1 to 256 key bytes from the authenticated signer and nonce. */
+    commitment: (facts: F, context: Context) => Result<Uint8Array> | Promise<Result<Uint8Array>>;
+    /** Caller-owned atomic replay store. */
+    store: ReplayStore;
+    /** Shared deadline in milliseconds, from 1 to 300,000. */
+    timeoutMs: number;
+  }>,
+  facts: F,
+  retainUntil: number,
+  context?: Context,
+): Promise<Result<ReplayReceipt>> {
+  return claimEvent(async () => {
+    const input = snapshotData(settings, ["namespace", "commitment", "store", "timeoutMs"]);
+    if (!input.ok) return input;
+    const {namespace, commitment, store, timeoutMs} = input.value;
+    const timeout = validateTimeout(timeoutMs);
+    if (typeof commitment !== "function" || !timeout.ok ||
+        typeof retainUntil !== "number" || !validRetention(retainUntil) ||
+        context !== undefined && !isContext(context)) return err(coreError("invalid_options", "input"));
+
+    let ownedNamespace: Uint8Array;
+    try {
+      if (!boundedReplayBytes(namespace)) return err(coreError("invalid_options", "input"));
+      ownedNamespace = new Uint8Array(namespace);
+    } catch {
+      return err(coreError("invalid_options", "input"));
+    }
+    const adapter = createReplayStore(store);
+    if (!adapter.ok) return err(coreError("invalid_options", "input"));
+
+    return claimVerified(callbackKey({commitment: commitment as typeof settings.commitment}, facts),
+      retainUntil, {namespace: ownedNamespace, store: adapter.value, timeoutMs: timeout.value}, context);
+  });
+}
+
 /** Shared derivation and store boundary for authenticated profile facts. */
 export async function completeReplay(
   deriveKey: KeyDerivation,
@@ -83,32 +124,38 @@ export async function completeReplay(
   clocks: readonly (() => ClockReading)[],
   windows: readonly FreshnessWindow[],
 ): Promise<ReplayReceipt | ReplayPending> {
-  const derive = async (c: Context): Promise<Result<ReplayClaim>> => {
-    if (remainingMs(c) <= 0) return err(coreError("store_timeout", "replay"));
-    const key = await deriveKey(c);
-    if (!key.ok) return key;
-    if (remainingMs(c) <= 0) return err(coreError("store_timeout", "replay"));
-    const claim = createClaim({namespace: policy.namespace, key: key.value, retainUntil});
-    return claim.ok ? claim : err(coreError("commitment_failed", "replay"));
-  };
-
   if (policy.spend === "caller") {
-    const claim = await runReplay(policy.timeoutMs, context, derive);
+    const claim = await runReplay(policy.timeoutMs, context, c => derive(deriveKey, retainUntil, policy, c));
     if (!claim.ok) throw claim.error;
     return pending(claim.value, retainUntil, {
       store: policy.store, timeoutMs: policy.timeoutMs, clocks, windows,
     });
   }
 
-  const receipt = await claimEvent(() =>
-    runReplay(policy.timeoutMs, context, async c => {
-      const claim = await derive(c);
-      if (!claim.ok) return claim;
-      return submit(policy.store, claim.value, retainUntil, c);
-    })
-  );
+  const receipt = await claimEvent(() => claimVerified(deriveKey, retainUntil, policy, context));
   if (!receipt.ok) throw receipt.error;
   return receipt.value;
+}
+
+async function derive(
+  deriveKey: KeyDerivation, retainUntil: number, policy: ReplaySettings, context: Context,
+): Promise<Result<ReplayClaim>> {
+  if (remainingMs(context) <= 0) return err(coreError("store_timeout", "replay"));
+  const key = await deriveKey(context);
+  if (!key.ok) return key;
+  if (remainingMs(context) <= 0) return err(coreError("store_timeout", "replay"));
+  const claim = createClaim({namespace: policy.namespace, key: key.value, retainUntil});
+  return claim.ok ? claim : err(coreError("commitment_failed", "replay"));
+}
+
+function claimVerified(
+  deriveKey: KeyDerivation, retainUntil: number, policy: ReplaySettings, context: Context | undefined,
+): Promise<Result<ReplayReceipt>> {
+  return runReplay(policy.timeoutMs, context, async c => {
+    const claim = await derive(deriveKey, retainUntil, policy, c);
+    if (!claim.ok) return claim;
+    return submit(policy.store, claim.value, retainUntil, c);
+  });
 }
 
 async function runReplay<T>(

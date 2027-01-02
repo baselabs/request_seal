@@ -44,9 +44,14 @@ defmodule RequestSeal.Replay.Claim do
     do:
       map_size(claim) == 4 and bounded?(namespace) and
         (bounded?(key) or RequestSeal.Replay.Commitment.framed_key?(key, namespace)) and
-        is_integer(until) and until in -9_223_372_036_854_775_808..253_402_300_799
+        valid_retention?(until)
 
   def valid?(_), do: false
+
+  @doc false
+  def valid_retention?(until),
+    do: is_integer(until) and until in -9_223_372_036_854_775_808..253_402_300_799
+
   @doc false
   def bounded?(bytes), do: is_binary(bytes) and byte_size(bytes) in 1..256
 end

@@ -162,6 +162,49 @@ defmodule RequestSeal.Replay do
     safe(fn -> claim_with_context(store, claim, context!(opts)) end)
   end
 
+  @doc """
+  Derive and atomically claim a replay key for an authenticated message.
+
+  Authenticate the message and check freshness before calling this function.
+  Supply its authenticated signer and nonce in `facts`. Derive the key from
+  both so one signer cannot spend another signer's nonce.
+
+  `replay` contains exactly `:namespace` (1 to 256 bytes), `:commitment` (a
+  function of one argument), `:store` (a `RequestSeal.Replay.Store`), and
+  `:timeout` (1 to 300,000 milliseconds). The callback receives `facts`
+  unchanged and returns `{:ok, key}` with 1 to 256 bytes. One deadline covers
+  the callback and the store.
+
+  The exclusive `retain_until` follows `RequestSeal.Replay.Claim.valid?/1`.
+  Negative ends and other past ends pass input validation. The store applies
+  its sweep cutoff. See the [replay protection guide](replay-protection.html).
+
+  Returns `{:ok, receipt}` on the first claim or `{:error, error}` with
+  `:invalid_options` at `:input`, or a replay error such as
+  `:commitment_failed`, `:store_timeout`, or `:replayed` at `:replay`.
+  """
+  @spec claim_derived(
+          %{
+            namespace: binary(),
+            commitment: (term() -> {:ok, binary()} | {:error, term()}),
+            store: Store.t(),
+            timeout: pos_integer()
+          },
+          term(),
+          integer()
+        ) :: {:ok, Receipt.t()} | {:error, RequestSeal.Error.t()}
+  def claim_derived(replay, facts, retain_until) do
+    claim_event(fn ->
+      with %{namespace: ns, commitment: fun, store: store, timeout: timeout} <- replay,
+           true <- map_size(replay) == 4 and callback_settings?(ns, fun, store, timeout),
+           true <- Claim.valid_retention?(retain_until) do
+        derive_and_submit(replay, facts, retain_until, context!(timeout: timeout))
+      else
+        _ -> {:error, RequestSeal.Error.new(:invalid_options, :input)}
+      end
+    end)
+  end
+
   @doc false
   @spec claim_with_context(Store.t(), Claim.t(), Context.t()) ::
           :claimed | :already_claimed | {:error, Error.t()}
@@ -447,12 +490,16 @@ defmodule RequestSeal.Replay do
           replay,
         freshness
       ) do
-    settings_size?(replay, 5) and Claim.bounded?(ns) and is_function(fun, 1) and
-      Store.valid?(store) and is_integer(timeout) and timeout in 1..300_000 and
+    settings_size?(replay, 5) and callback_settings?(ns, fun, store, timeout) and
       is_map(freshness) and (freshness.require_expires or freshness.max_age != nil)
   end
 
   def policy?(_, _), do: false
+
+  defp callback_settings?(namespace, fun, store, timeout) do
+    Claim.bounded?(namespace) and is_function(fun, 1) and Store.valid?(store) and
+      is_integer(timeout) and timeout in 1..300_000
+  end
 
   @doc false
   def policy_encoding?(replay) do
@@ -556,13 +603,15 @@ defmodule RequestSeal.Replay do
       end)
       |> authentication_result()
     else
-      claim_event(fn ->
-        run(context, fn ->
-          claim = derive(replay, facts, retain_until, context)
-          submit(replay.store, claim, context)
-        end)
-      end)
+      claim_event(fn -> derive_and_submit(replay, facts, retain_until, context) end)
     end
+  end
+
+  defp derive_and_submit(replay, facts, retain_until, context) do
+    run(context, fn ->
+      claim = derive(replay, facts, retain_until, context)
+      submit(replay.store, claim, context)
+    end)
   end
 
   @doc false

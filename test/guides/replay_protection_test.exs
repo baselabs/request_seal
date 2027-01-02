@@ -172,12 +172,88 @@ defmodule RequestSeal.GuideReplayProtectionTest do
     :ok = GenServer.stop(Keyword.fetch!(example, :destination))
     :ok = GenServer.stop(Keyword.fetch!(example, :retiring))
 
+    binding =
+      E.eval(
+        ~S'''
+        alias RequestSeal.{Custody, Message, Policy, PublicKey, Replay}
+
+        {:ok, profile_handle} = Custody.Local.generate("ed25519", [])
+        {:ok, profile_pid} = Replay.ETS.start_link(max_entries: 100)
+
+        try do
+          {:ok, trusted_key} = Custody.public_key(profile_handle)
+          {:ok, signer_id} = PublicKey.thumbprint(trusted_key)
+          components = ~s[("@method" "@authority" "@path")]
+
+          {:ok, profile_policy} =
+            Policy.new(%{
+              algorithms: ["ed25519"],
+              components: components,
+              key_resolver: fn
+                %{keyid: "sender"} -> {:ok, %{algorithm: "ed25519", key: trusted_key}}
+                _ -> :error
+              end,
+              freshness: %{
+                clock: fn -> System.system_time(:second) end,
+                max_age: 60,
+                skew: 0,
+                require_expires: true
+              },
+              content: :not_required,
+              replay: :not_required
+            })
+
+          {:ok, request} = Message.request("GET", "https://api.example.com/jobs", [], "")
+
+          spec = %{
+            label: "sig",
+            algorithm: "ed25519",
+            components: components,
+            keyid: "sender",
+            expires_in: 60
+          }
+
+          {:ok, profile_signed} = RequestSeal.sign(request, spec, profile_handle)
+          {:ok, verified} = RequestSeal.verify(profile_signed, profile_policy, label: "sig")
+          {:ok, nonce} = Map.fetch(verified.signature.parameters, "nonce")
+          {:ok, end_at} = Replay.retain_until(verified.freshness)
+
+          claim_settings = %{
+            namespace: "custom-jobs-profile",
+            commitment: fn %{signer: signer, nonce: nonce} ->
+              framed = <<byte_size(signer)::32, signer::binary, nonce::binary>>
+              {:ok, :crypto.hash(:sha256, framed)}
+            end,
+            store: Replay.ETS.store(profile_pid),
+            timeout: 1_000
+          }
+
+          facts = %{signer: signer_id, nonce: nonce}
+          {:ok, receipt} = Replay.claim_derived(claim_settings, facts, end_at)
+
+          {:error, %RequestSeal.Error{reason: :replayed}} =
+            Replay.claim_derived(claim_settings, facts, end_at)
+
+          receipt
+        after
+          :ok = GenServer.stop(profile_pid)
+          :ok = Custody.Local.release(profile_handle)
+        end
+        ''',
+        binding,
+        "documentation/topics/security/replay-protection.md",
+        10
+      )
+
+    assert %RequestSeal.Replay.Receipt{store: RequestSeal.Replay.ETS} =
+             Keyword.fetch!(binding, :example_result)
+
     executed =
       Process.get(
         {RequestSeal.DocsExamples, "documentation/topics/security/replay-protection.md"}
       )
 
-    assert executed == Enum.to_list(1..9)
+    assert executed == Enum.to_list(1..10)
 
     on_exit(fn ->
       RequestSeal.Custody.Local.release(Keyword.fetch!(binding, :handle))
@@ -197,7 +273,7 @@ defmodule RequestSeal.GuideReplayProtectionTest do
     binding: binding,
     executed: executed
   } do
-    assert executed == Enum.to_list(1..9)
+    assert executed == Enum.to_list(1..10)
 
     assert %RequestSeal.Replay.Receipt{store: RequestSeal.Replay.ETS} =
              Keyword.fetch!(binding, :accepted).replay
@@ -232,13 +308,13 @@ defmodule RequestSeal.GuideReplayProtectionTest do
           ''',
           binding,
           "documentation/topics/security/replay-protection.md",
-          10
+          11
         )
 
       assert %RequestSeal.Replay.Receipt{store: RequestSeal.Replay.AshOnetime} =
                Keyword.fetch!(binding, :durable_accepted).replay
 
-      E.assert_fences("documentation/topics/security/replay-protection.md", 10)
+      E.assert_fences("documentation/topics/security/replay-protection.md", 11)
       assert is_list(binding)
     end
   end

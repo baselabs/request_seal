@@ -52,6 +52,68 @@ defmodule RequestSeal.ReplayPostgresTest do
     }
   end
 
+  test "derived claims share committed replay state across PostgreSQL pools", ctx do
+    replay = %{
+      namespace: "extension",
+      commitment: fn {signer, nonce} ->
+        {:ok, <<byte_size(signer)::32, signer::binary, nonce::binary>>}
+      end,
+      store: ctx.store,
+      timeout: 5_000
+    }
+
+    other = %{replay | store: Postgres.store(ctx.b, table: ctx.table)}
+    facts = {"sender-one", "same-nonce"}
+
+    tasks =
+      for settings <- [replay, other] do
+        Task.async(fn -> Replay.claim_derived(settings, facts, 100) end)
+      end
+
+    results = Task.await_many(tasks, 6_000)
+    assert Enum.count(results, &match?({:ok, %Replay.Receipt{store: Postgres}}, &1)) == 1
+
+    assert Enum.count(results, &match?({:error, %{reason: :replayed, layer: :replay}}, &1)) == 1
+
+    assert {:ok, %Replay.Receipt{}} =
+             Replay.claim_derived(other, {"sender-two", "same-nonce"}, 100)
+
+    assert {:ok, 2} = Postgres.sweep(ctx.store.ref, 100, context())
+
+    assert {:error, %{reason: :store_failed, layer: :replay}} =
+             Replay.claim_derived(replay, facts, 100)
+  end
+
+  test "derived claim returns a replay timeout against a PostgreSQL uniqueness lock", ctx do
+    parent = self()
+
+    holder =
+      Task.async(fn ->
+        Postgrex.transaction(ctx.b, fn conn ->
+          Postgrex.query!(conn, "INSERT INTO #{ctx.table} VALUES ($1,$2,$3)", ["a", "nonce", 100])
+          send(parent, :locked)
+
+          receive do
+            :release -> :ok
+          end
+        end)
+      end)
+
+    assert_receive :locked, 1_000
+    replay = %{namespace: "a", commitment: &{:ok, &1}, store: ctx.store, timeout: 500}
+
+    try do
+      assert {:error, %{reason: :store_timeout, layer: :replay}} =
+               Replay.claim_derived(replay, "nonce", 100)
+    after
+      send(holder.pid, :release)
+      Task.await(holder)
+    end
+
+    assert {:error, %{reason: :replayed, layer: :replay}} =
+             Replay.claim_derived(%{replay | timeout: 5_000}, "nonce", 100)
+  end
+
   test "a stored operation commitment remains spent across verification and pool changes", ctx do
     {signed, policy, _, _} = signed_nonce(ctx.store)
     # Python hashlib over the ordered RFC 9421 component lines framed as complete lines.

@@ -21,7 +21,7 @@ defmodule RequestSeal.Telemetry do
   | `[:request_seal, :verify, :stop]` | `RequestSeal.verify/3` | `:outcome` (`:ok` or `:error`), `:reason` (atom or nil), `:layer` (atom or nil), `:detail` (atom or nil) |
   | `[:request_seal, :verify_quorum, :stop]` | `RequestSeal.verify_quorum/3` | as above |
   | `[:request_seal, :web_bot_auth, :verify, :stop]` | `RequestSeal.WebBotAuth.verify/3` | as above |
-  | `[:request_seal, :replay, :claim]` | the required-replay commit shared by every profile | `:outcome` (`:claimed`, `:already_claimed`, or `:error`), `:reason` (atom or nil) |
+  | `[:request_seal, :replay, :claim]` | required replay verification, `RequestSeal.Replay.spend/1`, and `RequestSeal.Replay.claim_derived/3` | `:outcome` (`:claimed`, `:already_claimed`, or `:error`), `:reason` (atom or nil) |
   | `[:request_seal, :replay, :pair]` | `RequestSeal.Replay.Pair` | `:operation` (`:claim` or `:sweep`), `:position` (`:destination` or `:retiring`), `:outcome` (`:claimed`, `:already_claimed`, `:ok`, or `:error`), `:reason` (bounded adapter reason or nil) |
   | `[:request_seal, :idempotency, :reserve]` | `RequestSeal.Idempotency.reserve/3` | `:outcome` (`:reserved`, `:stored`, `:in_progress`, `:conflict`, or `:error`), `:reason` (bounded recovery error or nil) |
   | `[:request_seal, :idempotency, :store]` | `RequestSeal.Idempotency.store/4` | `:outcome` (`:stored`, `:not_reserved`, or `:error`), `:reason` (bounded recovery error or nil) |

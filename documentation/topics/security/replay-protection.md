@@ -186,6 +186,86 @@ cleanup is external. The receipt names the pair during migration. When an adapte
 shared budget, the `[:request_seal, :replay, :pair]` event identifies its position without logging claim
 data.
 
+## Claim a key in your own profile
+
+Authenticate the message and check freshness before calling `RequestSeal.Replay.claim_derived/3`.
+Give your commitment callback the authenticated signer and the signed nonce. A key based only on
+the nonce lets one signer block another. Use a namespace for the profile and its freshness rules.
+
+This program signs and verifies a request under [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html),
+then claims the signer and nonce in ETS.
+
+```elixir
+alias RequestSeal.{Custody, Message, Policy, PublicKey, Replay}
+
+{:ok, profile_handle} = Custody.Local.generate("ed25519", [])
+{:ok, profile_pid} = Replay.ETS.start_link(max_entries: 100)
+
+try do
+  {:ok, trusted_key} = Custody.public_key(profile_handle)
+  {:ok, signer_id} = PublicKey.thumbprint(trusted_key)
+  components = ~s[("@method" "@authority" "@path")]
+
+  {:ok, profile_policy} =
+    Policy.new(%{
+      algorithms: ["ed25519"],
+      components: components,
+      key_resolver: fn
+        %{keyid: "sender"} -> {:ok, %{algorithm: "ed25519", key: trusted_key}}
+        _ -> :error
+      end,
+      freshness: %{
+        clock: fn -> System.system_time(:second) end,
+        max_age: 60,
+        skew: 0,
+        require_expires: true
+      },
+      content: :not_required,
+      replay: :not_required
+    })
+
+  {:ok, request} = Message.request("GET", "https://api.example.com/jobs", [], "")
+
+  spec = %{
+    label: "sig",
+    algorithm: "ed25519",
+    components: components,
+    keyid: "sender",
+    expires_in: 60
+  }
+
+  {:ok, profile_signed} = RequestSeal.sign(request, spec, profile_handle)
+  {:ok, verified} = RequestSeal.verify(profile_signed, profile_policy, label: "sig")
+  {:ok, nonce} = Map.fetch(verified.signature.parameters, "nonce")
+  {:ok, end_at} = Replay.retain_until(verified.freshness)
+
+  claim_settings = %{
+    namespace: "custom-jobs-profile",
+    commitment: fn %{signer: signer, nonce: nonce} ->
+      framed = <<byte_size(signer)::32, signer::binary, nonce::binary>>
+      {:ok, :crypto.hash(:sha256, framed)}
+    end,
+    store: Replay.ETS.store(profile_pid),
+    timeout: 1_000
+  }
+
+  facts = %{signer: signer_id, nonce: nonce}
+  {:ok, receipt} = Replay.claim_derived(claim_settings, facts, end_at)
+
+  {:error, %RequestSeal.Error{reason: :replayed}} =
+    Replay.claim_derived(claim_settings, facts, end_at)
+
+  receipt
+after
+  :ok = GenServer.stop(profile_pid)
+  :ok = Custody.Local.release(profile_handle)
+end
+```
+
+The callback and store share one deadline. Retention is an exclusive Unix second from
+-9,223,372,036,854,775,808 through 253,402,300,799. Input validation accepts past ends,
+including negative ends. The store applies its sweep cutoff independently of wall time.
+
 ## Choose local or persistent storage
 
 Supervise `RequestSeal.Replay.ETS` with an explicit `max_entries:` capacity (1 to 10,000,000) in

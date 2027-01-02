@@ -520,6 +520,7 @@
     "callback claim/3",
     "callback sweep/3",
     "function claim/3",
+    "function claim_derived/3",
     "function key/4",
     "function key/5",
     "function retain_until/1",

@@ -4,6 +4,7 @@
 
 ### Added
 
+- Derive and atomically claim a replay key for a custom authenticated profile with `Replay.claimDerived`.
 - Import and export SEC 1 compressed P-256 and P-384 public points and deterministic COSE_Key public keys with `PublicKey`.
 - Use `Custody.ed25519` to sign and verify JWS and pinned-key JWTs with the exact `Ed25519` name from RFC 9864.
 - Convert P-256 and P-384 ECDSA signatures between DER and fixed-width `r || s` with `Crypto.convertEcdsaSignature`.
