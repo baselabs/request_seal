@@ -1,5 +1,5 @@
 import {denoInspection, snapshotData} from '../brand.ts';
-import {releaseContext} from '../context.ts';
+import {releaseContext, type Context} from '../context.ts';
 import {isRequestSealError, joseError} from '../errors/types.ts';
 import type {JsonNode} from '../json.ts';
 import {headerValue, need, type Header} from '../jose/header.ts';
@@ -101,6 +101,19 @@ function admit(header: Header, type: ReturnType<typeof verificationPolicy>['typ'
   }
 }
 
+/**
+ * Run work under the deadline and return its result unchanged. `bounded` replaces each error that is not a JOSE
+ * error, so the work's own result travels as a value and a clock refusal keeps its `core` reason.
+ */
+async function decided<T>(
+  c: Context,
+  work: () => Promise<Result<T>>,
+  fallback: 'signer_failed' | 'invalid_signature',
+): Promise<Result<T>> {
+  const outcome = await bounded<Result<T>>(c, async () => ok(await work()), fallback);
+  return outcome.ok ? outcome.value : outcome;
+}
+
 /** Verify a signed compact JWT under a policy selected by trusted application context. */
 async function verify(input: unknown, policy: unknown, options: unknown = {}): Promise<Result<JwtVerification>> {
   return publicSafe(async () => {
@@ -120,7 +133,7 @@ async function verify(input: unknown, policy: unknown, options: unknown = {}): P
           return ok({key: entry.key, purpose: entry.purpose});
         },
       );
-      return await bounded(c, async () => {
+      return await decided(c, async () => {
         const received = await compact;
         if (!received.ok) return received;
         alive(c);
@@ -149,7 +162,7 @@ async function sign(input: unknown, policy: unknown, options: unknown = {}): Pro
       alive(c);
       const snapshot = encodeClaims(input);
       bytes = snapshot.bytes;
-      return await bounded(c, async () => {
+      return await decided(c, async () => {
         alive(c);
         const window = validate(snapshot.claims, p), first = check(window, p.time);
         if (!first.ok) return first;
